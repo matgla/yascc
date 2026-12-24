@@ -731,6 +731,9 @@ TEST_FILES = [
     # ra:branch_thread's twin-compare decisions and SELECT splits in functions
     # with asm goto (a label on the join, or on a block only it enters)
     ("bug_bt_asm_goto_twin_select.c", 0),
+    # ra:branch_thread sent an edge to a NOP in front of a join it also gave a
+    # jump for the path running into it, and the edge ran into that jump
+    ("bug_bt_fall_jump_catches_edge.c", 0),
     # ra:loop_split placed a loop entry copy `T <- V` before the def group's
     # loop-forced write-back `V <- T2` at their shared insertion point, so T
     # read V with no reaching def (-O2)

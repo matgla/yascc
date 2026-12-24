@@ -1269,7 +1269,7 @@ static void bt_state_free(BTState *st)
 }
 
 #define BT_CLAIM_EDGE 1
-#define BT_CLAIM_SELECT 2
+#define BT_CLAIM_FRONT 2
 
 static int bt_run(TCCIRState *ir)
 {
@@ -1328,10 +1328,12 @@ static int bt_run(TCCIRState *ir)
   memset(&qu, 0, sizeof qu);
   /* Per real instruction s, what this round sends to or queues in front of
    * it: BT_CLAIM_EDGE a join's threaded edges to a successor that is s or
-   * NOPs before s (with its pad copies, in front of s), BT_CLAIM_SELECT a
-   * SELECT join's per-side blocks (s = its start).  A pad jump lands on the
+   * NOPs before s (with its pad copies, in front of s), BT_CLAIM_FRONT code
+   * for one path into s only: a SELECT join's per-side blocks, the jump of
+   * the edge that runs into a join (s = the join's start), the JUMPIF in
+   * front of an edge's own jump (s = that jump).  A pad jump lands on the
    * first instruction put in front of s and a jump to a NOP before s runs
-   * on into what is put in front of s: into a side block, not J.  So one
+   * on into what is put in front of s: into that code, not s.  So one
    * excludes the other, in either order. */
   unsigned char *claim = tcc_mallocz(n + 2);
   int threaded = 0;
@@ -1421,9 +1423,9 @@ static int bt_run(TCCIRState *ir)
         if (ok[side] < 0)
         {
           int s = succ[side];
-          ok[side] = !(s >= j.start && s <= j.jumpif_idx) && bt_flags_safe(&st, s);
-          /* a SELECT join's blocks already go in front of it */
-          if (ok[side] && s < n && (claim[st.next_real[s]] & BT_CLAIM_SELECT))
+          int real = s < n ? st.next_real[s] : s;
+          ok[side] = !(real >= j.start && real <= j.jumpif_idx) && bt_flags_safe(&st, s);
+          if (ok[side] && real < n && (claim[real] & BT_CLAIM_FRONT))
             ok[side] = 0;
           if (ok[side])
           {
@@ -1440,6 +1442,9 @@ static int bt_run(TCCIRState *ir)
         continue;
       if (r == 2)
       {
+        /* The JUMPIF goes in front of the edge's end. */
+        if (claim[ed->end] & BT_CLAIM_EDGE)
+          continue;
         /* The SETIF goes: only where nothing past the edge reads its value. */
         int live = 0;
         for (int k = -1; k < ed->nchain && !live; k++)
@@ -1460,7 +1465,9 @@ static int bt_run(TCCIRState *ir)
       ed->cc = cc;
       decided++;
     }
-    int all = blocking == 0 && decided == nedge && nedge > 0;
+    /* An edge this round sent to J is not in jsrc[]: J stays for it, and the
+     * edge that runs into J gets no jump in its way. */
+    int all = blocking == 0 && decided == nedge && nedge > 0 && !(claim[start] & BT_CLAIM_EDGE);
     if (bt_stats_on())
     {
       bt_stat[5] += nedge;
@@ -1471,11 +1478,11 @@ static int bt_run(TCCIRState *ir)
     if (j.is_select)
     {
       /* each edge gets the move and a jump: worth it only when J goes */
-      if (all && nedge <= BT_SELECT_MAX_EDGES && !(claim[start] & BT_CLAIM_EDGE))
+      if (all && nedge <= BT_SELECT_MAX_EDGES)
       {
         int done = bt_thread_select(&st, &j, edges, nedge, &qu);
         if (done)
-          claim[start] |= BT_CLAIM_SELECT;
+          claim[start] |= BT_CLAIM_FRONT;
         threaded += done;
       }
       continue;
@@ -1497,12 +1504,16 @@ static int bt_run(TCCIRState *ir)
         sent[1] = 1;
         /* JUMPIF cc -> taken side, in front of the edge's end */
         bt_q_insert(&qu, ed->end, -1, ed->cc, succ[1], ncopy[1] > 0);
+        claim[ed->end] |= BT_CLAIM_FRONT;
         pad_used[1] |= ncopy[1] > 0;
       }
       int pad = ncopy[r0] > 0;
       pad_used[r0] |= pad;
       if (is_fall)
+      {
         bt_q_insert(&qu, start, -1, -1, succ[r0], pad);
+        claim[start] |= BT_CLAIM_FRONT;
+      }
       else if (pad)
         bt_q_pad(&qu, ed->end, succ[r0]);
       else
