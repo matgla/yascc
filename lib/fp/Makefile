@@ -71,7 +71,8 @@ build:
 	@echo "Created $(TARGET_LIB) (compat: $(TARGET_COMPAT))"
 	@$(MAKE) --no-print-directory check-self-contained FPU=$(FPU)
 
-# An FP runtime must define the entire __aeabi_ set on its own.  If it leaves a
+# An FP runtime must define the entire __aeabi_ set, and the half-float
+# conversions (__extendhfsf2, __truncsfbf2, ...), on its own.  If it leaves a
 # gap, the linker fills it from libgcc -- and libgcc's objects bundle several
 # entry points each, so one missing symbol drags in duplicates of ones we
 # already define and the link dies on "multiple definition".  libsoftfp is the
@@ -93,15 +94,15 @@ ifneq ($(filter $(FPU),$(SELF_CONTAINED_VARIANTS)),)
 	elif [ ! -f libsoftfp.a ]; then \
 		echo "check-self-contained: libsoftfp.a not built yet, skipping"; \
 	else \
-		$(FP_NM) --defined-only libsoftfp.a | grep -o '__aeabi_[a-z0-9_]*' | sort -u > $(BUILD_DIR)/.soft.syms; \
-		$(FP_NM) --defined-only $(TARGET_LIB) | grep -o '__aeabi_[a-z0-9_]*' | sort -u > $(BUILD_DIR)/.$(FPU).syms; \
+		$(FP_NM) --defined-only libsoftfp.a | grep -oE '__(aeabi_|extend|trunc|fix|float)[a-z0-9_]*' | sort -u > $(BUILD_DIR)/.soft.syms; \
+		$(FP_NM) --defined-only $(TARGET_LIB) | grep -oE '__(aeabi_|extend|trunc|fix|float)[a-z0-9_]*' | sort -u > $(BUILD_DIR)/.$(FPU).syms; \
 		missing=$$(comm -23 $(BUILD_DIR)/.soft.syms $(BUILD_DIR)/.$(FPU).syms); \
 		if [ -n "$$missing" ]; then \
 			echo "ERROR: $(TARGET_LIB) is not self-contained; libgcc will be pulled in for:"; \
 			echo "$$missing" | sed 's/^/  /'; \
 			exit 1; \
 		fi; \
-		echo "$(TARGET_LIB): self-contained (covers all $$(wc -l < $(BUILD_DIR)/.soft.syms) __aeabi_ symbols)"; \
+		echo "$(TARGET_LIB): self-contained (covers all $$(wc -l < $(BUILD_DIR)/.soft.syms) runtime symbols)"; \
 	fi
 else
 	@:
@@ -114,7 +115,8 @@ endif
 # armeabi.c is compiled and linked in because yasld symbol resolution only
 # searches self + children (not parent modules), so __aeabi_memset,
 # __aeabi_lcmp, etc. must be statically included in the shared library.
-# arm_mem.S carries the __aeabi_mem* entry points armeabi.c leaves to it.
+# arm_mem.S carries the __aeabi_mem* entry points armeabi.c leaves to it, and
+# arm_copystub.S the __tcc_wcopy_N a struct or complex copy calls (divc3.c).
 build-shared:
 	@echo "Building shared FP library for $(FPU)..."
 	@mkdir -p $(BUILD_DIR)/$(FPU)-pic
@@ -124,6 +126,8 @@ build-shared:
 		-c $(CURDIR)/../armeabi.c -o $(BUILD_DIR)/$(FPU)-pic/armeabi.o
 	$(FP_CC) $(FP_CFLAGS) -I$(CURDIR)/../../include -fPIC -fpic \
 		-c $(CURDIR)/../arm_mem.S -o $(BUILD_DIR)/$(FPU)-pic/arm_mem.o
+	$(FP_CC) $(FP_CFLAGS) -I$(CURDIR)/../../include -fPIC -fpic \
+		-c $(CURDIR)/../arm_copystub.S -o $(BUILD_DIR)/$(FPU)-pic/arm_copystub.o
 	$(FP_CC) -shared -fPIC -nodefaultlibs -Wl,-Ttext=0x0 -Wl,-section-alignment=0x4 \
 		-Wl,-oformat=elf32-littlearm \
 		-o $(TARGET_SO).elf $(BUILD_DIR)/$(FPU)-pic/*.o

@@ -27,6 +27,7 @@
 
 #include "memory/unique_ptr.h"
 #include "tccyaff.h"
+#include "tccelf_priv.h"
 
 static const char *yaff_lib_read_exports(int fd, const YaffHeader *header, YaffLib *lib);
 static void yaff_lib_free(YaffLib *lib);
@@ -724,7 +725,7 @@ static int tcc_yaff_write_local_relocations(TCCState *s1, FILE *f)
   {
     int rtype = ELFW(R_TYPE)(rel->r_info);
     LOG_YAFF("rel: r_offset=0x%x, type=%d, sym=%d", (unsigned)rel->r_offset, rtype,
-               ELFW(R_SYM)(rel->r_info));
+               (int)ELFW(R_SYM)(rel->r_info));
 
     if (rtype != R_RELATIVE)
       continue;
@@ -804,6 +805,14 @@ static int tcc_yaff_write_local_relocations(TCCState *s1, FILE *f)
   return count;
 }
 
+/* Is SYM (entry SYM_IDX of symtab) a number, `.set a, 5`, which the loader
+   must not move?  The linker's own symbols (__bss_start__, a script's) are
+   SHN_ABS too, but addresses. */
+static int tcc_yaff_sym_is_number(TCCState *s1, const ElfW(Sym) *sym, int sym_idx)
+{
+  return sym->st_shndx == SHN_ABS && !get_sym_attr(s1, sym_idx, 0)->linker_address;
+}
+
 static int tcc_yaff_write_data_relocations(TCCState *s1, FILE *f)
 {
   int i;
@@ -851,6 +860,8 @@ static int tcc_yaff_write_data_relocations(TCCState *s1, FILE *f)
               if (sym_idx != 0 && s->link)
               {
                 ElfW(Sym) *rel_sym = &((ElfW(Sym) *)s->link->data)[sym_idx];
+                if (tcc_yaff_sym_is_number(s1, rel_sym, sym_idx))
+                  break; /* the word holds it already */
                 if (rel_sym->st_shndx == SHN_UNDEF)
                 {
                   uint32_t imp_to = rel->r_offset;
@@ -986,16 +997,27 @@ static int tcc_yaff_write_data_relocations(TCCState *s1, FILE *f)
           case R_ARM_THM_PC12:
           case R_ARM_THM_PC8:
           case R_ARM_COPY:
-          case R_ARM_MOVT_ABS:
-          case R_ARM_MOVW_ABS_NC:
-          case R_ARM_THM_MOVT_ABS:
-          case R_ARM_THM_MOVW_ABS_NC:
           case R_ARM_MOVT_PREL:
           case R_ARM_MOVW_PREL_NC:
           {
             // relocations resolved at link time - no runtime data relocation
             // needed (PC-relative, GOT-relative, or already patched inline)
             continue;
+          }
+          case R_ARM_MOVT_ABS:
+          case R_ARM_MOVW_ABS_NC:
+          case R_ARM_THM_MOVT_ABS:
+          case R_ARM_THM_MOVW_ABS_NC:
+          {
+            /* half an address in an instruction: the loader patches whole
+               words of data only, so nothing but a number can be there */
+            int sym_idx = ELFW(R_SYM)(rel->r_info);
+            ElfW(Sym) *msym = &((ElfW(Sym) *)symtab_section->data)[sym_idx];
+            if ((s1->sections[s->sh_info]->sh_flags & SHF_ALLOC) && !tcc_yaff_sym_is_number(s1, msym, sym_idx))
+              tcc_error_noabort("movw/movt of the address of '%s' in a YAFF module, which is loaded anywhere: "
+                                "load it from a literal in .data or the GOT",
+                                (char *)symtab_section->link->data + msym->st_name);
+            break;
           }
           default:
           {
@@ -1393,20 +1415,40 @@ static void tcc_yaff_write_exported_symbols_lookup(TCCState *s1, FILE *f, YaffHe
  * crt1.c can find it via a GOT-indirect access through a local relocation. */
 ST_FUNC void tcc_yaff_prepare_init_fini(TCCState *s1)
 {
-  Section *ia = NULL, *fa = NULL;
-  int i;
+  Section **ia_secs, **fa_secs;
+  int ia_nb = 0, fa_nb = 0, i, a, b;
+  uint32_t ia_count = 0, fa_count = 0;
 
-  /* Find .init_array / .fini_array by section type */
+  /* Collect every .init_array / .fini_array section (prioritized
+     subsections included), in priority order. */
+  ia_secs = tcc_malloc(sizeof(Section *) * (size_t)(s1->nb_sections > 0 ? s1->nb_sections : 1));
+  fa_secs = tcc_malloc(sizeof(Section *) * (size_t)(s1->nb_sections > 0 ? s1->nb_sections : 1));
   for (i = 1; i < s1->nb_sections; ++i)
   {
-    if (s1->sections[i]->sh_type == SHT_INIT_ARRAY)
-      ia = s1->sections[i];
-    else if (s1->sections[i]->sh_type == SHT_FINI_ARRAY)
-      fa = s1->sections[i];
+    int kind = array_kind(s1->sections[i]);
+    if (kind == 1)
+      ia_secs[ia_nb++] = s1->sections[i];
+    else if (kind == 2)
+      fa_secs[fa_nb++] = s1->sections[i];
   }
-
-  uint32_t ia_count = ia ? ia->data_offset / PTR_SIZE : 0;
-  uint32_t fa_count = fa ? fa->data_offset / PTR_SIZE : 0;
+  for (a = 1; a < ia_nb; a++)
+    for (b = a; b > 0 && array_before(ia_secs[b], ia_secs[b - 1]); b--)
+    {
+      Section *tmp = ia_secs[b];
+      ia_secs[b] = ia_secs[b - 1];
+      ia_secs[b - 1] = tmp;
+    }
+  for (a = 1; a < fa_nb; a++)
+    for (b = a; b > 0 && array_before(fa_secs[b], fa_secs[b - 1]); b--)
+    {
+      Section *tmp = fa_secs[b];
+      fa_secs[b] = fa_secs[b - 1];
+      fa_secs[b - 1] = tmp;
+    }
+  for (a = 0; a < ia_nb; a++)
+    ia_count += ia_secs[a]->data_offset / PTR_SIZE;
+  for (a = 0; a < fa_nb; a++)
+    fa_count += fa_secs[a]->data_offset / PTR_SIZE;
 
   /* Record where the struct will land inside data_section */
   uint32_t struct_offset = data_section->data_offset;
@@ -1418,37 +1460,46 @@ ST_FUNC void tcc_yaff_prepare_init_fini(TCCState *s1)
     write32le(hdr + sizeof(uint32_t), fa_count);
   }
 
-  /* Append .init_array function pointers */
-  uint32_t init_data_offset = data_section->data_offset;
-  if (ia && ia->data_offset)
+  /* Append .init_array function pointers, in priority order */
+  for (a = 0; a < ia_nb; a++)
   {
-    uint8_t *dst = section_ptr_add(data_section, ia->data_offset);
-    memcpy(dst, ia->data, ia->data_offset);
-    /* Copy relocations with adjusted offsets */
-    if (ia->reloc)
+    Section *sec = ia_secs[a];
+    uint32_t off = data_section->data_offset;
+    if (!sec->data_offset)
+      continue;
     {
-      ElfW_Rel *rel;
-      for_each_elem(ia->reloc, 0, rel, ElfW_Rel)
+      uint8_t *dst = section_ptr_add(data_section, sec->data_offset);
+      memcpy(dst, sec->data, sec->data_offset);
+      if (sec->reloc)
       {
-        put_elf_reloc(s1->symtab, data_section, init_data_offset + rel->r_offset, ELFW(R_TYPE)(rel->r_info),
-                      ELFW(R_SYM)(rel->r_info));
+        ElfW_Rel *rel;
+        for_each_elem(sec->reloc, 0, rel, ElfW_Rel)
+        {
+          put_elf_reloc(s1->symtab, data_section, off + rel->r_offset, ELFW(R_TYPE)(rel->r_info),
+                        ELFW(R_SYM)(rel->r_info));
+        }
       }
     }
   }
 
-  /* Append .fini_array function pointers */
-  uint32_t fini_data_offset = data_section->data_offset;
-  if (fa && fa->data_offset)
+  /* Append .fini_array function pointers, in priority order */
+  for (a = 0; a < fa_nb; a++)
   {
-    uint8_t *dst = section_ptr_add(data_section, fa->data_offset);
-    memcpy(dst, fa->data, fa->data_offset);
-    if (fa->reloc)
+    Section *sec = fa_secs[a];
+    uint32_t off = data_section->data_offset;
+    if (!sec->data_offset)
+      continue;
     {
-      ElfW_Rel *rel;
-      for_each_elem(fa->reloc, 0, rel, ElfW_Rel)
+      uint8_t *dst = section_ptr_add(data_section, sec->data_offset);
+      memcpy(dst, sec->data, sec->data_offset);
+      if (sec->reloc)
       {
-        put_elf_reloc(s1->symtab, data_section, fini_data_offset + rel->r_offset, ELFW(R_TYPE)(rel->r_info),
-                      ELFW(R_SYM)(rel->r_info));
+        ElfW_Rel *rel;
+        for_each_elem(sec->reloc, 0, rel, ElfW_Rel)
+        {
+          put_elf_reloc(s1->symtab, data_section, off + rel->r_offset, ELFW(R_TYPE)(rel->r_info),
+                        ELFW(R_SYM)(rel->r_info));
+        }
       }
     }
   }
@@ -1488,26 +1539,28 @@ ST_FUNC void tcc_yaff_prepare_init_fini(TCCState *s1)
   /* Suppress the original .init_array / .fini_array sections so they
    * don't get laid out or produce duplicate relocations.  Clear the
    * type so they're ignored by section iterators. */
-  if (ia)
+  for (a = 0; a < ia_nb; a++)
   {
-    ia->sh_type = SHT_NULL;
-    ia->sh_flags = 0;
-    if (ia->reloc)
+    ia_secs[a]->sh_type = SHT_NULL;
+    ia_secs[a]->sh_flags = 0;
+    if (ia_secs[a]->reloc)
     {
-      ia->reloc->sh_type = SHT_NULL;
-      ia->reloc->sh_flags = 0;
+      ia_secs[a]->reloc->sh_type = SHT_NULL;
+      ia_secs[a]->reloc->sh_flags = 0;
     }
   }
-  if (fa)
+  for (a = 0; a < fa_nb; a++)
   {
-    fa->sh_type = SHT_NULL;
-    fa->sh_flags = 0;
-    if (fa->reloc)
+    fa_secs[a]->sh_type = SHT_NULL;
+    fa_secs[a]->sh_flags = 0;
+    if (fa_secs[a]->reloc)
     {
-      fa->reloc->sh_type = SHT_NULL;
-      fa->reloc->sh_flags = 0;
+      fa_secs[a]->reloc->sh_type = SHT_NULL;
+      fa_secs[a]->reloc->sh_flags = 0;
     }
   }
+  tcc_free(ia_secs);
+  tcc_free(fa_secs);
 }
 
 /* Write a section's image: sh_size bytes, of which only the first data_offset
