@@ -1910,6 +1910,37 @@ def test_weak_reference_does_not_extract_archive_member(tmp_path, strong_first):
 
 
 @pytest.mark.linker
+@pytest.mark.linker_symbol
+@pytest.mark.parametrize("gc", [False, True])
+def test_reference_of_an_object_before_a_c_file_stays_strong(tmp_path, gc):
+    """`tcc crt1.o main.c lib.a`: the end of main.c's compile weakened every
+    undefined symbol it saw no relocation of, also crt1.o's, whose relocations
+    stay in the file under --gc-sections; its archive member was not pulled in
+    and the start code called address 0."""
+    files = {
+        "start.c": "extern int seed(void);\nextern int main(void);\nint _start(void) { return seed() + main(); }\n",
+        "main.c": "extern int other(const char *);\nint main(void) { return other(\"text\"); }\n",
+        "seed.c": "int seed(void) { return 1; }\n",
+        "other.c": "int other(const char *s) { return *s; }\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    cc = [str(TCC), "-ccompat", *_base_cflags()]
+    for name in ("start", "seed", "other"):
+        subprocess.run([*cc, "-c", str(tmp_path / f"{name}.c"), "-o", str(tmp_path / f"{name}.o")], check=True)
+    lib = tmp_path / "lib.a"
+    subprocess.run([str(TCC), "-ar", "rcs", str(lib), str(tmp_path / "seed.o"), str(tmp_path / "other.o")], check=True)
+    elf = tmp_path / "p.elf"
+    command = [*cc, "-g", "-static", "-Wl,-oformat=elf32-littlearm", *(["-Wl,--gc-sections"] if gc else []),
+               f"-B{ROOT}", f"-L{ROOT}/lib", f"-L{ROOT}/lib/fp",
+               str(tmp_path / "start.o"), str(tmp_path / "main.c"), str(lib), "-o", str(elf)]
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    ndx = {s["name"]: s["ndx"] for s in _readelf_syms(elf)}
+    assert ndx.get("seed", "UND") != "UND" and ndx.get("other", "UND") != "UND", ndx
+
+
+@pytest.mark.linker
 @pytest.mark.linker_section
 def test_ld_script_symbol_assigned_from_symbol_takes_its_final_value(tinycc_root, tmp_path):
     """`end = __end__;` has no address while the script is parsed: it is copied

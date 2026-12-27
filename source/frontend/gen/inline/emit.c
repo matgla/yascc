@@ -1498,7 +1498,8 @@ void gc_unreferenced_statics(TCCState *s)
     syms = (ElfW(Sym) *)symtab_section->data;
   }
 
-  /* Undefined globals nothing refers to any more. */
+  /* Undefined globals nothing refers to any more.  One an object loaded before
+   * this TU named is that object's: its relocations may still be in the file. */
   int *refs_after = tcc_mallocz(sizeof(int) * nsyms);
   for (int sh = 1; sh < nsec; sh++)
   {
@@ -1509,7 +1510,7 @@ void gc_unreferenced_statics(TCCState *s)
       if (ELFW(R_SYM)(rel->r_info) < (unsigned)nsyms)
         refs_after[ELFW(R_SYM)(rel->r_info)]++;
   }
-  for (int i = 1; i < nsyms; i++)
+  for (int i = s->tu_first_sym > 1 ? s->tu_first_sym : 1; i < nsyms; i++)
     if (syms[i].st_shndx == SHN_UNDEF && ELFW(ST_BIND)(syms[i].st_info) == STB_GLOBAL && !refs_after[i])
       syms[i].st_info = ELFW(ST_INFO)(STB_WEAK, ELFW(ST_TYPE)(syms[i].st_info));
   tcc_free(refs_after);
