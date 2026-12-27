@@ -537,6 +537,18 @@ def test_import_dependency_file_names_the_source(tmp_path):
     assert str(tmp_path / "a.yc") in (tmp_path / "m.d").read_text().split()
 
 
+def test_imported_allocator_and_its_deallocator(tmp_path):
+    """The interface names open's deallocator a.shut, the call shut: one function."""
+    _ok(_cc(tmp_path, "a", "module a;\nexport public {\n#pragma tcc c_begin\n  typedef struct f_s f_t;\n"
+            "  void shut(f_t *f);\n  void other(f_t *f);\n"
+            "  f_t *start(void) __attribute__((malloc(shut, 1)));\n#pragma tcc c_end\n}\n"))
+    body = "import a: start, shut, other, f_t;\nvoid g(void) { f_t *?owned(shut) f = start(); if (f) %s(f); }\n"
+    _ok(_cc(tmp_path, "m", body % "shut", "-Wmismatched-dealloc"))
+    warned = _cc(tmp_path, "m", "void free(void *p);\n" + body % "free", "-Wmismatched-dealloc").stderr
+    assert "'free' called on pointer returned from a mismatched allocation function" in warned
+    assert "returned from 'start'" in warned
+
+
 def _import_error(tmp_path, body, *flags):
     return _error(_cc(tmp_path, "m", body, *flags))
 

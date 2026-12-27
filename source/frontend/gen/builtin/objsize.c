@@ -1584,13 +1584,15 @@ static const char *strip_builtin(const char *n)
 }
 
 /* the deallocator DEALLOC (a token, or DEALLOC_FREE) is OC's function: free
-   and realloc release what the free family allocates */
+   and realloc release what the free family allocates.  A module's interface
+   names it M.fclose, and OC's name is the C one. */
 static int dealloc_matches(int dealloc, ObjCall *oc)
 {
   const char *callee = strip_builtin(oc->name);
-  if (dealloc == DEALLOC_FREE || !strcmp(strip_builtin(get_tok_str(dealloc, NULL)), "free"))
+  const char *want = dealloc == DEALLOC_FREE ? "free" : strip_builtin(get_tok_str(yasc_dealloc_tok(dealloc), NULL));
+  if (!strcmp(want, "free"))
     return !strcmp(callee, "free") || !strcmp(callee, "realloc") || !strcmp(callee, "reallocarray");
-  return !strcmp(strip_builtin(get_tok_str(dealloc, NULL)), callee);
+  return !strcmp(want, callee);
 }
 
 static void check_dealloc(ObjCall *oc)
@@ -1623,7 +1625,7 @@ static void check_dealloc(ObjCall *oc)
                      oc->name);
     shown = tcc_state->diag_last_shown;
     if (shown && p->h.alloc_tok && p->h.alloc_line)
-      tcc_note("%i:returned from '%s'", p->h.alloc_line, get_tok_str(p->h.alloc_tok, NULL));
+      tcc_note("%i:returned from '%s'", p->h.alloc_line, get_tok_str(yasc_dealloc_tok(p->h.alloc_tok), NULL));
   }
 }
 
