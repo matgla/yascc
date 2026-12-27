@@ -305,7 +305,9 @@ typedef struct AbCtx
   IRCFG *cfg;
   int n, nb, nt, ns; /* ns: nt + the state's flags slot (index nt) */
   int *map[4], mapn[4]; /* by vreg type, position -> slot, -1 not followed */
-  AbIv *in;             /* nb x nt */
+  AbIv **in;            /* per block: its in-state, from the first edge into it
+                           until ab_take (nb x ns at once is megabytes) */
+  AbIv *free_rows;      /* states taken, the next one's address in the first bytes */
   uint8_t *reach;
   AbIv *cur, *tmp, *tmp2;
   uint8_t *inl; /* per instruction: in an inlined body */
@@ -1462,6 +1464,33 @@ static int32_t ab_widen_hi(int32_t h, int32_t n, int k)
   return k < 2 ? n : n < 0 && h < 0 ? -1 : INT32_MAX;
 }
 
+/* the storage of block b's in-state */
+static AbIv *ab_row(AbCtx *c, int b)
+{
+  AbIv *row = c->in[b];
+  if (!row)
+  {
+    row = c->free_rows;
+    if (row)
+      memcpy(&c->free_rows, row, sizeof(void *));
+    else
+      row = tcc_malloc(c->ns * sizeof(AbIv));
+    c->in[b] = row;
+  }
+  return row;
+}
+
+/* copy block b's in-state to dst and give its storage back: a pass reads it
+   once, and the next pass over the loop writes it anew */
+static void ab_take(AbCtx *c, int b, AbIv *dst)
+{
+  AbIv *row = c->in[b];
+  memcpy(dst, row, c->ns * sizeof(AbIv));
+  memcpy(row, &c->free_rows, sizeof(void *));
+  c->free_rows = row;
+  c->in[b] = NULL;
+}
+
 /* state st leaves along an edge to block `to` (-1: out of the function) */
 static void ab_edge(AbCtx *c, int to, const AbIv *st)
 {
@@ -1485,8 +1514,9 @@ static void ab_edge(AbCtx *c, int to, const AbIv *st)
     if (l->quiet)
       drop = 1;
   }
-  if (!drop && to >= 0)
-    ab_join(&c->in[(size_t)to * c->ns], &c->reach[to], st, c->ns, nt_lo);
+  /* reached without a state: this pass is past it, nothing reads a join */
+  if (!drop && to >= 0 && (!c->reach[to] || c->in[to]))
+    ab_join(ab_row(c, to), &c->reach[to], st, c->ns, nt_lo);
 }
 
 /* subscript s, in the current state */
@@ -1616,7 +1646,7 @@ static void ab_block(AbCtx *c, int b)
     c->abort = 1;
     return;
   }
-  memcpy(c->cur, &c->in[(size_t)b * c->ns], c->ns * sizeof(AbIv));
+  ab_take(c, b, c->cur);
   for (int i = bb->start_idx; i < bb->end_idx; i++)
   {
     for (; si < c->nsites && c->sites[si].start == i; si++)
@@ -1702,7 +1732,7 @@ static void ab_pass(AbCtx *c, AbLoop *l, const AbIv *h)
 {
   for (int k = 0; k < l->nbody; k++)
     c->reach[l->body[k]] = 0;
-  memcpy(&c->in[(size_t)l->head * c->ns], h, c->ns * sizeof(AbIv));
+  memcpy(ab_row(c, l->head), h, c->ns * sizeof(AbIv));
   c->reach[l->head] = 1;
   l->back_reach = 0;
   l->has_exit = 0;
@@ -1724,7 +1754,7 @@ static void ab_loop(AbCtx *c, int li)
   const int nt = c->ns;
   const size_t sz = nt * sizeof(AbIv);
   AbIv *h = tcc_malloc(3 * sz), *h0 = h + nt, *nh = h + 2 * nt;
-  memcpy(h, &c->in[(size_t)l->head * nt], sz);
+  ab_take(c, l->head, h);
   l->back = tcc_malloc(sz);
   l->active = 1;
   l->quiet = 0;
@@ -2276,7 +2306,7 @@ void tcc_ir_ab_check(TCCIRState *ir)
   if (!c.nt || (size_t)c.ns * c.nb * sizeof(AbIv) > AB_MAX_STATE)
     goto out;
 
-  c.in = tcc_malloc((size_t)c.nb * c.ns * sizeof(AbIv));
+  c.in = tcc_mallocz(c.nb * sizeof(*c.in));
   c.reach = tcc_mallocz(c.nb);
   c.cur = tcc_malloc(3 * c.ns * sizeof(AbIv));
   c.tmp = c.cur + c.ns;
@@ -2306,9 +2336,10 @@ void tcc_ir_ab_check(TCCIRState *ir)
     c.free_first[b] = fi;
   }
 
+  AbIv *entry = ab_row(&c, 0);
   for (int s = 0; s < c.nt; s++)
-    c.in[s] = AB_TOP;
-  c.in[c.nt] = AB_IV(0, 0); /* the entry: certainly reached */
+    entry[s] = AB_TOP;
+  entry[c.nt] = AB_IV(0, 0); /* the entry: certainly reached */
   c.reach[0] = 1;
   c.checking = 1;
   c.uaf_ok = 1;
@@ -2335,7 +2366,15 @@ out:
   tcc_free(c.pdom_tout);
   tcc_free(c.inner);
   tcc_free(c.top);
+  for (int b = 0; c.in && b < c.nb; b++)
+    tcc_free(c.in[b]);
   tcc_free(c.in);
+  while (c.free_rows)
+  {
+    AbIv *row = c.free_rows;
+    memcpy(&c.free_rows, row, sizeof(void *));
+    tcc_free(row);
+  }
   tcc_free(c.reach);
   tcc_free(c.cur);
   tcc_free(c.hits);
