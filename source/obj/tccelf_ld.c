@@ -733,8 +733,9 @@ void ld_apply_symbols(TCCState *s1, LDScript *ld)
          * are still defined as absolute (set_global_sym treats value 0 as
          * UNDEF)
          */
-        set_elf_sym(s1->symtab, sym->value, 0, ELFW(ST_INFO)(STB_GLOBAL, STT_NOTYPE), vis, SHN_ABS, sym->name);
+        sym_idx = set_elf_sym(s1->symtab, sym->value, 0, ELFW(ST_INFO)(STB_GLOBAL, STT_NOTYPE), vis, SHN_ABS, sym->name);
       }
+      get_sym_attr(s1, sym_idx, 1)->linker_address = 1;
 
       /* Also update in dynsym if it exists there */
       if (s1->dynsym)
@@ -1164,7 +1165,8 @@ static void provide_global_sym(TCCState *s1, const char *name, addr_t value)
   if (sym_index && ((ElfW(Sym) *)symtab_section->data)[sym_index].st_shndx != SHN_UNDEF)
     return;
   /* not set_global_sym: it makes a section-less value 0 an undefined symbol */
-  set_elf_sym(symtab_section, value, 0, ELFW(ST_INFO)(STB_GLOBAL, STT_NOTYPE), 0, SHN_ABS, name);
+  sym_index = set_elf_sym(symtab_section, value, 0, ELFW(ST_INFO)(STB_GLOBAL, STT_NOTYPE), 0, SHN_ABS, name);
+  get_sym_attr(s1, sym_index, 1)->linker_address = 1;
 }
 
 /* Export standard end/heap symbols based on section layout */

@@ -8454,7 +8454,14 @@ static YascLoaded *yasc_import(TCCState *s1, const char *name, const char *via)
   if (!fr->buf)
     tcc_error("cannot read the module interface '%s'", fr->path);
   if (s1->gen_deps)
+  {
+    /* the source too: an interface built on demand is rebuilt by the import,
+       so nothing but its source says the importer is out of date */
+    char *src = yasc_module_source(s1, name);
+    if (src)
+      dynarray_add(&s1->target_deps, &s1->nb_target_deps, src);
     dynarray_add(&s1->target_deps, &s1->nb_target_deps, tcc_strdup(fr->path));
+  }
   r.p = fr->buf;
   r.end = fr->buf + size;
   r.path = fr->path;

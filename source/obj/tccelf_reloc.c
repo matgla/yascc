@@ -660,7 +660,8 @@ static void set_default_linker_sym(TCCState *s1, const char *name, Section *sec,
   shn = sec ? sec->sh_num : offs ? SHN_ABS : SHN_UNDEF;
   if (sec && offs == -1)
     offs = sec->data_offset;
-  set_elf_sym(symtab_section, offs, 0, ELFW(ST_INFO)(STB_GLOBAL, STT_NOTYPE), STV_HIDDEN, shn, name);
+  sym_index = set_elf_sym(symtab_section, offs, 0, ELFW(ST_INFO)(STB_GLOBAL, STT_NOTYPE), STV_HIDDEN, shn, name);
+  get_sym_attr(s1, sym_index, 1)->linker_address = 1;
   ld_script_adopt_symbol(s1, name);
 }
 

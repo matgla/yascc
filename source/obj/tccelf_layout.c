@@ -407,7 +407,7 @@ static const char *const array_names[3] = {".preinit_array", ".init_array", ".fi
 /* 0, 1 or 2 (array_names) for a constructor or destructor array, else -1: by
    type, or for a PROGBITS section by name (`.init_array`, or a priority one,
    `.init_array.00200`, which C makes PROGBITS). */
-static int array_kind(const Section *s)
+int array_kind(const Section *s)
 {
   int k;
 
@@ -430,7 +430,7 @@ static int array_kind(const Section *s)
 
 /* The order within one array: prioritized sections first, by name, then the
    plain ones in their input order. */
-static int array_before(const Section *a, const Section *b)
+int array_before(const Section *a, const Section *b)
 {
   int kind = array_kind(a);
   size_t len = strlen(array_names[kind]);

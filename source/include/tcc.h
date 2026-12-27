@@ -2180,7 +2180,8 @@ struct sym_attr
 {
   unsigned got_offset;
   unsigned plt_offset;
-  int plt_sym;
+  int plt_sym : 31;
+  unsigned linker_address : 1; /* SHN_ABS, but an address the linker gave (__bss_start__) */
   int dyn_index;
 };
 

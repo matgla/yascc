@@ -530,6 +530,13 @@ def test_import_dependency_file(tmp_path):
     assert str(ifc / "a.ymi") in (tmp_path / "m.d").read_text()
 
 
+def test_import_dependency_file_names_the_source(tmp_path):
+    # the import rebuilds a stale interface itself: make has to see a.yc change
+    (tmp_path / "a.yc").write_text("module a export public {\n  int f(void);\n}\n\nint f(void) { return 1; }\n")
+    _ok(_cc(tmp_path, "m", "import a;\nint g(void) { return a.f(); }\n", "-MD", "-MF", str(tmp_path / "m.d")))
+    assert str(tmp_path / "a.yc") in (tmp_path / "m.d").read_text().split()
+
+
 def _import_error(tmp_path, body, *flags):
     return _error(_cc(tmp_path, "m", body, *flags))
 

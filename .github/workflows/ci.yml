@@ -169,6 +169,8 @@ jobs:
         run: |
           virtualenv .venv
           source .venv/bin/activate
+          # as in build-and-test: ASan's frames need more than 8 MiB
+          ulimit -s 65536
           make test-x86_64 CI=1 -j$(nproc) 2>&1 | tee /tmp/x86_64-gate.log
 
       - name: Upload the gate's log

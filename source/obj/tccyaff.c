@@ -27,6 +27,7 @@
 
 #include "memory/unique_ptr.h"
 #include "tccyaff.h"
+#include "tccelf_priv.h"
 
 static const char *yaff_lib_read_exports(int fd, const YaffHeader *header, YaffLib *lib);
 static void yaff_lib_free(YaffLib *lib);
@@ -804,6 +805,14 @@ static int tcc_yaff_write_local_relocations(TCCState *s1, FILE *f)
   return count;
 }
 
+/* Is SYM (entry SYM_IDX of symtab) a number, `.set a, 5`, which the loader
+   must not move?  The linker's own symbols (__bss_start__, a script's) are
+   SHN_ABS too, but addresses. */
+static int tcc_yaff_sym_is_number(TCCState *s1, const ElfW(Sym) *sym, int sym_idx)
+{
+  return sym->st_shndx == SHN_ABS && !get_sym_attr(s1, sym_idx, 0)->linker_address;
+}
+
 static int tcc_yaff_write_data_relocations(TCCState *s1, FILE *f)
 {
   int i;
@@ -851,6 +860,8 @@ static int tcc_yaff_write_data_relocations(TCCState *s1, FILE *f)
               if (sym_idx != 0 && s->link)
               {
                 ElfW(Sym) *rel_sym = &((ElfW(Sym) *)s->link->data)[sym_idx];
+                if (tcc_yaff_sym_is_number(s1, rel_sym, sym_idx))
+                  break; /* the word holds it already */
                 if (rel_sym->st_shndx == SHN_UNDEF)
                 {
                   uint32_t imp_to = rel->r_offset;
@@ -986,16 +997,27 @@ static int tcc_yaff_write_data_relocations(TCCState *s1, FILE *f)
           case R_ARM_THM_PC12:
           case R_ARM_THM_PC8:
           case R_ARM_COPY:
-          case R_ARM_MOVT_ABS:
-          case R_ARM_MOVW_ABS_NC:
-          case R_ARM_THM_MOVT_ABS:
-          case R_ARM_THM_MOVW_ABS_NC:
           case R_ARM_MOVT_PREL:
           case R_ARM_MOVW_PREL_NC:
           {
             // relocations resolved at link time - no runtime data relocation
             // needed (PC-relative, GOT-relative, or already patched inline)
             continue;
+          }
+          case R_ARM_MOVT_ABS:
+          case R_ARM_MOVW_ABS_NC:
+          case R_ARM_THM_MOVT_ABS:
+          case R_ARM_THM_MOVW_ABS_NC:
+          {
+            /* half an address in an instruction: the loader patches whole
+               words of data only, so nothing but a number can be there */
+            int sym_idx = ELFW(R_SYM)(rel->r_info);
+            ElfW(Sym) *msym = &((ElfW(Sym) *)symtab_section->data)[sym_idx];
+            if ((s1->sections[s->sh_info]->sh_flags & SHF_ALLOC) && !tcc_yaff_sym_is_number(s1, msym, sym_idx))
+              tcc_error_noabort("movw/movt of the address of '%s' in a YAFF module, which is loaded anywhere: "
+                                "load it from a literal in .data or the GOT",
+                                (char *)symtab_section->link->data + msym->st_name);
+            break;
           }
           default:
           {
@@ -1391,18 +1413,6 @@ static void tcc_yaff_write_exported_symbols_lookup(TCCState *s1, FILE *f, YaffHe
  *
  * A LOCAL symbol __yaff_initfini is defined pointing to this struct so that
  * crt1.c can find it via a GOT-indirect access through a local relocation. */
-/* prioritized (.init_array.%05d) before plain, then by name */
-static int yaff_array_before(Section *a, Section *b)
-{
-  int a_prio = strlen(a->name) > 11 && a->name[11] == '.';
-  int b_prio = strlen(b->name) > 11 && b->name[11] == '.';
-  if (a_prio != b_prio)
-    return a_prio;
-  if (a_prio && strcmp(a->name, b->name) != 0)
-    return strcmp(a->name, b->name) < 0;
-  return 0; /* keep input order */
-}
-
 ST_FUNC void tcc_yaff_prepare_init_fini(TCCState *s1)
 {
   Section **ia_secs, **fa_secs;
@@ -1415,20 +1425,21 @@ ST_FUNC void tcc_yaff_prepare_init_fini(TCCState *s1)
   fa_secs = tcc_malloc(sizeof(Section *) * (size_t)(s1->nb_sections > 0 ? s1->nb_sections : 1));
   for (i = 1; i < s1->nb_sections; ++i)
   {
-    if (s1->sections[i]->sh_type == SHT_INIT_ARRAY)
+    int kind = array_kind(s1->sections[i]);
+    if (kind == 1)
       ia_secs[ia_nb++] = s1->sections[i];
-    else if (s1->sections[i]->sh_type == SHT_FINI_ARRAY)
+    else if (kind == 2)
       fa_secs[fa_nb++] = s1->sections[i];
   }
   for (a = 1; a < ia_nb; a++)
-    for (b = a; b > 0 && yaff_array_before(ia_secs[b], ia_secs[b - 1]); b--)
+    for (b = a; b > 0 && array_before(ia_secs[b], ia_secs[b - 1]); b--)
     {
       Section *tmp = ia_secs[b];
       ia_secs[b] = ia_secs[b - 1];
       ia_secs[b - 1] = tmp;
     }
   for (a = 1; a < fa_nb; a++)
-    for (b = a; b > 0 && yaff_array_before(fa_secs[b], fa_secs[b - 1]); b--)
+    for (b = a; b > 0 && array_before(fa_secs[b], fa_secs[b - 1]); b--)
     {
       Section *tmp = fa_secs[b];
       fa_secs[b] = fa_secs[b - 1];

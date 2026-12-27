@@ -72,7 +72,3 @@
 #undef LDTOK_NE
 #undef LDTOK_NUM
 #undef LDTOK_STRING
-#include "../obj/tccyaff.c"
-#undef SHF_DYNSYM
-#undef TCC_YAFF_MAX_SYMBOL_ENTRY_SIZE
-#undef YAFF_DEBUG_ENTRY

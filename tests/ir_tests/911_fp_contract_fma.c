@@ -15,7 +15,12 @@
 #include <stdio.h>
 
 #ifndef EXPECT_FUSED
+/* no -D: a build with the compiler's defaults (the device suite) */
+#if defined(__ARM_FEATURE_FMA) && defined(__OPTIMIZE__)
+#define EXPECT_FUSED 1
+#else
 #define EXPECT_FUSED 0
+#endif
 #endif
 #ifndef EXPECT_FAST
 #define EXPECT_FAST 0

@@ -199,6 +199,8 @@ static inline int elf_sym_is_module_local(ElfW(Sym) * sym)
 #ifndef ELF_OBJ_ONLY
 ST_FUNC void fill_got(TCCState *s1);
 void fill_local_got_entries(TCCState *s1);
+int array_kind(const Section *s);
+int array_before(const Section *a, const Section *b);
 void bind_exe_dynsyms(TCCState *s1, int is_PIE);
 void bind_libs_dynsyms(TCCState *s1);
 void export_global_syms(TCCState *s1);

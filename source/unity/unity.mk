@@ -9,6 +9,7 @@
 # own TU: source/frontend/tccpp.c (redefines header macros DEF)
 # own TU: source/ir/stack.c (redefines header macros INT32_MIN)
 # own TU: source/ir/tccir_operand.c (redefines header macros INT32_MAX INT32_MIN UINT32_MAX)
+# own TU: source/obj/tccyaff.c (redefines header macros SHF_DYNSYM)
 # own TU: source/opt/ssa/cfg/cmp_eq.c (redefines header macros TOK_EQ TOK_NE)
 
 UNITY_GROUPS_arm = arm arm_s1
@@ -222,8 +223,7 @@ UNITY_MEMBERS_obj_elf_s1 = \
 	source/obj/tccelf_sym.c
 UNITY_MEMBERS_obj_s1 = \
 	source/obj/tccdbg.c \
-	source/obj/tccld.c \
-	source/obj/tccyaff.c
+	source/obj/tccld.c
 
 UNITY_GROUPS_opt = opt_analysis opt_engine opt_flat_cfg opt_flat_dce opt_flat_fusion opt_flat_ipa opt_flat_loop opt_flat_loop_iv opt_flat_memory opt_flat_memory_cse opt_flat_memory_dse opt_flat_memory_fwd opt_flat_scalar opt_flat_scalar_const opt_ra opt_ssa_cfg opt_ssa_dce opt_ssa_engine opt_ssa_loop opt_ssa_memory opt_ssa_scalar opt_ssa_scalar_prop opt_util
 UNITY_MEMBERS_opt_analysis = \

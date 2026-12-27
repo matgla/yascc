@@ -72,7 +72,12 @@ int main(void)
   volatile long double eps = LDBL_EPSILON, max = LDBL_MAX, min = LDBL_MIN;
   printf("eps %d %d\n", one + eps != one, one + eps / 2 == one);
   printf("max %d %d %d\n", __builtin_isinf(max * 2), !__builtin_isinf(max), __builtin_isfinite(max));
-  printf("min %d %d %d\n", __builtin_isnormal(min), !__builtin_isnormal(min / 2), min / 2 > 0);
+#ifdef __TCC_DOUBLE_FLUSHES_SUBNORMALS__
+  int half_min = 1; /* the RP2350's coprocessor compares a subnormal as 0 */
+#else
+  int half_min = min / 2 > 0;
+#endif
+  printf("min %d %d %d\n", __builtin_isnormal(min), !__builtin_isnormal(min / 2), half_min);
   printf("mant %d %d\n", LDBL_MANT_DIG == __LDBL_MANT_DIG__, sizeof(long double) >= sizeof(double));
   printf("sign %d %d %g %g\n", __builtin_signbit(-third) != 0, __builtin_signbit(third) != 0,
          (double)__builtin_fabsl(-x), (double)__builtin_copysignl(x, y));

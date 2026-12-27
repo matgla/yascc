@@ -71,7 +71,8 @@ build:
 	@echo "Created $(TARGET_LIB) (compat: $(TARGET_COMPAT))"
 	@$(MAKE) --no-print-directory check-self-contained FPU=$(FPU)
 
-# An FP runtime must define the entire __aeabi_ set on its own.  If it leaves a
+# An FP runtime must define the entire __aeabi_ set, and the half-float
+# conversions (__extendhfsf2, __truncsfbf2, ...), on its own.  If it leaves a
 # gap, the linker fills it from libgcc -- and libgcc's objects bundle several
 # entry points each, so one missing symbol drags in duplicates of ones we
 # already define and the link dies on "multiple definition".  libsoftfp is the
@@ -93,15 +94,15 @@ ifneq ($(filter $(FPU),$(SELF_CONTAINED_VARIANTS)),)
 	elif [ ! -f libsoftfp.a ]; then \
 		echo "check-self-contained: libsoftfp.a not built yet, skipping"; \
 	else \
-		$(FP_NM) --defined-only libsoftfp.a | grep -o '__aeabi_[a-z0-9_]*' | sort -u > $(BUILD_DIR)/.soft.syms; \
-		$(FP_NM) --defined-only $(TARGET_LIB) | grep -o '__aeabi_[a-z0-9_]*' | sort -u > $(BUILD_DIR)/.$(FPU).syms; \
+		$(FP_NM) --defined-only libsoftfp.a | grep -oE '__(aeabi_|extend|trunc|fix|float)[a-z0-9_]*' | sort -u > $(BUILD_DIR)/.soft.syms; \
+		$(FP_NM) --defined-only $(TARGET_LIB) | grep -oE '__(aeabi_|extend|trunc|fix|float)[a-z0-9_]*' | sort -u > $(BUILD_DIR)/.$(FPU).syms; \
 		missing=$$(comm -23 $(BUILD_DIR)/.soft.syms $(BUILD_DIR)/.$(FPU).syms); \
 		if [ -n "$$missing" ]; then \
 			echo "ERROR: $(TARGET_LIB) is not self-contained; libgcc will be pulled in for:"; \
 			echo "$$missing" | sed 's/^/  /'; \
 			exit 1; \
 		fi; \
-		echo "$(TARGET_LIB): self-contained (covers all $$(wc -l < $(BUILD_DIR)/.soft.syms) __aeabi_ symbols)"; \
+		echo "$(TARGET_LIB): self-contained (covers all $$(wc -l < $(BUILD_DIR)/.soft.syms) runtime symbols)"; \
 	fi
 else
 	@:
