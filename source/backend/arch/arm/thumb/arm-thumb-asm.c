@@ -683,6 +683,139 @@ static void asm_emit_vfp_save(uint32_t mask, int load)
     ot_check(load ? th_vpop(runs[nruns - 1 - r], 0) : th_vpush(runs[r], 0));
 }
 
+/* The core registers operand OP's own value or address lives in; only an
+ * address's with ADDRESS_ONLY. */
+static uint32_t asm_operand_home_regs(const ASMOperand *op, int address_only)
+{
+  if (!op->vt || (op->vt->r & VT_VALMASK) == VT_LLOCAL)
+    return 0;
+  if (op->reg < 0 && op->vfp_reg < 0)
+  {
+    /* a memory operand the asm addresses itself, or a constant */
+    const int base = op->vt->r & VT_VALMASK;
+    return (op->vt->r & VT_LVAL) && thumb_is_hw_reg(base) ? 1u << (uint32_t)base : 0;
+  }
+  IROperand src = asm_operand_irop(op->vt);
+  const MachineOperand mop = machine_op_from_ir(tcc_state->ir, &src);
+  uint32_t regs = 0;
+  if (mop.kind == MACH_OP_REG && (mop.needs_deref || !address_only))
+  {
+    if (thumb_is_hw_reg(mop.u.reg.r0))
+      regs |= 1u << (uint32_t)mop.u.reg.r0;
+    if (thumb_is_hw_reg(mop.u.reg.r1))
+      regs |= 1u << (uint32_t)mop.u.reg.r1;
+  }
+  return regs;
+}
+
+/* Move a 't'/'w' operand between its home and its VFP register, a word at a
+ * time (word h of d<k> is s<2k+h>): to the register before the asm, back to
+ * the home after it (STORE).  A word in a core register moves directly; any
+ * other goes through one scratch register, so the operand needs no core
+ * register of its own while the asm runs.  The caller has excluded every
+ * register an operand lives in from the scratch allocator.  SAVED_REGSET is
+ * the asm's register save area, at the bottom of the stack: a home in it is
+ * written there, for the restore to load. */
+static void asm_move_vfp_operand(const ASMOperand *op, int store, uint32_t saved_regset)
+{
+  const int nb_words = op->vfp_double ? 2 : 1;
+  const int first = op->vfp_double ? 2 * op->vfp_reg : op->vfp_reg;
+  const int llocal = (op->vt->r & VT_VALMASK) == VT_LLOCAL;
+  IROperand ir_op = asm_operand_irop(op->vt);
+  if (llocal)
+    ir_op.btype = IROP_BTYPE_INT32; /* the pointer in the frame slot */
+  MachineOperand mop = machine_op_from_ir(tcc_state->ir, &ir_op);
+  const int deref = !llocal && (mop.kind == MACH_OP_REG || mop.kind == MACH_OP_VFP_REG) && mop.needs_deref;
+
+  for (int h = 0; h < nb_words; h++)
+  {
+    const uint16_t sreg = (uint16_t)(first + h);
+    if (llocal || deref)
+    {
+      /* through a pointer: the word is at [base, #4 * h] */
+      ScratchRegAlloc addr = {0};
+      int base = mop.u.reg.r0;
+      if (llocal || mop.kind == MACH_OP_VFP_REG)
+      {
+        addr = get_scratch_reg_with_save(1u << R_IP);
+        base = addr.reg;
+        if (llocal)
+          tcc_gen_mach_load_to_reg(base, &mop);
+        else
+          ot_check(th_vmov_gp_sp((uint16_t)base, (uint16_t)mop.u.reg.r0, 1));
+      }
+      ScratchRegAlloc word = get_scratch_reg_with_save((1u << R_IP) | (1u << (uint32_t)base));
+      if (store)
+      {
+        ot_check(th_vmov_gp_sp((uint16_t)word.reg, sreg, 1));
+        ot_check(th_str_imm((uint32_t)word.reg, (uint32_t)base, 4 * h, 0x6, ENFORCE_ENCODING_NONE));
+      }
+      else
+      {
+        ot_check(th_ldr_imm((uint32_t)word.reg, (uint32_t)base, 4 * h, 0x6, ENFORCE_ENCODING_NONE));
+        ot_check(th_vmov_gp_sp((uint16_t)word.reg, sreg, 0));
+      }
+      restore_scratch_reg(&word);
+      if (llocal || mop.kind == MACH_OP_VFP_REG)
+        restore_scratch_reg(&addr);
+      continue;
+    }
+
+    MachineOperand half = !op->vfp_double ? mop : h == 0 ? mach_make_lo_half(&mop) : mach_make_hi_half(&mop);
+    const int home = half.kind == MACH_OP_REG && !half.needs_deref && thumb_is_hw_reg(half.u.reg.r0) ? half.u.reg.r0 : -1;
+    if (home >= 0 && !(store && (saved_regset & (1u << (uint32_t)home))))
+    {
+      ot_check(th_vmov_gp_sp((uint16_t)home, sreg, (uint16_t)store));
+      continue;
+    }
+    if (home >= 0)
+    {
+      const int slot = 4 * __builtin_popcount(saved_regset & ((1u << (uint32_t)home) - 1));
+      ot_check(th_vstr(sreg, R_SP, slot, 0));
+      continue;
+    }
+    ScratchRegAlloc word = get_scratch_reg_with_save(1u << R_IP);
+    if (store)
+    {
+      ot_check(th_vmov_gp_sp((uint16_t)word.reg, sreg, 1));
+      asm_store_reg_mop(word.reg, &half);
+    }
+    else
+    {
+      tcc_gen_mach_load_to_reg(word.reg, &half);
+      ot_check(th_vmov_gp_sp((uint16_t)word.reg, sreg, 0));
+    }
+    restore_scratch_reg(&word);
+  }
+}
+
+/* The 't'/'w' inputs (STORE 0) or outputs (STORE 1) of an asm.  The inputs are
+ * loaded before the core operands, whose loads overwrite the registers the
+ * inputs may live in; the outputs are stored after them, when the asm's core
+ * registers are free to be written. */
+static void asm_move_vfp_operands(const ASMOperand *operands, int nb_operands, int nb_outputs, int store,
+                                  uint32_t saved_regset)
+{
+  const uint32_t saved_exclude = scratch_global_exclude;
+  int any = 0;
+  for (int i = 0; i < nb_operands; i++)
+    any |= operands[i].vfp_reg >= 0;
+  if (!any)
+    return;
+  for (int i = 0; i < nb_operands; i++)
+    scratch_global_exclude |= asm_operand_home_regs(&operands[i], 0);
+  const uint32_t home_exclude = scratch_global_exclude;
+  for (int i = 0; i < nb_operands; i++)
+  {
+    const ASMOperand *op = &operands[i];
+    if (op->vfp_reg < 0 || (store ? i >= nb_outputs : i < nb_outputs && !op->is_rw))
+      continue;
+    asm_move_vfp_operand(op, store, saved_regset);
+    scratch_global_exclude = home_exclude;
+  }
+  scratch_global_exclude = saved_exclude;
+}
+
 ST_FUNC void asm_gen_code(ASMOperand *operands, int nb_operands, int nb_outputs, int is_output, uint8_t *clobber_regs,
                           int out_reg)
 {
@@ -741,6 +874,8 @@ ST_FUNC void asm_gen_code(ASMOperand *operands, int nb_operands, int nb_outputs,
     }
     asm_save_sp_bias = 4 * __builtin_popcount(saved_regset) + 4 * __builtin_popcount(vfp_saved);
 
+    asm_move_vfp_operands(operands, nb_operands, nb_outputs, 0, saved_regset);
+
     /* Sequence the operand loads.  Emitting them in declaration order is wrong
      * as soon as one operand's destination register still holds another
      * operand's source value: the first load clobbers it and the second reads
@@ -764,8 +899,6 @@ ST_FUNC void asm_gen_code(ASMOperand *operands, int nb_operands, int nb_outputs,
       int done;         /* already emitted */
       int from_stack;   /* stack push sequence if low half was parked, 0 otherwise */
       int from_stack2;  /* stack push sequence if high half was parked, 0 otherwise */
-      int vfp_dest;     /* 't'/'w' operand: VFP register moved into after load, or -1 */
-      uint8_t vfp_double;
       int bf_pos;       /* bit-field position in its container, or -1 */
       int bf_size;      /* bit-field width in bits, or 0 when not a bit-field */
       int bf_bits;      /* container width in bits (8/16/32/64) */
@@ -831,7 +964,7 @@ ST_FUNC void asm_gen_code(ASMOperand *operands, int nb_operands, int nb_outputs,
       /* A 64-bit operand holds its value in (reg, reg+1); the solver reserved
        * the pair for it, so both words are loaded.  A narrower input matched to
        * a 64-bit output has only its own low word to give. */
-      const int dest_hi = (op->reg_pair && (operand_is_64bit(op) || op->vfp_double)) ? op->reg + 1 : -1;
+      const int dest_hi = (op->reg_pair && operand_is_64bit(op)) ? op->reg + 1 : -1;
 
       loads[nb_loads].dest = op->reg;
       loads[nb_loads].dest_hi = dest_hi;
@@ -840,8 +973,6 @@ ST_FUNC void asm_gen_code(ASMOperand *operands, int nb_operands, int nb_outputs,
       loads[nb_loads].done = 0;
       loads[nb_loads].from_stack = 0;
       loads[nb_loads].from_stack2 = 0;
-      loads[nb_loads].vfp_dest = op->vfp_reg;
-      loads[nb_loads].vfp_double = op->vfp_double;
       loads[nb_loads].bf_pos = bf_pos;
       loads[nb_loads].bf_size = bf_size;
       loads[nb_loads].bf_bits = bf_bits;
@@ -1048,14 +1179,6 @@ ST_FUNC void asm_gen_code(ASMOperand *operands, int nb_operands, int nb_outputs,
             /* else: field wholly in the unloaded high word; leave dest as loaded. */
           }
         }
-        if (loads[l].vfp_dest >= 0)
-        {
-          if (loads[l].vfp_double)
-            ot_check(th_vmov_2gp_dp((uint16_t)loads[l].dest, (uint16_t)loads[l].dest_hi,
-                                    (uint16_t)loads[l].vfp_dest, 0));
-          else
-            ot_check(th_vmov_gp_sp((uint16_t)loads[l].dest, (uint16_t)loads[l].vfp_dest, 0));
-        }
         loads[l].done = 1;
         remaining--;
         progress = 1;
@@ -1105,20 +1228,6 @@ ST_FUNC void asm_gen_code(ASMOperand *operands, int nb_operands, int nb_outputs,
     tcc_gen_machine_imm_cache_reset();
     tcc_gen_machine_mov_equiv_reset();
     tcc_gen_machine_strldr_cache_reset();
-
-    /* Unpack VFP outputs into their disjoint GP transfer register(s) before
-     * sequencing stores, so the parallel-move solver handles VFP outputs just
-     * like GPR outputs (including cycle-breaking across registers). */
-    for (i = 0; i < nb_outputs; i++)
-    {
-      op = &operands[i];
-      if (op->reg < 0 || op->vfp_reg < 0 || op->is_memory)
-        continue;
-      if (op->vfp_double)
-        ot_check(th_vmov_2gp_dp((uint16_t)op->reg, (uint16_t)(op->reg + 1), (uint16_t)op->vfp_reg, 1));
-      else
-        ot_check(th_vmov_gp_sp((uint16_t)op->reg, (uint16_t)op->vfp_reg, 1));
-    }
 
     /* generate save code
      *
@@ -1172,9 +1281,8 @@ ST_FUNC void asm_gen_code(ASMOperand *operands, int nb_operands, int nb_outputs,
         continue;
       int bf_pos = -1, bf_size = 0, bf_bits = 0;
       asm_bitfield_info(op->vt, &bf_pos, &bf_size, &bf_bits);
-      /* Both words of the pair go back: a 'w' double or any other 64-bit value
-       * (a wide bit-field is inserted from the pair separately, below). */
-      const int pair64 = op->vfp_double || (op->reg_pair && operand_is_64bit(op) && !bf_size);
+      /* Both words of the pair go back for a 64-bit value (a wide bit-field is inserted from the pair separately, below). */
+      const int pair64 = op->reg_pair && operand_is_64bit(op) && !bf_size;
 
       if ((op->vt->r & VT_VALMASK) == VT_LLOCAL)
       {
@@ -1315,11 +1423,20 @@ ST_FUNC void asm_gen_code(ASMOperand *operands, int nb_operands, int nb_outputs,
      * really write r7 gets the same value back -- harmless.  Plain ot_check,
      * not ot_check_ldr_imm: the reload must always be emitted, never dropped
      * as a redundant one. */
-    if (tcc_state->need_frame_pointer && (saved_regset & (1u << R_FP)))
-    {
-      const int fp_slot = 4 * __builtin_popcount(saved_regset & ((1u << R_FP) - 1));
-      ot_check(th_ldr_imm(R_FP, R_SP, fp_slot, 6, ENFORCE_ENCODING_NONE));
-    }
+    uint32_t reload = tcc_state->need_frame_pointer ? 1u << R_FP : 0;
+    /* The same goes for the register an output is stored through (`"=r"(*p)`):
+     * the asm may declare it, and the store needs the address back.  An
+     * operand's own register holds its result and is never such an address. */
+    for (i = 0; i < nb_outputs; i++)
+      reload |= asm_operand_home_regs(&operands[i], 1);
+    for (i = 0; i < nb_operands; i++)
+      if (operands[i].reg >= 0)
+        reload &= ~((operands[i].reg_pair ? 3u : 1u) << (uint32_t)operands[i].reg);
+    reload &= saved_regset;
+    for (reg = 0; reg < 13; reg++)
+      if (reload & (1u << reg))
+        ot_check(th_ldr_imm((uint32_t)reg, R_SP, 4 * __builtin_popcount(saved_regset & ((1u << reg) - 1)), 6,
+                            ENFORCE_ENCODING_NONE));
 
     int remaining = nb_stores;
     while (remaining > 0)
@@ -1602,6 +1719,8 @@ ST_FUNC void asm_gen_code(ASMOperand *operands, int nb_operands, int nb_outputs,
         tcc_ice("cannot sequence inline asm output stores");
     }
     scratch_global_exclude &= ~store_regs;
+
+    asm_move_vfp_operands(operands, nb_operands, nb_outputs, 1, saved_regset);
 
     /* generate reg restore code: GPRs first (the VFP save sits above the
      * GPR save area), then the VFP registers, in reverse prolog order. */
@@ -2046,16 +2165,6 @@ instruction
         tcc_error("asm constraint %d ('%s') requires a float operand", j, op->constraint);
       if (tcc_target_fp_reg_count() == 0 || (tcc_state && TCC_FP_ABI_SOFT(tcc_state)))
         tcc_error("asm constraint %d ('%s'): 't' needs a target with a VFP unit (-mfpu=...)", j, op->constraint);
-      if ((reg = op->reg) < 0)
-      {
-        for (reg = 0; reg <= 8; reg++)
-        {
-          if (!is_reg_allocated(reg))
-            break;
-        }
-        if (reg > 8)
-          goto try_next;
-      }
       for (k = 0; k < 32; k++)
       {
         /* Keep s14/s15 free: VFP_SCRATCH0/1 in hard-float emitters. */
@@ -2068,8 +2177,7 @@ instruction
       }
       if (op->vfp_reg < 0)
         goto try_next;
-      op->reg = reg;
-      regs_allocated[reg] |= reg_mask;
+      op->reg = -1; /* no core register: asm_move_vfp_operand */
       break;
     case 'w': // double-precision VFP register [ARM]
     {
@@ -2078,21 +2186,6 @@ instruction
         tcc_error("asm constraint %d ('%s') requires a double operand", j, op->constraint);
       if (tcc_target_fp_reg_count() == 0 || (tcc_state && TCC_FP_ABI_SOFT(tcc_state)))
         tcc_error("asm constraint %d ('%s'): 'w' needs a target with a VFP unit (-mfpu=...)", j, op->constraint);
-      if ((reg = op->reg) >= 0)
-      {
-        if (reg + 1 > 8 || is_reg_allocated(reg + 1))
-          goto try_next;
-      }
-      else
-      {
-        for (reg = 0; reg + 1 <= 8; reg++)
-        {
-          if (!is_reg_allocated(reg) && !is_reg_allocated(reg + 1))
-            break;
-        }
-        if (reg + 1 > 8)
-          goto try_next;
-      }
       /* Double registers d0..d15 overlay VFP singles s(2*k), s(2*k+1); d7 is s14/s15 scratch. */
       for (k = 0; k < 16; k++)
       {
@@ -2106,10 +2199,7 @@ instruction
       }
       if (op->vfp_reg < 0)
         goto try_next;
-      op->reg_pair = 1;
-      op->reg = reg;
-      regs_allocated[reg] |= reg_mask;
-      regs_allocated[reg + 1] |= reg_mask;
+      op->reg = -1; /* no core register: asm_move_vfp_operand */
       break;
     }
     case 'I': // integer that is valid as an data processing instruction
