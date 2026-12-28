@@ -935,18 +935,29 @@ static int fe_mantissa_bits(int bt)
 }
 
 /* a conversion of a call argument (gfunc_param_typed): which one, of what */
-int fe_arg_index;    /* 1-based; 0 = not an argument */
-Sym *fe_arg_callee; /* the called function's symbol, or NULL (a call through a pointer) */
+Sym *fe_arg_func, *fe_arg_param; /* the function type and its parameter; NULL = not an argument */
+Sym *fe_arg_callee;              /* the called function's symbol, or NULL (a call through a pointer) */
+
+/* The 1-based position of `param` in `func`.  Walks the list, so only a
+ * diagnostic asks: doing it for every argument is quadratic in their number. */
+int fe_param_index(Sym *func, Sym *param)
+{
+  int n = 1;
+  for (Sym *p = sym_first(func); p && p != param; p = p->next)
+    n++;
+  return n;
+}
 
 static void fe_arg_where(char *buf, int size)
 {
   buf[0] = 0;
-  if (!fe_arg_index)
+  if (!fe_arg_param)
     return;
+  const int index = fe_param_index(fe_arg_func, fe_arg_param);
   if (fe_arg_callee && (fe_arg_callee->type.t & VT_BTYPE) == VT_FUNC)
-    snprintf(buf, size, " (argument %d of '%s')", fe_arg_index, get_tok_str(fe_arg_callee->v & ~SYM_FIELD, NULL));
+    snprintf(buf, size, " (argument %d of '%s')", index, get_tok_str(fe_arg_callee->v & ~SYM_FIELD, NULL));
   else
-    snprintf(buf, size, " (argument %d)", fe_arg_index);
+    snprintf(buf, size, " (argument %d)", index);
 }
 
 /* every conversion warning names the argument it is about */

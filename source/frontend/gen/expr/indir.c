@@ -186,7 +186,7 @@ void indir(void)
 /* pass a parameter to a function and do type checking and casting */
 void gfunc_param_typed(Sym *func, Sym *arg, Sym *callee)
 {
-  int func_type, argn = 0;
+  int func_type;
   CType type;
 
   /* An old-style call decays a local array argument without gen_assign_cast;
@@ -194,16 +194,10 @@ void gfunc_param_typed(Sym *func, Sym *arg, Sym *callee)
    * the callee can write through the pointer. */
   const_init_forget_local_addr(vtop);
 
-  if (arg)
-  {
-    Sym *p;
-    argn = 1;
-    for (p = sym_first(func); p && p != arg; p = p->next)
-      argn++;
-  }
   /* -Wnonnull: a null constant for a parameter __attribute__((nonnull)) names */
   if (arg && arg->a.nonnull && tcc_state->warn_nonnull && is_null_pointer(vtop))
-    tcc_warning_once(warn_nonnull, "null passed as argument %d, which is declared nonnull", argn);
+    tcc_warning_once(warn_nonnull, "null passed as argument %d, which is declared nonnull",
+                     fe_param_index(func, arg));
 
   /* If &g is being bound to a non-const pointer param, the callee may write
    * through it — poison g so inline-eval won't fold `*&g` to its initializer. */
@@ -288,10 +282,10 @@ void gfunc_param_typed(Sym *func, Sym *arg, Sym *callee)
     yasc_argument = 1;
     yasc_argument_c = arg->yasc & YASC_PARAM_C;
     yasc_argument_qconst = arg->yasc & YASC_PARAM_QCONST;
-    fe_arg_index = argn, fe_arg_callee = callee; /* named by conversion warnings */
+    fe_arg_func = func, fe_arg_param = arg, fe_arg_callee = callee; /* named by conversion warnings */
     gen_assign_cast(&type);
     yasc_argument = yasc_argument_c = yasc_argument_qconst = 0;
-    fe_arg_index = 0, fe_arg_callee = NULL;
+    fe_arg_func = fe_arg_param = fe_arg_callee = NULL;
   }
 }
 

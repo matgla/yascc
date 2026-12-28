@@ -1311,8 +1311,9 @@ extern int yasc_argument_qconst;
 #define FE_LVAL_DEREF 3 /* *p */
 extern int fe_lval_kind, fe_lval_tok;
 int yasc_store_flow_wanted(CType *type);
-extern int fe_arg_index;    /* gfunc_param_typed: the argument converted (1-based), 0 = none */
-extern Sym *fe_arg_callee; /* ... and the function called, NULL through a pointer */
+extern Sym *fe_arg_func, *fe_arg_param; /* gfunc_param_typed: the parameter converted to, NULL = none, and its function type */
+extern Sym *fe_arg_callee;              /* ... and the function called, NULL through a pointer */
+int fe_param_index(Sym *func, Sym *param);
 extern int yasc_stmt_bol, yasc_unsafe_expr_line; /* the statement read now begins its line; unsafe(expr)'s line */
 extern int yasc_rbrace_line;                     /* the line of the last compound statement's '}' */
 void yasc_unsafe_line_check(int line);
