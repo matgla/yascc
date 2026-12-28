@@ -2013,8 +2013,9 @@ static void size_array_from_saved_init(CType *type, TokenString *init)
  * it for each of the two thousand constants of a Zig kernel were 0.36 MB.  A
  * declaration's attributes are usually those of one just before: only the last
  * few are compared.  static_line has been read by now (-Wredundant-static) and
- * would tell every two of them apart. */
-static const AttributeDef *deferred_attrs_share(const AttributeDef *of)
+ * would tell every two of them apart.  Out of line: its AttributeDef in decl()'s
+ * frame would be 192 bytes of stack for each nested inline expansion. */
+static __attribute__((noinline)) const AttributeDef *deferred_attrs_share(const AttributeDef *of)
 {
   TCCState *s1 = tcc_state;
   AttributeDef ad;
