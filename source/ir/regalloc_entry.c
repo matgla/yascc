@@ -363,7 +363,7 @@ static void ra_remat_spilled_temps(TCCIRState *ir)
     return;
   uint8_t *want = NULL;
   for (int t = 0; t < nt; t++) {
-    IRLiveInterval *iv = &ir->temporary_variables_live_intervals[t];
+    IRLiveInterval *iv = tcc_ir_temp_interval(ir, t);
     if (!((iv->allocation.r0 & PREG_SPILLED) || iv->allocation.offset != 0))
       continue;
     if (iv->allocation.r0 != PREG_NONE && !(iv->allocation.r0 & PREG_SPILLED))
@@ -412,7 +412,7 @@ static void ra_mark_rematerializable(TCCIRState *ir)
   if (nt <= 0)
     return;
   for (int t = 0; t < nt; t++)
-    ir->temporary_variables_live_intervals[t].remat_kind = 0;
+    tcc_ir_temp_interval(ir, t)->remat_kind = 0;
   /* (position, constant) pairs of the remat temps, by position: a word per
    * temp of the function was alive through code generation, the peak. */
   int remat_cap = 0;
@@ -476,7 +476,7 @@ static void ra_mark_rematerializable(TCCIRState *ir)
     IROperand s = tcc_ir_op_get_src1(ir, dq);
     if (s.tag != IROP_TAG_IMM32 || s.is_lval || irop_is_sym(s) || irop_is_local(s) || irop_is_llocal(s))
       continue;
-    IRLiveInterval *iv = &ir->temporary_variables_live_intervals[t];
+    IRLiveInterval *iv = tcc_ir_temp_interval(ir, t);
     /* An -Os shared constant (os_const_share): the reload is the point. */
     if (iv->no_remat)
       continue;

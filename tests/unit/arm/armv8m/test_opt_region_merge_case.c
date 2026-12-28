@@ -95,8 +95,9 @@ static void build(CaseIR *c, CaseOpts o)
   for (int k = 0; k < 3; k++)
     set_reg(&c->temps[1 + k], o.body_reg, c->targets[k], c->targets[k] + body_len - 1);
   set_reg(&c->params[0], 5, 0, c->sw);
-  ir->temporary_variables_live_intervals = c->temps;
-  ir->temporary_variables_live_intervals_size = NTEMPS;
+  tcc_ir_temp_intervals_resize(ir, NTEMPS);
+  for (int t = 0; t < NTEMPS; t++)
+    *tcc_ir_temp_interval(ir, t) = c->temps[t];
   ir->next_temporary_variable = 4;
   ir->parameters_live_intervals = c->params;
   ir->next_parameter = 1;
@@ -104,8 +105,7 @@ static void build(CaseIR *c, CaseOpts o)
 
 static void done(CaseIR *c)
 {
-  /* The intervals and the table live in CaseIR. */
-  c->ir->temporary_variables_live_intervals = NULL;
+  /* The parameters and the table live in CaseIR. */
   c->ir->parameters_live_intervals = NULL;
   utb_free(c->ir);
 }

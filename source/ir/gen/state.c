@@ -40,7 +40,7 @@
  * rest grow by doubling in ir/vreg.c, which zeroes and initialises the new
  * region, so nothing here is a correctness bound. */
 #define IR_VAR_INTERVAL_INIT_SIZE 16
-#define IR_TEMP_INTERVAL_INIT_SIZE 32
+#define IR_TEMP_INTERVAL_INIT_SIZE IR_TEMP_INTERVAL_CHUNK /* 32 */
 #define IR_PARAM_INTERVAL_INIT_SIZE 8
 #define QUADRUPLE_INIT_SIZE 64
 /* Initialize all interval start fields to INTERVAL_NOT_STARTED and incoming_reg
@@ -69,20 +69,14 @@ static void tcc_ir_clear_live_intervals(TCCIRState *ir)
   tcc_ir_init_interval_starts(ir->variables_live_intervals, IR_VAR_INTERVAL_INIT_SIZE);
   ir->next_local_variable = 0;
 
-  ir->temporary_variables_live_intervals_size = IR_TEMP_INTERVAL_INIT_SIZE;
-  if (ir->temporary_variables_live_intervals != NULL)
-  {
-    tcc_free(ir->temporary_variables_live_intervals);
-  }
+  tcc_ir_temp_intervals_resize(ir, 0);
+  tcc_ir_temp_intervals_resize(ir, IR_TEMP_INTERVAL_INIT_SIZE);
   tcc_free(ir->remat_imm);
   ir->remat_imm = NULL;
   ir->remat_imm_size = 0;
   tcc_free(ir->hoisted_addr);
   ir->hoisted_addr = NULL;
   ir->hoisted_addr_n = ir->hoisted_addr_cap = 0;
-  ir->temporary_variables_live_intervals =
-      (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * IR_TEMP_INTERVAL_INIT_SIZE);
-  tcc_ir_init_interval_starts(ir->temporary_variables_live_intervals, IR_TEMP_INTERVAL_INIT_SIZE);
   ir->next_temporary_variable = 0;
 
   ir->parameters_live_intervals_size = IR_PARAM_INTERVAL_INIT_SIZE;
@@ -282,10 +276,7 @@ void tcc_ir_free(TCCIRState *ir)
   {
     tcc_free(ir->variables_live_intervals);
   }
-  if (ir->temporary_variables_live_intervals != NULL)
-  {
-    tcc_free(ir->temporary_variables_live_intervals);
-  }
+  tcc_ir_temp_intervals_resize(ir, 0);
   tcc_free(ir->remat_imm);
   ir->remat_imm = NULL;
   ir->remat_imm_size = 0;

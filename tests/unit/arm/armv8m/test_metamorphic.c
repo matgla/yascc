@@ -106,6 +106,7 @@ static TCCIRState *clone_ir(const TCCIRState *src)
   /* Live-interval / layout arrays are not used by the value passes on this
    * straight-line subset; null them so utb_free doesn't double-free. */
   d->temporary_variables_live_intervals = NULL;
+  d->temporary_variables_live_intervals_size = 0;
   d->variables_live_intervals = NULL;
   d->parameters_live_intervals = NULL;
   d->active_set = NULL;

@@ -73,8 +73,7 @@ static TCCIRState *utb_gens_new(int manual_temp_count)
 {
   TCCIRState *ir = utb_new();
   ir->iroperand_pool_capacity = UTB_MAX_OPERANDS;
-  ir->temporary_variables_live_intervals_size = 64;
-  ir->temporary_variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 64);
+  tcc_ir_temp_intervals_resize(ir, 64);
   ir->next_temporary_variable = manual_temp_count;
   return ir;
 }
@@ -112,8 +111,7 @@ static TCCIRState *utb_fusion_new(int manual_temp_count)
 {
   TCCIRState *ir = utb_new();
   ir->iroperand_pool_capacity = UTB_MAX_OPERANDS;
-  ir->temporary_variables_live_intervals_size = 64;
-  ir->temporary_variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 64);
+  tcc_ir_temp_intervals_resize(ir, 64);
   ir->next_temporary_variable = manual_temp_count;
   ir->compact_instructions_size = UTB_MAX_INSTR;
   ir->next_local_variable = 8;

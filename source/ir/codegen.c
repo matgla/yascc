@@ -1527,11 +1527,11 @@ __attribute__((noinline)) static void tcc_ir_codegen_inline_asm_by_id(TCCIRState
     int asm_instr_idx = ir->codegen_instruction_idx;
     struct
     {
-      IRLiveInterval *intervals;
+      IRLiveInterval *intervals; /* NULL: the temps, in chunks */
       int count;
     } groups[3] = {
         {ir->variables_live_intervals, ir->variables_live_intervals_size},
-        {ir->temporary_variables_live_intervals, ir->temporary_variables_live_intervals_size},
+        {NULL, ir->temporary_variables_live_intervals_size},
         {ir->parameters_live_intervals, ir->parameters_live_intervals_size},
     };
 
@@ -1539,7 +1539,7 @@ __attribute__((noinline)) static void tcc_ir_codegen_inline_asm_by_id(TCCIRState
     {
       for (int j = 0; j < groups[g].count; j++)
       {
-        IRLiveInterval *interval = &groups[g].intervals[j];
+        IRLiveInterval *interval = g == 1 ? tcc_ir_temp_interval(ir, j) : &groups[g].intervals[j];
         if (interval->start == INTERVAL_NOT_STARTED)
           continue;
         if ((int)interval->start > asm_instr_idx || (int)interval->end < asm_instr_idx)
@@ -2844,18 +2844,18 @@ static bool ir_reg_conflict(const TCCIRState *ir, int reg, uint32_t start, uint3
 {
   const struct
   {
-    const IRLiveInterval *arr;
+    const IRLiveInterval *arr; /* NULL: the temps, in chunks */
     int count;
   } pools[] = {
       {ir->variables_live_intervals, ir->next_local_variable},
-      {ir->temporary_variables_live_intervals, ir->next_temporary_variable},
+      {NULL, ir->next_temporary_variable},
       {ir->parameters_live_intervals, ir->next_parameter},
   };
   for (int p = 0; p < 3; p++)
   {
     for (int k = 0; k < pools[p].count; k++)
     {
-      const IRLiveInterval *other = &pools[p].arr[k];
+      const IRLiveInterval *other = p == 1 ? tcc_ir_temp_interval(ir, k) : &pools[p].arr[k];
       /* Either half: a 64-bit value in R0:R1 holds R1 too.  Missing that
        * retargeted a spilled `T <- V` feeding PARAM1 into R1 while the u64
        * stack argument of the same call sat in R0:R1 -- the reload into R1
@@ -2987,10 +2987,10 @@ static uint64_t ir_codegen_allocated_regs(TCCIRState *ir)
   /* Collect registers actually referenced by any interval allocation. */
   uint64_t used = 0;
 
-#define SCAN_INTERVALS(arr, count)                                                                                     \
+#define SCAN_INTERVALS(iv, count)                                                                                      \
   for (int _i = 0; _i < (count); ++_i)                                                                                 \
   {                                                                                                                    \
-    const IRLiveInterval *_li = &(arr)[_i];                                                                            \
+    const IRLiveInterval *_li = (iv);                                                                                  \
     uint16_t _r0 = _li->allocation.r0;                                                                                 \
     uint16_t _r1 = _li->allocation.r1;                                                                                 \
     if (!(_r0 & PREG_SPILLED) && _r0 != PREG_NONE && _r0 < 16)                                                         \
@@ -2999,9 +2999,9 @@ static uint64_t ir_codegen_allocated_regs(TCCIRState *ir)
       used |= (1ULL << _r1);                                                                                           \
   }
 
-  SCAN_INTERVALS(ir->parameters_live_intervals, ir->next_parameter);
-  SCAN_INTERVALS(ir->variables_live_intervals, ir->next_local_variable);
-  SCAN_INTERVALS(ir->temporary_variables_live_intervals, ir->next_temporary_variable);
+  SCAN_INTERVALS(&ir->parameters_live_intervals[_i], ir->next_parameter);
+  SCAN_INTERVALS(&ir->variables_live_intervals[_i], ir->next_local_variable);
+  SCAN_INTERVALS(tcc_ir_temp_interval(ir, _i), ir->next_temporary_variable);
 #undef SCAN_INTERVALS
   return used;
 }

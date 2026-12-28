@@ -21,8 +21,7 @@ static TCCIRState *symaddr_ir(void)
   state.registers_for_allocator = 11;
   tcc_state = &state;
   utb_pools_init(ir);
-  ir->temporary_variables_live_intervals_size = 64;
-  ir->temporary_variables_live_intervals = tcc_mallocz(sizeof(IRLiveInterval) * 64);
+  tcc_ir_temp_intervals_resize(ir, 64);
   ir->next_temporary_variable = 32;
   return ir;
 }

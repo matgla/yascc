@@ -173,7 +173,7 @@ UT_TEST(test_arm_register_range)
 
   for (int i = 0; i < ir->next_temporary_variable; i++)
   {
-    IRLiveInterval *li = &ir->temporary_variables_live_intervals[i];
+    IRLiveInterval *li = tcc_ir_temp_interval(ir, i);
     if (li->is_float || li->is_double || li->use_vfp || li->is_complex)
       continue;
     if (li->allocation.offset != 0)

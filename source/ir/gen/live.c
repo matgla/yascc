@@ -47,7 +47,7 @@ IRLiveInterval *tcc_ir_get_live_interval(TCCIRState *ir, int vreg)
       fprintf(stderr, "Getting out of bounds live interval for vreg %d\n", vreg);
       exit(1);
     }
-    return &ir->temporary_variables_live_intervals[decoded_vreg_position];
+    return tcc_ir_temp_interval(ir, decoded_vreg_position);
   }
   case TCCIR_VREG_TYPE_PARAM:
   {
@@ -83,7 +83,7 @@ IRLiveInterval *tcc_ir_try_get_live_interval(TCCIRState *ir, int vreg)
   case TCCIR_VREG_TYPE_TEMP:
     if (decoded_vreg_position >= ir->temporary_variables_live_intervals_size)
       return NULL;
-    return &ir->temporary_variables_live_intervals[decoded_vreg_position];
+    return tcc_ir_temp_interval(ir, decoded_vreg_position);
   case TCCIR_VREG_TYPE_PARAM:
     if (decoded_vreg_position >= ir->parameters_live_intervals_size)
       return NULL;
