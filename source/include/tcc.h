@@ -5031,9 +5031,9 @@ ST_FUNC int section_spill_write(TCCState *s1, Section *s, FILE *f, unsigned long
 ST_FUNC void section_spill_free(Section *s);
 ST_FUNC SectionAux *section_aux(Section *s);
 ST_FUNC const char *deferred_path(TCCState *s1, const char *path);
-ST_FUNC ElfW_Rel *lazy_rels_read(TCCState *s1, Section *s, int *count);
-ST_FUNC int lazy_rels_count(Section *s);
-ST_FUNC void lazy_rels_free(Section *s);
+ST_FUNC ElfW_Rel *lazy_rels_read(TCCState *s1, const LazyRels *list, const char *name, int *count);
+ST_FUNC int lazy_rels_count(const LazyRels *list);
+ST_FUNC void lazy_rels_free(LazyRels **list);
 ST_FUNC void *link_arena_alloc(TCCState *s1, unsigned long size);
 ST_FUNC int link_arena_owns(const TCCState *s1, const void *p);
 ST_FUNC char **tcc_name_list_read(TCCState *s1, const char *path, const char *option, int *count);

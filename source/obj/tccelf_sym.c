@@ -982,12 +982,14 @@ ST_FUNC void put_elf_reloc(Section *symtab, Section *s, unsigned long offset, in
   put_elf_reloca(symtab, s, offset, type, symbol, 0);
 }
 
-/* One small block per 1024 symbols, made when a symbol in it first needs one.
- * The table is wanted last in a link, after .text, and one array of it was half
- * a megabyte of contiguous memory that no longer existed.  Attributes do not
+/* One small block per 32 symbols, made when a symbol in it first needs one: few do
+ * (dynamic symbols, GOT entries), and they are spread over all of the table, so
+ * blocks of 1024 made the whole of it.  It is wanted last in a link, after .text,
+ * and as one array it was half a megabyte of contiguous memory that no longer
+ * existed.  Attributes do not
  * move once handed out.  Without alloc a symbol that has none reads entry 0,
  * which stays zero. */
-#define SYM_ATTR_CHUNK_BITS 10
+#define SYM_ATTR_CHUNK_BITS 5
 ST_FUNC struct sym_attr *get_sym_attr(TCCState *s1, int index, int alloc)
 {
   int chunk = index >> SYM_ATTR_CHUNK_BITS;
