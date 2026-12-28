@@ -1547,6 +1547,25 @@ static void gen_function_body(Sym *sym)
    * sites is as safe as the static case; external callers keep the symbol.
    * Non-static sret helpers keep frame setup around the hidden pointer and
    * stay out of line unless trivial (slots <= 8). */
+  if (nonstatic_global_copier && ir)
+  {
+    int still_aggr_copy = 0;
+    for (int ii = 0; ii < ir->next_instruction_index; ii++)
+    {
+      IRQuadCompact *q = &ir->compact_instructions[ii];
+      if (q->op != TCCIR_OP_FUNCCALLVAL && q->op != TCCIR_OP_FUNCCALLVOID)
+        continue;
+      Sym *cs = tcc_ir_op_src1_sym(ir, q);
+      const char *cn = cs ? get_tok_str(cs->v, NULL) : NULL;
+      if (cn && (strstr(cn, "memmove") || strstr(cn, "memcpy")))
+      {
+        still_aggr_copy = 1;
+        break;
+      }
+    }
+    if (!still_aggr_copy)
+      nonstatic_global_copier = 0;
+  }
   const int nonstatic_sret = sym && !(sym->type.t & VT_STATIC) && func_vc != 0 && !ir->vfp_ret_words;
   if (ir && body_is_final && sym->type.ref->f.func_auto_inline &&
       !sym->type.ref->f.func_inl_wrapper && wrappers_on && !sym->a.nested_func &&

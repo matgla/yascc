@@ -225,8 +225,10 @@ static int glh_dest_is_local_slot(IROperand d)
 {
   if (irop_is_sym(d))
     return 0;
+  if (irop_dest_defines_vreg(d))
+    return 1;
   int32_t vr = irop_get_vreg(d);
-  if (vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_VAR)
+  if (vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_VAR && !d.is_lval)
     return 1;
   if (irop_get_tag(d) == IROP_TAG_STACKOFF && irop_is_local(d))
     return 1;
@@ -1603,8 +1605,23 @@ static void fph_note_write(TCCIRState *ir, IRLoop *loop, int qidx, FPHLoc *locs,
   else if (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED)
   {
     w = tcc_ir_op_get_dest(ir, q); /* the deref lvalue / the base operand */
-    have_w = 1;
-    variable_off = (q->op == TCCIR_OP_STORE_INDEXED);
+    if (q->op == TCCIR_OP_STORE && irop_dest_defines_vreg(w))
+    {
+      if (licm_q_defines_addressed_var(ir, q))
+      {
+        kill_all = 1;
+        why = "address-taken variable";
+      }
+      else
+      {
+        return;
+      }
+    }
+    else
+    {
+      have_w = 1;
+      variable_off = (q->op == TCCIR_OP_STORE_INDEXED);
+    }
   }
   else if (ir_op_has(q->op, IR_HZ_MEM_WRITE | IR_HZ_ASM | IR_HZ_CHAIN | IR_HZ_NONLOCAL))
   {

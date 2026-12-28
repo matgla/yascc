@@ -261,7 +261,8 @@ static int ir_resolve_stack_addr_value_ex(TCCIRState *ir, IROperand op, int at_i
     if (only >= 0 && only != at_idx)
     {
       IRQuadCompact *dq = &ir->compact_instructions[only];
-      if (dq->op == TCCIR_OP_ASSIGN || dq->op == TCCIR_OP_LEA)
+      if (dq->op == TCCIR_OP_ASSIGN || dq->op == TCCIR_OP_LEA ||
+          (dq->op == TCCIR_OP_STORE && sav_dest_is_def(ir, dq)))
       {
         IROperand src = tcc_ir_op_get_src1(ir, dq);
         int direct = (irop_get_tag(src) == IROP_TAG_STACKOFF && irop_get_vreg(src) == -1 &&
@@ -302,11 +303,11 @@ static int ir_resolve_stack_addr_value_ex(TCCIRState *ir, IROperand op, int at_i
       continue;
     }
 
-    if (q->op == TCCIR_OP_ASSIGN)
+    if (q->op == TCCIR_OP_ASSIGN || (q->op == TCCIR_OP_STORE && sav_dest_is_def(ir, q)))
     {
       IROperand src = tcc_ir_op_get_src1(ir, q);
       /* A value loaded through the operand, not the address it holds. */
-      if (src.is_lval)
+      if (src.is_lval && !irop_dest_defines_vreg(src))
         return 0;
       return ir_resolve_stack_addr_value_ex(ir, src, j, out, depth + 1);
     }

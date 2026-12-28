@@ -112,7 +112,6 @@ static const IROptPass late_cleanup_passes[] = {
   PASS_GATED("alloca_load_fwd", tcc_ir_opt_alloca_load_fwd, FLAG(opt_dead_store)),
   /* VLA_ALLOC(size=0) -> NOP, so dead_lea_store (which bails on any VLA_ALLOC) can clean the stack scaffolding. */
   PASS_GATED("zero_vla", tcc_ir_opt_zero_vla_elim, FLAG(opt_dead_store)),
-  PASS_GATED("byte_store_merge", tcc_ir_opt_byte_store_merge, FLAG(opt_redundant_store)),
   /* Byte/halfword field stores over a zero-filled local word fold into its word store. */
   PASS_GATED("slot_const_store_fold", tcc_ir_opt_slot_const_store_fold, FLAG(opt_redundant_store)),
   PASS_GATED("dse", tcc_ir_opt_dse, FLAG(opt_dead_store)),
@@ -121,8 +120,6 @@ static const IROptPass late_cleanup_passes[] = {
   PASS_GATED("dead_local_slot", tcc_ir_opt_dead_local_slot_elim, FLAG(opt_dead_store)),
   PASS_GATED("dead_lea_store", tcc_ir_opt_dead_lea_store_elim, FLAG(opt_dead_store)),
   PASS_GATED("dead_temp_local", tcc_ir_opt_dead_temp_local_elim, FLAG(opt_dead_store)),
-  PASS_GATED("inplace_arith", tcc_ir_opt_store_inplace_arith, FLAG(opt_redundant_store)),
-  PASS_GATED("global_base_share", tcc_ir_opt_global_base_share, FLAG(opt_indexed_memory)),
   /* NOPs the unobservable work preceding a never-returning self-jump. */
   PASS_GATED("dead_pre_inf", tcc_ir_opt_dead_before_infinite_loop, FLAG(opt_dce)),
 };

@@ -26,6 +26,7 @@
 #include "tcc.h"
 #include "source/ir/core.h"
 #include "source/opt/include/opt.h"
+#include "source/opt/include/opt_xform.h"
 #include "source/opt/include/opt_utils.h"
 #include "source/opt/include/opt_engine.h"
 #include "source/opt/include/opt_pipeline.h"
@@ -916,11 +917,6 @@ static void run_dead_store_and_cleanup(TCCIRState *ir)
     }
   }
 
-  if (TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("memmove_to_indexed_stores"))
-    tcc_ir_opt_memmove_to_indexed_stores(ir);
-  DUMP_IR_AFTER_PASS(ir, "memmove_to_indexed_stores");
-  tcc_ir_opt_compact_nops(ir);
-
   /* Late, for the reason spelled out below: an early run would hide the reads
    * from the interprocedural const cascades.  Unlike the address CSE it keeps
    * one direct SYMREF lvalue read in the IR, so the post-codegen reader
@@ -970,13 +966,6 @@ static void run_post_pipeline_passes(TCCIRState *ir)
    * without it), i.e. it currently masks a latent 64-bit bitfield bug in the
    * unoptimized path.  Gating it would expose that bug at -O0; it needs a
    * real fix in the OR/SHL lowering first. */
-  if (TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("memmove_to_indexed_stores") &&
-      tcc_ir_opt_memmove_to_indexed_stores(ir) > 0)
-  {
-    DUMP_IR_AFTER_PASS(ir, "memmove_to_indexed_stores_post");
-    tcc_ir_opt_compact_nops(ir);
-  }
-
   if (TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("pack64"))
     tcc_ir_opt_pack64(ir);
   if (!tcc_ir_opt_pass_disabled("pack64_implicit"))
@@ -1072,6 +1061,35 @@ void tcc_ir_opt_run_post_ssa_passes(TCCIRState *ir)
 {
   if (!ir || !tcc_state || TCC_OPT(tcc_state, optimize) < 1)
     return;
+  int lc_ch = 0;
+  if (TCC_OPT(tcc_state, opt_redundant_store) && !tcc_ir_opt_pass_disabled("byte_store_merge") &&
+      tcc_ir_opt_byte_store_merge(ir) > 0)
+  {
+    DUMP_IR_AFTER_PASS(ir, "byte_store_merge");
+    lc_ch = 1;
+  }
+  if (TCC_OPT(tcc_state, opt_redundant_store) && !tcc_ir_opt_pass_disabled("inplace_arith") &&
+      tcc_ir_opt_store_inplace_arith(ir) > 0)
+  {
+    DUMP_IR_AFTER_PASS(ir, "inplace_arith");
+    lc_ch = 1;
+  }
+  if (TCC_OPT(tcc_state, opt_indexed_memory) && !tcc_ir_opt_pass_disabled("global_base_share") &&
+      tcc_ir_opt_global_base_share(ir) > 0)
+  {
+    DUMP_IR_AFTER_PASS(ir, "global_base_share");
+    lc_ch = 1;
+  }
+  if (lc_ch && TCC_OPT(tcc_state, opt_dce))
+    tcc_ir_opt_dce(ir);
+  if (!tcc_ir_opt_pass_disabled("memmove_to_indexed_stores") &&
+      tcc_ir_opt_memmove_to_indexed_stores(ir) > 0)
+  {
+    DUMP_IR_AFTER_PASS(ir, "memmove_to_indexed_stores");
+    lc_ch = 1;
+  }
+  if (lc_ch)
+    tcc_ir_opt_compact_nops(ir);
   run_post_pipeline_passes(ir);
 }
 

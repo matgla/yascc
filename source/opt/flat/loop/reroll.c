@@ -418,11 +418,11 @@ static int run_has_identity_rename(TCCIRState *ir, int base, int P, int N,
  * is long enough to pay for the counter. Memory accesses are counted as
  * memory opcodes plus operands read through a pointer: the frontend folds
  * some accesses into the consuming op (e.g. ADD with a DEREF operand). */
-static int reroll_deref_operand(IRQuadCompact *q, IROperand op)
+static int reroll_deref_operand(IROperand op)
 {
   if (irop_is_none(op) || !irop_has_vreg(op))
     return 0;
-  return !irop_is_vreg_value(op);
+  return !irop_dest_defines_vreg(op);
 }
 
 static int reroll_body_moves_only_data(TCCIRState *ir, int base, int P)
@@ -432,9 +432,17 @@ static int reroll_body_moves_only_data(TCCIRState *ir, int base, int P)
     IRQuadCompact *q = &ir->compact_instructions[base + i];
     switch (q->op) {
       case TCCIR_OP_LOAD:
+        if (irop_dest_defines_vreg(tcc_ir_op_get_src1(ir, q)))
+          break;
+        mem++;
+        continue;
+      case TCCIR_OP_STORE:
+        if (irop_dest_defines_vreg(tcc_ir_op_get_dest(ir, q)))
+          break;
+        mem++;
+        continue;
       case TCCIR_OP_LOAD_INDEXED:
       case TCCIR_OP_LOAD_POSTINC:
-      case TCCIR_OP_STORE:
       case TCCIR_OP_STORE_INDEXED:
       case TCCIR_OP_STORE_POSTINC:
         mem++;
@@ -446,9 +454,10 @@ static int reroll_body_moves_only_data(TCCIRState *ir, int base, int P)
       default:
         return 0; /* computes: the roll is priced in */
     }
-    mem += reroll_deref_operand(q, tcc_ir_op_get_src1(ir, q))
-         + reroll_deref_operand(q, tcc_ir_op_get_src2(ir, q))
-         + reroll_deref_operand(q, tcc_ir_op_get_scale(ir, q));
+    if (irop_config[q->op].has_src1)
+      mem += reroll_deref_operand(tcc_ir_op_get_src1(ir, q));
+    if (irop_config[q->op].has_src2)
+      mem += reroll_deref_operand(tcc_ir_op_get_src2(ir, q));
   }
   return mem <= 2;
 }
