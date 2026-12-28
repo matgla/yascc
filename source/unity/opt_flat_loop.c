@@ -25,12 +25,6 @@
 #undef USING_GLOBALS
 #include "../opt/flat/loop/loop_ir_mutate.c"
 #undef USING_GLOBALS
-#include "../opt/flat/loop/loop_relayout.c"
-#undef RJ
-#undef USING_GLOBALS
-#include "../opt/flat/loop/loop_rotate.c"
-#undef USING_GLOBALS
-#undef _ROFF
 #include "../opt/flat/loop/loop_unroll.c"
 #undef UNROLL_MAX_FOLD
 #undef UNROLL_MAX_RENAME

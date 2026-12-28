@@ -94,5 +94,7 @@ static int lcs_try_candidate(TCCIRState *ir, IRCFG *cfg, int header_b,
 
 int ssa_opt_loop_const_sim(TCCIRState *ir)
 {
+  if (tcc_ir_opt_pass_disabled("ssa:loop_const_sim"))
+    return 0;
   return lcs_run_outermost(ir, SSA_LOOP_CONST_SIM_MAX_PASSES, 0, lcs_try_candidate);
 }

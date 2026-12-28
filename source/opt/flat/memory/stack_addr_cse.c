@@ -51,6 +51,36 @@ int tcc_ir_opt_stack_addr_cse(TCCIRState *ir)
 
   LOG_IR_GEN("=== STACK ADDRESS CSE START (n=%d) ===", n);
 
+  const unsigned feat = ir_opt_fn_features(ir);
+  /* Compute jump-target bitmap up front so pair folding (`i` + `i + 1`) never
+   * merges a preheader `V = &local` with a loop-header `L: V = V + #k`. */
+  uint8_t *is_target = tcc_mallocz((size_t)(n + 7) / 8);
+  for (i = 0; i < n; i++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->is_jump_target)
+      is_target[i >> 3] |= (uint8_t)(1u << (i & 7));
+    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF)
+    {
+      int t = (int)irop_get_imm64_ex(ir, tcc_ir_op_get_dest(ir, q));
+      if (t >= 0 && t < n)
+        is_target[t >> 3] |= (uint8_t)(1u << (t & 7));
+    }
+    else if (q->op == TCCIR_OP_SWITCH_TABLE)
+    {
+      int id = (int)irop_get_imm64_ex(ir, tcc_ir_op_get_src2(ir, q));
+      if (id >= 0 && id < ir->num_switch_tables)
+      {
+        const TCCIRSwitchTable *tbl = &ir->switch_tables[id];
+        if (tbl->default_target >= 0 && tbl->default_target < n)
+          is_target[tbl->default_target >> 3] |= (uint8_t)(1u << (tbl->default_target & 7));
+        for (k = 0; k < tbl->num_entries; k++)
+          if (tbl->targets[k] >= 0 && tbl->targets[k] < n)
+            is_target[tbl->targets[k] >> 3] |= (uint8_t)(1u << (tbl->targets[k] & 7));
+      }
+    }
+  }
+
   for (i = 0; i < n; i++)
   {
     IRQuadCompact *q = &ir->compact_instructions[i];
@@ -67,7 +97,8 @@ int tcc_ir_opt_stack_addr_cse(TCCIRState *ir)
     int add_idx = -1;
     int32_t final_vreg = vreg;
 
-    if (i + 1 < n)
+    if (i + 1 < n && !(is_target[(i + 1) >> 3] & (1u << ((i + 1) & 7))) &&
+        !((feat & IR_FN_IJUMP) || ir->func_has_asm_goto))
     {
       IRQuadCompact *qnext = &ir->compact_instructions[i + 1];
       if (qnext->op == TCCIR_OP_ADD)
@@ -124,43 +155,18 @@ int tcc_ir_opt_stack_addr_cse(TCCIRState *ir)
 
   if (seq_count < 2)
   {
+    tcc_free(is_target);
     LOG_IR_GEN("=== STACK ADDRESS CSE END: %d folds, fewer than 2 sequences ===", changes);
     return changes;
   }
 
   /* Bail out of cross-instruction CSE if control flow cannot be bounded by
    * direct JUMP/JUMPIF/SWITCH_TABLE targets. */
-  const unsigned feat = ir_opt_fn_features(ir);
   if ((feat & IR_FN_IJUMP) || ir->func_has_asm_goto)
   {
+    tcc_free(is_target);
     LOG_IR_GEN("=== STACK ADDRESS CSE END: %d folds (indirect/asm goto) ===", changes);
     return changes;
-  }
-
-  /* Compute jump-target bitmap so we only CSE pairs in the same basic block. */
-  uint8_t *is_target = tcc_mallocz((size_t)(n + 7) / 8);
-  for (i = 0; i < n; i++)
-  {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF)
-    {
-      int t = (int)irop_get_imm64_ex(ir, tcc_ir_op_get_dest(ir, q));
-      if (t >= 0 && t < n)
-        is_target[t >> 3] |= (uint8_t)(1u << (t & 7));
-    }
-    else if (q->op == TCCIR_OP_SWITCH_TABLE)
-    {
-      int id = (int)irop_get_imm64_ex(ir, tcc_ir_op_get_src2(ir, q));
-      if (id >= 0 && id < ir->num_switch_tables)
-      {
-        const TCCIRSwitchTable *tbl = &ir->switch_tables[id];
-        if (tbl->default_target >= 0 && tbl->default_target < n)
-          is_target[tbl->default_target >> 3] |= (uint8_t)(1u << (tbl->default_target & 7));
-        for (k = 0; k < tbl->num_entries; k++)
-          if (tbl->targets[k] >= 0 && tbl->targets[k] < n)
-            is_target[tbl->targets[k] >> 3] |= (uint8_t)(1u << (tbl->targets[k] & 7));
-      }
-    }
   }
 
   for (i = 0; i < seq_count; i++)

@@ -1771,14 +1771,21 @@ static IROperand lcs_residual_src(TCCIRState *ir, int btype, int64_t val)
   return irop_make_i64(-1, tcc_ir_pool_add_i64(ir, val), btype);
 }
 
-static int lcs_temp_defined_in_loop_used_outside(TCCIRState *ir, int eff_start, int eff_end, int max_tmp)
+/* Collects TEMPs defined inside [eff_start, eff_end] that are read outside it
+ * into out_live_out (allocated when max_tmp >= 0).  Returns 0 if any such TEMP
+ * also has a definition outside the loop (cannot materialize a single residual). */
+static int lcs_collect_live_out_temps(TCCIRState *ir, int eff_start, int eff_end,
+                                      int max_tmp, uint8_t **out_live_out)
 {
+  *out_live_out = NULL;
   if (max_tmp < 0)
-    return 0;
+    return 1;
   int n = ir->next_instruction_index;
   int bytes = max_tmp / 8 + 1;
   uint8_t *def_in_loop = tcc_mallocz((size_t)bytes);
-  for (int i = eff_start; i <= eff_end; i++)
+  uint8_t *def_outside = tcc_mallocz((size_t)bytes);
+  uint8_t *live_out    = tcc_mallocz((size_t)bytes);
+  for (int i = 0; i < n; i++)
   {
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP || !irop_config[q->op].has_dest)
@@ -1791,12 +1798,17 @@ static int lcs_temp_defined_in_loop_used_outside(TCCIRState *ir, int eff_start, 
     {
       int pos = TCCIR_DECODE_VREG_POSITION(vr);
       if (pos >= 0 && pos <= max_tmp)
-        def_in_loop[pos / 8] |= (uint8_t)(1u << (pos % 8));
+      {
+        if (i >= eff_start && i <= eff_end)
+          def_in_loop[pos / 8] |= (uint8_t)(1u << (pos % 8));
+        else
+          def_outside[pos / 8] |= (uint8_t)(1u << (pos % 8));
+      }
     }
   }
 
-  int used_out = 0;
-  for (int i = 0; i < n && !used_out; i++)
+  int ok = 1;
+  for (int i = 0; i < n && ok; i++)
   {
     if (i >= eff_start && i <= eff_end)
       continue;
@@ -1822,14 +1834,24 @@ static int lcs_temp_defined_in_loop_used_outside(TCCIRState *ir, int eff_start, 
         int pos = TCCIR_DECODE_VREG_POSITION(vr);
         if (pos >= 0 && pos <= max_tmp && (def_in_loop[pos / 8] & (1u << (pos % 8))))
         {
-          used_out = 1;
-          break;
+          if (def_outside[pos / 8] & (1u << (pos % 8)))
+          {
+            ok = 0;
+            break;
+          }
+          live_out[pos / 8] |= (uint8_t)(1u << (pos % 8));
         }
       }
     }
   }
+  tcc_free(def_outside);
   tcc_free(def_in_loop);
-  return used_out;
+  if (!ok) {
+    tcc_free(live_out);
+    return 0;
+  }
+  *out_live_out = live_out;
+  return 1;
 }
 
 int lcs_fold_region(TCCIRState *ir, int start_idx, int end_idx,
@@ -1937,11 +1959,13 @@ int lcs_fold_region(TCCIRState *ir, int start_idx, int end_idx,
   int max_var = -1, max_tmp = -1;
   int written_bitmap_bytes = outer_max_var / 8 + 1;
   uint8_t *written_bitmap = tcc_mallocz((size_t)written_bitmap_bytes);
+  uint8_t *tmp_live_out = NULL;
   if (!lcs_scan_body(ir, eff_start, eff_end, &max_var, &max_tmp,
                      written_bitmap, written_bitmap_bytes) ||
       max_tmp >= LCS_MAX_TMP_POS ||
-      lcs_temp_defined_in_loop_used_outside(ir, eff_start, eff_end, max_tmp))
+      !lcs_collect_live_out_temps(ir, eff_start, eff_end, max_tmp, &tmp_live_out))
   {
+    tcc_free(tmp_live_out);
     tcc_free(written_bitmap);
     return 0;
   }
@@ -2065,6 +2089,15 @@ int lcs_fold_region(TCCIRState *ir, int start_idx, int end_idx,
       if (!lcs_var_used_after(ir, p, exit_target)) continue;
       needed++;
     }
+    if (tmp_live_out)
+    {
+      for (int p = 0; p < st.n_tmps; p++)
+      {
+        if (!(tmp_live_out[p / 8] & (1u << (p % 8)))) continue;
+        if (!st.tmps[p].known) goto out;
+        needed++;
+      }
+    }
     for (int m = 0; m < st.n_mem; m++)
     {
       LcsMemSlot *ms = &st.mem[m];
@@ -2142,6 +2175,25 @@ int lcs_fold_region(TCCIRState *ir, int start_idx, int end_idx,
     write_instr_at_nop(ir, slot_pos++, residual_op, d, s, IROP_NONE);
   }
 
+  if (tmp_live_out)
+  {
+    for (int p = 0; p < st.n_tmps; p++)
+    {
+      if (!(tmp_live_out[p / 8] & (1u << (p % 8)))) continue;
+      if (!st.tmps[p].known || slot_pos > slot_end) break;
+      int btype = st.tmps[p].btype ? st.tmps[p].btype : IROP_BTYPE_INT32;
+      int32_t vr = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, p);
+      IROperand d = irop_make_vreg(vr, btype);
+      d.is_unsigned = st.tmps[p].is_unsigned;
+      int64_t val = st.tmps[p].value;
+      IROperand s = st.tmps[p].is_addr
+          ? irop_make_stackoff(-1, (int32_t)val, 0, st.tmps[p].is_param, IROP_BTYPE_INT32)
+          : lcs_residual_src(ir, btype, val);
+      TccIrOp residual_op = st.tmps[p].is_addr ? TCCIR_OP_LEA : TCCIR_OP_ASSIGN;
+      write_instr_at_nop(ir, slot_pos++, residual_op, d, s, IROP_NONE);
+    }
+  }
+
   /* Residual STOREs only where the final value differs from the pre-loop one. */
   for (int m = 0; m < st.n_mem; m++)
   {
@@ -2173,6 +2225,7 @@ int lcs_fold_region(TCCIRState *ir, int start_idx, int end_idx,
   folded = 1;
 
 out:
+  tcc_free(tmp_live_out);
   tcc_free(written_bitmap);
   tcc_free(st.vars);
   tcc_free(st.tmps);

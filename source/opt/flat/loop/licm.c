@@ -3049,11 +3049,24 @@ static IRLoops *licm_run(TCCIRState *ir, int late)
 
           /* Hoist invariant instructions to preheader */
           insert_pos = entry_header ? 0 : cfg->blocks[preheader].end_idx;
-          /* If preheader ends with a jump, insert before it */
+          /* If preheader ends with a jump, insert before it (and before any
+           * flag-setting CMP/TEST_ZERO feeding a JUMPIF). */
           if (!entry_header && insert_pos > cfg->blocks[preheader].start_idx) {
+            int pstart = cfg->blocks[preheader].start_idx;
             int lop = ir->compact_instructions[insert_pos - 1].op;
-            if (lop == TCCIR_OP_JUMP || lop == TCCIR_OP_JUMPIF)
+            if (lop == TCCIR_OP_JUMP) {
               insert_pos--;
+            } else if (lop == TCCIR_OP_JUMPIF) {
+              insert_pos--;
+              while (insert_pos > pstart && ir->compact_instructions[insert_pos - 1].op == TCCIR_OP_NOP &&
+                     !ir->compact_instructions[insert_pos].is_jump_target)
+                insert_pos--;
+              if (insert_pos > pstart && !ir->compact_instructions[insert_pos].is_jump_target) {
+                int cop = ir->compact_instructions[insert_pos - 1].op;
+                if (cop == TCCIR_OP_CMP || cop == TCCIR_OP_TEST_ZERO)
+                  insert_pos--;
+              }
+            }
           }
 
           /* When the preheader ends in a jump, insert_pos lands strictly BEFORE

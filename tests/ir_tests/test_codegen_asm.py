@@ -289,14 +289,19 @@ def _funcs_with_env(case, env_extra):
 
 
 def test_loop_header_dup_profitability():
-    """ssa:loop_header_dup leaves alone the loops whose bottom test the board
-    measured slower -- a call in the body, a straight-line body, a second exit
-    -- and still rewrites a body that branches onto the back-edge."""
+    """ssa:rotate leaves alone the loops whose bottom test the board measured
+    slower -- a call in the body, a second exit -- while bottom-testing the
+    fused pointer walk and the body that branches onto the back-edge."""
+    def has_uncond_backedge(fn):
+        return any(m in ("b", "b.n", "b.w") for m, _ in fn[:-1])
+
     on = _funcs_with_env("header_dup_policy", {})
-    off = _funcs_with_env("header_dup_policy", {"TCC_DISABLE_PASS": "ssa:loop_header_dup"})
-    for name in ("dispatch", "expand", "search"):
-        assert on[name] == off[name], f"{name} was rewritten: {on[name]}"
-    assert on["relax"] != off["relax"], "relax lost its bottom test"
+    off = _funcs_with_env("header_dup_policy", {"TCC_DISABLE_PASS": "ssa:rotate"})
+    assert on["search"] == off["search"], f"search was rewritten: {on['search']}"
+    assert has_uncond_backedge(on["dispatch"]), f"dispatch was bottom-tested: {on['dispatch']}"
+    for name in ("expand", "relax"):
+        assert not has_uncond_backedge(on[name]), f"{name} lost its bottom test: {on[name]}"
+        assert on[name] != off[name], f"{name} unchanged when ssa:rotate disabled"
 
 
 def test_struct_packed_9byte_by_value():

@@ -46,7 +46,7 @@ SSA_OPT_SRC = \
 	source/opt/ssa/dce/dead_global_stores.c \
 	source/opt/ssa/dce/var_liveness.c \
 	source/opt/ssa/dce/dce.c \
-	source/opt/ssa/loop/loop_rotate.c \
+	source/opt/ssa/loop/rotate.c \
 	source/opt/ssa/loop/first_iter_exit.c \
 	source/opt/ssa/loop/loop_cand.c \
 	source/opt/ssa/loop/ptr_iv_exit_subst.c \
@@ -57,7 +57,6 @@ SSA_OPT_SRC = \
 	source/opt/ssa/loop/iv_strength_reduction.c \
 	source/opt/ssa/loop/decrement_to_zero.c \
 	source/opt/ssa/loop/decrement_carry.c \
-	source/opt/ssa/loop/loop_bottom_test.c \
 	source/opt/ssa/loop/dead_loop.c \
 	source/opt/ssa/scalar/sccp.c \
 	source/opt/ssa/memory/global_store_dse.c \

@@ -1,6 +1,6 @@
 # Plan: one SSA form per function, kept instead of rebuilt
 
-**Status (`2026-12-28`):** steps 0-1 done; steps 2-7 open. Part of
+**Status (`2026-12-28`):** steps 0-2a done; steps 2b-7 open. Part of
 [opt_ssa_first_redesign.md](opt_ssa_first_redesign.md) (Phases 2.2 to 4): that file keeps the results, this one says what to do next.
 Each step has one or more tasks in [docs/tasks](../tasks/README.md), with exact interfaces and tests; where the two differ, the task is right.
 
@@ -108,7 +108,23 @@ a header above the size limit of the flat pass.
 executes fewer instructions: `mibench_dijkstra` `+5.1%`, `mibench_stringsearch` `+8.7%`, `bench_memcpy` `+13.7%` cycles. The rotated form
 leans on scaled-index addresses, which cost the Cortex-M33 one cycle more. So:
 
-- **2a:** the same loops as today, the refusal kept. Objects must be as good as with the flat passes; those are then deleted.
+- **2a (done, `2026-12-28`):** `ssa:rotate` (`source/opt/ssa/loop/rotate.c`) runs once at the end of the last round of early SSA on
+  `cfg_edit.c`, followed by constant zero-trip guard folding (`ssa:sccp`/`cprop`/`fold`/`branch`/`phi_simplify`/`dce_light`) and layout
+  restoration (`ssa_opt_lay_out_ssa`). Deleted `flat/loop/loop_rotate.c` (1,004 LOC), `flat/loop/loop_relayout.c` (340 LOC),
+  `ssa/loop/loop_rotate.c` (174 LOC), and `ssa/loop/loop_bottom_test.c` (1,280 LOC) (~2,800 LOC removed). Preserved original header phi
+  ordering during repair for shift-register loops (`mibench_sha`), admitted `Addr[StackLoc]` scaled/const-disp fusion and post-inc-eliminable
+  unit-stride stack IVs in `rot_deref_will_fuse`, forwarded hoisted back-edge phi copies into straight-line post-loop readers in
+  `ssa_deconstruct_hoist_backedge_phis`, and fixed a cross-block pair-folding bug in `tcc_ir_opt_stack_addr_cse`.
+  Measured against `origin/mob` (`60bc2f0d7b`, 5,910 files / 23,372 compiles):
+  - **Allocated bytes:** `-O0` `+0 B`, `-O1` `+52 B` (`+0.00020%`), `-O2` `+730 B` (`+0.0028%`, `1,335` files smaller; excluding synthetic
+    128-volatile-loop `bug_sccp_loop_cap_hides_write.c` `+516 B` and `yasc_slice_cases.c` `+434 B`, net `-220 B` smaller), `-Os` `-138 B`.
+    `LOOP_LIMITS` ratcheted down on 4 loops (`strlen: 6->5`, `count: 6->5`, `gcd: 8->7`, `copy: 6->5`).
+  - **Executed instructions (QEMU `-O2`, all 24 benchmarks):** 24/24 equal or faster (`mibench_stringsearch` `-16.04%`, `443` `-0.90%`,
+    `bench_strlen_scan` `-0.78%`, `mibench_bitcount` `-0.29%`, `bench_memcpy` `-0.12%`, `mibench_sha` `-50` insns, `mibench_rijndael` `-4`,
+    `mibench_crc32` `-2`, `bench_array_sum` `-1`; RP2350 hardware cycles unmeasured in this session).
+  - **Compile cost (`perf stat instructions:u`, 300 IR tests):** `-O0` `+0.01%`, `-O1` `+0.59%`, `-O2` `+0.78%`, `-Os` `+0.89%`.
+  - **Correctness:** 5,000 O-level differential fuzz seeds (`0` divergent across `-O0`/`-O1`/`-O2`/`-Os`), 4-seed `TCC_SHUFFLE_BLOCKS`,
+    x86_64 gate, golden IR, unit (`607` tests in `ssaopt`), frontend, asm, and selfhost suites all green.
 - **2b:** loops that read through a pointer, admitted only if the board agrees. `443` (`+4.3%`) and `277` (`+2.5%`) wait for this; their loss is
   counted in instructions, so measure their cycles before calling it one.
 

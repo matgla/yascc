@@ -743,6 +743,8 @@ int try_eliminate_iv_counter(TCCIRState *ir, IRLoop *loop, InductionVar *iv, Der
 
   {
     int scan_start = loop->preheader_idx;
+    if (iv->init_idx >= 0 && iv->init_idx + 1 < scan_start)
+      scan_start = iv->init_idx + 1;
     if (scan_start < 0)
       scan_start = adj_header > 4 ? adj_header - 4 : 0;
     int scan_end = adj_header + 4;
@@ -754,6 +756,18 @@ int try_eliminate_iv_counter(TCCIRState *ir, IRLoop *loop, InductionVar *iv, Der
       int jq_idx;
       if (!sr_iv_cmp_jumpif(ir, loop, i, iv_vr, &jq_idx))
         continue;
+      if (iv->init_idx >= 0 && i < loop->preheader_idx)
+      {
+        int redef = 0;
+        for (int k = iv->init_idx + 1; k < i && !redef; k++)
+        {
+          IRQuadCompact *kq = &ir->compact_instructions[k];
+          if (kq->op != TCCIR_OP_NOP && irop_config[kq->op].has_dest && tcc_ir_op_dest_vreg(ir, kq) == iv_vr)
+            redef = 1;
+        }
+        if (redef)
+          continue;
+      }
       int64_t cmp_src2_imm = tcc_ir_op_src2_imm(ir, &ir->compact_instructions[i]);
       IRQuadCompact *jq = &ir->compact_instructions[jq_idx];
 
@@ -763,7 +777,7 @@ int try_eliminate_iv_counter(TCCIRState *ir, IRLoop *loop, InductionVar *iv, Der
       /* Exit target must be outside the loop */
       int64_t jmp_dest_imm = tcc_ir_op_dest_imm(ir, jq);
       int exit_target = (int)jmp_dest_imm;
-      if (exit_target <= adj_end + 1) /* +1 for the stride ADD we inserted */
+      if (exit_target <= adj_end)
         continue;
 
       limit_is_reg = !tcc_ir_op_src2_is_imm(ir, &ir->compact_instructions[i]);
@@ -851,7 +865,7 @@ int try_eliminate_iv_counter(TCCIRState *ir, IRLoop *loop, InductionVar *iv, Der
                : (int)tcc_ir_op_src2_imm(ir, gq) != limit_val))
       return 0;
     int g_tok = (int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[jq_idx]);
-    if ((int)tcc_ir_op_dest_imm(ir, &ir->compact_instructions[jq_idx]) <= adj_end + 1 || neg == 4)
+    if ((int)tcc_ir_op_dest_imm(ir, &ir->compact_instructions[jq_idx]) <= adj_end || neg == 4)
       return 0;
     if (g_reg ? swap_cond_token(g_tok) < 0 : evaluate_compare_condition((int64_t)iv->init_val, (int64_t)limit_val, g_tok))
       return 0;

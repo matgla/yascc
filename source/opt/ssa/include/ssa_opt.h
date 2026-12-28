@@ -223,11 +223,10 @@ int ssa_opt_dead_loop(IRSSAOptCtx *ctx);
  * becomes an unconditional JUMP to the arm it selects. */
 int ssa_opt_switch_fold(IRSSAOptCtx *ctx);
 
-/* Loop rotation (ssa:loop_rotate).  CFG/dominator-based natural-loop detection
- * driving the flat-IR rewrite; runs on flat IR just before CFG/SSA
- * construction, so it takes the raw IR state rather than an IRSSAOptCtx.
- * Returns the number of loops rotated.  See source/opt/ssa/loop/loop_rotate.c. */
-int ssa_opt_loop_rotate(struct TCCIRState *ir);
+/* SSA loop rotation + `for` trampoline relayout (ssa:rotate).  Runs in SSA
+ * form at the end of the last round of early SSA via cfg_edit.c.
+ * Returns the number of loops rotated or relayouted (source/opt/ssa/loop/rotate.c). */
+int ssa_opt_rotate(IRSSAOptCtx *ctx);
 
 /* First-iteration-exit peeling (ssa:first_iter_exit).  Eliminates top-tested
  * natural loops whose header exit test is provably TRUE on first entry
@@ -298,27 +297,6 @@ int ssa_opt_decrement_to_zero_ssa(IRSSAOptCtx *ctx);
  * Runs right after SSA construction, gated -O1+; knob
  * TCC_DISABLE_PASS=ssa:decrement_to_carry. */
 int ssa_opt_decrement_to_carry_cfg(struct TCCIRState *ir, struct IRCFG *cfg);
-
-/* Bottom-testing for the `while`-shaped loops rotation cannot match
- * (ssa:loop_bottom_test).  ssa:loop_rotate hard-requires the frontend header
- * `CMP; JUMPIF exit; JUMP body`; a loop whose body already falls through from
- * the header -- the shape ssa:cfg_cleanup leaves, and the one
- * ssa:iv_strength_reduction produces when it eliminates a counter against an
- * end pointer -- keeps its top test and an unconditional back-edge.  This pass
- * copies the header CMP in front of the back-edge and turns the back-edge into
- * the inverted conditional branch, leaving the header pair as the zero-trip
- * guard: one taken branch less per iteration, one instruction more of code.
- * Nothing moves, so none of rotation's relocation hazards apply.  Flat IR,
- * right after ssa_opt_iv_strength_reduction (its shape provider) and before
- * ssa_opt_decrement_to_zero.  Gated -O1+; level knob TCC_BOTTOM_TEST.
- * See source/opt/ssa/loop/loop_bottom_test.c. */
-int ssa_opt_loop_bottom_test(struct TCCIRState *ir);
-
-/* General header-duplicating bottom test (ssa:loop_header_dup): the back-edge of an
- * innermost loop whose exit test sits behind a few pure header instructions is
- * replaced by a copy of the header and the inverted exit test.  See the comment in
- * source/opt/ssa/loop/loop_bottom_test.c. */
-int ssa_opt_loop_header_dup(struct TCCIRState *ir);
 
 /* Induction-variable strength reduction (ssa:iv_strength_reduction).  Transforms
  * array-indexing recurrences base + i*stride into a maintained stride pointer

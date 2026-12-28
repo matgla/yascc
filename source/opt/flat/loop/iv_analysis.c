@@ -116,19 +116,27 @@ int find_induction_vars_ex(TCCIRState *ir, IRLoop *loop, InductionVar *ivs, int 
       /* The ASSIGN must reach the loop entry: stop at any other definition of
        * the IV (a call result, a copy, an ADD) and at any jump target after
        * it (another path enters the loop without running the ASSIGN). */
-      for (int j = loop->preheader_idx; j >= 0 && j >= loop->preheader_idx - 5; j--)
+      int non_nop = 0;
+      for (int j = loop->preheader_idx; j >= 0 && non_nop <= 6; j--)
       {
         IRQuadCompact *pq = &ir->compact_instructions[j];
-        if (pq->op != TCCIR_OP_NOP && irop_config[pq->op].has_dest &&
-            irop_get_vreg(tcc_ir_op_get_dest(ir, pq)) == dest_vr)
+        if (pq->op != TCCIR_OP_NOP)
         {
-          IROperand psrc1 = tcc_ir_op_get_src1(ir, pq);
-          if (pq->op == TCCIR_OP_ASSIGN && irop_is_immediate(psrc1))
+          non_nop++;
+          if (irop_config[pq->op].has_dest &&
+              irop_get_vreg(tcc_ir_op_get_dest(ir, pq)) == dest_vr)
           {
-            init_val = (int)irop_get_imm64_ex(ir, psrc1);
-            init_idx = j;
+            IROperand psrc1 = tcc_ir_op_get_src1(ir, pq);
+            if (pq->op == TCCIR_OP_ASSIGN && irop_is_immediate(psrc1))
+            {
+              init_val = (int)irop_get_imm64_ex(ir, psrc1);
+              init_idx = j;
+            }
+            break;
           }
-          break;
+          if (pq->op == TCCIR_OP_JUMP || pq->op == TCCIR_OP_IJUMP || pq->op == TCCIR_OP_SWITCH_TABLE ||
+              pq->op == TCCIR_OP_RETURNVALUE || pq->op == TCCIR_OP_RETURNVOID)
+            break;
         }
         if (pq->is_jump_target)
           break; /* joins here: an ASSIGN above is not on every path */

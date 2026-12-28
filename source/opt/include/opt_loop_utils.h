@@ -134,10 +134,6 @@ int try_eliminate_loop(struct TCCIRState *ir, struct IRLoop *loop);
 int try_eliminate_loop_symbolic(struct TCCIRState *ir, struct IRLoop *loop);
 int try_unroll_loop_ex(struct TCCIRState *ir, struct IRLoop *loop,
                        struct IRLoops *loops, int loop_idx);
-int try_rotate_loop(struct TCCIRState *ir, struct IRLoop *loop);
-/* Placement-only sibling of rotation: moves a `for` body ahead of its
- * increment so the two bridging jumps become fall-throughs. */
-int try_relayout_loop(struct TCCIRState *ir, struct IRLoop *loop);
 
 /* Zero-trip entry-guard elimination for chains of sequential counted loops
  * (source/opt/flat/loop/seq_guard_elim.c).  Carries the IV constant forward in
@@ -167,4 +163,3 @@ int dtc_try_region_cfg(struct TCCIRState *ir, struct IRCFG *cfg,
 /* Misc helpers */
 int signed_to_unsigned_cond(int cond_token);
 int iv_limit_reg_invariant(struct TCCIRState *ir, struct IRLoop *loop, IROperand r);
-int loop_size_cmp(const void *a, const void *b);

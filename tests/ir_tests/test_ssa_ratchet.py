@@ -37,9 +37,9 @@ dead_vla_struct alloca_load_fwd zero_vla byte_store_merge slot_const_store_fold 
 dead_local_slot dead_lea_store dead_temp_local inplace_arith global_base_share dead_pre_inf ZZ_late_cleanup_1
 memmove_to_indexed_stores ZZ2_shl32 ZZ2_paf ZZ2_dle1 ZZ2_vtf ZZ2_p64t ZZ2_lge ZZ2_a64n ZZ2_af ZZ2_sel sret_nrvo
 block_copy_init small_memset_to_store small_global_memset_to_store ssa:mem_init ssa:cfg_cleanup
-ssa:stack_addr_simplify ssa:reroll ssa:licm ssa:loop_rotate ssa:licm_global_load ssa:licm_field_ptr
+ssa:stack_addr_simplify ssa:reroll ssa:licm ssa:licm_global_load ssa:licm_field_ptr
 ssa:loop_guard_elim ssa:bounds_iv ssa:first_iter_exit ssa:ptr_iv_exit_subst ssa:loop_const_sim
-ssa:iv_strength_reduction ssa:loop_unroll_partial ssa:loop_bottom_test ssa:loop_header_dup sra param_home_fwd
+ssa:iv_strength_reduction ssa:loop_unroll_partial sra param_home_fwd
 """.split())
 
 # instructions in the innermost loop at -O2, and jumps among them (one: the test is at the bottom, two: at the top, or an
@@ -59,7 +59,7 @@ LOOPS = {
     "early_exit": "int f(const int *a, int n, int w) { for (int i = 0; i < n; i++) if (a[i] == w) return i; return -1; }",
 }
 LOOP_LIMITS = {
-    "hash": (6, 1), "sum": (4, 1), "strlen": (6, 2), "count": (5, 2), "gcd": (7, 2), "copy": (6, 1), "fill": (4, 1),
+    "hash": (6, 1), "sum": (4, 1), "strlen": (5, 1), "count": (5, 1), "gcd": (7, 1), "copy": (5, 1), "fill": (4, 1),
     "invariant_load": (7, 2), "global_bound": (6, 1), "matrix": (4, 1), "do_while": (6, 1), "early_exit": (8, 3)}
 
 
@@ -134,17 +134,28 @@ def test_innermost_loop(name, tmp_path):
 
 # A test program per loop pass that changes when the pass is off.  Without one a rewrite of the pass is tested by nothing.
 # A pass that is replaced takes its row along (the new pass's name); one that is deleted drops it.
-# Not here: ssa:bounds_iv and ssa:ptr_iv_exit_subst.  Switched off, they change no program of this directory, and
+# Not here: ssa:bounds_iv, ssa:ptr_iv_exit_subst and ssa:loop_guard_elim (the constant zero-trip guards it used to fold
+# now fold in early SSA right after ssa:rotate).  Switched off, they change no program of this directory, and
 # test_sanitize.py and 345_ptr_iv_exit_subst.c still pass.
 FIRES = [
-    ("ssa:loop_rotate", "loop_shapes_entry.c", ()), ("ssa:loop_bottom_test", "485_frame_colour_struct_far.c", ()),
-    ("ssa:loop_header_dup", "loop_shapes_s11.c", ()), ("ssa:licm", "loop_shapes_entry.c", ()),
-    ("ssa:licm_global_load", "429_ssa_lea_dest_phi.c", ()), ("ssa:licm_field_ptr", "loop_shapes_entry.c", ()),
-    ("ssa:iv_strength_reduction", "374_postinc_sum.c", ()), ("ssa:loop_guard_elim", "848_loop_unroll_iv_read_after_increment.c", ()),
+    ("ssa:rotate", "loop_shapes_entry.c", ()), ("ssa:licm", "loop_shapes_entry.c", ()),
+    ("ssa:licm_global_load", "174_bitfield_extract_fold.c", ()), ("ssa:licm_field_ptr", "loop_shapes_entry.c", ()),
+    ("ssa:iv_strength_reduction", "374_postinc_sum.c", ()),
     ("ssa:first_iter_exit", "344_first_iter_exit.c", ()),
     ("ssa:reroll", "350_reroll_ssa.c", ()), ("ssa:loop_const_sim", "225_fuzz_phi_simplify_barrel_shift_dangling_use.c", ()),
     ("ssa:early_unroll", "loop_shapes_entry.c", ()), ("ssa:loop_unroll_partial", "960_loop_unroll_partial.c", ("-funroll-loops",)),
 ]
+
+
+def test_rotate_disabled_keeps_top_test(tmp_path, monkeypatch):
+    loop_c = "unsigned f(unsigned n) { unsigned i = 0, s = 0; while (i < n) { s = s * 31 + i; i++; } return s; }"
+    compile_c(loop_c, tmp_path, "-O2", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft")
+    _, jumps_on = innermost_loop(tmp_path)
+    assert jumps_on == 1
+    monkeypatch.setenv("TCC_DISABLE_PASS", "ssa:rotate")
+    compile_c(loop_c, tmp_path, "-O2", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft")
+    _, jumps_off = innermost_loop(tmp_path)
+    assert jumps_off == 2, f"expected top-tested loop (2 jumps/trip) with ssa:rotate disabled, got {jumps_off}"
 
 
 @pytest.mark.parametrize("name,file,flags", FIRES, ids=[f[0] for f in FIRES])

@@ -85,7 +85,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/memory/unique_ptr.c \
 	$(TOP)/source/memory/vector.c \
 	$(TOP)/source/opt/ssa/scalar/gvn.c \
-	$(TOP)/source/opt/ssa/loop/loop_rotate.c \
 	$(TOP)/source/opt/ssa/loop/first_iter_exit.c \
 	$(TOP)/source/opt/ssa/loop/loop_cand.c \
 	$(TOP)/source/opt/ssa/loop/ptr_iv_exit_subst.c \
@@ -95,7 +94,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/loop/iv_strength_reduction.c \
 	$(TOP)/source/opt/ssa/loop/decrement_to_zero.c \
 	$(TOP)/source/opt/ssa/loop/decrement_carry.c \
-	$(TOP)/source/opt/ssa/loop/loop_bottom_test.c \
 	$(TOP)/source/frontend/svalue.c \
 	$(TOP)/source/backend/arch/arm/arm.c \
 	$(TOP)/source/backend/arch/arm/thumb/thumb.c \
@@ -212,8 +210,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/loop/loop_exit_analysis.c \
 	$(TOP)/source/opt/flat/loop/loop_eliminate.c \
 	$(TOP)/source/opt/flat/loop/loop_unroll.c \
-	$(TOP)/source/opt/flat/loop/loop_rotate.c \
-	$(TOP)/source/opt/flat/loop/loop_relayout.c \
 	$(TOP)/source/opt/flat/loop/seq_guard_elim.c \
 	$(TOP)/source/opt/flat/loop/bounds_iv.c \
 	$(TOP)/source/opt/flat/loop/decrement_carry.c \
@@ -375,6 +371,7 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/opt/ssa/dce/var_liveness.c \
 	$(TOP)/source/opt/ssa/dce/dce.c \
 	$(TOP)/source/opt/ssa/loop/dead_loop.c \
+	$(TOP)/source/opt/ssa/loop/rotate.c \
 	$(TOP)/source/opt/ssa/scalar/fold.c \
 	$(TOP)/source/opt/ssa/memory/load_combine.c \
 	$(TOP)/source/opt/ssa/memory/load_cse.c \
@@ -1516,6 +1513,7 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/cfg/phi.c \
 	$(TOP)/source/opt/ssa/scalar/strength.c \
 	$(TOP)/source/opt/ssa/loop/dead_loop.c \
+	$(TOP)/source/opt/ssa/loop/rotate.c \
 	$(TOP)/source/opt/ssa/string/const_string_fold.c \
 	$(TOP)/source/opt/ssa/scalar/bitop_const_fold.c
 	# gvn.c already in UT_MODULE_SRCS (source/opt/ssa/scalar/gvn.c)
@@ -1549,6 +1547,7 @@ UT11_LOCAL_SRCS := \
 	test_opt_dsl_pair.c \
 	test_opt_dsl_phi.c \
 	test_ssa_cfg_edit.c \
+	test_ssa_opt_rotate.c \
 	stubs.c \
 	elfsec_stubs.c \
 	tcc_state_stub.c

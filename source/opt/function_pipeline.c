@@ -43,6 +43,9 @@
 #include "source/opt/include/opt_loop_utils.h"
 #include "source/opt/ssa/include/ssa_opt.h"
 #include "source/opt/ssa/memory/load_cse.h"
+#include "opt/ssa/cprop.h"
+#include "opt/ssa/fold.h"
+#include "opt/ssa/branch.h"
 #include "source/ir/cfg.h"
 #include "source/ir/ssa.h"
 
@@ -317,21 +320,291 @@ static void run_ssa_prep_passes(TCCIRState *ir)
 
 /* Early target-independent SSA stage: simplify scalars, branches, loads and
  * value-numbered expressions before flat/loop cascades run. */
-static void run_early_ssa_round(TCCIRState *ir)
+enum {
+  EARLY_NEXT_NONE = 0,
+  EARLY_NEXT_UNROLL = 1,
+  EARLY_NEXT_SLOTS_OR_UNROLL = 2,
+  EARLY_DID_NONE = 0,
+  EARLY_DID_UNROLL = 1,
+  EARLY_DID_SLOTS = 2,
+};
+
+typedef struct EarlySsaSnap {
+  IRQuadCompact *instrs;
+  int n_instrs;
+  IROperand *pool;
+  int n_pool;
+  IRLiveInterval *vars_li;
+  int n_vars;
+  int n_vars_li;
+  IRLiveInterval *tmps_li;
+  int n_tmps;
+  int n_tmps_li;
+  int next_li_idx;
+  int max_orig_idx;
+  int sra_lo, sra_hi;
+  int32_t *frame_objs;
+  int frame_obj_words;
+  int32_t *label_pos;
+  int label_words;
+  int *sw_defaults;
+  int **sw_targets;
+  int num_sw;
+  IRPhiNode **phis;
+  IRCFG *cfg_copy;
+  int num_blocks;
+  int32_t next_ssa_vreg;
+} EarlySsaSnap;
+
+static IRCFG *early_ssa_clone_cfg(const IRCFG *src)
 {
-  IRCFG *cfg = NULL;
-  IRSSAState *ssa = NULL;
-  if (!ir || !tcc_state || TCC_OPT(tcc_state, optimize) < 1 || tcc_ir_opt_pass_disabled("ssa:early"))
-    return;
-  int key_n = 0, *key = ssa_opt_shuffle_blocks(ir, &key_n);
-  if (!tcc_ir_ssa_prepare(ir, &cfg, &ssa))
-    return;
-  tcc_ir_opt_run_ssa_early(ir, cfg, ssa);
-  ssa_opt_strip_pad_nops(ir, cfg, ssa);
-  tcc_ir_ssa_deconstruct(ir, cfg, ssa);
-  tcc_ir_ssa_free(ssa);
-  tcc_ir_cfg_free(cfg);
-  ssa_opt_unshuffle_blocks(ir, key, key_n);
+  if (!src)
+    return NULL;
+  IRCFG *dst = tcc_mallocz(sizeof(IRCFG));
+  int nb = src->num_blocks;
+  dst->num_blocks = nb;
+  dst->num_instrs = src->num_instrs;
+  if (nb > 0) {
+    dst->blocks = tcc_hot_mallocz(sizeof(IRBasicBlock) * (size_t)nb);
+    int total_edges = 0;
+    for (int b = 0; b < nb; b++)
+      total_edges += src->blocks[b].num_succs + src->blocks[b].num_preds;
+    if (total_edges > 0)
+      dst->edge_store = tcc_malloc(sizeof(int) * (size_t)total_edges);
+    int *ep = dst->edge_store;
+    for (int b = 0; b < nb; b++) {
+      dst->blocks[b].start_idx = src->blocks[b].start_idx;
+      dst->blocks[b].end_idx = src->blocks[b].end_idx;
+      dst->blocks[b].num_succs = src->blocks[b].num_succs;
+      dst->blocks[b].num_preds = src->blocks[b].num_preds;
+      dst->blocks[b].idom = -1;
+      dst->blocks[b].rpo_number = -1;
+      if (src->blocks[b].num_succs > 0) {
+        dst->blocks[b].succs = ep;
+        memcpy(ep, src->blocks[b].succs, sizeof(int) * (size_t)src->blocks[b].num_succs);
+        ep += src->blocks[b].num_succs;
+      }
+    }
+    for (int b = 0; b < nb; b++) {
+      if (src->blocks[b].num_preds > 0) {
+        dst->blocks[b].preds = ep;
+        memcpy(ep, src->blocks[b].preds, sizeof(int) * (size_t)src->blocks[b].num_preds);
+        ep += src->blocks[b].num_preds;
+      }
+    }
+    if (src->label_block) {
+      dst->label_block = tcc_malloc((size_t)nb);
+      memcpy(dst->label_block, src->label_block, (size_t)nb);
+    }
+  }
+  if (src->num_instrs > 0 && src->instr_to_block) {
+    dst->instr_to_block = tcc_hot_mallocz(sizeof(ir_block_idx_t) * (size_t)src->num_instrs);
+    memcpy(dst->instr_to_block, src->instr_to_block, sizeof(ir_block_idx_t) * (size_t)src->num_instrs);
+  }
+  tcc_ir_cfg_compute_dominators(dst);
+  tcc_ir_cfg_compute_dom_frontiers(dst);
+  return dst;
+}
+
+static void early_ssa_snap_save(EarlySsaSnap *sn, const TCCIRState *ir, const IRCFG *cfg,
+                                const IRSSAState *ssa, int clone_cfg)
+{
+  memset(sn, 0, sizeof(*sn));
+  sn->n_instrs = ir->next_instruction_index;
+  if (sn->n_instrs > 0) {
+    sn->instrs = tcc_malloc(sizeof(IRQuadCompact) * (size_t)sn->n_instrs);
+    memcpy(sn->instrs, ir->compact_instructions, sizeof(IRQuadCompact) * (size_t)sn->n_instrs);
+  }
+  sn->n_pool = ir->iroperand_pool_count;
+  if (sn->n_pool > 0) {
+    sn->pool = tcc_malloc(sizeof(IROperand) * (size_t)sn->n_pool);
+    memcpy(sn->pool, ir->iroperand_pool, sizeof(IROperand) * (size_t)sn->n_pool);
+  }
+  sn->n_vars = ir->next_local_variable;
+  sn->n_vars_li = sn->n_vars < ir->variables_live_intervals_size ? sn->n_vars : ir->variables_live_intervals_size;
+  if (sn->n_vars_li > 0 && ir->variables_live_intervals) {
+    sn->vars_li = tcc_malloc(sizeof(IRLiveInterval) * (size_t)sn->n_vars_li);
+    memcpy(sn->vars_li, ir->variables_live_intervals, sizeof(IRLiveInterval) * (size_t)sn->n_vars_li);
+  }
+  sn->n_tmps = ir->next_temporary_variable;
+  sn->n_tmps_li = sn->n_tmps < ir->temporary_variables_live_intervals_size
+                      ? sn->n_tmps
+                      : ir->temporary_variables_live_intervals_size;
+  if (sn->n_tmps_li > 0 && ir->temporary_variables_live_intervals) {
+    sn->tmps_li = tcc_malloc(sizeof(IRLiveInterval) * (size_t)sn->n_tmps_li);
+    memcpy(sn->tmps_li, ir->temporary_variables_live_intervals, sizeof(IRLiveInterval) * (size_t)sn->n_tmps_li);
+  }
+  sn->next_li_idx = ir->next_live_interval_index;
+  sn->max_orig_idx = ir->max_orig_index;
+  sn->sra_lo = ir->sra_var_lo;
+  sn->sra_hi = ir->sra_var_hi;
+  sn->frame_obj_words = ir->frame_obj_count * FRAME_OBJ_WORDS;
+  if (sn->frame_obj_words > 0 && ir->frame_objs) {
+    sn->frame_objs = tcc_malloc(sizeof(int32_t) * (size_t)sn->frame_obj_words);
+    memcpy(sn->frame_objs, ir->frame_objs, sizeof(int32_t) * (size_t)sn->frame_obj_words);
+  }
+  sn->label_words = ir->label_count * IR_LABEL_WORDS;
+  if (sn->label_words > 0 && ir->label_pos) {
+    sn->label_pos = tcc_malloc(sizeof(int32_t) * (size_t)sn->label_words);
+    memcpy(sn->label_pos, ir->label_pos, sizeof(int32_t) * (size_t)sn->label_words);
+  }
+  sn->num_sw = ir->num_switch_tables;
+  if (sn->num_sw > 0) {
+    sn->sw_defaults = tcc_malloc(sizeof(int) * (size_t)sn->num_sw);
+    sn->sw_targets = tcc_mallocz(sizeof(int *) * (size_t)sn->num_sw);
+    for (int t = 0; t < sn->num_sw; t++) {
+      sn->sw_defaults[t] = ir->switch_tables[t].default_target;
+      int ne = ir->switch_tables[t].num_entries;
+      if (ne > 0) {
+        sn->sw_targets[t] = tcc_malloc(sizeof(int) * (size_t)ne);
+        memcpy(sn->sw_targets[t], ir->switch_tables[t].targets, sizeof(int) * (size_t)ne);
+      }
+    }
+  }
+  sn->num_blocks = cfg->num_blocks;
+  sn->next_ssa_vreg = ssa->next_ssa_vreg;
+  sn->cfg_copy = clone_cfg ? early_ssa_clone_cfg(cfg) : NULL;
+  sn->phis = tcc_mallocz(sizeof(IRPhiNode *) * (size_t)sn->num_blocks);
+  for (int b = 0; b < sn->num_blocks; b++) {
+    IRPhiNode **tail = &sn->phis[b];
+    for (const IRPhiNode *p = ssa->block_phis[b]; p; p = p->next) {
+      IRPhiNode *np = tcc_malloc(sizeof(IRPhiNode));
+      *np = *p;
+      np->next = NULL;
+      if (p->cap_operands > 0) {
+        np->operands = tcc_malloc(sizeof(IRPhiOperand) * (size_t)p->cap_operands);
+        if (p->num_operands > 0)
+          memcpy(np->operands, p->operands, sizeof(IRPhiOperand) * (size_t)p->num_operands);
+      } else {
+        np->operands = NULL;
+      }
+      *tail = np;
+      tail = &np->next;
+    }
+  }
+}
+
+static void early_ssa_snap_free(EarlySsaSnap *sn, int free_phis)
+{
+  tcc_free(sn->instrs);
+  tcc_free(sn->pool);
+  tcc_free(sn->vars_li);
+  tcc_free(sn->tmps_li);
+  tcc_free(sn->frame_objs);
+  tcc_free(sn->label_pos);
+  if (sn->sw_targets) {
+    for (int t = 0; t < sn->num_sw; t++)
+      tcc_free(sn->sw_targets[t]);
+    tcc_free(sn->sw_targets);
+  }
+  tcc_free(sn->sw_defaults);
+  if (sn->cfg_copy)
+    tcc_ir_cfg_free(sn->cfg_copy);
+  if (sn->phis) {
+    if (free_phis) {
+      for (int b = 0; b < sn->num_blocks; b++) {
+        IRPhiNode *p = sn->phis[b];
+        while (p) {
+          IRPhiNode *nx = p->next;
+          tcc_free(p->operands);
+          tcc_free(p);
+          p = nx;
+        }
+      }
+    }
+    tcc_free(sn->phis);
+  }
+  memset(sn, 0, sizeof(*sn));
+}
+
+static void early_ssa_snap_restore(EarlySsaSnap *sn, TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa)
+{
+  int cur_nb = (*cfgp) ? (*cfgp)->num_blocks : sn->num_blocks;
+  if (sn->n_instrs > ir->compact_instructions_size) {
+    ir->compact_instructions = tcc_hot_realloc(ir->compact_instructions, sizeof(IRQuadCompact) * (size_t)sn->n_instrs);
+    ir->compact_instructions_size = sn->n_instrs;
+  }
+  if (sn->n_instrs > 0)
+    memcpy(ir->compact_instructions, sn->instrs, sizeof(IRQuadCompact) * (size_t)sn->n_instrs);
+  ir->next_instruction_index = sn->n_instrs;
+
+  if (sn->n_pool > ir->iroperand_pool_capacity) {
+    ir->iroperand_pool = tcc_hot_realloc(ir->iroperand_pool, sizeof(IROperand) * (size_t)sn->n_pool);
+    ir->iroperand_pool_capacity = sn->n_pool;
+  }
+  if (sn->n_pool > 0)
+    memcpy(ir->iroperand_pool, sn->pool, sizeof(IROperand) * (size_t)sn->n_pool);
+  ir->iroperand_pool_count = sn->n_pool;
+
+  ir->next_local_variable = sn->n_vars;
+  ir->next_temporary_variable = sn->n_tmps;
+  tcc_ir_vreg_fit_intervals(ir, sn->n_tmps);
+  if (sn->n_vars_li > 0 && sn->vars_li && ir->variables_live_intervals)
+    memcpy(ir->variables_live_intervals, sn->vars_li, sizeof(IRLiveInterval) * (size_t)sn->n_vars_li);
+  if (sn->n_tmps_li > 0 && sn->tmps_li && ir->temporary_variables_live_intervals)
+    memcpy(ir->temporary_variables_live_intervals, sn->tmps_li, sizeof(IRLiveInterval) * (size_t)sn->n_tmps_li);
+
+  ir->next_live_interval_index = sn->next_li_idx;
+  ir->max_orig_index = sn->max_orig_idx;
+  ir->sra_var_lo = sn->sra_lo;
+  ir->sra_var_hi = sn->sra_hi;
+
+  ir->frame_obj_count = sn->frame_obj_words / FRAME_OBJ_WORDS;
+  if (sn->frame_obj_words > 0 && sn->frame_objs && ir->frame_objs)
+    memcpy(ir->frame_objs, sn->frame_objs, sizeof(int32_t) * (size_t)sn->frame_obj_words);
+  tcc_free(ir->frame_index);
+  ir->frame_index = NULL;
+  ir->frame_index_n = ir->frame_index_objs = 0;
+
+  ir->label_count = sn->label_words / IR_LABEL_WORDS;
+  if (sn->label_words > 0 && sn->label_pos && ir->label_pos)
+    memcpy(ir->label_pos, sn->label_pos, sizeof(int32_t) * (size_t)sn->label_words);
+
+  for (int t = sn->num_sw; t < ir->num_switch_tables; t++)
+    tcc_free(ir->switch_tables[t].targets);
+  ir->num_switch_tables = sn->num_sw;
+  for (int t = 0; t < sn->num_sw; t++) {
+    ir->switch_tables[t].default_target = sn->sw_defaults[t];
+    int ne = ir->switch_tables[t].num_entries;
+    if (ne > 0 && sn->sw_targets[t])
+      memcpy(ir->switch_tables[t].targets, sn->sw_targets[t], sizeof(int) * (size_t)ne);
+  }
+
+  for (int b = 0; b < cur_nb; b++) {
+    IRPhiNode *p = ssa->block_phis[b];
+    while (p) {
+      IRPhiNode *nx = p->next;
+      tcc_free(p->operands);
+      tcc_free(p);
+      p = nx;
+    }
+    ssa->block_phis[b] = NULL;
+  }
+  if (cur_nb != sn->num_blocks)
+    ssa->block_phis = tcc_realloc(ssa->block_phis,
+                                  sizeof(IRPhiNode *) * (size_t)(sn->num_blocks > 0 ? sn->num_blocks : 1));
+  for (int b = 0; b < sn->num_blocks; b++)
+    ssa->block_phis[b] = sn->phis[b];
+  ssa->next_ssa_vreg = sn->next_ssa_vreg;
+  if (ssa->block_after) {
+    for (int b = 0; b < ssa->block_after_len; b++)
+      ssa->block_after[b] = -1;
+  }
+
+  if (sn->cfg_copy) {
+    if (*cfgp)
+      tcc_ir_cfg_free(*cfgp);
+    *cfgp = sn->cfg_copy;
+    sn->cfg_copy = NULL;
+    ssa->cfg = *cfgp;
+  }
+  tcc_ir_check_ssa(ssa);
+
+  early_ssa_snap_free(sn, 0);
+}
+
+static void run_early_ssa_post_deconstruct(TCCIRState *ir)
+{
   if (TCC_OPT(tcc_state, opt_jump_threading)) {
     for (int i = 0; i < 4; i++) {
       int c = tcc_ir_opt_jump_threading(ir);
@@ -347,7 +620,157 @@ static void run_early_ssa_round(TCCIRState *ir)
     }
     canon_loop_header_branches(ir);
   }
+}
+
+static void run_early_ssa_finish_last(TCCIRState *ir, IRCFG **cfgp, IRSSAState **ssap, int *key, int key_n)
+{
+  IRCFG *cfg = *cfgp;
+  IRSSAState *ssa = *ssap;
+  int did_rotate = 0;
+  if (!tcc_ir_opt_pass_disabled("ssa:rotate")) {
+    IRSSAOptCtx rctx;
+    tcc_ir_ssa_opt_init(&rctx, ir, ssa, cfg);
+    did_rotate = ssa_opt_rotate(&rctx);
+    DUMP_IR_AFTER_PASS(ir, "ssa:rotate");
+    if (did_rotate) {
+      if (TCC_OPT(tcc_state, opt_const_prop)) {
+        if (!tcc_ir_opt_pass_disabled("ssa:sccp"))
+          ssa_opt_sccp(&rctx);
+        if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
+          ssa_opt_cprop(&rctx);
+        if (!tcc_ir_opt_pass_disabled("ssa:fold"))
+          ssa_opt_fold(&rctx);
+        if (!tcc_ir_opt_pass_disabled("ssa:branch"))
+          ssa_opt_branch(&rctx);
+        if (!tcc_ir_opt_pass_disabled("ssa:phi_simplify"))
+          ssa_opt_phi_simplify(&rctx);
+        if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
+          ssa_opt_cprop(&rctx);
+        ssa_opt_dce_light(&rctx);
+        tcc_ir_ssa_opt_rebuild(&rctx);
+      }
+      if (!key)
+        ssa_opt_lay_out_ssa(&rctx);
+    }
+    cfg = rctx.cfg;
+    ssa = rctx.ssa;
+    tcc_ir_ssa_opt_free(&rctx);
+  } else {
+    DUMP_IR_AFTER_PASS(ir, "ssa:rotate");
+  }
+  if (key)
+    ssa_opt_unshuffle_blocks_keep_ssa(ir, &cfg, ssa, key, key_n);
+  tcc_ir_ssa_deconstruct(ir, cfg, ssa);
+  tcc_ir_ssa_free(ssa);
+  tcc_ir_cfg_free(cfg);
+  *cfgp = NULL;
+  *ssap = NULL;
+  run_early_ssa_post_deconstruct(ir);
   DUMP_IR_AFTER_PASS(ir, "ssa:early");
+}
+
+static int run_early_ssa_step(TCCIRState *ir, int next_kind, int allow_unroll)
+{
+  IRCFG *cfg = NULL;
+  IRSSAState *ssa = NULL;
+  if (!ir || !tcc_state || TCC_OPT(tcc_state, optimize) < 1 || tcc_ir_opt_pass_disabled("ssa:early"))
+    return EARLY_DID_NONE;
+  int key_n = 0, *key = ssa_opt_shuffle_blocks(ir, &key_n);
+  if (!tcc_ir_ssa_prepare(ir, &cfg, &ssa)) {
+    tcc_free(key);
+    return EARLY_DID_NONE;
+  }
+  tcc_ir_opt_run_ssa_early(ir, cfg, ssa);
+  cfg = ssa->cfg;
+
+  if (next_kind == EARLY_NEXT_NONE) {
+    run_early_ssa_finish_last(ir, &cfg, &ssa, key, key_n);
+    return EARLY_DID_NONE;
+  }
+
+  int want_dump = (tcc_state->dump_ir_passes != NULL);
+  int need_snap = want_dump || tcc_ir_cfg_has_cycle(ir);
+  EarlySsaSnap snap;
+  memset(&snap, 0, sizeof(snap));
+  int *saved_key = NULL;
+  if (need_snap) {
+    early_ssa_snap_save(&snap, ir, cfg, ssa, key != NULL);
+    if (key && key_n > 0) {
+      saved_key = tcc_malloc(sizeof(int) * (size_t)key_n);
+      memcpy(saved_key, key, sizeof(int) * (size_t)key_n);
+    }
+  }
+
+  if (key)
+    ssa_opt_unshuffle_blocks_keep_ssa(ir, &cfg, ssa, key, key_n);
+  tcc_ir_ssa_deconstruct(ir, cfg, ssa);
+  run_early_ssa_post_deconstruct(ir);
+
+  IRQuadCompact *dump_ins = NULL;
+  IROperand *dump_pool = NULL;
+  int dump_ni = 0, dump_np = 0;
+  if (want_dump) {
+    dump_ni = ir->next_instruction_index;
+    if (dump_ni > 0) {
+      dump_ins = tcc_malloc(sizeof(IRQuadCompact) * (size_t)dump_ni);
+      memcpy(dump_ins, ir->compact_instructions, sizeof(IRQuadCompact) * (size_t)dump_ni);
+    }
+    dump_np = ir->iroperand_pool_count;
+    if (dump_np > 0) {
+      dump_pool = tcc_malloc(sizeof(IROperand) * (size_t)dump_np);
+      memcpy(dump_pool, ir->iroperand_pool, sizeof(IROperand) * (size_t)dump_np);
+    }
+  }
+
+  int did = EARLY_DID_NONE;
+  if (next_kind == EARLY_NEXT_SLOTS_OR_UNROLL && TCC_OPT(tcc_state, opt_dead_store) &&
+      tcc_ir_opt_sra(ir) + tcc_ir_opt_dse(ir) + tcc_ir_opt_dead_local_slot_elim(ir) > 0) {
+    did = EARLY_DID_SLOTS;
+  } else if (allow_unroll && ssa_opt_early_unroll(ir)) {
+    did = EARLY_DID_UNROLL;
+  }
+
+  if (did != EARLY_DID_NONE) {
+    if (want_dump) {
+      IRQuadCompact *cur_ins = ir->compact_instructions;
+      IROperand *cur_pool = ir->iroperand_pool;
+      int cur_ni = ir->next_instruction_index, cur_is = ir->compact_instructions_size;
+      int cur_np = ir->iroperand_pool_count, cur_pc = ir->iroperand_pool_capacity;
+      ir->compact_instructions = dump_ins;
+      ir->next_instruction_index = dump_ni;
+      ir->compact_instructions_size = dump_ni;
+      ir->iroperand_pool = dump_pool;
+      ir->iroperand_pool_count = dump_np;
+      ir->iroperand_pool_capacity = dump_np;
+      DUMP_IR_AFTER_PASS(ir, "ssa:early");
+      ir->compact_instructions = cur_ins;
+      ir->next_instruction_index = cur_ni;
+      ir->compact_instructions_size = cur_is;
+      ir->iroperand_pool = cur_pool;
+      ir->iroperand_pool_count = cur_np;
+      ir->iroperand_pool_capacity = cur_pc;
+    }
+    tcc_free(dump_ins);
+    tcc_free(dump_pool);
+    tcc_free(saved_key);
+    if (need_snap)
+      early_ssa_snap_free(&snap, 1);
+    tcc_ir_ssa_free(ssa);
+    tcc_ir_cfg_free(cfg);
+    return did;
+  }
+
+  tcc_free(dump_ins);
+  tcc_free(dump_pool);
+  if (need_snap) {
+    early_ssa_snap_restore(&snap, ir, &cfg, ssa);
+    run_early_ssa_finish_last(ir, &cfg, &ssa, saved_key, key_n);
+  } else {
+    tcc_free(saved_key);
+    tcc_ir_ssa_free(ssa);
+    tcc_ir_cfg_free(cfg);
+  }
+  return EARLY_DID_NONE;
 }
 
 /* Loops of few known trips are unrolled between rounds of early SSA: the copies
@@ -356,22 +779,25 @@ static void run_early_ssa_round(TCCIRState *ir)
 #define EARLY_UNROLL_LEVELS 3
 static void run_early_ssa_stage(TCCIRState *ir)
 {
-  run_early_ssa_round(ir);
   if (!tcc_state || !TCC_OPT(tcc_state, opt_loop_unroll) || tcc_ir_opt_pass_disabled("ssa:early") ||
-      tcc_ir_opt_pass_disabled("ssa:early_unroll"))
+      tcc_ir_opt_pass_disabled("ssa:early_unroll")) {
+    run_early_ssa_step(ir, EARLY_NEXT_NONE, 0);
     return;
-  for (int level = 0; level < EARLY_UNROLL_LEVELS && ssa_opt_early_unroll(ir); level++)
-  {
+  }
+  if (run_early_ssa_step(ir, EARLY_NEXT_UNROLL, 1) != EARLY_DID_UNROLL)
+    return;
+  for (int level = 0; level < EARLY_UNROLL_LEVELS; level++) {
     tcc_ir_opt_compact_nops(ir);
     DUMP_IR_AFTER_PASS(ir, "ssa:early_unroll");
-    run_early_ssa_round(ir);
-    /* The slots the copies passed values through: stores nothing reads count
-     * against the enclosing loop's budget and keep byte loads from combining. */
-    if (TCC_OPT(tcc_state, opt_dead_store) &&
-        tcc_ir_opt_sra(ir) + tcc_ir_opt_dse(ir) + tcc_ir_opt_dead_local_slot_elim(ir) > 0)
-    {
+    int allow_next = (level + 1 < EARLY_UNROLL_LEVELS);
+    int r = run_early_ssa_step(ir, EARLY_NEXT_SLOTS_OR_UNROLL, allow_next);
+    if (r == EARLY_DID_NONE)
+      return;
+    if (r == EARLY_DID_SLOTS) {
       tcc_ir_opt_compact_nops(ir);
-      run_early_ssa_round(ir);
+      int r2 = run_early_ssa_step(ir, allow_next ? EARLY_NEXT_UNROLL : EARLY_NEXT_NONE, allow_next);
+      if (r2 != EARLY_DID_UNROLL)
+        return;
     }
   }
 }
@@ -783,9 +1209,6 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
 
   OPT_FLAT_PASS(ir, ra_ch, "ssa:licm", TCC_OPT(tcc_state, opt_licm), ssa_opt_licm(ir));
 
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:loop_rotate", TCC_OPT(tcc_state, optimize) >= 1,
-                ssa_opt_loop_rotate(ir));
-
   OPT_FLAT_PASS(ir, ra_ch, "ssa:licm_global_load", TCC_OPT(tcc_state, opt_licm),
                 ssa_opt_licm_global_load(ir));
 
@@ -834,12 +1257,6 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
                 TCC_OPT(tcc_state, opt_loop_unroll) && TCC_OPT(tcc_state, opt_unroll_loops) &&
                     TCC_OPT(tcc_state, optimize) >= 2 && !TCC_OPT(tcc_state, optimize_size),
                 ssa_opt_loop_unroll_partial(ir));
-
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:loop_bottom_test", TCC_OPT(tcc_state, optimize) >= 1,
-                ssa_opt_loop_bottom_test(ir));
-
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:loop_header_dup", TCC_OPT(tcc_state, optimize) >= 1,
-                ssa_opt_loop_header_dup(ir));
 
   tcc_ir_opt_compact_nops(ir);
 

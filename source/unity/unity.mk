@@ -304,8 +304,6 @@ UNITY_MEMBERS_opt_flat_loop = \
 	source/opt/flat/loop/loop_eliminate.c \
 	source/opt/flat/loop/loop_exit_analysis.c \
 	source/opt/flat/loop/loop_ir_mutate.c \
-	source/opt/flat/loop/loop_relayout.c \
-	source/opt/flat/loop/loop_rotate.c \
 	source/opt/flat/loop/loop_unroll.c \
 	source/opt/flat/loop/reroll.c \
 	source/opt/flat/loop/seq_guard_elim.c
@@ -414,13 +412,12 @@ UNITY_MEMBERS_opt_ssa_loop = \
 	source/opt/ssa/loop/early_unroll.c \
 	source/opt/ssa/loop/first_iter_exit.c \
 	source/opt/ssa/loop/iv_strength_reduction.c \
-	source/opt/ssa/loop/loop_bottom_test.c \
 	source/opt/ssa/loop/loop_cand.c \
 	source/opt/ssa/loop/loop_const_sim.c \
-	source/opt/ssa/loop/loop_rotate.c \
 	source/opt/ssa/loop/loop_unroll.c \
 	source/opt/ssa/loop/loop_unroll_partial.c \
-	source/opt/ssa/loop/ptr_iv_exit_subst.c
+	source/opt/ssa/loop/ptr_iv_exit_subst.c \
+	source/opt/ssa/loop/rotate.c
 UNITY_MEMBERS_opt_ssa_memory = \
 	source/opt/ssa/memory/addr_reassoc.c \
 	source/opt/ssa/memory/copy_fwd.c \
