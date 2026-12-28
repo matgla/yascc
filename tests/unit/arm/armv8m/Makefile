@@ -1634,6 +1634,7 @@ UT12_LOCAL_SRCS := \
 	test_dynamic_bitset.c \
 	test_bitspan.c \
 	test_bit_matrix.c \
+	test_chunk_map.c \
 	test_small_sequence.c \
 	test_sort.c \
 	test_unique_ptr.c \

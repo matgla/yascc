@@ -46,6 +46,7 @@
 #include "opt_alias.h"
 #include "opt_engine.h"
 #include "opt_utils.h"
+#include "memory/chunk_map.h"
 #include "opt_dsl.h"
 #include "opt/flat/known_bits.h"
 
@@ -62,6 +63,8 @@ typedef struct
   unsigned has_const : 1;
   unsigned is_low32 : 1; /* kz/ko track only the low 32 bits of a 64-bit value */
 } TmpKB;
+
+TCC_CHUNK_MAP_DEFINE(TmpKBMap, TmpKB)
 
 typedef struct
 {
@@ -129,7 +132,7 @@ static void kb_apply_load_width(int btype, int is_unsigned, uint32_t *kz, uint32
     *kz |= high_mask;
 }
 
-static int vreg_addr_lookup(int32_t vr, const TmpKB *tmp_kb,
+static int vreg_addr_lookup(int32_t vr, const TmpKBMap *tmp_kb,
                             int max_tmp_pos, const VregAddrKB *var_addr,
                             int max_var_pos, int current_gen,
                             int32_t *out_off)
@@ -142,10 +145,10 @@ static int vreg_addr_lookup(int32_t vr, const TmpKB *tmp_kb,
 
   if (type == TCCIR_VREG_TYPE_TEMP)
   {
-    if (pos <= max_tmp_pos && tmp_kb[pos].gen == current_gen &&
-        tmp_kb[pos].has_stack_off)
+    if (pos <= max_tmp_pos && TmpKBMap_get(tmp_kb, pos)->gen == current_gen &&
+        TmpKBMap_get(tmp_kb, pos)->has_stack_off)
     {
-      *out_off = tmp_kb[pos].stack_off;
+      *out_off = TmpKBMap_get(tmp_kb, pos)->stack_off;
       return 1;
     }
     return 0;
@@ -171,7 +174,7 @@ static int kb_is_direct_stackoff(IROperand op, int is_lval)
 }
 
 static int kb_lval_stack_off(const TCCIRState *ir, IROperand op,
-                             const TmpKB *tmp_kb, int max_tmp_pos,
+                             const TmpKBMap *tmp_kb, int max_tmp_pos,
                              const VregAddrKB *var_addr, int max_var_pos,
                              int current_gen, int32_t *out_off)
 {
@@ -217,7 +220,7 @@ static int32_t kb_vreg_value_of(IROperand op)
  * stack-frame offset when it is a direct Addr[StackLoc] or a single-def
  * TEMP/VAR holding such an address. */
 static int kb_base_stack_off(const TCCIRState *ir, IROperand base,
-                             const TmpKB *tmp_kb, int max_tmp_pos,
+                             const TmpKBMap *tmp_kb, int max_tmp_pos,
                              const VregAddrKB *var_addr, int max_var_pos,
                              int current_gen, int32_t *out_off)
 {
@@ -231,7 +234,7 @@ static int kb_base_stack_off(const TCCIRState *ir, IROperand base,
 }
 
 static int kb_value_is_stack_addr(const TCCIRState *ir, IROperand op,
-                                  const TmpKB *tmp_kb, int max_tmp_pos,
+                                  const TmpKBMap *tmp_kb, int max_tmp_pos,
                                   const VregAddrKB *var_addr, int max_var_pos,
                                   int current_gen)
 {
@@ -245,7 +248,7 @@ static int kb_value_is_stack_addr(const TCCIRState *ir, IROperand op,
 }
 
 static int kb_call_exposes_stack_addr(TCCIRState *ir, int call_i,
-                                      const TmpKB *tmp_kb, int max_tmp_pos,
+                                      const TmpKBMap *tmp_kb, int max_tmp_pos,
                                       const VregAddrKB *var_addr,
                                       int max_var_pos, int current_gen)
 {
@@ -296,7 +299,7 @@ static int kb_operand_depends_on_tmp(const TCCIRState *ir, int start, int end,
 
 static int kb_load_feeds_same_slot_store(const TCCIRState *ir, int load_i,
                                          IROperand load_src, IROperand load_dest,
-                                         const TmpKB *tmp_kb, int max_tmp_pos,
+                                         const TmpKBMap *tmp_kb, int max_tmp_pos,
                                          const VregAddrKB *var_addr,
                                          int max_var_pos, int current_gen)
 {
@@ -402,7 +405,7 @@ static uint64_t kb_apply_const_width(uint64_t v, int btype, int is_unsigned)
  * irop_is_immediate()/irop_get_imm64_ex() are called with *op (by value) but only
  * read word-0/word-1 fields, which marshal correctly. */
 static int kb_operand_const_u64(const TCCIRState *ir, const IROperand *op,
-                                const TmpKB *tmp_kb, int max_tmp_pos,
+                                const TmpKBMap *tmp_kb, int max_tmp_pos,
                                 int current_gen,
                                 const VregAddrKB *var_addr, int max_var_pos,
                                 const StackKB *slots, int n_slots,
@@ -468,11 +471,11 @@ static int kb_operand_const_u64(const TCCIRState *ir, const IROperand *op,
     return 0;
 
   int pos = TCCIR_DECODE_VREG_POSITION(vr);
-  if (pos > max_tmp_pos || tmp_kb[pos].gen != current_gen ||
-      !tmp_kb[pos].has_const)
+  if (pos > max_tmp_pos || TmpKBMap_get(tmp_kb, pos)->gen != current_gen ||
+      !TmpKBMap_get(tmp_kb, pos)->has_const)
     return 0;
 
-  *out = kb_apply_const_width(tmp_kb[pos].const_val, btype, op->is_unsigned);
+  *out = kb_apply_const_width(TmpKBMap_get(tmp_kb, pos)->const_val, btype, op->is_unsigned);
   return 1;
 }
 
@@ -586,7 +589,7 @@ static void stack_kb_rebase_gen(StackKB *slots, int n_slots,
 
 /* Get known bits for an operand. Returns 1 if any bit is known. */
 static int kb_operand(const TCCIRState *ir, IROperand op,
-                      const TmpKB *tmp_kb, int max_tmp_pos, int current_gen,
+                      const TmpKBMap *tmp_kb, int max_tmp_pos, int current_gen,
                       const VregAddrKB *var_addr, int max_var_pos,
                       const StackKB *slots, int n_slots,
                       uint32_t *out_kz, uint32_t *out_ko)
@@ -644,10 +647,10 @@ static int kb_operand(const TCCIRState *ir, IROperand op,
   int pos = TCCIR_DECODE_VREG_POSITION(vr);
   if (pos > max_tmp_pos)
     return 0;
-  if (tmp_kb[pos].gen != current_gen)
+  if (TmpKBMap_get(tmp_kb, pos)->gen != current_gen)
     return 0;
-  *out_kz = tmp_kb[pos].kz;
-  *out_ko = tmp_kb[pos].ko;
+  *out_kz = TmpKBMap_get(tmp_kb, pos)->kz;
+  *out_ko = TmpKBMap_get(tmp_kb, pos)->ko;
   return (*out_kz | *out_ko) != 0;
 }
 
@@ -803,7 +806,7 @@ typedef struct KBState
   int active;
   int max_tmp_pos;
   int max_var_pos;
-  TmpKB *tmp_kb;
+  TmpKBMap tmp_kb;
   VregAddrKB *var_addr;
   int *block_start_seen;
   uint8_t *backedge_target; /* a flag per instruction */
@@ -910,7 +913,7 @@ static void *kb_begin(IROptCtx *ctx)
     return st;
 
   st->active = 1;
-  st->tmp_kb = tcc_mallocz(sizeof(TmpKB) * (max_tmp_pos + 1));
+  TmpKBMap_init(&st->tmp_kb, max_tmp_pos + 1, NULL);
   st->var_addr = tcc_mallocz(sizeof(VregAddrKB) * (max_var_pos + 1));
   st->block_start_seen = tcc_mallocz(sizeof(int) * n);
   st->backedge_target = tcc_mallocz(n);
@@ -964,7 +967,7 @@ static void kb_end(IROptCtx *ctx)
   KBState *st = ctx->pass_state;
   if (!st)
     return;
-  tcc_free(st->tmp_kb);
+  TmpKBMap_cleanup(&st->tmp_kb);
   tcc_free(st->var_addr);
   tcc_free(st->block_start_seen);
   tcc_free(st->backedge_target);
@@ -1013,12 +1016,12 @@ static int kb_dest_track_tmp_addr(KBState *st, TCCIRState *ir, int op, int dpos,
       kb_is_direct_stackoff(s1_raw, 0))
   {
     int32_t off = (int32_t)irop_get_imm64_ex(ir, s1_raw);
-    st->tmp_kb[dpos].gen = st->current_gen;
-    st->tmp_kb[dpos].kz = 0;
-    st->tmp_kb[dpos].ko = 0;
-    st->tmp_kb[dpos].has_stack_off = 1;
-    st->tmp_kb[dpos].stack_off = off;
-    st->tmp_kb[dpos].has_const = 0;
+    TmpKBMap_mut(&st->tmp_kb, dpos)->gen = st->current_gen;
+    TmpKBMap_mut(&st->tmp_kb, dpos)->kz = 0;
+    TmpKBMap_mut(&st->tmp_kb, dpos)->ko = 0;
+    TmpKBMap_mut(&st->tmp_kb, dpos)->has_stack_off = 1;
+    TmpKBMap_mut(&st->tmp_kb, dpos)->stack_off = off;
+    TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 0;
     return 1;
   }
   /* ssa_rename rewrites `V <-- Addr[StackLoc] [STORE]` into `T <-- Addr[StackLoc] [LOAD]`,
@@ -1027,15 +1030,15 @@ static int kb_dest_track_tmp_addr(KBState *st, TCCIRState *ir, int op, int dpos,
       (op == TCCIR_OP_LOAD && kb_vreg_value_of(s1_raw) >= 0))
   {
     int32_t off;
-    if (vreg_addr_lookup(kb_vreg_value_of(s1_raw), st->tmp_kb, st->max_tmp_pos,
+    if (vreg_addr_lookup(kb_vreg_value_of(s1_raw), &st->tmp_kb, st->max_tmp_pos,
                          st->var_addr, st->max_var_pos, st->current_gen, &off))
     {
-      st->tmp_kb[dpos].gen = st->current_gen;
-      st->tmp_kb[dpos].kz = 0;
-      st->tmp_kb[dpos].ko = 0;
-      st->tmp_kb[dpos].has_stack_off = 1;
-      st->tmp_kb[dpos].stack_off = off;
-      st->tmp_kb[dpos].has_const = 0;
+      TmpKBMap_mut(&st->tmp_kb, dpos)->gen = st->current_gen;
+      TmpKBMap_mut(&st->tmp_kb, dpos)->kz = 0;
+      TmpKBMap_mut(&st->tmp_kb, dpos)->ko = 0;
+      TmpKBMap_mut(&st->tmp_kb, dpos)->has_stack_off = 1;
+      TmpKBMap_mut(&st->tmp_kb, dpos)->stack_off = off;
+      TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 0;
       return 1;
     }
   }
@@ -1043,7 +1046,7 @@ static int kb_dest_track_tmp_addr(KBState *st, TCCIRState *ir, int op, int dpos,
       irop_is_immediate(s2_raw) && !irop_is_sym(s2_raw) && !s2_raw.is_lval)
   {
     int32_t off;
-    if (vreg_addr_lookup(kb_vreg_value_of(s1_raw), st->tmp_kb, st->max_tmp_pos,
+    if (vreg_addr_lookup(kb_vreg_value_of(s1_raw), &st->tmp_kb, st->max_tmp_pos,
                          st->var_addr, st->max_var_pos, st->current_gen, &off))
     {
       int64_t delta = irop_get_imm64_ex(ir, s2_raw);
@@ -1052,12 +1055,12 @@ static int kb_dest_track_tmp_addr(KBState *st, TCCIRState *ir, int op, int dpos,
       int64_t new_off = (int64_t)off + delta;
       if (new_off >= INT32_MIN && new_off <= INT32_MAX)
       {
-        st->tmp_kb[dpos].gen = st->current_gen;
-        st->tmp_kb[dpos].kz = 0;
-        st->tmp_kb[dpos].ko = 0;
-        st->tmp_kb[dpos].has_stack_off = 1;
-        st->tmp_kb[dpos].stack_off = (int32_t)new_off;
-        st->tmp_kb[dpos].has_const = 0;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->gen = st->current_gen;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->kz = 0;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->ko = 0;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->has_stack_off = 1;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->stack_off = (int32_t)new_off;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 0;
         return 1;
       }
     }
@@ -1065,9 +1068,9 @@ static int kb_dest_track_tmp_addr(KBState *st, TCCIRState *ir, int op, int dpos,
   /* A frame address moved by an amount not followed: whatever gets the result
    * may write any slot */
   if ((op == TCCIR_OP_ADD || op == TCCIR_OP_SUB) &&
-      (kb_value_is_stack_addr(ir, s1_raw, st->tmp_kb, st->max_tmp_pos, st->var_addr, st->max_var_pos,
+      (kb_value_is_stack_addr(ir, s1_raw, &st->tmp_kb, st->max_tmp_pos, st->var_addr, st->max_var_pos,
                               st->current_gen) ||
-       kb_value_is_stack_addr(ir, s2_raw, st->tmp_kb, st->max_tmp_pos, st->var_addr, st->max_var_pos,
+       kb_value_is_stack_addr(ir, s2_raw, &st->tmp_kb, st->max_tmp_pos, st->var_addr, st->max_var_pos,
                               st->current_gen)))
     st->stack_addr_escaped = 1;
   return 0;
@@ -1084,11 +1087,11 @@ static int kb_dest_try_const_fold(KBState *st, TCCIRState *ir, int i, int op,
   uint64_t cv1 = 0, cv2 = 0, cres = 0;
   int h1 = 0, h2 = 0;
   if (irop_config[op].has_src1)
-    h1 = kb_operand_const_u64(ir, &s1, st->tmp_kb, st->max_tmp_pos,
+    h1 = kb_operand_const_u64(ir, &s1, &st->tmp_kb, st->max_tmp_pos,
                               st->current_gen, st->var_addr, st->max_var_pos,
                               st->stack_slots, st->n_stack_slots, &cv1);
   if (irop_config[op].has_src2)
-    h2 = kb_operand_const_u64(ir, &s2, st->tmp_kb, st->max_tmp_pos,
+    h2 = kb_operand_const_u64(ir, &s2, &st->tmp_kb, st->max_tmp_pos,
                               st->current_gen, st->var_addr, st->max_var_pos,
                               st->stack_slots, st->n_stack_slots, &cv2);
   if (!(h1 && (!irop_config[op].has_src2 || h2) &&
@@ -1122,11 +1125,11 @@ static int kb_dest_try_const_fold(KBState *st, TCCIRState *ir, int i, int op,
     tcc_ir_set_src2_none(ir, i);
     (*changes)++;
   }
-  st->tmp_kb[dpos].gen = st->current_gen;
-  st->tmp_kb[dpos].kz = ~(uint32_t)cres;
-  st->tmp_kb[dpos].ko = (uint32_t)cres;
-  st->tmp_kb[dpos].const_val = cres;
-  st->tmp_kb[dpos].has_const = 1;
+  TmpKBMap_mut(&st->tmp_kb, dpos)->gen = st->current_gen;
+  TmpKBMap_mut(&st->tmp_kb, dpos)->kz = ~(uint32_t)cres;
+  TmpKBMap_mut(&st->tmp_kb, dpos)->ko = (uint32_t)cres;
+  TmpKBMap_mut(&st->tmp_kb, dpos)->const_val = cres;
+  TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 1;
   return 1;
 }
 
@@ -1150,10 +1153,10 @@ static int kb_low32_of(const KBState *st, TCCIRState *ir, const IROperand *op,
     {
       int sp = TCCIR_DECODE_VREG_POSITION(vr);
       if (sp >= 0 && sp <= st->max_tmp_pos &&
-          st->tmp_kb[sp].gen == st->current_gen && st->tmp_kb[sp].is_low32)
+          TmpKBMap_get(&st->tmp_kb, sp)->gen == st->current_gen && TmpKBMap_get(&st->tmp_kb, sp)->is_low32)
       {
-        *kz = st->tmp_kb[sp].kz;
-        *ko = st->tmp_kb[sp].ko;
+        *kz = TmpKBMap_get(&st->tmp_kb, sp)->kz;
+        *ko = TmpKBMap_get(&st->tmp_kb, sp)->ko;
         return 1;
       }
     }
@@ -1174,11 +1177,11 @@ static int kb_dest_track_wide_dest(KBState *st, TCCIRState *ir, int op, int dpos
       int64_t amt = irop_get_imm64_ex(ir, s2);
       if (amt >= 32)
       {
-        st->tmp_kb[dpos].gen = st->current_gen;
-        st->tmp_kb[dpos].kz = 0xFFFFFFFFu;
-        st->tmp_kb[dpos].ko = 0;
-        st->tmp_kb[dpos].has_const = 0;
-        st->tmp_kb[dpos].is_low32 = 1;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->gen = st->current_gen;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->kz = 0xFFFFFFFFu;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->ko = 0;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 0;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->is_low32 = 1;
         return 0;
       }
     }
@@ -1193,11 +1196,11 @@ static int kb_dest_track_wide_dest(KBState *st, TCCIRState *ir, int op, int dpos
         uint32_t dkz64, dko64;
         if (kb_compute(op, a_kz64, a_ko64, b_kz64, b_ko64, &dkz64, &dko64))
         {
-          st->tmp_kb[dpos].gen = st->current_gen;
-          st->tmp_kb[dpos].kz = dkz64;
-          st->tmp_kb[dpos].ko = dko64;
-          st->tmp_kb[dpos].has_const = 0;
-          st->tmp_kb[dpos].is_low32 = 1;
+          TmpKBMap_mut(&st->tmp_kb, dpos)->gen = st->current_gen;
+          TmpKBMap_mut(&st->tmp_kb, dpos)->kz = dkz64;
+          TmpKBMap_mut(&st->tmp_kb, dpos)->ko = dko64;
+          TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 0;
+          TmpKBMap_mut(&st->tmp_kb, dpos)->is_low32 = 1;
           return 0;
         }
       }
@@ -1207,16 +1210,16 @@ static int kb_dest_track_wide_dest(KBState *st, TCCIRState *ir, int op, int dpos
       uint32_t kz, ko;
       if (irop_has_vreg(s1) && kb_low32_of(st, ir, &s1, &kz, &ko))
       {
-        st->tmp_kb[dpos].gen = st->current_gen;
-        st->tmp_kb[dpos].kz = kz;
-        st->tmp_kb[dpos].ko = ko;
-        st->tmp_kb[dpos].has_const = 0;
-        st->tmp_kb[dpos].is_low32 = 1;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->gen = st->current_gen;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->kz = kz;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->ko = ko;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 0;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->is_low32 = 1;
         return 0;
       }
     }
   }
-  st->tmp_kb[dpos].gen = 0;
+  TmpKBMap_mut(&st->tmp_kb, dpos)->gen = 0;
   return 0;
 }
 
@@ -1255,10 +1258,10 @@ static int kb_dest_narrow_wide_src(KBState *st, TCCIRState *ir, int i, int op,
       if (TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP) continue;
       int sp = TCCIR_DECODE_VREG_POSITION(vr);
       if (sp < 0 || sp > st->max_tmp_pos) continue;
-      if (st->tmp_kb[sp].gen != st->current_gen || !st->tmp_kb[sp].is_low32) continue;
-      if ((st->tmp_kb[sp].kz | st->tmp_kb[sp].ko) != 0xFFFFFFFFu) continue;
+      if (TmpKBMap_get(&st->tmp_kb, sp)->gen != st->current_gen || !TmpKBMap_get(&st->tmp_kb, sp)->is_low32) continue;
+      if ((TmpKBMap_get(&st->tmp_kb, sp)->kz | TmpKBMap_get(&st->tmp_kb, sp)->ko) != 0xFFFFFFFFu) continue;
       which = side;
-      low32_val = (int32_t)st->tmp_kb[sp].ko;
+      low32_val = (int32_t)TmpKBMap_get(&st->tmp_kb, sp)->ko;
       break;
     }
     if (which)
@@ -1280,13 +1283,13 @@ static int kb_dest_narrow_wide_src(KBState *st, TCCIRState *ir, int i, int op,
           (*s1_btype == IROP_BTYPE_FLOAT64) || (*s2_btype == IROP_BTYPE_FLOAT64);
       if (still_wide)
       {
-        st->tmp_kb[dpos].gen = 0;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->gen = 0;
         return 1;
       }
       return 0;
     }
   }
-  st->tmp_kb[dpos].gen = 0;
+  TmpKBMap_mut(&st->tmp_kb, dpos)->gen = 0;
   return 1;
 }
 
@@ -1308,12 +1311,12 @@ static int kb_dest_scalar_compute(KBState *st, TCCIRState *ir, int i, int op,
    * CMP+SETIF+TEST_ZERO+JUMPIF into a plain conditional branch. */
   if (op == TCCIR_OP_SETIF && dest_btype != IROP_BTYPE_INT64)
   {
-    st->tmp_kb[dpos].gen = st->current_gen;
-    st->tmp_kb[dpos].kz = 0xFFFFFFFEu;
-    st->tmp_kb[dpos].ko = 0;
-    st->tmp_kb[dpos].has_const = 0;
-    st->tmp_kb[dpos].has_stack_off = 0;
-    st->tmp_kb[dpos].is_low32 = 0;
+    TmpKBMap_mut(&st->tmp_kb, dpos)->gen = st->current_gen;
+    TmpKBMap_mut(&st->tmp_kb, dpos)->kz = 0xFFFFFFFEu;
+    TmpKBMap_mut(&st->tmp_kb, dpos)->ko = 0;
+    TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 0;
+    TmpKBMap_mut(&st->tmp_kb, dpos)->has_stack_off = 0;
+    TmpKBMap_mut(&st->tmp_kb, dpos)->is_low32 = 0;
     return 0;
   }
 
@@ -1322,12 +1325,12 @@ static int kb_dest_scalar_compute(KBState *st, TCCIRState *ir, int i, int op,
   {
     int suppress_load_kb = 0;
     if (op == TCCIR_OP_LOAD &&
-        kb_load_feeds_same_slot_store(ir, i, s1, dest, st->tmp_kb,
+        kb_load_feeds_same_slot_store(ir, i, s1, dest, &st->tmp_kb,
                                       st->max_tmp_pos, st->var_addr, st->max_var_pos,
                                       st->current_gen))
     {
       suppress_load_kb = 1;
-      if (kb_operand(ir, s1, st->tmp_kb, st->max_tmp_pos, st->current_gen,
+      if (kb_operand(ir, s1, &st->tmp_kb, st->max_tmp_pos, st->current_gen,
                      st->var_addr, st->max_var_pos,
                      st->stack_slots, st->n_stack_slots, &a_kz, &a_ko))
       {
@@ -1340,7 +1343,7 @@ static int kb_dest_scalar_compute(KBState *st, TCCIRState *ir, int i, int op,
 
     if (!suppress_load_kb)
     {
-      have_kb = kb_operand(ir, s1, st->tmp_kb, st->max_tmp_pos, st->current_gen,
+      have_kb = kb_operand(ir, s1, &st->tmp_kb, st->max_tmp_pos, st->current_gen,
                            st->var_addr, st->max_var_pos,
                            st->stack_slots, st->n_stack_slots, &a_kz, &a_ko);
       if (have_kb && op == TCCIR_OP_LOAD)
@@ -1349,10 +1352,10 @@ static int kb_dest_scalar_compute(KBState *st, TCCIRState *ir, int i, int op,
   }
   else if (op == TCCIR_OP_AND || op == TCCIR_OP_OR || op == TCCIR_OP_XOR)
   {
-    int h1 = kb_operand(ir, s1, st->tmp_kb, st->max_tmp_pos, st->current_gen,
+    int h1 = kb_operand(ir, s1, &st->tmp_kb, st->max_tmp_pos, st->current_gen,
                         st->var_addr, st->max_var_pos,
                         st->stack_slots, st->n_stack_slots, &a_kz, &a_ko);
-    int h2 = kb_operand(ir, s2, st->tmp_kb, st->max_tmp_pos, st->current_gen,
+    int h2 = kb_operand(ir, s2, &st->tmp_kb, st->max_tmp_pos, st->current_gen,
                         st->var_addr, st->max_var_pos,
                         st->stack_slots, st->n_stack_slots, &b_kz, &b_ko);
     have_kb = h1 || h2;
@@ -1391,12 +1394,12 @@ static int kb_dest_scalar_compute(KBState *st, TCCIRState *ir, int i, int op,
           LOG_IR_GEN("OPTIMIZE: knownbits AND #%x identity -> copy at i=%d (kz=%08x)",
                      mask, i, kz);
           changes++;
-          st->tmp_kb[dpos].gen = st->current_gen;
-          st->tmp_kb[dpos].kz = kz;
-          st->tmp_kb[dpos].ko = (keep_pos == 1) ? a_ko : b_ko;
-          st->tmp_kb[dpos].has_const = 0;
-          st->tmp_kb[dpos].has_stack_off = 0;
-          st->tmp_kb[dpos].is_low32 = 0;
+          TmpKBMap_mut(&st->tmp_kb, dpos)->gen = st->current_gen;
+          TmpKBMap_mut(&st->tmp_kb, dpos)->kz = kz;
+          TmpKBMap_mut(&st->tmp_kb, dpos)->ko = (keep_pos == 1) ? a_ko : b_ko;
+          TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 0;
+          TmpKBMap_mut(&st->tmp_kb, dpos)->has_stack_off = 0;
+          TmpKBMap_mut(&st->tmp_kb, dpos)->is_low32 = 0;
           return changes;
         }
       }
@@ -1404,10 +1407,10 @@ static int kb_dest_scalar_compute(KBState *st, TCCIRState *ir, int i, int op,
   }
   else if (op == TCCIR_OP_ADD || op == TCCIR_OP_SUB)
   {
-    int h1 = kb_operand(ir, s1, st->tmp_kb, st->max_tmp_pos, st->current_gen,
+    int h1 = kb_operand(ir, s1, &st->tmp_kb, st->max_tmp_pos, st->current_gen,
                         st->var_addr, st->max_var_pos,
                         st->stack_slots, st->n_stack_slots, &a_kz, &a_ko);
-    int h2 = kb_operand(ir, s2, st->tmp_kb, st->max_tmp_pos, st->current_gen,
+    int h2 = kb_operand(ir, s2, &st->tmp_kb, st->max_tmp_pos, st->current_gen,
                         st->var_addr, st->max_var_pos,
                         st->stack_slots, st->n_stack_slots, &b_kz, &b_ko);
     have_kb = h1 && h2;
@@ -1429,17 +1432,17 @@ static int kb_dest_scalar_compute(KBState *st, TCCIRState *ir, int i, int op,
         q->op = TCCIR_OP_ASSIGN;
         tcc_ir_set_src1(ir, i, imm);
         tcc_ir_set_src2_none(ir, i);
-        st->tmp_kb[dpos].gen = st->current_gen;
-        st->tmp_kb[dpos].kz = 0xFFFFFFFFu;
-        st->tmp_kb[dpos].ko = 0;
-        st->tmp_kb[dpos].has_const = 0;
-        st->tmp_kb[dpos].is_low32 = 0;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->gen = st->current_gen;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->kz = 0xFFFFFFFFu;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->ko = 0;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 0;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->is_low32 = 0;
         changes++;
         return changes;
       }
       else if (amt >= 0 && amt < 32)
       {
-        int h1 = kb_operand(ir, s1, st->tmp_kb, st->max_tmp_pos, st->current_gen,
+        int h1 = kb_operand(ir, s1, &st->tmp_kb, st->max_tmp_pos, st->current_gen,
                             st->var_addr, st->max_var_pos,
                             st->stack_slots, st->n_stack_slots, &a_kz, &a_ko);
         if (!h1) { a_kz = 0; a_ko = 0; }
@@ -1476,30 +1479,30 @@ static int kb_dest_scalar_compute(KBState *st, TCCIRState *ir, int i, int op,
             "OPTIMIZE: knownbits fold TMP:%d = #%d at i=%d (kz=%08x ko=%08x)",
             dpos, val, i, dkz, dko);
         changes++;
-        st->tmp_kb[dpos].gen = st->current_gen;
-        st->tmp_kb[dpos].kz = ~(uint32_t)val;
-        st->tmp_kb[dpos].ko = (uint32_t)val;
-        st->tmp_kb[dpos].const_val = (uint32_t)val;
-        st->tmp_kb[dpos].has_const = 1;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->gen = st->current_gen;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->kz = ~(uint32_t)val;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->ko = (uint32_t)val;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->const_val = (uint32_t)val;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 1;
         return changes;
       }
-      st->tmp_kb[dpos].gen = st->current_gen;
-      st->tmp_kb[dpos].kz = dkz;
-      st->tmp_kb[dpos].ko = dko;
+      TmpKBMap_mut(&st->tmp_kb, dpos)->gen = st->current_gen;
+      TmpKBMap_mut(&st->tmp_kb, dpos)->kz = dkz;
+      TmpKBMap_mut(&st->tmp_kb, dpos)->ko = dko;
       if (((dkz | dko) == 0xFFFFFFFFu) && suppress_rewrite)
       {
-        st->tmp_kb[dpos].const_val = (uint32_t)dko;
-        st->tmp_kb[dpos].has_const = 1;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->const_val = (uint32_t)dko;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 1;
       }
       else
       {
-        st->tmp_kb[dpos].has_const = 0;
+        TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 0;
       }
       return changes;
     }
   }
 
-  st->tmp_kb[dpos].gen = 0;
+  TmpKBMap_mut(&st->tmp_kb, dpos)->gen = 0;
   return changes;
 }
 
@@ -1531,8 +1534,8 @@ static int kb_handle_dest(KBState *st, TCCIRState *ir, int i)
   if (kb_dest_track_tmp_addr(st, ir, op, dpos, s1_raw, s2_raw))
     return 0;
 
-  st->tmp_kb[dpos].has_stack_off = 0;
-  st->tmp_kb[dpos].has_const = 0;
+  TmpKBMap_mut(&st->tmp_kb, dpos)->has_stack_off = 0;
+  TmpKBMap_mut(&st->tmp_kb, dpos)->has_const = 0;
 
   IROperand s1 = s1_raw;
   IROperand s2 = s2_raw;
@@ -1615,7 +1618,7 @@ OPT_GEN_FLAT(kb_store, TCCIR_OP_STORE)
   IROperand src1 = tcc_ir_op_get_src1(ir, q);
   int dest_btype = irop_get_btype(dest);
 
-  if (kb_value_is_stack_addr(ir, src1, st->tmp_kb, st->max_tmp_pos,
+  if (kb_value_is_stack_addr(ir, src1, &st->tmp_kb, st->max_tmp_pos,
                              st->var_addr, st->max_var_pos, st->current_gen))
     st->stack_addr_escaped = 1;
   st->stack_dirty_since_split = 1;
@@ -1623,7 +1626,7 @@ OPT_GEN_FLAT(kb_store, TCCIR_OP_STORE)
   int32_t stack_off = INT32_MIN;
   int have_off = 0;
 
-  have_off = kb_lval_stack_off(ir, dest, st->tmp_kb, st->max_tmp_pos, st->var_addr,
+  have_off = kb_lval_stack_off(ir, dest, &st->tmp_kb, st->max_tmp_pos, st->var_addr,
                                st->max_var_pos, st->current_gen, &stack_off);
 
   if (dest_btype == IROP_BTYPE_INT64 || dest_btype == IROP_BTYPE_FLOAT32 ||
@@ -1645,7 +1648,7 @@ OPT_GEN_FLAT(kb_store, TCCIR_OP_STORE)
     kb_invalidate_overlapping_slots(st, stack_off, width, 1);
 
     uint32_t kz, ko;
-    if (kb_operand(ir, src1, st->tmp_kb, st->max_tmp_pos, st->current_gen,
+    if (kb_operand(ir, src1, &st->tmp_kb, st->max_tmp_pos, st->current_gen,
                    st->var_addr, st->max_var_pos,
                    st->stack_slots, st->n_stack_slots, &kz, &ko))
     {
@@ -1681,7 +1684,7 @@ OPT_GEN_FLAT(kb_store_indexed, TCCIR_OP_STORE_INDEXED)
   IROperand sc   = tcc_ir_op_get_scale(ir, q);
   int32_t base_off;
 
-  if (kb_base_stack_off(ir, base, st->tmp_kb, st->max_tmp_pos, st->var_addr,
+  if (kb_base_stack_off(ir, base, &st->tmp_kb, st->max_tmp_pos, st->var_addr,
                         st->max_var_pos, st->current_gen, &base_off) &&
       irop_is_immediate(idx) && !irop_is_sym(idx) &&
       irop_is_immediate(sc) && !irop_is_sym(sc))
@@ -1709,7 +1712,7 @@ OPT_GEN_FLAT(kb_call, TCCIR_OP_FUNCCALLVAL)
     return 0;
   TCCIRState *ir = ctx->ir;
 
-  if (kb_call_exposes_stack_addr(ir, i, st->tmp_kb, st->max_tmp_pos,
+  if (kb_call_exposes_stack_addr(ir, i, &st->tmp_kb, st->max_tmp_pos,
                                  st->var_addr, st->max_var_pos, st->current_gen))
     st->stack_addr_escaped = 1;
   /* or an argument the address reaches by arithmetic the lattice lost */
@@ -1760,7 +1763,7 @@ OPT_GEN_FLAT(kb_test_zero, TCCIR_OP_TEST_ZERO)
 
   IROperand src1 = tcc_ir_op_get_src1(ir, q);
   uint32_t kz, ko;
-  if (!(kb_operand(ir, src1, st->tmp_kb, st->max_tmp_pos, st->current_gen,
+  if (!(kb_operand(ir, src1, &st->tmp_kb, st->max_tmp_pos, st->current_gen,
                    st->var_addr, st->max_var_pos,
                    st->stack_slots, st->n_stack_slots, &kz, &ko) &&
         ko != 0))
@@ -1820,7 +1823,7 @@ static int kb_cmp_fold_lval_operands(KBState *st, TCCIRState *ir, int i,
         sop_btype == IROP_BTYPE_STRUCT)
       continue;
     uint64_t cv;
-    if (!kb_operand_const_u64(ir, &sop, st->tmp_kb, st->max_tmp_pos, st->current_gen,
+    if (!kb_operand_const_u64(ir, &sop, &st->tmp_kb, st->max_tmp_pos, st->current_gen,
                               st->var_addr, st->max_var_pos,
                               st->stack_slots, st->n_stack_slots, &cv))
       continue;
@@ -1874,7 +1877,7 @@ static int kb_cmp_fold_sign_branch(KBState *st, TCCIRState *ir, int i,
         tcc_ir_op_src2_btype(ir, q) == IROP_BTYPE_INT32 &&
         tcc_ir_op_src2_is_imm(ir, q) && !tcc_ir_op_src2_is_sym(ir, q) &&
         tcc_ir_op_src2_imm(ir, q) == 0 &&
-        kb_operand(ir, cmp_src1, st->tmp_kb, st->max_tmp_pos, st->current_gen,
+        kb_operand(ir, cmp_src1, &st->tmp_kb, st->max_tmp_pos, st->current_gen,
                    st->var_addr, st->max_var_pos,
                    st->stack_slots, st->n_stack_slots, &kz, &ko)))
     return 0;
@@ -1922,7 +1925,7 @@ static int kb_cmp_fold_const_eq_neq(KBState *st, TCCIRState *ir, int i,
   if (!(irop_get_btype(cmp_src1) == IROP_BTYPE_INT32 &&
         irop_get_btype(cmp_src2) == IROP_BTYPE_INT32 &&
         irop_is_immediate(cmp_src2) && !irop_is_sym(cmp_src2) &&
-        kb_operand(ir, cmp_src1, st->tmp_kb, st->max_tmp_pos, st->current_gen,
+        kb_operand(ir, cmp_src1, &st->tmp_kb, st->max_tmp_pos, st->current_gen,
                    st->var_addr, st->max_var_pos,
                    st->stack_slots, st->n_stack_slots, &kz, &ko)))
     return 0;
