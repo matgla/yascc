@@ -1362,6 +1362,11 @@ int is_valid_opcode(thumb_opcode op)
   return (op.size == 2 || op.size == 4);
 }
 
+int tcc_gen_machine_const_needs_pool(int32_t value)
+{
+  return (uint32_t)value > 0xFFFFu && (uint32_t)~value > 0xFFFFu;
+}
+
 /* The opcodes ot_check() was asked to emit, for tests that read them back. */
 thumb_opcode ut_ot_log[UT_OT_LOG_MAX];
 int ut_ot_log_n;

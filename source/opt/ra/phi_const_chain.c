@@ -143,12 +143,15 @@ int ra_fold_phi_const_chain(TCCIRState *ir)
     if (def_count[u_dest_pos] < 2) continue;
 
     IRQuadCompact *def_q = &ir->compact_instructions[j];
-    if (def_q->op != TCCIR_OP_ASSIGN) continue;
+    if (def_q->op != TCCIR_OP_ASSIGN &&
+        !(def_q->op == TCCIR_OP_LOAD && tcc_state && TCC_OPT(tcc_state, optimize) >= 1))
+      continue;
 
     IROperand def_src = tcc_ir_op_get_src1(ir, def_q);
     /* Constant-like sources only: an is_lval memory read would need its load width preserved when the use's dest btype differs. */
     if (def_src.is_lval || irop_is_llocal(def_src)) continue;
     int dtag = def_src.tag;
+    if (def_q->op == TCCIR_OP_LOAD && dtag == IROP_TAG_STACKOFF) continue;
     int safe_const = (dtag == IROP_TAG_IMM32 || dtag == IROP_TAG_F32 ||
                       dtag == IROP_TAG_I64 || dtag == IROP_TAG_F64 ||
                       dtag == IROP_TAG_SYMREF || dtag == IROP_TAG_STACKOFF);

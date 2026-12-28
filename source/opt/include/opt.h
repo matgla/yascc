@@ -398,6 +398,9 @@ int tcc_ir_insert_instruction_before(struct TCCIRState *ir, int before_idx, stru
 /* Returns 1 and fills value/btype when the optimized IR reduces to a constant return value. */
 int tcc_ir_detect_const_result(struct TCCIRState *ir, int64_t *value, int *btype);
 
+/* Target fusions and post-SSA shapes run once phi nodes have been resolved. */
+void tcc_ir_opt_run_post_ssa_passes(struct TCCIRState *ir);
+
 void tcc_ir_cache_const_result(struct TCCState *s, int func_token, int64_t value, int btype);
 int tcc_ir_lookup_const_result(struct TCCState *s, int func_token, int64_t *value, int *btype);
 

@@ -1715,7 +1715,78 @@ static void fold_retarget_src1(IRSSAOptCtx *ctx, int i, IROperand old, IROperand
   opt_dsl_add_use(ctx, &w, i);
 }
 
-/* `d <- (PACK64 a b) [ASSIGN]` into a word is `d <- a`. */
+/* Unwrap a 64-bit operand whose low 32 bits come from a word `w` (either a
+ * 32-bit operand directly, or a single-def ZEXT / widening ASSIGN of a 32-bit
+ * word). */
+static int fold_low32_word(IRSSAOptCtx *ctx, IROperand op, int at, IROperand *out_w)
+{
+  if (op.is_lval)
+    return 0;
+  if (irop_get_btype(op) == IROP_BTYPE_INT32)
+  {
+    *out_w = op;
+    return 1;
+  }
+  if (irop_get_btype(op) != IROP_BTYPE_INT64)
+    return 0;
+  IRQuadCompact *dq = fold_single_dom_def(ctx, op, at);
+  if (!dq || tcc_ir_barrel_shift_at(ctx->ir, dq))
+    return 0;
+  if (dq->op != TCCIR_OP_ZEXT && dq->op != TCCIR_OP_ASSIGN)
+    return 0;
+  IROperand s = tcc_ir_op_get_src1(ctx->ir, dq);
+  if (s.is_lval || irop_get_btype(s) != IROP_BTYPE_INT32)
+    return 0;
+  *out_w = s;
+  return 1;
+}
+
+/* Match plain unfused `(hi_src SHL #k) OP s_lo` (OP in OR/XOR/ADD, 64-bit,
+ * k >= 32).  Returns the shift count k (>= 32) or 0. */
+static int fold_match_plain_pair64(IRSSAOptCtx *ctx, IRQuadCompact *dq, IROperand *out_s_lo, IROperand *out_hi_src)
+{
+  TCCIRState *ir = ctx->ir;
+  if (!dq || tcc_ir_barrel_shift_at(ir, dq))
+    return 0;
+  if (dq->op != TCCIR_OP_OR && dq->op != TCCIR_OP_XOR && dq->op != TCCIR_OP_ADD)
+    return 0;
+  if (irop_get_btype(tcc_ir_op_get_dest(ir, dq)) != IROP_BTYPE_INT64)
+    return 0;
+  IROperand s1 = tcc_ir_op_get_src1(ir, dq), s2 = tcc_ir_op_get_src2(ir, dq);
+  if (s1.is_lval || s2.is_lval)
+    return 0;
+  int didx = fold_def_index(ctx, dq);
+  for (int side = 0; side < 2; side++)
+  {
+    IROperand s_shl = side == 0 ? s1 : s2;
+    IROperand s_lo = side == 0 ? s2 : s1;
+    IRQuadCompact *shq = fold_def_if(ctx, s_shl, didx, TCCIR_OP_SHL);
+    if (!shq)
+      continue;
+    int32_t k;
+    if (!fold_read_imm32(ir, tcc_ir_op_get_src2(ir, shq), &k) || k < 32 || k >= 64)
+      continue;
+    IROperand hs = tcc_ir_op_get_src1(ir, shq);
+    if (hs.is_lval)
+      continue;
+    *out_s_lo = s_lo;
+    *out_hi_src = hs;
+    return (int)k;
+  }
+  return 0;
+}
+
+typedef struct
+{
+  uint64_t kz, ko;
+} FoldKB64;
+
+#define FOLD_KB64_NONE ((FoldKB64){0, 0})
+
+static FoldKB64 fold_kb64(IRSSAOptCtx *ctx, IROperand op, int at, int depth, int *budget);
+
+/* `d <- (PACK64 a b) [ASSIGN]` (or plain `((b << k) | a)`, k >= 32) into a
+ * word is `d <- a`. */
 static int fold_assign_lo_word(IRSSAOptCtx *ctx, int i)
 {
   TCCIRState *ir = ctx->ir;
@@ -1726,16 +1797,36 @@ static int fold_assign_lo_word(IRSSAOptCtx *ctx, int i)
       irop_get_btype(src) != IROP_BTYPE_INT64)
     return 0;
   IRQuadCompact *pq = fold_def_if(ctx, src, i, TCCIR_OP_PACK64);
-  if (!pq)
-    return 0;
-  IROperand lo = tcc_ir_op_get_src1(ir, pq);
-  if (!fold_word_stable(ctx, lo))
-    return 0;
-  fold_retarget_src1(ctx, i, src, lo);
-  return 1;
+  if (pq)
+  {
+    IROperand lo = tcc_ir_op_get_src1(ir, pq);
+    if (!fold_word_stable(ctx, lo))
+      return 0;
+    fold_retarget_src1(ctx, i, src, lo);
+    return 1;
+  }
+  IRQuadCompact *dq = fold_single_dom_def(ctx, src, i);
+  IROperand s_lo, hi_src, w_lo;
+  if (fold_match_plain_pair64(ctx, dq, &s_lo, &hi_src) >= 32)
+  {
+    int didx = fold_def_index(ctx, dq);
+    if (fold_low32_word(ctx, s_lo, didx, &w_lo) && fold_word_stable(ctx, w_lo))
+    {
+      fold_retarget_src1(ctx, i, src, w_lo);
+      return 1;
+    }
+    if (irop_get_btype(s_lo) == IROP_BTYPE_INT64 &&
+        (fold_single_def_temp(ctx, s_lo) || fold_param_unwritten(ctx, s_lo)))
+    {
+      fold_retarget_src1(ctx, i, src, s_lo);
+      return 1;
+    }
+  }
+  return 0;
 }
 
-/* `(PACK64 a b) SHR #32` is `PACK64 b #0`. */
+/* `(PACK64 a b) SHR #32` is `PACK64 b #0`; plain `((b << 32) | ZEXT(a)) SHR #32`
+ * is `ZEXT b`. */
 static int fold_shr_pack64(IRSSAOptCtx *ctx, int i)
 {
   TCCIRState *ir = ctx->ir;
@@ -1746,14 +1837,71 @@ static int fold_shr_pack64(IRSSAOptCtx *ctx, int i)
   if (src.is_lval)
     return 0;
   IRQuadCompact *pq = fold_def_if(ctx, src, i, TCCIR_OP_PACK64);
-  if (!pq)
+  if (pq)
+  {
+    IROperand hi = tcc_ir_op_get_src2(ir, pq);
+    if (!fold_word_stable(ctx, hi))
+      return 0;
+    q->op = TCCIR_OP_PACK64;
+    fold_retarget_src1(ctx, i, src, hi);
+    tcc_ir_set_src2(ir, i, irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
+    return 1;
+  }
+  IRQuadCompact *dq = fold_single_dom_def(ctx, src, i);
+  IROperand s_lo, hi_src, w_hi;
+  if (fold_match_plain_pair64(ctx, dq, &s_lo, &hi_src) == 32)
+  {
+    int didx = fold_def_index(ctx, dq);
+    int budget = 24;
+    if ((fold_kb64(ctx, s_lo, didx, 4, &budget).kz & 0xFFFFFFFF00000000ull) == 0xFFFFFFFF00000000ull &&
+        fold_low32_word(ctx, hi_src, didx, &w_hi) && w_hi.tag == IROP_TAG_VREG && fold_word_stable(ctx, w_hi))
+    {
+      q->op = TCCIR_OP_ZEXT;
+      fold_retarget_src1(ctx, i, src, w_hi);
+      tcc_ir_set_src2(ir, i, IROP_NONE);
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Plain unfused `(((x SHR #32) [ASSIGN:i32]) << 32) | ZEXT(x [ASSIGN:i32])` is x. */
+static int fold_plain_pair_of_halves(IRSSAOptCtx *ctx, int i)
+{
+  TCCIRState *ir = ctx->ir;
+  IRQuadCompact *q = &ir->compact_instructions[i];
+  IROperand dest = tcc_ir_op_get_dest(ir, q);
+  if (!is_value_dest(dest) || irop_get_btype(dest) != IROP_BTYPE_INT64)
     return 0;
-  IROperand hi = tcc_ir_op_get_src2(ir, pq);
-  if (!fold_word_stable(ctx, hi))
+  IROperand s_lo, hi_src, a, b;
+  if (fold_match_plain_pair64(ctx, q, &s_lo, &hi_src) != 32)
     return 0;
-  q->op = TCCIR_OP_PACK64;
-  fold_retarget_src1(ctx, i, src, hi);
-  tcc_ir_set_src2(ir, i, irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
+  int budget = 24;
+  if ((fold_kb64(ctx, s_lo, i, 4, &budget).kz & 0xFFFFFFFF00000000ull) != 0xFFFFFFFF00000000ull)
+    return 0;
+  if (!fold_low32_word(ctx, s_lo, i, &a) || !fold_low32_word(ctx, hi_src, i, &b))
+    return 0;
+  IRQuadCompact *da = fold_def_if(ctx, a, i, TCCIR_OP_ASSIGN);
+  IRQuadCompact *db = fold_def_if(ctx, b, i, TCCIR_OP_ASSIGN);
+  if (!da || !db || irop_get_btype(tcc_ir_op_get_dest(ir, da)) != IROP_BTYPE_INT32 ||
+      irop_get_btype(tcc_ir_op_get_dest(ir, db)) != IROP_BTYPE_INT32)
+    return 0;
+  IROperand x = tcc_ir_op_get_src1(ir, da), y = tcc_ir_op_get_src1(ir, db);
+  if (x.is_lval || y.is_lval || irop_get_btype(x) != IROP_BTYPE_INT64 || !fold_single_def_temp(ctx, x))
+    return 0;
+  IRQuadCompact *sq = fold_def_if(ctx, y, fold_def_index(ctx, db), TCCIR_OP_SHR);
+  if (!sq || !fold_is_hi_shift(ir, sq))
+    return 0;
+  IROperand sx = tcc_ir_op_get_src1(ir, sq);
+  if (sx.is_lval || irop_get_vreg(sx) != irop_get_vreg(x))
+    return 0;
+  IROperand s1 = tcc_ir_op_get_src1(ir, q), s2 = tcc_ir_op_get_src2(ir, q);
+  opt_dsl_drop_use(ctx, &s1, i);
+  opt_dsl_drop_use(ctx, &s2, i);
+  q->op = TCCIR_OP_ASSIGN;
+  tcc_ir_set_src1(ir, i, x);
+  opt_dsl_add_use(ctx, &x, i);
+  tcc_ir_set_src2(ir, i, IROP_NONE);
   return 1;
 }
 
@@ -1808,12 +1956,6 @@ static int fold_pack64_of_halves(IRSSAOptCtx *ctx, int i)
  *
  * A demand-driven walk over single dominating defs, as fold_maybe_set_bits is
  * for words: per bit, known zero (kz) or known one (ko). */
-typedef struct
-{
-  uint64_t kz, ko;
-} FoldKB64;
-
-#define FOLD_KB64_NONE ((FoldKB64){0, 0})
 
 /* A word operand of a 64-bit op, its bits under `width_mask` (`zext`: a ZEXT
  * from that width, whose high bits are zero by definition).  A register word
@@ -1844,8 +1986,6 @@ static FoldKB64 fold_kb64_word(IRSSAOptCtx *ctx, IROperand op, int at, uint32_t 
     r.kz |= 0xFFFFFFFF00000000ull;
   return r;
 }
-
-static FoldKB64 fold_kb64(IRSSAOptCtx *ctx, IROperand op, int at, int depth, int *budget);
 
 /* The known bits of `q`'s 64-bit result, from its operands at `at`. */
 static FoldKB64 fold_kb64_result(IRSSAOptCtx *ctx, IRQuadCompact *q, int at, int depth, int *budget)
@@ -1977,7 +2117,8 @@ static int fold_binary_by_op(IRSSAOptCtx *ctx, const IRQuadCompact *q, int i)
   case TCCIR_OP_ADD:
     return opt_dsl_dispatch_fold_symref_addend(ctx, i) ||
            opt_dsl_dispatch_fold_const_eval(ctx, i) ||
-           opt_dsl_dispatch_fold_identity(ctx, i);
+           opt_dsl_dispatch_fold_identity(ctx, i) ||
+           fold_plain_pair_of_halves(ctx, i);
   case TCCIR_OP_SUB:
     return opt_dsl_dispatch_fold_symref_addend(ctx, i) ||
            opt_dsl_dispatch_fold_const_eval(ctx, i) ||
@@ -2006,12 +2147,14 @@ static int fold_binary_by_op(IRSSAOptCtx *ctx, const IRQuadCompact *q, int i)
            opt_dsl_dispatch_fold_bitcomp(ctx, i) ||
            opt_dsl_dispatch_fold_absorb(ctx, i) ||
            opt_dsl_dispatch_fold_identity(ctx, i) ||
+           fold_plain_pair_of_halves(ctx, i) ||
            fold_known_bits64(ctx, i);
   case TCCIR_OP_XOR:
     return opt_dsl_dispatch_fold_const_eval(ctx, i) ||
            opt_dsl_dispatch_fold_x_op_x(ctx, i) ||
            opt_dsl_dispatch_fold_xor_cancel(ctx, i) ||
            opt_dsl_dispatch_fold_identity(ctx, i) ||
+           fold_plain_pair_of_halves(ctx, i) ||
            fold_known_bits64(ctx, i);
   case TCCIR_OP_SHL:
   case TCCIR_OP_SAR:

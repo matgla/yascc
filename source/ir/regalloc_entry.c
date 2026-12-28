@@ -2421,29 +2421,11 @@ static void ra_rebuild_cfg(TCCIRState *ir, IRCFG **cfg, IRSSAState *ssa)
   memset(ssa->block_phis, 0, (*cfg)->num_blocks * sizeof(IRPhiNode *));
 }
 
-void tcc_ir_ssa_regalloc(TCCIRState *ir, const RegAllocTarget *target, int spill_base)
+/* Set types from operand btypes (same as tcc_ir_live_analysis).
+ * Skip lvalue operands: when is_lval=1 the vreg holds a pointer (32-bit)
+ * and the btype describes the pointed-to value, not the pointer itself. */
+static void ra_stamp_vreg_types_from_operands(TCCIRState *ir)
 {
-  IRCFG *cfg = NULL;
-  IRSSAState *ssa = NULL;
-  if (!ir || !target) return;
-  if (!tcc_ir_ssa_prepare(ir, &cfg, &ssa))
-    return;
-  tcc_ir_ssa_regalloc_ssa(ir, cfg, ssa, target, spill_base);
-}
-
-void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
-                             const RegAllocTarget *target, int spill_base)
-{
-  if (!ir || !cfg || !ssa || !target) return;
-  int ra_ch;
-  TCCPassTimer ra2_pt;
-  RAPhiStats phi_stats = {0};
-
-  tcc_ir_restamp_ldouble(ir);
-
-  /* Set types from operand btypes (same as tcc_ir_live_analysis).
-   * Skip lvalue operands: when is_lval=1 the vreg holds a pointer (32-bit)
-   * and the btype describes the pointed-to value, not the pointer itself. */
   for (int i = 0; i < ir->next_instruction_index; i++) {
     IRQuadCompact *q = &ir->compact_instructions[i];
     IROperand dest = tcc_ir_op_get_dest(ir, q);
@@ -2505,6 +2487,28 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
       tcc_ir_vreg_type_set_64bit(ir, irop_get_vreg(src2));
 #endif
   }
+}
+
+void tcc_ir_ssa_regalloc(TCCIRState *ir, const RegAllocTarget *target, int spill_base)
+{
+  IRCFG *cfg = NULL;
+  IRSSAState *ssa = NULL;
+  if (!ir || !target) return;
+  if (!tcc_ir_ssa_prepare(ir, &cfg, &ssa))
+    return;
+  tcc_ir_ssa_regalloc_ssa(ir, cfg, ssa, target, spill_base);
+}
+
+void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
+                             const RegAllocTarget *target, int spill_base)
+{
+  if (!ir || !cfg || !ssa || !target) return;
+  int ra_ch;
+  TCCPassTimer ra2_pt;
+  RAPhiStats phi_stats = {0};
+
+  tcc_ir_restamp_ldouble(ir);
+  ra_stamp_vreg_types_from_operands(ir);
 
   /* Propagate types from phi nodes to their dest AND operand vregs.
    * SSA rename creates new TEMPs that may only appear with INT32 btype
@@ -2631,6 +2635,18 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
     ra_rebuild_cfg(ir, &cfg, ssa);
   }
   tcc_ir_dump_after_pass(ir, "ra:struct_arg_split");
+
+  if (TCC_OPT(tcc_state, optimize) >= 1) {
+    tcc_ir_opt_run_post_ssa_passes(ir);
+    tcc_ir_restamp_ldouble(ir);
+    ra_stamp_vreg_types_from_operands(ir);
+    ra_rebuild_cfg(ir, &cfg, ssa);
+    if (!tcc_ir_opt_pass_disabled("ra:known_ext")) {
+      int ke_post = tcc_ir_known_ext(ir, ssa);
+      if (ke_post)
+        tcc_ir_dump_after_pass(ir, "ra:known_ext");
+    }
+  }
 
   /* Park a global address reloaded across calls in a callee-saved register for
    * its whole live range instead of reloading it from the literal pool at each

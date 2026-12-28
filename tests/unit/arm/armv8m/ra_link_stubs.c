@@ -27,6 +27,11 @@ const char *funcname = "unit_test";
  * is the right answer for every test. */
 int func_var = 0;
 
+void tcc_ir_opt_run_post_ssa_passes(TCCIRState *ir)
+{
+  (void)ir;
+}
+
 /* dbg_scan_overlap / dbg_scan_imm_dest used to be stubbed here too, but
  * ir/opt_pipeline.c (linked for tests/unit/arm/armv8m/test_opt_fusion.c's
  * gens_*_ex adapters) now provides the real, non-static definitions --

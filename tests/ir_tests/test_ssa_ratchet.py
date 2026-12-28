@@ -35,7 +35,7 @@ known_bits string_calls mem_inline switch_collapse setif_fuse propagation_group 
 compact_nops_pre_slfwd ZZ_dead_init_via_call escape_copy_call
 dead_vla_struct alloca_load_fwd zero_vla byte_store_merge slot_const_store_fold dse dead_static_store
 dead_local_slot dead_lea_store dead_temp_local inplace_arith global_base_share dead_pre_inf ZZ_late_cleanup_1
-memmove_to_indexed_stores ZZ2_shl32 ZZ2_paf ZZ2_dle1 ZZ2_vtf ZZ2_p64t ZZ2_lge ZZ2_a64n ZZ2_af ZZ2_sel sret_nrvo
+memmove_to_indexed_stores sret_nrvo
 block_copy_init small_memset_to_store small_global_memset_to_store ssa:mem_init ssa:cfg_cleanup
 ssa:stack_addr_simplify ssa:reroll ssa:licm ssa:licm_global_load ssa:licm_field_ptr
 ssa:loop_guard_elim ssa:bounds_iv ssa:first_iter_exit ssa:ptr_iv_exit_subst ssa:loop_const_sim

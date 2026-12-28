@@ -562,14 +562,32 @@ int tcc_ir_opt_select(TCCIRState *ir)
        * Otherwise the else block has more instructions and it's not a
        * simple diamond — NOP'ing the else ASSIGN would break the rest. */
       int merge_target = (int)tcc_ir_op_dest_imm(ir, jump_q);
+      int merge_cmp = (tcc_state && TCC_OPT(tcc_state, optimize) >= 1 && merge_target >= 0 && merge_target < n)
+                          ? ir_skip_nops_forward(ir, merge_target, n)
+                          : merge_target;
       int after_else = ir_skip_nops_forward(ir, else_start + 1, n);
-      if (after_else != merge_target)
+      if (after_else != merge_cmp)
         continue;
 
       if (!irop_btype_select_lowerable(irop_get_btype(then_dest)) ||
           !irop_btype_select_lowerable(irop_get_btype(then_val)) ||
           !irop_btype_select_lowerable(irop_get_btype(else_val)))
         continue;
+
+      /* At -O1+, phi resolution splits a half-diamond (`x = init; if (c) x = K`)
+       * into `x_phi <- x; JUMP merge; x_phi <- K`.  When K needs a literal-pool
+       * load, keeping the branch avoids an IT-predicated pool load and lets the
+       * phi copy coalesce away into `b.!c merge; ldr x, [pc]`. */
+      if (tcc_state && TCC_OPT(tcc_state, optimize) >= 1 && !then_is_load)
+      {
+        int then_pool = irop_get_tag(then_val) == IROP_TAG_IMM32 && !then_val.is_lval &&
+                        !irop_is_sym(then_val) && tcc_gen_machine_const_needs_pool(then_val.u.imm32);
+        int else_pool = irop_get_tag(else_val) == IROP_TAG_IMM32 && !else_val.is_lval &&
+                        !irop_is_sym(else_val) && tcc_gen_machine_const_needs_pool(else_val.u.imm32);
+        if ((then_pool && irop_get_tag(else_val) == IROP_TAG_VREG) ||
+            (else_pool && irop_get_tag(then_val) == IROP_TAG_VREG))
+          continue;
+      }
 
       /* Allocate 4 pool entries for SELECT */
       IROperand sel_cond = irop_make_imm32(-1, then_cond, VT_INT);

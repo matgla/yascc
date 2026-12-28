@@ -1058,6 +1058,23 @@ static void run_post_pipeline_passes(TCCIRState *ir)
   DUMP_IR_AFTER_PASS(ir, "ZZ2_sel");
 }
 
+/* At -O0 only pack64_implicit and select run (see notes in
+ * run_post_pipeline_passes): keep them on the -O0 path unchanged. */
+static void run_o0_post_pipeline_passes(TCCIRState *ir)
+{
+  if (!tcc_ir_opt_pass_disabled("pack64_implicit"))
+    tcc_ir_opt_pack64_implicit(ir);
+  if (!tcc_ir_opt_pass_disabled("select"))
+    tcc_ir_opt_select(ir);
+}
+
+void tcc_ir_opt_run_post_ssa_passes(TCCIRState *ir)
+{
+  if (!ir || !tcc_state || TCC_OPT(tcc_state, optimize) < 1)
+    return;
+  run_post_pipeline_passes(ir);
+}
+
 /* ================================================================== */
 /*  Compute function properties: global reads, memcpy/memmove usage   */
 /* ================================================================== */
@@ -1298,7 +1315,8 @@ void tcc_ir_opt_run_function_pipeline(TCCIRState *ir, Sym *sym, int func_var,
   run_propagation_passes(ir);
   run_opt_pipeline(ir);
   run_dead_store_and_cleanup(ir);
-  run_post_pipeline_passes(ir);
+  if (TCC_OPT(tcc_state, optimize) == 0)
+    run_o0_post_pipeline_passes(ir);
 
   analyze_function_properties(ir, sym, func_var, nonstatic_global_copier_out);
 
