@@ -244,6 +244,9 @@ void tcc_ir_ssa_opt_rebuild(IRSSAOptCtx *ctx)
 
 void tcc_ir_ssa_opt_free(IRSSAOptCtx *ctx)
 {
+  if (ctx->edit)
+    tcc_free(ctx->edit); /* safety net; callers should call ssa_edit_commit */
+  ctx->edit = NULL;
   if (!ctx->vinfo)
     return;
   for (int i = 0; i < ctx->vinfo_cap; i++)

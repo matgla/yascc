@@ -1,6 +1,6 @@
 # Plan: one SSA form per function, kept instead of rebuilt
 
-**Status (`2026-12-21`):** step 0 done ("ssa: the order of the blocks is free while the code is in SSA form"); steps 1-7 open. Part of
+**Status (`2026-12-28`):** steps 0-1 done; steps 2-7 open. Part of
 [opt_ssa_first_redesign.md](opt_ssa_first_redesign.md) (Phases 2.2 to 4): that file keeps the results, this one says what to do next.
 Each step has one or more tasks in [docs/tasks](../tasks/README.md), with exact interfaces and tests; where the two differ, the task is right.
 
@@ -52,9 +52,9 @@ Four seeds, 13,012 test runs each at `-O1`/`-O2`/`-Os`: one pass relied on the o
 
 Each step is one or more commits that pass section 5 on their own. A step that does not pay is reverted and written down here.
 
-### Step 1: edit the CFG in SSA form
+### Step 1: edit the CFG in SSA form (done)
 
-New `source/opt/ssa/engine/cfg_edit.c`, declared in `ssa_opt.h`:
+Implemented in `source/opt/ssa/engine/cfg_edit.c`, declared in `ssa_opt.h`:
 
 | Function | Does |
 |---|---|
@@ -76,8 +76,16 @@ New `source/opt/ssa/engine/cfg_edit.c`, declared in `ssa_opt.h`:
   by its definition; no name has two; the chains equal freshly built ones. `ir/irexec.c` already runs code in SSA form and compares results.
 - `ssa_opt_lay_out_blocks` gets its real order: original blocks as they stood, each appended block behind its `after`.
 
-**Done when:** unit tests in `tests/unit/arm/armv8m/` cover each function (loop with two latches, critical edge, switch, unreachable
-predecessor); the shuffle covers the late stage too; objects are identical, since no pass uses the module yet.
+**Done (`2026-12-28`):** unit tests in `tests/unit/arm/armv8m/test_ssa_cfg_edit.c` cover every primitive (two-entry/two-latch multi-phi
+preheader, critical edge split, switch redirect, unreachable predecessor, cascading trivial-phi repair, block/instruction array growth);
+`TCC_SHUFFLE_BLOCKS` runs before both early and late SSA stages (`shuffle_blocks` dumped once per `ssa_rename`, 4 seeds green);
+`ssa:var_forward` checks dominance and walks CFG predecessors for calls; unused entry-join pad `NOP`s are stripped (`ssa_opt_strip_pad_nops`),
+keeping `23,366 / 23,372` corpus objects byte-identical across all 5,910 files at `-O0`/`-O1`/`-O2`/`-Os` (the remaining 2 files are
+`812_fuzz_hazard_profile_seed233.c`, where `ssa:var_forward`'s CFG path walk no longer treats a dead sibling arm's call as intervening, and
+`1167_dsf_foreign_edge_asm_goto.c`'s `dsf_plain_diamond`, where the join pad `NOP` lifts the 7-quad function to `diamond_store_fwd`'s `n >= 8`
+floor and forwards `#42`). Host cross-compile peak RSS
+baseline on largest self-host optimizer/IR TUs at `-O2` (`sra.c`, `licm.c`, `load_cse.c`, `codegen.c`, `regalloc_phi.c`, `tccpp.c`): ~5.0 MiB
+(device `alloc_trace` baseline unmeasured without YasOS rootfs sysroot in sandbox).
 
 ### Step 2: rotate loops in SSA
 

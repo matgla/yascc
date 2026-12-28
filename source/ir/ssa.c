@@ -1485,6 +1485,7 @@ void tcc_ir_ssa_free(IRSSAState *ssa)
   }
   tcc_free(ssa->is_promotable);
   tcc_free(ssa->var_store_def_ok);
+  tcc_free(ssa->block_after);
   tcc_free(ssa);
 }
 
@@ -1684,6 +1685,74 @@ static void ssa_mark_setjmp_addrtaken(TCCIRState *ir)
   }
 }
 
+/* Insert a single NOP at pos, shifting later instructions and updating jump/switch targets.
+ * Local helper so libir does not depend on libopt's loop_ir_mutate.c. */
+static void ssa_insert_nop_at(TCCIRState *ir, int pos)
+{
+  int n = ir->next_instruction_index;
+  if (n + 1 >= ir->compact_instructions_size) {
+    int new_size = ir->compact_instructions_size ? (ir->compact_instructions_size << 1) : 64;
+    ir->compact_instructions = (IRQuadCompact *)tcc_hot_realloc(ir->compact_instructions, new_size * sizeof(IRQuadCompact));
+    ir->compact_instructions_size = new_size;
+  }
+  if (ir->iroperand_pool_count + 3 > ir->iroperand_pool_capacity)
+    tcc_ir_pool_ensure(ir, 3);
+  for (int i = n; i > pos; i--)
+    ir->compact_instructions[i] = ir->compact_instructions[i - 1];
+  ir->next_instruction_index++;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    if (i == pos)
+      continue;
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) {
+      int target = (int)tcc_ir_op_dest_imm(ir, q);
+      if (target >= pos)
+        tcc_ir_op_set_dest(ir, q, irop_make_imm32(-1, target + 1, IROP_BTYPE_INT32));
+    }
+  }
+  for (int ti = 0; ti < ir->num_switch_tables; ti++) {
+    TCCIRSwitchTable *table = &ir->switch_tables[ti];
+    if (table->default_target >= pos)
+      table->default_target++;
+    for (int tj = 0; tj < table->num_entries; tj++)
+      if (table->targets[tj] >= pos)
+        table->targets[tj]++;
+  }
+  tcc_ir_frame_scope_insert(ir, pos);
+  IRQuadCompact *nq = &ir->compact_instructions[pos];
+  memset(nq, 0, sizeof(*nq));
+  nq->op = TCCIR_OP_NOP;
+  nq->orig_index = tcc_ir_fresh_orig_index(ir);
+  nq->operand_base = ir->iroperand_pool_count;
+}
+
+/* Leave a NOP at the end of every block that falls through into a block with
+ * multiple predecessors, so ssa_edit_redirect never has to refuse a loop
+ * header's entry.  Unused NOPs are removed when laying out blocks / compacting. */
+static int ssa_pad_fallthrough_joins(TCCIRState *ir, IRCFG *cfg)
+{
+  if (!cfg || cfg->num_blocks < 2 || ir->func_has_asm_goto || cfg->label_block)
+    return 0;
+  int added = 0;
+  for (int b = cfg->num_blocks - 2; b >= 0; b--) {
+    if (cfg->blocks[b + 1].num_preds <= 1)
+      continue;
+    int last = cfg->blocks[b].end_idx - 1;
+    if (last < cfg->blocks[b].start_idx)
+      continue;
+    IRQuadCompact *q = &ir->compact_instructions[last];
+    if (q->op == TCCIR_OP_NOP || q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF ||
+        q->op == TCCIR_OP_RETURNVALUE || q->op == TCCIR_OP_RETURNVOID ||
+        q->op == TCCIR_OP_IJUMP || q->op == TCCIR_OP_SWITCH_TABLE ||
+        (q->op == TCCIR_OP_INLINE_ASM && tcc_ir_asm_goto_target(ir, q, 0) >= 0) ||
+        tcc_ir_cfg_instr_ends_flow(ir, q))
+      continue;
+    ssa_insert_nop_at(ir, cfg->blocks[b].end_idx);
+    added++;
+  }
+  return added;
+}
+
 /* Build CFG + dominators + pruned SSA form (or an empty IRSSAState at -O0).
  * Returns 1 when a non-empty CFG was built (populating out_cfg/out_ssa),
  * or 0 on a trivial function with no blocks. */
@@ -1700,7 +1769,15 @@ int tcc_ir_ssa_prepare(TCCIRState *ir, IRCFG **out_cfg, IRSSAState **out_ssa)
     return 0;
   }
   const int o0_direct = TCC_OPT(tcc_state, optimize) == 0 && !ir->inline_asm_count;
+  int pad_lo = 0, pad_hi = 0;
   if (!o0_direct) {
+    int lo = ir->max_orig_index + 1;
+    if (ssa_pad_fallthrough_joins(ir, cfg)) {
+      pad_lo = lo;
+      pad_hi = ir->max_orig_index + 1;
+      tcc_ir_cfg_free(cfg);
+      cfg = tcc_ir_cfg_build(ir);
+    }
     tcc_ir_cfg_compute_dominators(cfg);
     tcc_ir_cfg_compute_dom_frontiers(cfg);
     ssa_promote_multidef_temps_to_vars(ir, cfg);
@@ -1716,6 +1793,8 @@ int tcc_ir_ssa_prepare(TCCIRState *ir, IRCFG **out_cfg, IRSSAState **out_ssa)
   } else {
     tcc_ir_ssa_rename(ir, ssa);
   }
+  ssa->pad_orig_lo = pad_lo;
+  ssa->pad_orig_hi = pad_hi;
   tcc_ir_check_ssa(ssa);
   tcc_ir_dump_after_pass(ir, "ssa_rename");
   tcc_ir_dump_ssa_after_pass(ir, ssa, "ssa_phi");

@@ -59,6 +59,10 @@ typedef struct IRSSAState
                               * upward-exposed (global) var gets phis for its
                               * STORE defs too (ssa_store_slot_def_pos). */
   int num_vars;           /* size of VAR namespace at construct time */
+  int *block_after;       /* NULL unless blocks were appended in SSA; [num_blocks]: -1 for original, else block to stand after */
+  int block_after_len;
+  int pad_orig_lo;        /* half-open orig_index range of NOPs added by ssa_pad_fallthrough_joins */
+  int pad_orig_hi;
 } IRSSAState;
 
 IRSSAState *tcc_ir_ssa_construct(struct TCCIRState *ir, IRCFG *cfg);

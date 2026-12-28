@@ -71,6 +71,9 @@ typedef struct IRCFG
 } IRCFG;
 
 IRCFG *tcc_ir_cfg_build(struct TCCIRState *ir);
+/* Same as tcc_ir_cfg_build, but also forces every index in keep_starts[0..keep_count)
+ * to start its own basic block (so unreachable blocks stay alive for their phis). */
+IRCFG *tcc_ir_cfg_build_keep(struct TCCIRState *ir, const int *keep_starts, int keep_count);
 /* 1 for a TRAP or a call to a noreturn callee: ends its block, no fall-through. */
 int tcc_ir_cfg_instr_ends_flow(struct TCCIRState *ir, struct IRQuadCompact *q);
 void tcc_ir_cfg_free(IRCFG *cfg);

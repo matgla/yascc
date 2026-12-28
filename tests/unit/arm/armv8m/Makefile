@@ -354,6 +354,8 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/backend/arch/arm/thumb/arm-thumb-callsite.c \
 	$(TOP)/source/backend/arch/arm/thumb/thumb-outline.c \
 	$(TOP)/source/opt/ssa/engine/use_def.c \
+	$(TOP)/source/opt/ssa/engine/block_layout.c \
+	$(TOP)/source/opt/ssa/engine/cfg_edit.c \
 	$(TOP)/source/opt/ssa/engine/rewrite.c \
 	$(TOP)/source/opt/ssa/engine/stack_resolve.c \
 	$(TOP)/source/opt/ssa/engine/driver.c \
@@ -1480,6 +1482,8 @@ UT11_MODULE_SRCS := \
 	$(UT_MODULE_SRCS) \
 	$(TOP)/source/driver/libtcc.c \
 	$(TOP)/source/opt/ssa/engine/use_def.c \
+	$(TOP)/source/opt/ssa/engine/block_layout.c \
+	$(TOP)/source/opt/ssa/engine/cfg_edit.c \
 	$(TOP)/source/opt/ssa/engine/rewrite.c \
 	$(TOP)/source/opt/ssa/engine/stack_resolve.c \
 	$(TOP)/source/opt/ssa/engine/driver.c \
@@ -1544,6 +1548,7 @@ UT11_LOCAL_SRCS := \
 	test_opt_ssa_domwalk.c \
 	test_opt_dsl_pair.c \
 	test_opt_dsl_phi.c \
+	test_ssa_cfg_edit.c \
 	stubs.c \
 	elfsec_stubs.c \
 	tcc_state_stub.c

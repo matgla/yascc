@@ -232,7 +232,7 @@ int tcc_ir_cfg_has_cycle(TCCIRState *ir)
   return has_cycle;
 }
 
-IRCFG *tcc_ir_cfg_build(TCCIRState *ir)
+IRCFG *tcc_ir_cfg_build_keep(TCCIRState *ir, const int *keep_starts, int keep_count)
 {
   int n = ir->next_instruction_index;
   if (n == 0)
@@ -244,6 +244,9 @@ IRCFG *tcc_ir_cfg_build(TCCIRState *ir)
   /* Recompute jump targets from scratch — don't trust stale flags. */
   uint8_t *is_leader = tcc_mallocz(n);
   is_leader[0] = 1;
+  for (int k = 0; k < keep_count; k++)
+    if (keep_starts[k] >= 0 && keep_starts[k] < n)
+      is_leader[keep_starts[k]] = 1;
   int has_ijump = 0;
   for (int i = 0; i < n; i++) {
     IRQuadCompact *q = &ir->compact_instructions[i];
@@ -366,6 +369,11 @@ IRCFG *tcc_ir_cfg_build(TCCIRState *ir)
   tcc_free(lbl);
 
   return cfg;
+}
+
+IRCFG *tcc_ir_cfg_build(TCCIRState *ir)
+{
+  return tcc_ir_cfg_build_keep(ir, NULL, 0);
 }
 
 void tcc_ir_cfg_note_insert(IRCFG *cfg, int pos)

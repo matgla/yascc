@@ -410,6 +410,7 @@ SELFHOST_COMPILE_SOURCES = [
     # source/opt/ssa/engine/
     "source/opt/ssa/engine/driver.c",
     "source/opt/ssa/engine/block_layout.c",
+    "source/opt/ssa/engine/cfg_edit.c",
     "source/opt/ssa/engine/rewrite.c",
     "source/opt/ssa/engine/stack_resolve.c",
     "source/opt/ssa/engine/use_def.c",

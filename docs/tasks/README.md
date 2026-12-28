@@ -11,7 +11,6 @@ command a screen of all of it.
 
 From [opt_single_ssa.md](../plans/opt_single_ssa.md), in an order they can be done:
 
-- [ssa-cfg-edit](ssa-cfg-edit.md) (L): edit the control flow in SSA form
 - [ssa-mid-calls](ssa-mid-calls.md) (M): calls and symbol addresses before SSA
 - [ssa-mid-memory](ssa-mid-memory.md) (M): memory forwarding into SSA
 - [ssa-mid-propagation](ssa-mid-propagation.md) (L): the propagation group into SSA

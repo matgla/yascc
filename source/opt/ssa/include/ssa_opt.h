@@ -67,6 +67,8 @@ static inline int ssa_opt_def_total(const IRSSAVregInfo *vi)
  * Optimization Context
  * ============================================================================ */
 
+typedef struct IRSSAEdit IRSSAEdit;
+
 typedef struct IRSSAOptCtx {
   struct TCCIRState *ir;
   IRSSAState *ssa;
@@ -75,6 +77,7 @@ typedef struct IRSSAOptCtx {
   int vinfo_cap;
   int changes;
   int no_stack_fwd;       /* disable stack store-load forwarding in load_cse */
+  IRSSAEdit *edit;        /* non-NULL between ssa_edit_begin and ssa_edit_commit */
 } IRSSAOptCtx;
 
 /* ============================================================================
@@ -139,8 +142,35 @@ int ssa_opt_run_gens(IRSSAOptCtx *ctx, const IRSSAOptGen *gens, int count);
 
 /* The order of the blocks (block_layout.c) */
 void ssa_opt_lay_out_blocks(struct TCCIRState *ir, IRCFG *cfg, const int *order);
+int *ssa_opt_block_order_from_after(const IRSSAState *ssa, int nb);
+void ssa_opt_lay_out_ssa(IRSSAOptCtx *ctx);
 int *ssa_opt_shuffle_blocks(struct TCCIRState *ir, int *key_n);
 void ssa_opt_unshuffle_blocks(struct TCCIRState *ir, int *key, int key_n);
+void ssa_opt_unshuffle_blocks_keep_ssa(struct TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa, int *key, int key_n);
+void ssa_opt_strip_pad_nops(struct TCCIRState *ir, IRCFG *cfg, const IRSSAState *ssa);
+
+/* CFG editing in SSA form (cfg_edit.c) */
+void ssa_edit_begin(IRSSAOptCtx *ctx);
+int  ssa_edit_new_block(IRSSAOptCtx *ctx, int after);
+#ifdef PREG_SPILLED
+int  ssa_edit_append(IRSSAOptCtx *ctx, TccIrOp op, IROperand dest, IROperand src1, IROperand src2);
+#endif
+int32_t ssa_edit_alloc_temp(IRSSAOptCtx *ctx, int32_t like_vreg);
+int  ssa_edit_jump(IRSSAOptCtx *ctx, int to);
+int  ssa_edit_copy_block(IRSSAOptCtx *ctx, int b, int after, int32_t *map, int map_n);
+int  ssa_edit_copy_block_chain(IRSSAOptCtx *ctx, const int *blocks, int nblocks,
+                               int after, int32_t *map, int map_n);
+int  ssa_edit_copy_block_chain_into(IRSSAOptCtx *ctx, int dst_blk,
+                                    const int *blocks, int nblocks,
+                                    int32_t *map, int map_n);
+int  ssa_edit_invert_branch(IRSSAOptCtx *ctx, int b);
+int  ssa_edit_redirect(IRSSAOptCtx *ctx, int from, int old_to, int new_to);
+int  ssa_edit_split_edge(IRSSAOptCtx *ctx, int from, int to);
+int  ssa_edit_preheader(IRSSAOptCtx *ctx, int header);
+void ssa_edit_commit(IRSSAOptCtx *ctx);
+void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n);
+int  ssa_edit_check(IRSSAOptCtx *ctx);
+void ssa_edit_abort(IRSSAOptCtx *ctx);
 
 IRSSAVregInfo *ssa_opt_vinfo(IRSSAOptCtx *ctx, int32_t vreg);
 /* Non-zero if `vr` holds one value across the function: a single-def (or

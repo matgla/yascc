@@ -1288,6 +1288,64 @@ int ssa_opt_var_to_param_forward(IRSSAOptCtx *ctx)
  * dominated by its def -> rewrite to `Ty <- stored_val [ASSIGN]`, making inline-
  * expansion VAR values visible to load_cse and SCCP. */
 
+static int var_forward_path_has_call(TCCIRState *ir, IRCFG *cfg, int def_blk, int def_idx, int use_blk, int use_idx)
+{
+  if (def_blk == use_blk) {
+    for (int k = def_idx + 1; k < use_idx; k++) {
+      int op = ir->compact_instructions[k].op;
+      if (op == TCCIR_OP_FUNCCALLVOID || op == TCCIR_OP_FUNCCALLVAL)
+        return 1;
+    }
+    return 0;
+  }
+  /* Check tail of def_blk. */
+  for (int k = def_idx + 1; k < cfg->blocks[def_blk].end_idx; k++) {
+    int op = ir->compact_instructions[k].op;
+    if (op == TCCIR_OP_FUNCCALLVOID || op == TCCIR_OP_FUNCCALLVAL)
+      return 1;
+  }
+  /* Check head of use_blk. */
+  for (int k = cfg->blocks[use_blk].start_idx; k < use_idx; k++) {
+    int op = ir->compact_instructions[k].op;
+    if (op == TCCIR_OP_FUNCCALLVOID || op == TCCIR_OP_FUNCCALLVAL)
+      return 1;
+  }
+  /* Walk predecessors backward from use_blk stopping at def_blk. */
+  int nb = cfg->num_blocks;
+  uint8_t *seen = tcc_mallocz(nb);
+  int *stack = tcc_malloc(sizeof(int) * nb);
+  int sp = 0, has_call = 0;
+  seen[def_blk] = 1;
+  seen[use_blk] = 1;
+  for (int i = 0; i < cfg->blocks[use_blk].num_preds; i++) {
+    int p = cfg->blocks[use_blk].preds[i];
+    if (!seen[p]) {
+      seen[p] = 1;
+      stack[sp++] = p;
+    }
+  }
+  while (sp > 0 && !has_call) {
+    int b = stack[--sp];
+    for (int k = cfg->blocks[b].start_idx; k < cfg->blocks[b].end_idx; k++) {
+      int op = ir->compact_instructions[k].op;
+      if (op == TCCIR_OP_FUNCCALLVOID || op == TCCIR_OP_FUNCCALLVAL) {
+        has_call = 1;
+        break;
+      }
+    }
+    for (int i = 0; i < cfg->blocks[b].num_preds && !has_call; i++) {
+      int p = cfg->blocks[b].preds[i];
+      if (!seen[p]) {
+        seen[p] = 1;
+        stack[sp++] = p;
+      }
+    }
+  }
+  tcc_free(stack);
+  tcc_free(seen);
+  return has_call;
+}
+
 int ssa_opt_var_forward(IRSSAOptCtx *ctx)
 {
   TCCIRState *ir = ctx->ir;
@@ -1337,39 +1395,32 @@ int ssa_opt_var_forward(IRSSAOptCtx *ctx)
       continue;
 
     int def_idx = var_def_instr[var_pos];
-    if (def_idx < 0 || def_idx >= i)
+    if (def_idx < 0 || def_idx >= cfg->num_instrs || def_idx == i)
       continue;
 
-    /* Def must dominate use. Same-block is always safe; cross-block
-     * requires the def's block to dominate the use's block. */
-    {
-      int def_blk = cfg->instr_to_block[def_idx];
-      int use_blk = cfg->instr_to_block[i];
-      if (def_blk != use_blk) {
-        int dominated = 0;
-        IRBasicBlock *ub = &cfg->blocks[use_blk];
-        int d = ub->idom;
-        while (d >= 0) {
-          if (d == def_blk) { dominated = 1; break; }
-          if (d == cfg->blocks[d].idom) break;
-          d = cfg->blocks[d].idom;
-        }
-        if (!dominated)
-          continue;
+    /* Def must dominate use. Same-block checks index order; cross-block
+     * checks dominator tree (block indices are arbitrary in SSA form). */
+    int def_blk = cfg->instr_to_block[def_idx];
+    int use_blk = cfg->instr_to_block[i];
+    if (def_blk == use_blk) {
+      if (def_idx >= i)
+        continue;
+    } else {
+      int dominated = 0;
+      IRBasicBlock *ub = &cfg->blocks[use_blk];
+      int d = ub->idom;
+      while (d >= 0) {
+        if (d == def_blk) { dominated = 1; break; }
+        if (d == cfg->blocks[d].idom) break;
+        d = cfg->blocks[d].idom;
       }
+      if (!dominated)
+        continue;
     }
 
     /* A call between def and use may modify the VAR via a closure chain. */
-    {
-      int has_call = 0;
-      for (int k = def_idx + 1; k < i && !has_call; k++) {
-        int op = ir->compact_instructions[k].op;
-        if (op == TCCIR_OP_FUNCCALLVOID || op == TCCIR_OP_FUNCCALLVAL)
-          has_call = 1;
-      }
-      if (has_call)
-        continue;
-    }
+    if (var_forward_path_has_call(ir, cfg, def_blk, def_idx, use_blk, i))
+      continue;
 
     IRQuadCompact *def_q = &ir->compact_instructions[def_idx];
     if (def_q->op != TCCIR_OP_STORE && def_q->op != TCCIR_OP_ASSIGN)

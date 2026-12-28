@@ -327,6 +327,7 @@ static void run_early_ssa_round(TCCIRState *ir)
   if (!tcc_ir_ssa_prepare(ir, &cfg, &ssa))
     return;
   tcc_ir_opt_run_ssa_early(ir, cfg, ssa);
+  ssa_opt_strip_pad_nops(ir, cfg, ssa);
   tcc_ir_ssa_deconstruct(ir, cfg, ssa);
   tcc_ir_ssa_free(ssa);
   tcc_ir_cfg_free(cfg);
@@ -861,9 +862,13 @@ int tcc_ir_opt_run_ssa_stage(TCCIRState *ir, struct IRCFG **out_cfg,
                              struct IRSSAState **out_ssa)
 {
   tcc_ir_opt_run_pre_ssa_passes(ir);
-  if (!tcc_ir_ssa_prepare(ir, out_cfg, out_ssa))
+  int key_n = 0, *key = ssa_opt_shuffle_blocks(ir, &key_n);
+  if (!tcc_ir_ssa_prepare(ir, out_cfg, out_ssa)) {
+    tcc_free(key);
     return 0;
+  }
   tcc_ir_opt_run_ssa_pipeline(ir, *out_cfg, *out_ssa);
+  ssa_opt_unshuffle_blocks_keep_ssa(ir, out_cfg, *out_ssa, key, key_n);
   return 1;
 }
 

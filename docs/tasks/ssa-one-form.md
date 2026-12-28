@@ -18,7 +18,7 @@
 ## Done when
 
 - `ssa_rename` is dumped once per function at `-O1`, `-O2` and `-Os`. `flat/loop/iv_analysis.c` has no user left and is gone.
-- Compile time at `-O2` is lower than before [ssa-cfg-edit](ssa-cfg-edit.md) started, size and cycles no worse.
+- Compile time at `-O2` is lower than before `ssa-cfg-edit` started, size and cycles no worse.
 - Peak memory of the native `tcc` within 5% of the baseline of `ssa-cfg-edit`.
 - The gates of section 5 of the plan: suites, block shuffle, executed instructions, size, compile time.
 

@@ -1,0 +1,1476 @@
+/*
+ *  TCC IR - CFG editing while the function is in SSA form
+ *
+ *  Copyright (c) 2025-2026 Mateusz Stadnik
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
+
+/* Edits add or copy blocks strictly at the end of ir->compact_instructions so
+ * existing instruction indices and use-def chains stay valid until commit.
+ * ssa_edit_commit rebuilds the CFG with tcc_ir_cfg_build_keep so every block
+ * keeps its number even when nothing jumps to it any more (its phis live on).
+ *
+ * Functions with a computed goto (IJUMP) or asm goto must not call begin. */
+
+#define USING_GLOBALS
+#include "ir.h"
+#include "ssa_opt.h"
+#include "opt_utils.h"
+#include "opt_loop_utils.h"
+
+typedef struct IRSSAEditFixup {
+  int instr_idx;   /* JUMP or JUMPIF index */
+  int target_blk;  /* target block number, or -1 for function exit (new end) */
+} IRSSAEditFixup;
+
+typedef struct IRSSAEditSwitchFixup {
+  int table_id;
+  int entry_idx;   /* -1 for default_target, else index into targets[] */
+  int target_blk;  /* target block number, or -1 for function exit (new end) */
+} IRSSAEditSwitchFixup;
+
+struct IRSSAEdit {
+  int orig_nb;
+  int orig_end;       /* ir->next_instruction_index at ssa_edit_begin */
+  int cur_nb;
+  int cap_nb;
+  int cur_blk;
+  int *block_start;
+  int *block_end;
+  int *block_after;
+  IRPhiNode **block_phis;
+  IRSSAEditFixup *fixups;
+  int n_fixups;
+  int cap_fixups;
+  IRSSAEditSwitchFixup *sw_fixups;
+  int n_sw_fixups;
+  int cap_sw_fixups;
+};
+
+static int edit_is_def_quad(TCCIRState *ir, const IRQuadCompact *q)
+{
+  if (!irop_config[q->op].has_dest)
+    return 0;
+  if (q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC ||
+      q->op == TCCIR_OP_FUNCPARAMVAL || q->op == TCCIR_OP_FUNCPARAMVOID)
+    return 0;
+  if (q->op == TCCIR_OP_STORE) {
+    IROperand d = tcc_ir_op_get_dest(ir, (IRQuadCompact *)q);
+    if (d.is_lval)
+      return 0;
+  }
+  return 1;
+}
+
+static int edit_is_hard_terminator(TCCIRState *ir, IRQuadCompact *q)
+{
+  return q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_RETURNVALUE ||
+         q->op == TCCIR_OP_RETURNVOID || q->op == TCCIR_OP_IJUMP ||
+         q->op == TCCIR_OP_SWITCH_TABLE ||
+         tcc_ir_cfg_instr_ends_flow(ir, q) ||
+         ir_op_has(q->op, IROP_A_NO_FALLTHROUGH);
+}
+
+static void edit_ensure_block_cap(IRSSAEdit *e, int need)
+{
+  if (need <= e->cap_nb)
+    return;
+  int old_cap = e->cap_nb;
+  int new_cap = old_cap < 8 ? 16 : old_cap;
+  while (new_cap < need)
+    new_cap *= 2;
+  e->block_start = tcc_realloc(e->block_start, sizeof(int) * new_cap);
+  e->block_end   = tcc_realloc(e->block_end,   sizeof(int) * new_cap);
+  e->block_after = tcc_realloc(e->block_after, sizeof(int) * new_cap);
+  e->block_phis  = tcc_realloc(e->block_phis,  sizeof(IRPhiNode *) * new_cap);
+  for (int i = old_cap; i < new_cap; i++) {
+    e->block_start[i] = 0;
+    e->block_end[i]   = 0;
+    e->block_after[i] = -1;
+    e->block_phis[i]  = NULL;
+  }
+  e->cap_nb = new_cap;
+}
+
+static void edit_set_fixup(IRSSAEdit *e, int instr_idx, int target_blk)
+{
+  for (int i = 0; i < e->n_fixups; i++) {
+    if (e->fixups[i].instr_idx == instr_idx) {
+      e->fixups[i].target_blk = target_blk;
+      return;
+    }
+  }
+  if (e->n_fixups >= e->cap_fixups) {
+    e->cap_fixups = e->cap_fixups < 8 ? 16 : e->cap_fixups * 2;
+    e->fixups = tcc_realloc(e->fixups, sizeof(IRSSAEditFixup) * e->cap_fixups);
+  }
+  e->fixups[e->n_fixups].instr_idx = instr_idx;
+  e->fixups[e->n_fixups].target_blk = target_blk;
+  e->n_fixups++;
+}
+
+static void edit_set_sw_fixup(IRSSAEdit *e, int table_id, int entry_idx, int target_blk)
+{
+  for (int i = 0; i < e->n_sw_fixups; i++) {
+    if (e->sw_fixups[i].table_id == table_id && e->sw_fixups[i].entry_idx == entry_idx) {
+      e->sw_fixups[i].target_blk = target_blk;
+      return;
+    }
+  }
+  if (e->n_sw_fixups >= e->cap_sw_fixups) {
+    e->cap_sw_fixups = e->cap_sw_fixups < 8 ? 16 : e->cap_sw_fixups * 2;
+    e->sw_fixups = tcc_realloc(e->sw_fixups, sizeof(IRSSAEditSwitchFixup) * e->cap_sw_fixups);
+  }
+  e->sw_fixups[e->n_sw_fixups].table_id = table_id;
+  e->sw_fixups[e->n_sw_fixups].entry_idx = entry_idx;
+  e->sw_fixups[e->n_sw_fixups].target_blk = target_blk;
+  e->n_sw_fixups++;
+}
+
+static int edit_find_fixup(const IRSSAEdit *e, int instr_idx)
+{
+  for (int i = 0; i < e->n_fixups; i++)
+    if (e->fixups[i].instr_idx == instr_idx)
+      return i;
+  return -1;
+}
+
+static int edit_target_to_block(IRSSAOptCtx *ctx, int target)
+{
+  IRSSAEdit *e = ctx->edit;
+  if (target < 0 || target >= ctx->ir->next_instruction_index)
+    return -1;
+  if (target < e->orig_end && ctx->cfg && target < ctx->cfg->num_instrs)
+    return ctx->cfg->instr_to_block[target];
+  for (int b = 0; b < e->cur_nb; b++) {
+    if (target >= e->block_start[b] && target < e->block_end[b])
+      return b;
+  }
+  return -1;
+}
+
+static int edit_jump_target_block(IRSSAOptCtx *ctx, int instr_idx)
+{
+  IRSSAEdit *e = ctx->edit;
+  int fx = edit_find_fixup(e, instr_idx);
+  if (fx >= 0)
+    return e->fixups[fx].target_blk;
+  IRQuadCompact *q = &ctx->ir->compact_instructions[instr_idx];
+  int tgt = (int)tcc_ir_op_dest_imm(ctx->ir, q);
+  if (tgt == e->orig_end)
+    return -1;
+  return edit_target_to_block(ctx, tgt);
+}
+
+static int edit_append_raw(TCCIRState *ir, TccIrOp op, IROperand dest, IROperand src1, IROperand src2)
+{
+  int idx = ir->next_instruction_index;
+  if (idx + 1 >= ir->compact_instructions_size) {
+    int new_size = ir->compact_instructions_size ? (ir->compact_instructions_size << 1) : 64;
+    ir->compact_instructions = (IRQuadCompact *)tcc_hot_realloc(
+        ir->compact_instructions, new_size * sizeof(IRQuadCompact));
+    ir->compact_instructions_size = new_size;
+  }
+  if (ir->iroperand_pool_count + 4 > ir->iroperand_pool_capacity)
+    tcc_ir_pool_ensure(ir, 4);
+  int base = ir->iroperand_pool_count;
+  if (irop_config[op].has_dest)
+    tcc_ir_pool_add(ir, dest);
+  if (irop_config[op].has_src1)
+    tcc_ir_pool_add(ir, src1);
+  if (irop_config[op].has_src2)
+    tcc_ir_pool_add(ir, src2);
+  IRQuadCompact *q = &ir->compact_instructions[idx];
+  memset(q, 0, sizeof(*q));
+  q->op = op;
+  q->orig_index = tcc_ir_fresh_orig_index(ir);
+  q->operand_base = base;
+  ir->next_instruction_index = idx + 1;
+  return idx;
+}
+
+static int edit_append_mla(TCCIRState *ir, IROperand dest, IROperand src1, IROperand src2, IROperand accum)
+{
+  int idx = ir->next_instruction_index;
+  if (idx + 1 >= ir->compact_instructions_size) {
+    int new_size = ir->compact_instructions_size ? (ir->compact_instructions_size << 1) : 64;
+    ir->compact_instructions = (IRQuadCompact *)tcc_hot_realloc(
+        ir->compact_instructions, new_size * sizeof(IRQuadCompact));
+    ir->compact_instructions_size = new_size;
+  }
+  if (ir->iroperand_pool_count + 4 > ir->iroperand_pool_capacity)
+    tcc_ir_pool_ensure(ir, 4);
+  int base = ir->iroperand_pool_count;
+  tcc_ir_pool_add(ir, dest);
+  tcc_ir_pool_add(ir, src1);
+  tcc_ir_pool_add(ir, src2);
+  tcc_ir_pool_add(ir, accum);
+  IRQuadCompact *q = &ir->compact_instructions[idx];
+  memset(q, 0, sizeof(*q));
+  q->op = TCCIR_OP_MLA;
+  q->orig_index = tcc_ir_fresh_orig_index(ir);
+  q->operand_base = base;
+  ir->next_instruction_index = idx + 1;
+  return idx;
+}
+
+static void edit_record_def_use(IRSSAOptCtx *ctx, int idx)
+{
+  TCCIRState *ir = ctx->ir;
+  IRQuadCompact *q = &ir->compact_instructions[idx];
+  ssa_opt_scan_instr_uses(ctx, idx, q);
+  if (edit_is_def_quad(ir, q)) {
+    int32_t dvr = tcc_ir_op_dest_vreg(ir, q);
+    if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP) {
+      int pos = TCCIR_DECODE_VREG_POSITION(dvr);
+      if (pos + 1 > ctx->vinfo_cap)
+        ssa_opt_vinfo_grow(ctx, pos + 1);
+      int next_pos = TCCIR_DECODE_VREG_TYPE(ctx->ssa->next_ssa_vreg) == TCCIR_VREG_TYPE_TEMP
+                         ? TCCIR_DECODE_VREG_POSITION(ctx->ssa->next_ssa_vreg)
+                         : ctx->ssa->next_ssa_vreg;
+      if (pos + 1 > next_pos)
+        ctx->ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, pos + 1);
+      IRSSAVregInfo *vi = &ctx->vinfo[pos];
+      vi->def_instr = idx;
+      vi->def_count++;
+    }
+  }
+}
+
+static void edit_phi_append_operand(IRSSAOptCtx *ctx, IRPhiNode *phi, int blk, int pred, int32_t vreg)
+{
+  if (phi->num_operands >= phi->cap_operands) {
+    phi->cap_operands = phi->cap_operands < 4 ? 4 : phi->cap_operands * 2;
+    phi->operands = tcc_realloc(phi->operands, sizeof(IRPhiOperand) * phi->cap_operands);
+  }
+  int slot = phi->num_operands++;
+  phi->operands[slot].vreg = vreg;
+  phi->operands[slot].pred_block = pred;
+  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vreg);
+  if (vi)
+    ssa_opt_add_use_phi(vi, blk, slot);
+}
+
+static void edit_single_phi_drop_pred(IRSSAOptCtx *ctx, IRPhiNode *phi, int blk, int pred)
+{
+  for (int k = phi->num_operands - 1; k >= 0; k--) {
+    if (phi->operands[k].pred_block == pred) {
+      int32_t ov = phi->operands[k].vreg;
+      IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, ov);
+      if (vi) {
+        for (int u = 0; u < vi->use_count; u++) {
+          if (vi->uses[u].kind == SSA_USE_PHI &&
+              vi->uses[u].idx == blk && vi->uses[u].slot == k) {
+            vi->uses[u] = vi->uses[--vi->use_count];
+            break;
+          }
+        }
+      }
+      int last = --phi->num_operands;
+      if (k < last) {
+        phi->operands[k] = phi->operands[last];
+        IRSSAVregInfo *lvi = ssa_opt_vinfo(ctx, phi->operands[k].vreg);
+        if (lvi) {
+          for (int u = 0; u < lvi->use_count; u++) {
+            if (lvi->uses[u].kind == SSA_USE_PHI &&
+                lvi->uses[u].idx == blk && lvi->uses[u].slot == last) {
+              lvi->uses[u].slot = k;
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+static void edit_phi_drop_pred(IRSSAOptCtx *ctx, int blk, int pred)
+{
+  IRSSAEdit *e = ctx->edit;
+  if (blk < 0 || blk >= e->cur_nb)
+    return;
+  for (IRPhiNode *phi = e->block_phis[blk]; phi; phi = phi->next)
+    edit_single_phi_drop_pred(ctx, phi, blk, pred);
+}
+
+static void edit_phi_rename_pred(IRSSAEdit *e, int blk, int old_pred, int new_pred)
+{
+  if (blk < 0 || blk >= e->cur_nb)
+    return;
+  for (IRPhiNode *phi = e->block_phis[blk]; phi; phi = phi->next) {
+    for (int k = 0; k < phi->num_operands; k++) {
+      if (phi->operands[k].pred_block == old_pred)
+        phi->operands[k].pred_block = new_pred;
+    }
+  }
+}
+
+static int32_t edit_map_vreg(int32_t vreg, const int32_t *map, int map_n)
+{
+  if (!map || vreg < 0 || TCCIR_DECODE_VREG_TYPE(vreg) != TCCIR_VREG_TYPE_TEMP)
+    return vreg;
+  int pos = TCCIR_DECODE_VREG_POSITION(vreg);
+  if (pos >= 0 && pos < map_n && map[pos] >= 0)
+    return map[pos];
+  return vreg;
+}
+
+static IROperand edit_map_operand(IROperand op, const int32_t *map, int map_n)
+{
+  int32_t vr = irop_get_vreg(op);
+  int32_t nvr = edit_map_vreg(vr, map, map_n);
+  if (nvr != vr)
+    irop_set_vreg(&op, nvr);
+  return op;
+}
+
+static int32_t edit_alloc_temp(IRSSAOptCtx *ctx, int32_t like_vreg)
+{
+  TCCIRState *ir = ctx->ir;
+  int pos = TCCIR_DECODE_VREG_TYPE(ctx->ssa->next_ssa_vreg) == TCCIR_VREG_TYPE_TEMP
+                ? TCCIR_DECODE_VREG_POSITION(ctx->ssa->next_ssa_vreg)
+                : ctx->ssa->next_ssa_vreg;
+  if (ir->next_temporary_variable > pos)
+    pos = ir->next_temporary_variable;
+  ir->next_temporary_variable = pos;
+  int32_t nvr;
+  if (ir->temporary_variables_live_intervals) {
+    nvr = tcc_ir_vreg_alloc_temp(ir);
+  } else {
+    nvr = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, pos);
+    ir->next_temporary_variable = pos + 1;
+  }
+  ctx->ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+  ssa_opt_vinfo_grow(ctx, ir->next_temporary_variable);
+  if (like_vreg >= 0 && tcc_ir_vreg_is_valid(ir, like_vreg)) {
+    IRLiveInterval *sli = tcc_ir_vreg_live_interval(ir, like_vreg);
+    if (sli) {
+      if (sli->is_llong)
+        tcc_ir_vreg_type_set_64bit(ir, nvr);
+      if (sli->is_float || sli->is_double)
+        tcc_ir_vreg_type_set_fp(ir, nvr, sli->is_float, sli->is_double);
+      if (sli->is_complex)
+        tcc_ir_vreg_type_set_complex(ir, nvr);
+    }
+  }
+  return nvr;
+}
+
+static void edit_add_phi_edge_copy(IRSSAOptCtx *ctx, int succ_blk, int new_pred,
+                                   int orig_pred, const int32_t *map, int map_n)
+{
+  IRSSAEdit *e = ctx->edit;
+  if (succ_blk < 0 || succ_blk >= e->cur_nb)
+    return;
+  for (IRPhiNode *phi = e->block_phis[succ_blk]; phi; phi = phi->next) {
+    int32_t vreg = -1;
+    for (int k = 0; k < phi->num_operands; k++) {
+      if (phi->operands[k].pred_block == orig_pred) {
+        vreg = phi->operands[k].vreg;
+        break;
+      }
+    }
+    if (vreg < 0)
+      continue;
+    vreg = edit_map_vreg(vreg, map, map_n);
+    edit_phi_append_operand(ctx, phi, succ_blk, new_pred, vreg);
+  }
+}
+
+static int edit_last_non_nop(TCCIRState *ir, const IRSSAEdit *e, int b)
+{
+  for (int i = e->block_end[b] - 1; i >= e->block_start[b]; i--) {
+    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
+      return i;
+  }
+  return -1;
+}
+
+static int edit_fallthrough_target(IRSSAOptCtx *ctx, int b)
+{
+  IRSSAEdit *e = ctx->edit;
+  if (b < e->orig_nb)
+    return (b + 1 < e->orig_nb) ? b + 1 : -1;
+  return -1;
+}
+
+/* ============================================================================
+ * Public API
+ * ============================================================================ */
+
+void ssa_edit_begin(IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  IRSSAState *ssa = ctx->ssa;
+  if (!ir || !cfg || !ssa || ctx->edit)
+    return;
+
+  IRSSAEdit *e = tcc_mallocz(sizeof(IRSSAEdit));
+  e->orig_nb = cfg->num_blocks;
+  e->orig_end = ir->next_instruction_index;
+  e->cur_nb = e->orig_nb;
+  e->cap_nb = e->orig_nb < 8 ? 16 : e->orig_nb * 2;
+  e->cur_blk = -1;
+  e->block_start = tcc_mallocz(sizeof(int) * e->cap_nb);
+  e->block_end   = tcc_mallocz(sizeof(int) * e->cap_nb);
+  e->block_after = tcc_malloc(sizeof(int) * e->cap_nb);
+  e->block_phis  = tcc_mallocz(sizeof(IRPhiNode *) * e->cap_nb);
+  for (int i = 0; i < e->cap_nb; i++)
+    e->block_after[i] = -1;
+  for (int b = 0; b < e->orig_nb; b++) {
+    e->block_start[b] = cfg->blocks[b].start_idx;
+    e->block_end[b]   = cfg->blocks[b].end_idx;
+    e->block_phis[b]  = ssa->block_phis[b];
+    if (ssa->block_after && b < ssa->block_after_len)
+      e->block_after[b] = ssa->block_after[b];
+  }
+  ctx->edit = e;
+
+  /* Record jumps/switches pointing to the old function exit so commit retargets
+   * only those, never colliding with a newly appended block starting at orig_end. */
+  for (int i = 0; i < e->orig_end; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) {
+      if ((int)tcc_ir_op_dest_imm(ir, q) == e->orig_end)
+        edit_set_fixup(e, i, -1);
+    }
+  }
+  for (int s = 0; s < ir->num_switch_tables; s++) {
+    TCCIRSwitchTable *tbl = &ir->switch_tables[s];
+    if (tbl->default_target == e->orig_end)
+      edit_set_sw_fixup(e, s, -1, -1);
+    for (int ti = 0; ti < tbl->num_entries; ti++)
+      if (tbl->targets[ti] == e->orig_end)
+        edit_set_sw_fixup(e, s, ti, -1);
+  }
+
+  /* Keep the old last block from falling through into appended blocks. */
+  if (e->orig_end > 0 && e->orig_nb > 0) {
+    int last_b = e->orig_nb - 1;
+    int last_i = edit_last_non_nop(ir, e, last_b);
+    if (last_i >= 0) {
+      IRQuadCompact *lq = &ir->compact_instructions[last_i];
+      if (!edit_is_hard_terminator(ir, lq)) {
+        if (lq->op == TCCIR_OP_JUMPIF || lq->op == TCCIR_OP_INLINE_ASM) {
+          /* Cannot append inside JUMPIF's block; put a stub block at exit. */
+          ssa_edit_new_block(ctx, last_b);
+          ssa_edit_jump(ctx, -1);
+        } else {
+          int jidx = edit_append_raw(ir, TCCIR_OP_JUMP,
+                                     irop_make_imm32(-1, 0, IROP_BTYPE_INT32),
+                                     IROP_NONE, IROP_NONE);
+          e->block_end[last_b] = ir->next_instruction_index;
+          edit_set_fixup(e, jidx, -1);
+        }
+      }
+    }
+  }
+}
+
+void ssa_edit_abort(IRSSAOptCtx *ctx)
+{
+  IRSSAEdit *e = ctx->edit;
+  if (!e)
+    return;
+  tcc_free(e->block_start);
+  tcc_free(e->block_end);
+  tcc_free(e->block_after);
+  tcc_free(e->block_phis);
+  tcc_free(e->fixups);
+  tcc_free(e->sw_fixups);
+  tcc_free(e);
+  ctx->edit = NULL;
+}
+
+int32_t ssa_edit_alloc_temp(IRSSAOptCtx *ctx, int32_t like_vreg)
+{
+  return edit_alloc_temp(ctx, like_vreg);
+}
+
+int ssa_edit_new_block(IRSSAOptCtx *ctx, int after)
+{
+  IRSSAEdit *e = ctx->edit;
+  int b = e->cur_nb++;
+  edit_ensure_block_cap(e, e->cur_nb);
+  e->block_start[b] = ctx->ir->next_instruction_index;
+  e->block_end[b]   = ctx->ir->next_instruction_index;
+  e->block_after[b] = after;
+  e->block_phis[b]  = NULL;
+  e->cur_blk = b;
+  return b;
+}
+
+int ssa_edit_append(IRSSAOptCtx *ctx, TccIrOp op, IROperand dest, IROperand src1, IROperand src2)
+{
+  IRSSAEdit *e = ctx->edit;
+  int idx = edit_append_raw(ctx->ir, op, dest, src1, src2);
+  e->block_end[e->cur_blk] = ctx->ir->next_instruction_index;
+  edit_record_def_use(ctx, idx);
+  return idx;
+}
+
+int ssa_edit_jump(IRSSAOptCtx *ctx, int to)
+{
+  int idx = ssa_edit_append(ctx, TCCIR_OP_JUMP,
+                            irop_make_imm32(-1, 0, IROP_BTYPE_INT32),
+                            IROP_NONE, IROP_NONE);
+  edit_set_fixup(ctx->edit, idx, to);
+  return idx;
+}
+
+static int edit_dup_switch_table(TCCIRState *ir, int old_id)
+{
+  if (old_id < 0 || old_id >= ir->num_switch_tables)
+    return old_id;
+  if (ir->num_switch_tables >= ir->switch_tables_capacity) {
+    int ncap = ir->switch_tables_capacity ? ir->switch_tables_capacity * 2 : 8;
+    ir->switch_tables = tcc_realloc(ir->switch_tables, sizeof(TCCIRSwitchTable) * ncap);
+    ir->switch_tables_capacity = ncap;
+  }
+  TCCIRSwitchTable *src = &ir->switch_tables[old_id];
+  int nid = ir->num_switch_tables++;
+  TCCIRSwitchTable *dst = &ir->switch_tables[nid];
+  *dst = *src;
+  if (src->num_entries > 0 && src->targets) {
+    dst->targets = tcc_malloc(sizeof(*dst->targets) * src->num_entries);
+    memcpy(dst->targets, src->targets, sizeof(*dst->targets) * src->num_entries);
+  }
+  return nid;
+}
+
+int ssa_edit_copy_block_chain_into(IRSSAOptCtx *ctx, int nb,
+                                   const int *blocks, int nblocks,
+                                   int32_t *map, int map_n)
+{
+  TCCIRState *ir = ctx->ir;
+  IRSSAEdit *e = ctx->edit;
+  e->cur_blk = nb;
+  int terminated = 0;
+
+  for (int ci = 0; ci < nblocks && !terminated; ci++) {
+    int b = blocks[ci];
+    int is_last_blk = (ci == nblocks - 1);
+    int b_start = e->block_start[b];
+    int b_end   = e->block_end[b];
+
+    for (int i = b_start; i < b_end; i++) {
+      IRQuadCompact q = ir->compact_instructions[i];
+      if (q.op == TCCIR_OP_NOP)
+        continue;
+      if (!is_last_blk && q.op == TCCIR_OP_JUMP)
+        continue;
+      IROperand dest  = irop_config[q.op].has_dest ? tcc_ir_op_get_dest(ir, &q) : IROP_NONE;
+      IROperand src1  = irop_config[q.op].has_src1 ? tcc_ir_op_get_src1(ir, &q) : IROP_NONE;
+      IROperand src2  = irop_config[q.op].has_src2 ? tcc_ir_op_get_src2(ir, &q) : IROP_NONE;
+      IROperand accum = q.op == TCCIR_OP_MLA ? tcc_ir_op_get_accum(ir, &q) : IROP_NONE;
+
+      if (irop_config[q.op].has_src1)
+        src1 = edit_map_operand(src1, map, map_n);
+      if (irop_config[q.op].has_src2)
+        src2 = edit_map_operand(src2, map, map_n);
+      if (q.op == TCCIR_OP_MLA)
+        accum = edit_map_operand(accum, map, map_n);
+
+      if (q.op == TCCIR_OP_STORE || q.op == TCCIR_OP_STORE_INDEXED ||
+          q.op == TCCIR_OP_STORE_POSTINC) {
+        if (q.op != TCCIR_OP_STORE || dest.is_lval)
+          dest = edit_map_operand(dest, map, map_n);
+      }
+
+      if (edit_is_def_quad(ir, &q)) {
+        int32_t old_vr = irop_get_vreg(dest);
+        if (old_vr >= 0 && TCCIR_DECODE_VREG_TYPE(old_vr) == TCCIR_VREG_TYPE_TEMP) {
+          int pos = TCCIR_DECODE_VREG_POSITION(old_vr);
+          if (map && pos >= 0 && pos < map_n && map[pos] == old_vr)
+            continue;
+          int32_t new_vr = edit_alloc_temp(ctx, old_vr);
+          if (map && pos >= 0 && pos < map_n)
+            map[pos] = new_vr;
+          irop_set_vreg(&dest, new_vr);
+        }
+      }
+
+      if (q.op == TCCIR_OP_JUMP || q.op == TCCIR_OP_JUMPIF) {
+        int tgt_blk = edit_jump_target_block(ctx, i);
+        int nidx = ssa_edit_append(ctx, q.op,
+                                   irop_make_imm32(-1, 0, IROP_BTYPE_INT32),
+                                   src1, src2);
+        ir->compact_instructions[nidx].line_num = q.line_num;
+        tcc_ir_copy_orig_annotations(ir, q.orig_index, ir->compact_instructions[nidx].orig_index);
+        edit_set_fixup(e, nidx, tgt_blk);
+        if (tgt_blk >= 0)
+          edit_add_phi_edge_copy(ctx, tgt_blk, nb, b, map, map_n);
+        if (q.op == TCCIR_OP_JUMPIF) {
+          int ft_blk = edit_fallthrough_target(ctx, b);
+          if (ft_blk >= 0) {
+            int ft_nb = ssa_edit_new_block(ctx, nb);
+            ssa_edit_jump(ctx, ft_blk);
+            edit_add_phi_edge_copy(ctx, ft_blk, ft_nb, b, map, map_n);
+          } else {
+            ssa_edit_new_block(ctx, nb);
+            ssa_edit_jump(ctx, -1);
+          }
+        }
+        terminated = 1;
+        break;
+      }
+
+      if (q.op == TCCIR_OP_SWITCH_TABLE) {
+        int old_tid = (int)irop_get_imm32(src2);
+        int new_tid = edit_dup_switch_table(ir, old_tid);
+        src2 = irop_make_imm32(-1, new_tid, IROP_BTYPE_INT32);
+        int nidx = ssa_edit_append(ctx, q.op, dest, src1, src2);
+        ir->compact_instructions[nidx].line_num = q.line_num;
+        tcc_ir_copy_orig_annotations(ir, q.orig_index, ir->compact_instructions[nidx].orig_index);
+        if (new_tid >= 0 && new_tid < ir->num_switch_tables) {
+          TCCIRSwitchTable *tbl = &ir->switch_tables[new_tid];
+          uint8_t *seen = tcc_mallocz(e->cur_nb);
+          for (int ti = 0; ti < tbl->num_entries; ti++) {
+            int tb = edit_target_to_block(ctx, tbl->targets[ti]);
+            if (tb >= 0 && tb < e->cur_nb && !seen[tb]) {
+              seen[tb] = 1;
+              edit_add_phi_edge_copy(ctx, tb, nb, b, map, map_n);
+            }
+          }
+          if (tbl->default_target >= 0) {
+            int db = edit_target_to_block(ctx, tbl->default_target);
+            if (db >= 0 && db < e->cur_nb && !seen[db]) {
+              seen[db] = 1;
+              edit_add_phi_edge_copy(ctx, db, nb, b, map, map_n);
+            }
+          }
+          tcc_free(seen);
+        }
+        terminated = 1;
+        break;
+      }
+
+      int nidx;
+      if (q.op == TCCIR_OP_MLA) {
+        nidx = edit_append_mla(ir, dest, src1, src2, accum);
+        e->block_end[e->cur_blk] = ir->next_instruction_index;
+        edit_record_def_use(ctx, nidx);
+      } else {
+        nidx = ssa_edit_append(ctx, q.op, dest, src1, src2);
+      }
+      ir->compact_instructions[nidx].line_num = q.line_num;
+      tcc_ir_copy_orig_annotations(ir, q.orig_index, ir->compact_instructions[nidx].orig_index);
+      if (edit_is_hard_terminator(ir, &ir->compact_instructions[nidx])) {
+        terminated = 1;
+        break;
+      }
+    }
+  }
+
+  if (!terminated && nblocks > 0) {
+    int last_b = blocks[nblocks - 1];
+    int ft_blk = edit_fallthrough_target(ctx, last_b);
+    ssa_edit_jump(ctx, ft_blk);
+    if (ft_blk >= 0)
+      edit_add_phi_edge_copy(ctx, ft_blk, nb, last_b, map, map_n);
+  }
+  return nb;
+}
+
+int ssa_edit_copy_block_chain(IRSSAOptCtx *ctx, const int *blocks, int nblocks,
+                              int after, int32_t *map, int map_n)
+{
+  int nb = ssa_edit_new_block(ctx, after);
+  return ssa_edit_copy_block_chain_into(ctx, nb, blocks, nblocks, map, map_n);
+}
+
+int ssa_edit_copy_block(IRSSAOptCtx *ctx, int b, int after, int32_t *map, int map_n)
+{
+  return ssa_edit_copy_block_chain(ctx, &b, 1, after, map, map_n);
+}
+
+/* Invert a freshly copied JUMPIF block `b` (whose fall-through stub is `b + 1`)
+ * so `b`'s taken branch and `b + 1`'s jump swap targets and phi predecessors. */
+int ssa_edit_invert_branch(IRSSAOptCtx *ctx, int b)
+{
+  TCCIRState *ir = ctx->ir;
+  IRSSAEdit *e = ctx->edit;
+  if (!e || b < 0 || b + 1 >= e->cur_nb)
+    return 0;
+  int jif_idx = edit_last_non_nop(ir, e, b);
+  int jmp_idx = edit_last_non_nop(ir, e, b + 1);
+  if (jif_idx < 0 || jmp_idx < 0)
+    return 0;
+  IRQuadCompact *jif_q = &ir->compact_instructions[jif_idx];
+  IRQuadCompact *jmp_q = &ir->compact_instructions[jmp_idx];
+  if (jif_q->op != TCCIR_OP_JUMPIF || jmp_q->op != TCCIR_OP_JUMP)
+    return 0;
+  int tgt_taken = edit_jump_target_block(ctx, jif_idx);
+  int tgt_ft = edit_jump_target_block(ctx, jmp_idx);
+  if (tgt_taken == tgt_ft)
+    return 0;
+  int cond = (int)tcc_ir_op_src1_imm(ir, jif_q);
+  int inv = invert_condition(cond);
+  if (inv < 0)
+    return 0;
+  tcc_ir_op_set_src1(ir, jif_q, irop_make_imm32(-1, inv, IROP_BTYPE_INT32));
+  edit_set_fixup(e, jif_idx, tgt_ft);
+  edit_set_fixup(e, jmp_idx, tgt_taken);
+  if (tgt_taken >= 0)
+    edit_phi_rename_pred(e, tgt_taken, b, b + 1);
+  if (tgt_ft >= 0)
+    edit_phi_rename_pred(e, tgt_ft, b + 1, b);
+  return 1;
+}
+
+static int edit_can_redirect(IRSSAOptCtx *ctx, int from, int old_to, int *out_kind, int *out_idx)
+{
+  TCCIRState *ir = ctx->ir;
+  IRSSAEdit *e = ctx->edit;
+  if (from < 0 || from >= e->cur_nb)
+    return 0;
+  int last_i = edit_last_non_nop(ir, e, from);
+  if (last_i < 0)
+    return 0;
+  IRQuadCompact *lq = &ir->compact_instructions[last_i];
+  if (lq->op == TCCIR_OP_JUMP) {
+    if (edit_jump_target_block(ctx, last_i) == old_to) {
+      *out_kind = 1;
+      *out_idx = last_i;
+      return 1;
+    }
+    return 0;
+  }
+  if (lq->op == TCCIR_OP_JUMPIF) {
+    if (edit_jump_target_block(ctx, last_i) == old_to) {
+      *out_kind = 2;
+      *out_idx = last_i;
+      return 1;
+    }
+    return 0; /* fall-through of JUMPIF cannot be redirected */
+  }
+  if (lq->op == TCCIR_OP_SWITCH_TABLE) {
+    int tid = (int)tcc_ir_op_src2_imm(ir, lq);
+    if (tid >= 0 && tid < ir->num_switch_tables) {
+      TCCIRSwitchTable *tbl = &ir->switch_tables[tid];
+      for (int ti = 0; ti < tbl->num_entries; ti++) {
+        if (edit_target_to_block(ctx, tbl->targets[ti]) == old_to) {
+          *out_kind = 3;
+          *out_idx = last_i;
+          return 1;
+        }
+      }
+      if (tbl->default_target >= 0 && edit_target_to_block(ctx, tbl->default_target) == old_to) {
+        *out_kind = 3;
+        *out_idx = last_i;
+        return 1;
+      }
+    }
+    return 0;
+  }
+  if (!edit_is_hard_terminator(ir, lq) && from < e->orig_nb && from + 1 == old_to) {
+    int tail = e->block_end[from] - 1;
+    if (tail >= e->block_start[from] && ir->compact_instructions[tail].op == TCCIR_OP_NOP) {
+      *out_kind = 4;
+      *out_idx = tail;
+      return 1;
+    }
+    return 0;
+  }
+  return 0;
+}
+
+static int edit_redirect_raw(IRSSAOptCtx *ctx, int from, int old_to, int new_to)
+{
+  int kind = 0, idx = -1;
+  if (!edit_can_redirect(ctx, from, old_to, &kind, &idx))
+    return 0;
+  TCCIRState *ir = ctx->ir;
+  IRSSAEdit *e = ctx->edit;
+  if (kind == 1 || kind == 2) {
+    edit_set_fixup(e, idx, new_to);
+  } else if (kind == 3) {
+    int tid = (int)tcc_ir_op_src2_imm(ir, &ir->compact_instructions[idx]);
+    TCCIRSwitchTable *tbl = &ir->switch_tables[tid];
+    for (int ti = 0; ti < tbl->num_entries; ti++) {
+      if (edit_target_to_block(ctx, tbl->targets[ti]) == old_to)
+        edit_set_sw_fixup(e, tid, ti, new_to);
+    }
+    if (tbl->default_target >= 0 && edit_target_to_block(ctx, tbl->default_target) == old_to)
+      edit_set_sw_fixup(e, tid, -1, new_to);
+  } else if (kind == 4) {
+    IRQuadCompact *q = &ir->compact_instructions[idx];
+    q->op = TCCIR_OP_JUMP;
+    q->orig_index = tcc_ir_fresh_orig_index(ir);
+    q->is_jump_target = 0;
+    if (ir->iroperand_pool_count + 1 > ir->iroperand_pool_capacity)
+      tcc_ir_pool_ensure(ir, 1);
+    q->operand_base = tcc_ir_pool_add(ir, irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
+    edit_set_fixup(e, idx, new_to);
+  }
+  return 1;
+}
+
+int ssa_edit_redirect(IRSSAOptCtx *ctx, int from, int old_to, int new_to)
+{
+  if (!edit_redirect_raw(ctx, from, old_to, new_to))
+    return 0;
+  edit_phi_drop_pred(ctx, old_to, from);
+  return 1;
+}
+
+int ssa_edit_split_edge(IRSSAOptCtx *ctx, int from, int to)
+{
+  int kind = 0, idx = -1;
+  if (!edit_can_redirect(ctx, from, to, &kind, &idx))
+    return -1;
+  int nb = ssa_edit_new_block(ctx, from);
+  ssa_edit_jump(ctx, to);
+  edit_phi_rename_pred(ctx->edit, to, from, nb);
+  edit_redirect_raw(ctx, from, to, nb);
+  return nb;
+}
+
+int ssa_edit_preheader(IRSSAOptCtx *ctx, int header)
+{
+  IRCFG *cfg = ctx->cfg;
+  IRSSAEdit *e = ctx->edit;
+  if (!cfg || header < 0 || header >= cfg->num_blocks)
+    return -1;
+  if (!cfg->dom_tin)
+    tcc_ir_cfg_compute_dominators(cfg);
+
+  IRBasicBlock *hb = &cfg->blocks[header];
+  int outside_cnt = 0;
+  int single_outside = -1;
+  for (int i = 0; i < hb->num_preds; i++) {
+    int p = hb->preds[i];
+    if (!tcc_ir_cfg_dominates(cfg, header, p)) {
+      outside_cnt++;
+      single_outside = p;
+    }
+  }
+  if (outside_cnt == 0)
+    return -1;
+  if (outside_cnt == 1 && cfg->blocks[single_outside].num_succs == 1)
+    return single_outside;
+
+  int *outside = tcc_malloc(sizeof(int) * outside_cnt);
+  int no = 0;
+  for (int i = 0; i < hb->num_preds; i++) {
+    int p = hb->preds[i];
+    if (!tcc_ir_cfg_dominates(cfg, header, p)) {
+      int kind, idx;
+      if (!edit_can_redirect(ctx, p, header, &kind, &idx)) {
+        tcc_free(outside);
+        return -1;
+      }
+      outside[no++] = p;
+    }
+  }
+
+  int ph = ssa_edit_new_block(ctx, header > 0 ? header - 1 : 0);
+  ssa_edit_jump(ctx, header);
+
+  for (IRPhiNode *phi = e->block_phis[header]; phi; phi = phi->next) {
+    int32_t first_v = -1;
+    int all_same = 1;
+    int out_ops = 0;
+    for (int k = 0; k < phi->num_operands; k++) {
+      int is_out = 0;
+      for (int j = 0; j < no; j++) {
+        if (phi->operands[k].pred_block == outside[j]) {
+          is_out = 1;
+          break;
+        }
+      }
+      if (!is_out)
+        continue;
+      if (out_ops == 0)
+        first_v = phi->operands[k].vreg;
+      else if (phi->operands[k].vreg != first_v)
+        all_same = 0;
+      out_ops++;
+    }
+    if (out_ops == 0)
+      continue;
+
+    int32_t ph_vreg = first_v;
+    if (!all_same) {
+      ph_vreg = edit_alloc_temp(ctx, phi->dest_vreg);
+      IRPhiNode *nphi = tcc_mallocz(sizeof(IRPhiNode));
+      nphi->dest_vreg = ph_vreg;
+      nphi->orig_vreg = phi->orig_vreg;
+      nphi->btype = phi->btype;
+      nphi->ldbl = phi->ldbl;
+      nphi->is_unsigned = phi->is_unsigned;
+      nphi->is_complex = phi->is_complex;
+      nphi->next = e->block_phis[ph];
+      e->block_phis[ph] = nphi;
+      for (int k = 0; k < phi->num_operands; k++) {
+        int is_out = 0;
+        for (int j = 0; j < no; j++) {
+          if (phi->operands[k].pred_block == outside[j]) {
+            is_out = 1;
+            break;
+          }
+        }
+        if (is_out)
+          edit_phi_append_operand(ctx, nphi, ph, phi->operands[k].pred_block, phi->operands[k].vreg);
+      }
+    }
+
+    for (int j = 0; j < no; j++)
+      edit_single_phi_drop_pred(ctx, phi, header, outside[j]);
+    edit_phi_append_operand(ctx, phi, header, ph, ph_vreg);
+  }
+
+  for (int j = 0; j < no; j++)
+    edit_redirect_raw(ctx, outside[j], header, ph);
+
+  tcc_free(outside);
+  return ph;
+}
+
+void ssa_edit_commit(IRSSAOptCtx *ctx)
+{
+  IRSSAEdit *e = ctx->edit;
+  if (!e)
+    return;
+  TCCIRState *ir = ctx->ir;
+  const int new_end = ir->next_instruction_index;
+
+  /* Resolve pending jump and switch fixups. */
+  for (int i = 0; i < e->n_fixups; i++) {
+    int idx = e->fixups[i].instr_idx;
+    int tb = e->fixups[i].target_blk;
+    int tgt = (tb < 0) ? new_end : e->block_start[tb];
+    tcc_ir_op_set_dest(ir, &ir->compact_instructions[idx],
+                       irop_make_imm32(-1, tgt, IROP_BTYPE_INT32));
+  }
+  for (int i = 0; i < e->n_sw_fixups; i++) {
+    int tid = e->sw_fixups[i].table_id;
+    int ei = e->sw_fixups[i].entry_idx;
+    int tb = e->sw_fixups[i].target_blk;
+    int tgt = (tb < 0) ? new_end : e->block_start[tb];
+    TCCIRSwitchTable *tbl = &ir->switch_tables[tid];
+    if (ei < 0)
+      tbl->default_target = tgt;
+    else
+      tbl->targets[ei] = tgt;
+  }
+
+  IRCFG *new_cfg = tcc_ir_cfg_build_keep(ir, e->block_start, e->cur_nb);
+  if (ctx->cfg)
+    tcc_ir_cfg_free(ctx->cfg);
+  ctx->cfg = new_cfg;
+  ctx->ssa->cfg = new_cfg;
+
+  tcc_free(ctx->ssa->block_phis);
+  tcc_free(ctx->ssa->block_after);
+  if (new_cfg->num_blocks == e->cur_nb) {
+    ctx->ssa->block_phis = tcc_realloc(e->block_phis, sizeof(IRPhiNode *) * new_cfg->num_blocks);
+    e->block_phis = NULL;
+    ctx->ssa->block_after = tcc_realloc(e->block_after, sizeof(int) * new_cfg->num_blocks);
+    ctx->ssa->block_after_len = new_cfg->num_blocks;
+    e->block_after = NULL;
+  } else {
+    /* An earlier in-place fold (e.g. `1 / 0` -> TRAP) may have introduced an
+     * extra block leader inside an existing block; remap phis and block_after. */
+    const int nnb = new_cfg->num_blocks;
+    int *in_b = tcc_malloc(sizeof(int) * (size_t)e->cur_nb);
+    int *out_b = tcc_malloc(sizeof(int) * (size_t)e->cur_nb);
+    for (int ob = 0; ob < e->cur_nb; ob++) {
+      int s = e->block_start[ob];
+      int en = e->block_end[ob];
+      in_b[ob] = (s >= 0 && s < new_cfg->num_instrs) ? new_cfg->instr_to_block[s] : 0;
+      out_b[ob] = (en > s && en - 1 < new_cfg->num_instrs) ? new_cfg->instr_to_block[en - 1] : in_b[ob];
+    }
+    IRPhiNode **nphis = tcc_mallocz(sizeof(IRPhiNode *) * (size_t)nnb);
+    int *nafter = tcc_malloc(sizeof(int) * (size_t)nnb);
+    for (int b = 0; b < nnb; b++)
+      nafter[b] = -1;
+    for (int ob = 0; ob < e->cur_nb; ob++) {
+      nphis[in_b[ob]] = e->block_phis[ob];
+      e->block_phis[ob] = NULL;
+      int af = e->block_after[ob];
+      if (af >= 0 && af < e->cur_nb)
+        nafter[in_b[ob]] = out_b[af];
+      for (int sub = in_b[ob] + 1; sub <= out_b[ob] && sub < nnb; sub++)
+        nafter[sub] = sub - 1;
+    }
+    for (int b = 0; b < nnb; b++) {
+      for (IRPhiNode *phi = nphis[b]; phi; phi = phi->next) {
+        for (int k = 0; k < phi->num_operands; k++) {
+          int op = phi->operands[k].pred_block;
+          if (op >= 0 && op < e->cur_nb)
+            phi->operands[k].pred_block = out_b[op];
+        }
+      }
+    }
+    ctx->ssa->block_phis = nphis;
+    ctx->ssa->block_after = nafter;
+    ctx->ssa->block_after_len = nnb;
+    tcc_free(in_b);
+    tcc_free(out_b);
+  }
+
+  {
+    int next_pos = TCCIR_DECODE_VREG_TYPE(ctx->ssa->next_ssa_vreg) == TCCIR_VREG_TYPE_TEMP
+                       ? TCCIR_DECODE_VREG_POSITION(ctx->ssa->next_ssa_vreg)
+                       : ctx->ssa->next_ssa_vreg;
+    if (ir->next_temporary_variable > next_pos)
+      ctx->ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+    else
+      ir->next_temporary_variable = next_pos;
+  }
+
+  tcc_ir_frame_scope_widen(ir, 0, new_end);
+
+  ssa_edit_abort(ctx);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+#ifdef TCC_IR_VERIFY
+  if (ssa_edit_check(ctx) != 0)
+    tcc_error("ssa_edit_check failed after commit");
+#endif
+}
+
+/* ============================================================================
+ * On-demand SSA repair (Braun et al. 2013)
+ * ============================================================================ */
+
+typedef struct RepairState {
+  IRSSAOptCtx *ctx;
+  const int32_t *defs;
+  int n_defs;
+  int32_t *val_in;       /* memoized value entering each block, -1 = unset */
+  int32_t *val_out;      /* memoized value leaving each block, -1 = unset */
+  uint8_t *has_local;    /* 1 if block defines one of defs[] */
+  uint8_t *visiting;     /* cycle breaker for predecessor recursion */
+  IRPhiNode **new_phi;   /* phi created by repair for block b */
+  int orig_btype;
+  uint8_t orig_ldbl;
+  uint8_t orig_unsigned;
+  uint8_t orig_complex;
+} RepairState;
+
+static int32_t repair_def_in_block(RepairState *rs, int b, int before_idx)
+{
+  int32_t best = -1;
+  int best_idx = -2;
+  IRCFG *cfg = rs->ctx->cfg;
+  for (int k = 0; k < rs->n_defs; k++) {
+    IRSSAVregInfo *vi = ssa_opt_vinfo(rs->ctx, rs->defs[k]);
+    if (!vi)
+      continue;
+    if (vi->def_phi_block == b) {
+      if (best_idx < -1) {
+        best = rs->defs[k];
+        best_idx = -1;
+      }
+    } else if (vi->def_instr >= 0 && vi->def_instr < cfg->num_instrs &&
+               cfg->instr_to_block[vi->def_instr] == b) {
+      if (before_idx < 0 || vi->def_instr < before_idx) {
+        if (vi->def_instr > best_idx) {
+          best = rs->defs[k];
+          best_idx = vi->def_instr;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+static int32_t repair_read_pred(RepairState *rs, int b);
+
+static int32_t repair_read_block_exit(RepairState *rs, int b)
+{
+  if (rs->val_out[b] >= 0)
+    return rs->val_out[b];
+  int32_t v = repair_read_pred(rs, b);
+  if (!rs->has_local[b])
+    rs->val_out[b] = v;
+  return v;
+}
+
+/* Braun et al. (2013) tryRemoveTrivialPhi: when `phi` in block `b` has only
+ * `phi->dest_vreg` and a single other value `same`, unlink it, replace every
+ * reference to `phi->dest_vreg` in other newly-created phis and memoized
+ * val_in[] / val_out[] slots with `same`, and cascade to any completed new_phi
+ * that thereby became trivial itself. */
+static int32_t repair_try_remove_trivial(RepairState *rs, int b)
+{
+  IRPhiNode *phi = rs->new_phi[b];
+  if (!phi || rs->visiting[b])
+    return phi ? phi->dest_vreg : -1;
+  int32_t pv = phi->dest_vreg;
+  int32_t same = -1;
+  for (int i = 0; i < phi->num_operands; i++) {
+    int32_t op = phi->operands[i].vreg;
+    if (op == pv || op == same)
+      continue;
+    if (same >= 0)
+      return pv; /* non-trivial: two distinct non-self operands */
+    same = op;
+  }
+  if (same < 0)
+    return pv;
+
+  /* Unlink phi from block b. */
+  IRPhiNode **pp = &rs->ctx->ssa->block_phis[b];
+  while (*pp && *pp != phi)
+    pp = &(*pp)->next;
+  if (*pp == phi)
+    *pp = phi->next;
+  tcc_free(phi->operands);
+  tcc_free(phi);
+  rs->new_phi[b] = NULL;
+
+  int nb = rs->ctx->cfg->num_blocks;
+  for (int x = 0; x < nb; x++) {
+    if (rs->val_in[x] == pv)
+      rs->val_in[x] = same;
+    if (rs->val_out[x] == pv)
+      rs->val_out[x] = same;
+  }
+  uint8_t *touched = tcc_mallocz((size_t)nb);
+  for (int ob = 0; ob < nb; ob++) {
+    IRPhiNode *ophi = rs->new_phi[ob];
+    if (!ophi)
+      continue;
+    for (int k = 0; k < ophi->num_operands; k++) {
+      if (ophi->operands[k].vreg == pv) {
+        ophi->operands[k].vreg = same;
+        touched[ob] = 1;
+      }
+    }
+  }
+  for (int ob = 0; ob < nb; ob++) {
+    if (touched[ob] && rs->new_phi[ob] && !rs->visiting[ob])
+      repair_try_remove_trivial(rs, ob);
+  }
+  tcc_free(touched);
+  return rs->val_in[b];
+}
+
+static int32_t repair_read_pred(RepairState *rs, int b)
+{
+  if (rs->val_in[b] >= 0)
+    return rs->val_in[b];
+  IRSSAOptCtx *ctx = rs->ctx;
+  IRCFG *cfg = ctx->cfg;
+  if (cfg->dom_tin && cfg->dom_tin[b] < 0)
+    return rs->defs[0];
+  IRBasicBlock *bb = &cfg->blocks[b];
+  if (bb->num_preds == 0)
+    return rs->defs[0];
+  if (bb->num_preds == 1) {
+    int32_t v = repair_read_block_exit(rs, bb->preds[0]);
+    rs->val_in[b] = v;
+    if (!rs->has_local[b])
+      rs->val_out[b] = v;
+    return v;
+  }
+  if (rs->new_phi[b])
+    return rs->new_phi[b]->dest_vreg;
+
+  int32_t pv = edit_alloc_temp(ctx, rs->defs[0]);
+  IRPhiNode *phi = tcc_mallocz(sizeof(IRPhiNode));
+  phi->dest_vreg = pv;
+  phi->orig_vreg = rs->defs[0];
+  phi->btype = rs->orig_btype;
+  phi->ldbl = rs->orig_ldbl;
+  phi->is_unsigned = rs->orig_unsigned;
+  phi->is_complex = rs->orig_complex;
+  phi->next = ctx->ssa->block_phis[b];
+  ctx->ssa->block_phis[b] = phi;
+  rs->new_phi[b] = phi;
+  rs->val_in[b] = pv;
+  if (!rs->has_local[b])
+    rs->val_out[b] = pv;
+  rs->visiting[b] = 1;
+
+  for (int i = 0; i < bb->num_preds; i++) {
+    int p = bb->preds[i];
+    int32_t v = repair_read_block_exit(rs, p);
+    if (phi->num_operands >= phi->cap_operands) {
+      phi->cap_operands = phi->cap_operands < 4 ? 4 : phi->cap_operands * 2;
+      phi->operands = tcc_realloc(phi->operands, sizeof(IRPhiOperand) * phi->cap_operands);
+    }
+    phi->operands[phi->num_operands].vreg = v;
+    phi->operands[phi->num_operands].pred_block = p;
+    phi->num_operands++;
+  }
+  rs->visiting[b] = 0;
+
+  return repair_try_remove_trivial(rs, b);
+}
+
+void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n)
+{
+  if (!ctx || !defs || n < 2)
+    return;
+  IRCFG *cfg = ctx->cfg;
+  TCCIRState *ir = ctx->ir;
+  if (!cfg || cfg->num_blocks == 0)
+    return;
+  if (!cfg->dom_tin)
+    tcc_ir_cfg_compute_dominators(cfg);
+
+  int nb = cfg->num_blocks;
+  RepairState rs;
+  memset(&rs, 0, sizeof(rs));
+  rs.ctx = ctx;
+  rs.defs = defs;
+  rs.n_defs = n;
+  rs.val_in = tcc_malloc(sizeof(int32_t) * nb);
+  rs.val_out = tcc_malloc(sizeof(int32_t) * nb);
+  rs.has_local = tcc_mallocz(nb);
+  rs.visiting = tcc_mallocz(nb);
+  rs.new_phi = tcc_mallocz(sizeof(IRPhiNode *) * nb);
+  for (int b = 0; b < nb; b++) {
+    rs.val_in[b] = -1;
+    int32_t local = repair_def_in_block(&rs, b, -1);
+    rs.val_out[b] = local;
+    rs.has_local[b] = (local >= 0) ? 1 : 0;
+  }
+  /* Snapshot uses of defs[0] before mutating IR or phis. */
+  IRSSAVregInfo *vi0 = ssa_opt_vinfo(ctx, defs[0]);
+
+  rs.orig_btype = IROP_BTYPE_INT32;
+  {
+    int got_type = 0;
+    if (vi0 && vi0->def_phi_block >= 0 && vi0->def_phi_block < nb) {
+      for (IRPhiNode *p = ctx->ssa->block_phis[vi0->def_phi_block]; p; p = p->next) {
+        if (p->dest_vreg == defs[0]) {
+          rs.orig_btype = p->btype;
+          rs.orig_ldbl = p->ldbl;
+          rs.orig_unsigned = p->is_unsigned;
+          rs.orig_complex = p->is_complex;
+          got_type = 1;
+          break;
+        }
+      }
+    }
+    if (!got_type && vi0 && vi0->def_instr >= 0 && vi0->def_instr < ir->next_instruction_index) {
+      IRQuadCompact *dq = &ir->compact_instructions[vi0->def_instr];
+      if (irop_config[dq->op].has_dest) {
+        IROperand dop = tcc_ir_op_get_dest(ir, dq);
+        rs.orig_btype = irop_get_btype(dop);
+        rs.orig_ldbl = dop.ldbl;
+        rs.orig_unsigned = dop.is_unsigned;
+        rs.orig_complex = dop.is_complex;
+        got_type = 1;
+      }
+    }
+    if (!got_type) {
+      IRLiveInterval *dli = tcc_ir_vreg_live_interval(ir, defs[0]);
+      if (dli) {
+        if (dli->is_llong)
+          rs.orig_btype = IROP_BTYPE_INT64;
+        else if (dli->is_double)
+          rs.orig_btype = IROP_BTYPE_FLOAT64;
+        else if (dli->is_float)
+          rs.orig_btype = IROP_BTYPE_FLOAT32;
+      }
+    }
+  }
+  if (vi0 && vi0->use_count > 0) {
+    int nu = vi0->use_count;
+    IRSSAUse *uses = tcc_malloc(sizeof(IRSSAUse) * nu);
+    memcpy(uses, vi0->uses, sizeof(IRSSAUse) * nu);
+
+    for (int u = 0; u < nu; u++) {
+      if (uses[u].kind == SSA_USE_PHI) {
+        int blk = uses[u].idx;
+        int slot = uses[u].slot;
+        for (IRPhiNode *phi = ctx->ssa->block_phis[blk]; phi; phi = phi->next) {
+          if (slot < phi->num_operands && phi->operands[slot].vreg == defs[0]) {
+            int pred = phi->operands[slot].pred_block;
+            int32_t rv = repair_read_block_exit(&rs, pred);
+            if (rv != defs[0])
+              phi->operands[slot].vreg = rv;
+            break;
+          }
+        }
+      } else {
+        int idx = uses[u].idx;
+        if (idx < 0 || idx >= cfg->num_instrs)
+          continue;
+        int blk = cfg->instr_to_block[idx];
+        int32_t rv = repair_def_in_block(&rs, blk, idx);
+        if (rv < 0)
+          rv = repair_read_pred(&rs, blk);
+        if (rv == defs[0])
+          continue;
+        IRQuadCompact *q = &ir->compact_instructions[idx];
+        if (irop_config[q->op].has_src1) {
+          IROperand op = tcc_ir_op_get_src1(ir, q);
+          if (irop_get_vreg(op) == defs[0]) {
+            irop_set_vreg(&op, rv);
+            tcc_ir_op_set_src1(ir, q, op);
+          }
+        }
+        if (irop_config[q->op].has_src2) {
+          IROperand op = tcc_ir_op_get_src2(ir, q);
+          if (irop_get_vreg(op) == defs[0]) {
+            irop_set_vreg(&op, rv);
+            tcc_ir_op_set_src2(ir, q, op);
+          }
+        }
+        if (q->op == TCCIR_OP_MLA) {
+          IROperand op = tcc_ir_op_get_accum(ir, q);
+          if (irop_get_vreg(op) == defs[0]) {
+            irop_set_vreg(&op, rv);
+            tcc_ir_op_set_accum(ir, q, op);
+          }
+        }
+        if (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED ||
+            q->op == TCCIR_OP_STORE_POSTINC) {
+          IROperand op = tcc_ir_op_get_dest(ir, q);
+          if ((q->op != TCCIR_OP_STORE || op.is_lval) && irop_get_vreg(op) == defs[0]) {
+            irop_set_vreg(&op, rv);
+            tcc_ir_op_set_dest(ir, q, op);
+          }
+        }
+      }
+    }
+    tcc_free(uses);
+  }
+
+  tcc_free(rs.val_in);
+  tcc_free(rs.val_out);
+  tcc_free(rs.has_local);
+  tcc_free(rs.visiting);
+  tcc_free(rs.new_phi);
+  tcc_ir_ssa_opt_rebuild(ctx);
+}
+
+/* ============================================================================
+ * Checker
+ * ============================================================================ */
+
+static int check_def_dominates_use(IRCFG *cfg, IRSSAVregInfo *vi, int use_idx)
+{
+  if (!vi)
+    return 1;
+  int use_blk = cfg->instr_to_block[use_idx];
+  if (vi->def_phi_block >= 0) {
+    if (vi->def_phi_block == use_blk)
+      return 1;
+    return tcc_ir_cfg_dominates(cfg, vi->def_phi_block, use_blk);
+  }
+  if (vi->def_instr >= 0 && vi->def_instr < cfg->num_instrs) {
+    int def_blk = cfg->instr_to_block[vi->def_instr];
+    if (def_blk == use_blk)
+      return vi->def_instr < use_idx;
+    return tcc_ir_cfg_dominates(cfg, def_blk, use_blk);
+  }
+  return 1;
+}
+
+int ssa_edit_check(IRSSAOptCtx *ctx)
+{
+  if (!ctx || !ctx->cfg || !ctx->ssa || !ctx->ir)
+    return 1;
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  IRSSAState *ssa = ctx->ssa;
+  int faults = 0;
+
+  if (!cfg->dom_tin)
+    tcc_ir_cfg_compute_dominators(cfg);
+
+  int nb = cfg->num_blocks;
+  int nvr = ctx->vinfo_cap > ir->next_temporary_variable ? ctx->vinfo_cap : ir->next_temporary_variable;
+  int *def_cnt = tcc_mallocz(sizeof(int) * (nvr + 1));
+
+  /* Check phi operands match predecessors and count phi defs. */
+  for (int b = 0; b < nb; b++) {
+    IRBasicBlock *bb = &cfg->blocks[b];
+    for (IRPhiNode *phi = ssa->block_phis[b]; phi; phi = phi->next) {
+      int32_t dvr = phi->dest_vreg;
+      if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP) {
+        int pos = TCCIR_DECODE_VREG_POSITION(dvr);
+        if (pos < nvr)
+          def_cnt[pos]++;
+      }
+      if (phi->num_operands != bb->num_preds)
+        faults++;
+      for (int k = 0; k < phi->num_operands; k++) {
+        int p = phi->operands[k].pred_block;
+        int found = 0;
+        for (int j = 0; j < bb->num_preds; j++) {
+          if (bb->preds[j] == p) { found = 1; break; }
+        }
+        if (!found)
+          faults++;
+      }
+    }
+  }
+
+  /* Count instruction defs and check dominance of uses (in reachable blocks). */
+  for (int i = 0; i < ir->next_instruction_index && i < cfg->num_instrs; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    int blk = cfg->instr_to_block[i];
+    int reachable = cfg->dom_tin[blk] >= 0;
+    if (edit_is_def_quad(ir, q)) {
+      int32_t dvr = tcc_ir_op_dest_vreg(ir, q);
+      if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP) {
+        int pos = TCCIR_DECODE_VREG_POSITION(dvr);
+        if (pos < nvr)
+          def_cnt[pos]++;
+      }
+    }
+    if (!reachable)
+      continue;
+    if (irop_config[q->op].has_src1) {
+      int32_t vr = tcc_ir_op_src1_vreg(ir, q);
+      if (!check_def_dominates_use(cfg, ssa_opt_vinfo(ctx, vr), i))
+        faults++;
+    }
+    if (irop_config[q->op].has_src2) {
+      int32_t vr = tcc_ir_op_src2_vreg(ir, q);
+      if (!check_def_dominates_use(cfg, ssa_opt_vinfo(ctx, vr), i))
+        faults++;
+    }
+    if (q->op == TCCIR_OP_MLA) {
+      int32_t vr = irop_get_vreg(tcc_ir_op_get_accum(ir, q));
+      if (!check_def_dominates_use(cfg, ssa_opt_vinfo(ctx, vr), i))
+        faults++;
+    }
+  }
+
+  /* Every defined TEMP must have exactly one definition. */
+  for (int p = 0; p < nvr; p++) {
+    if (def_cnt[p] > 1)
+      faults++;
+  }
+
+  /* Verify use-def chains match freshly built chains. */
+  IRSSAOptCtx fresh;
+  memset(&fresh, 0, sizeof(fresh));
+  tcc_ir_ssa_opt_init(&fresh, ir, ssa, cfg);
+  for (int p = 0; p < ctx->vinfo_cap && p < fresh.vinfo_cap; p++) {
+    if (ctx->vinfo[p].def_instr != fresh.vinfo[p].def_instr ||
+        ctx->vinfo[p].def_phi_block != fresh.vinfo[p].def_phi_block ||
+        ctx->vinfo[p].def_count != fresh.vinfo[p].def_count ||
+        ctx->vinfo[p].use_count != fresh.vinfo[p].use_count)
+      faults++;
+  }
+  tcc_ir_ssa_opt_free(&fresh);
+  tcc_free(def_cnt);
+  return faults;
+}

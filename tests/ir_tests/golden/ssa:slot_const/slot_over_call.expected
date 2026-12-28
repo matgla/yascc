@@ -1,13 +1,14 @@
 0000: StackLoc[-12] <-- #3 [STORE]
 0001: StackLoc[-24] <-- #4 [STORE]
-0002: PARAM0[call_0] StackLoc[-20]
-0003: CALL GlobalSym(#0) --> T0
-0004: CMP T0,#0
-0005: JMP to 10  if ">=S"
-0006: PARAM0[call_1] StackLoc[-8]
-0007: CALL GlobalSym(#0) --> T1
-0008: StackLoc[-24] <-- T1 [STORE]
-0009: JMP to 2
-0010: T2 <-- #3 ADD StackLoc[-24]
-0011: RETURNVALUE T2
-0012: RETURNVALUE #0
+0002: NOP
+0003: PARAM0[call_0] StackLoc[-20]
+0004: CALL GlobalSym(#0) --> T0
+0005: CMP T0,#0
+0006: JMP to 11  if ">=S"
+0007: PARAM0[call_1] StackLoc[-8]
+0008: CALL GlobalSym(#0) --> T1
+0009: StackLoc[-24] <-- T1 [STORE]
+0010: JMP to 3
+0011: T2 <-- #3 ADD StackLoc[-24]
+0012: RETURNVALUE T2
+0013: RETURNVALUE #0

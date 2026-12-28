@@ -124,6 +124,7 @@ void tcc_ir_opt_run_ssa_pipeline(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
     tcc_ir_dump_after_pass(ir, "ssa:memmove_global_fwd");
     tcc_ir_ssa_opt_free(&ssa_opt_ctx);
   }
+  ssa_opt_strip_pad_nops(ir, cfg, ssa);
   tcc_ir_dump_ssa_after_pass(ir, ssa, "ssa_phi_opt");
   dbg_scan_imm_dest(ir, "ssa_opt_block");
   dbg_scan_overlap(ir, "ssa_opt_block");
