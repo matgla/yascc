@@ -68,6 +68,7 @@ TEST_FILES = [
     ("bug_switch_replay_label.c", 0),
     ("bug_fcmp_softcall_name.c", 0),
     ("bug_ovf_bool_u64_product.c", 0),
+    ("bug_lea_fold_mla_accum.c", 0),
     ("bug_lbuild_signed_low_word.c", 0),
     ("bug_reassoc_signed_overflow.c", 0),
     ("bug_math_fold_own_signature.c", 0),

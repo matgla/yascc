@@ -27,6 +27,8 @@
 #include "opt_alias.h"
 #include "opt_utils.h"
 
+#include <limits.h>
+
 extern int gsym_cse_insert_before(TCCIRState *ir, int before_idx, IRQuadCompact *new_q);
 
 
@@ -42,8 +44,8 @@ extern int gsym_cse_insert_before(TCCIRState *ir, int before_idx, IRQuadCompact 
  *
  * Safety: every use of the LEA result (and of any interposer result) must be a
  * same-block deref (is_lval load operand or plain STORE base).  Any non-deref
- * use (address escape into PARAM/call/non-lval op, a STORE/LOAD_INDEXED base, a
- * struct read, or a use past a control-flow edge) disables the fold.  No
+ * use (address escape into PARAM/call/non-lval op, a STORE/LOAD_INDEXED base, an
+ * MLA accumulator, a struct read, or a use past a control-flow edge) disables the fold.  No
  * instruction is moved; only operand forms change, so order and aliasing are
  * preserved.  Two further width/bitfield restrictions (below) keep the
  * direct-StackLoc form from exposing partial-overwrite hazards to the DSE chain.
@@ -51,10 +53,52 @@ extern int gsym_cse_insert_before(TCCIRState *ir, int before_idx, IRQuadCompact 
 
 #define LEA_RMW_MAX_SITES 32
 
+/* Operands naming each TEMP, up to 255 (= "at least"): once the scan below has
+ * met them all it can stop, where walking on to the end of the function for
+ * every address is quadratic. */
+static uint8_t *lea_rmw_count_refs(TCCIRState *ir, int n)
+{
+  uint8_t *refs = tcc_mallocz(ir->next_temporary_variable + 1);
+  for (int k = 0; k < n; k++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[k];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    const IRRegistersConfig *cfg = &irop_config[q->op];
+    const IROperand ops[4] = {cfg->has_src1 ? tcc_ir_op_get_src1(ir, q) : IROP_NONE,
+                              cfg->has_src2 ? tcc_ir_op_get_src2(ir, q) : IROP_NONE,
+                              cfg->has_dest ? tcc_ir_op_get_dest(ir, q) : IROP_NONE,
+                              tcc_ir_op_has_value_slot3(q->op) ? tcc_ir_op_get_accum(ir, q) : IROP_NONE};
+    for (int o = 0; o < 4; o++)
+    {
+      if (!irop_has_vreg(ops[o]))
+        continue;
+      const int32_t vr = irop_get_vreg(ops[o]);
+      if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
+        continue;
+      const int pos = TCCIR_DECODE_VREG_POSITION(vr);
+      if (pos < ir->next_temporary_variable && refs[pos] < 255)
+        refs[pos]++;
+    }
+  }
+  return refs;
+}
+
+/* References to look for besides the definition, or INT_MAX when not known. */
+static int lea_rmw_refs_left(TCCIRState *ir, const uint8_t *refs, int32_t vr)
+{
+  const int pos = TCCIR_DECODE_VREG_POSITION(vr);
+  if (pos >= ir->next_temporary_variable || refs[pos] == 255)
+    return INT_MAX;
+  return refs[pos] - 1;
+}
+
 int tcc_ir_opt_lea_rmw_fold(TCCIRState *ir)
 {
   int n = ir->next_instruction_index;
   int changes = 0;
+  uint8_t *refs = NULL; /* counted at the first candidate */
+  int bb_end = -1;      /* the first jump after the last candidate */
   if (n == 0)
     return 0;
 
@@ -88,16 +132,15 @@ int tcc_ir_opt_lea_rmw_fold(TCCIRState *ir)
 
     /* Block end: first control-flow edge after the LEA.  Any use of the LEA
      * result at or beyond this point crosses a basic-block boundary. */
-    int bb_end = n;
-    for (int k = i + 1; k < n; k++)
-    {
-      IRQuadCompact *q = &ir->compact_instructions[k];
-      if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF)
+    if (bb_end <= i)
+      for (bb_end = i + 1; bb_end < n; bb_end++)
       {
-        bb_end = k;
-        break;
+        const int op = ir->compact_instructions[bb_end].op;
+        if (op == TCCIR_OP_JUMP || op == TCCIR_OP_JUMPIF)
+          break;
       }
-    }
+    if (!refs)
+      refs = lea_rmw_count_refs(ir, n);
 
     /* Worklist of address vregs derived from the LEA, tagged with their
      * offset from the slot base and their defining index (skipped on scan).
@@ -122,8 +165,9 @@ int tcc_ir_opt_lea_rmw_fold(TCCIRState *ir)
       int32_t av = wl_vr[w];
       int32_t aoff = wl_off[w];
       int adef = wl_def[w];
+      int left = lea_rmw_refs_left(ir, refs, av);
 
-      for (int k = i + 1; k < n && ok; k++)
+      for (int k = i + 1; k < n && ok && left > 0; k++)
       {
         if (k == adef)
           continue;
@@ -152,9 +196,18 @@ int tcc_ir_opt_lea_rmw_fold(TCCIRState *ir)
           if (d.is_lval) { ref_lval++; which_lval = 0; }
           else ref_nonlval++;
         }
+        /* `p + i * j` as an MLA adds the address in its fourth operand.  Not
+         * looked at, the LEA went and the MLA read a register nothing set. */
+        if (tcc_ir_op_has_value_slot3(q->op))
+        {
+          const IROperand acc = tcc_ir_op_get_accum(ir, q);
+          if (irop_has_vreg(acc) && irop_get_vreg(acc) == av)
+            ref_nonlval++;
+        }
 
         if (ref_lval == 0 && ref_nonlval == 0)
           continue;
+        left -= ref_lval + ref_nonlval;
 
         if (k >= bb_end)
         {
@@ -279,5 +332,6 @@ int tcc_ir_opt_lea_rmw_fold(TCCIRState *ir)
                wl_n - 1);
   }
 
+  tcc_free(refs);
   return changes;
 }
