@@ -3969,6 +3969,7 @@ HARD_FLOAT_TEST_FILES = [
     ("1016_asm_vcvt_half_fixed.c", 0),
     ("1016_asm_vldr_vstr_vabs_vsqrt.c", 0),
     ("1039_asm_vfp_t_w_constraints.c", 0),
+    ("bug_asm_vfp_operand_core_regs.c", 0),
     ("1040_assign_value_local_after_call.c", 0),
     ("1041_assign_value_bitfield_struct_complex.c", 0),
     ("1042_auto_vla_array_ptr.c", 0),
