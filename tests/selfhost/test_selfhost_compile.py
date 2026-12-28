@@ -357,7 +357,6 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/flat/memory/stack_addr_cse.c",
     "source/opt/flat/memory/store_inplace_arith.c",
     "source/opt/flat/memory/struct_copy_roundtrip_elim.c",
-    "source/opt/flat/memory/symaddr_cse.c",
     # source/opt/flat/scalar/
     "source/opt/flat/scalar/addrof_const_fold.c",
     "source/opt/flat/scalar/bitfield.c",

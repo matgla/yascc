@@ -17,7 +17,7 @@ $(OPT_PIPELINE_OBJ): \
 	source/include/tcc.h source/ir/tccir.h source/opt/include/opt.h source/opt/include/opt_utils.h source/opt/include/opt_engine.h \
 	source/opt/include/opt_pipeline.h source/opt/include/opt_gens_fusion.h source/opt/flat/include/opt/flat/bool.h \
 	source/opt/flat/include/opt/flat/call_result.h \
-	source/opt/flat/include/opt/flat/symaddr_cse.h source/ir/core.h \
+	source/ir/core.h \
 	source/opt/include/licm.h source/opt/include/opt_loop_utils.h \
 	source/opt/ssa/include/ssa_opt.h source/opt/ssa/memory/load_cse.h \
 	$(TCC_CORE_DEPS)

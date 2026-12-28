@@ -464,6 +464,7 @@ void tcc_ir_opt_run_ssa_early(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
   if (!ir || !cfg || !ssa || (tcc_state && TCC_OPT(tcc_state, optimize) < 1))
     return;
   tcc_ir_ssa_opt_init(&ssa_opt_ctx, ir, ssa, cfg);
+  ssa_opt_ctx.is_early = 1;
   do {
     iteration++;
     changes = ssa_run_list(&ssa_opt_ctx, &r, ssa_passes, SSA_COUNTOF(ssa_passes), mode, SM_EARLY);

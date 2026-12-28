@@ -408,6 +408,29 @@ OPT_GEN_SSA(cprop_load_redundant, TCCIR_OP_LOAD) {
   REWRITE(set_op(TCCIR_OP_ASSIGN), set_src1(new_src));
 }
 
+static int cprop_temp_overwritten_between(TCCIRState *ir, IRSSAOptCtx *ctx,
+                                          int32_t vr, int from_excl, int to_excl)
+{
+  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
+  if (vi && ssa_opt_def_total(vi) > 1)
+    return 1;
+  for (int m = from_excl + 1; m < to_excl; m++) {
+    IRQuadCompact *mq = &ir->compact_instructions[m];
+    if (mq->op == TCCIR_OP_NOP)
+      continue;
+    if (mq->op == TCCIR_OP_LOAD_POSTINC && tcc_ir_op_src1_vreg(ir, mq) == vr)
+      return 1;
+    if (mq->op == TCCIR_OP_STORE_POSTINC && tcc_ir_op_dest_vreg(ir, mq) == vr)
+      return 1;
+    if (irop_config[mq->op].has_dest && mq->op != TCCIR_OP_STORE_INDEXED) {
+      IROperand md = tcc_ir_op_get_dest(ir, mq);
+      if (!md.is_lval && irop_get_vreg(md) == vr)
+        return 1;
+    }
+  }
+  return 0;
+}
+
 /* Symref CSE: T2 <- &sym where a prior same-block ASSIGN of the same symref
  * produced T1 -> rewrite to T2 <- T1, dropping the duplicate literal load.
  * Only plain address materializations (not lval/local/llocal symrefs). */
@@ -418,9 +441,14 @@ OPT_GEN_SSA(cprop_symref_cse, TCCIR_OP_ASSIGN) {
   BIND(src1);
   GUARD(
     when(cfg != NULL);
+    and_not(dest.is_lval || irop_is_llocal(dest));
     and(src1.tag == IROP_TAG_SYMREF);
     and_not(src1.is_lval || irop_is_local(src1) || irop_is_llocal(src1));
     and(vreg(dest) >= 0 && TCCIR_DECODE_VREG_TYPE(vreg(dest)) == TCCIR_VREG_TYPE_TEMP));
+
+  IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, vreg(dest));
+  if (dvi && ssa_opt_def_total(dvi) > 1)
+    return 0;
 
   IRPoolSymref *cur_sr = irop_get_symref_ex(ir, src1);
   if (!cur_sr)
@@ -453,7 +481,9 @@ OPT_GEN_SSA(cprop_symref_cse, TCCIR_OP_ASSIGN) {
       continue;
     IROperand pd = tcc_ir_op_get_dest(ir, pq);
     int32_t pd_vr = irop_get_vreg(pd);
-    if (pd_vr < 0 || TCCIR_DECODE_VREG_TYPE(pd_vr) != TCCIR_VREG_TYPE_TEMP)
+    if (pd.is_lval || pd_vr < 0 || TCCIR_DECODE_VREG_TYPE(pd_vr) != TCCIR_VREG_TYPE_TEMP)
+      continue;
+    if (cprop_temp_overwritten_between(ir, ctx, pd_vr, k, i))
       continue;
     prior_dest_vr = pd_vr;
     break;
@@ -916,7 +946,9 @@ static int ssa_opt_symref_operand_cse_rewrite_one(TCCIRState *ir, IRSSAOptCtx *c
       continue;
     IROperand pd = tcc_ir_op_get_dest(ir, pq);
     int32_t pd_vr = irop_get_vreg(pd);
-    if (pd_vr < 0 || TCCIR_DECODE_VREG_TYPE(pd_vr) != TCCIR_VREG_TYPE_TEMP)
+    if (pd.is_lval || pd_vr < 0 || TCCIR_DECODE_VREG_TYPE(pd_vr) != TCCIR_VREG_TYPE_TEMP)
+      continue;
+    if (cprop_temp_overwritten_between(ir, ctx, pd_vr, k, instr_idx))
       continue;
 
     /* Rewrite the operand: change tag to VREG, point at pd_vr, keep

@@ -37,7 +37,6 @@
 #include "opt/flat/pair_reorder.h"
 #include "opt/flat/disp.h"
 #include "opt/flat/var_tmp_fwd.h"
-#include "opt/flat/symaddr_cse.h"
 #include "tccir.h"
 #include "source/opt/include/licm.h"
 #include "source/opt/include/opt_loop_utils.h"
@@ -807,15 +806,6 @@ static void run_early_ssa_stage(TCCIRState *ir)
 /* ================================================================== */
 static void run_propagation_passes(TCCIRState *ir)
 {
-  if (TCC_OPT(tcc_state, opt_ipc))
-  {
-    tcc_ir_opt_const_call_replace(ir);
-    DUMP_IR_AFTER_PASS(ir, "const_call_replace");
-    if (!tcc_ir_opt_pass_disabled("ssa:switch_call_replace") &&
-        tcc_ir_opt_switch_call_replace(ir) > 0)
-      DUMP_IR_AFTER_PASS(ir, "ssa:switch_call_replace");
-  }
-
   {
     IROptCtx prop_ctx;
     tcc_ir_opt_ctx_init(&prop_ctx, ir);
@@ -827,9 +817,6 @@ static void run_propagation_passes(TCCIRState *ir)
   tcc_state->ir_post_float_narrow = 1;
 
   DUMP_IR_AFTER_PASS(ir, "propagation_group");
-
-  if (TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("symaddr_cse"))
-    tcc_ir_opt_symaddr_cse(ir);
 
   tcc_ir_opt_compact_nops(ir);
   DUMP_IR_AFTER_PASS(ir, "compact_nops_pre_jthread");
@@ -1325,6 +1312,16 @@ void tcc_ir_opt_run_function_pipeline(TCCIRState *ir, Sym *sym, int func_var,
   if (TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("switch_head") && tcc_ir_opt_switch_head(ir))
     DUMP_IR_AFTER_PASS(ir, "switch_head");
   ir->switch_heads_n = 0;
+
+  if (TCC_OPT(tcc_state, opt_ipc))
+  {
+    if (!tcc_ir_opt_pass_disabled("const_call_replace"))
+      tcc_ir_opt_const_call_replace(ir);
+    DUMP_IR_AFTER_PASS(ir, "const_call_replace");
+    if (!tcc_ir_opt_pass_disabled("ssa:switch_call_replace") &&
+        tcc_ir_opt_switch_call_replace(ir) > 0)
+      DUMP_IR_AFTER_PASS(ir, "ssa:switch_call_replace");
+  }
 
   run_ssa_prep_passes(ir);
   run_early_ssa_stage(ir);

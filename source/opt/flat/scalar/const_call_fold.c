@@ -108,17 +108,30 @@ int tcc_ir_detect_const_result(TCCIRState *ir, int64_t *value, int *btype)
   return 0;
 }
 
+static void tcc_ir_drop_switch_func(TCCState *s, int func_token);
+
 void tcc_ir_cache_const_result(TCCState *s, int func_token, int64_t value, int btype)
 {
   if (!func_token)
     return; /* func_cache_token: never cached */
-  if (s->func_const_result_cache_count >= FUNC_CONST_RESULT_CACHE_SIZE)
-    return;
+  /* If a late-reopt recompile simplified a former switch function to a single
+   * constant return, drop its stale switch snapshot. */
+  if (s->ir_late_reopt_phase)
+    tcc_ir_drop_switch_func(s, func_token);
   for (int i = 0; i < s->func_const_result_cache_count; i++)
   {
     if (s->func_const_result_cache[i].token == func_token)
+    {
+      if (s->ir_late_reopt_phase)
+      {
+        s->func_const_result_cache[i].value = value;
+        s->func_const_result_cache[i].btype = btype;
+      }
       return;
+    }
   }
+  if (s->func_const_result_cache_count >= FUNC_CONST_RESULT_CACHE_SIZE)
+    return;
   if (s->func_const_result_cache_count == s->func_const_result_cache_cap)
   {
     int cap = s->func_const_result_cache_cap ? s->func_const_result_cache_cap * 2 : 16;
@@ -275,6 +288,19 @@ void tcc_ir_switch_func_snapshot_free(TCCFuncSwitchSnapshot *snap)
     return;
   tcc_free(snap->ops);
   tcc_free(snap);
+}
+
+static void tcc_ir_drop_switch_func(TCCState *s, int func_token)
+{
+  for (int i = 0; i < s->func_switch_cache_count; i++)
+  {
+    if (s->func_switch_cache[i] && s->func_switch_cache[i]->token == func_token)
+    {
+      tcc_ir_switch_func_snapshot_free(s->func_switch_cache[i]);
+      s->func_switch_cache[i] = s->func_switch_cache[--s->func_switch_cache_count];
+      return;
+    }
+  }
 }
 
 /* Return-type btypes we know how to fold into the caller. */
@@ -561,7 +587,16 @@ void tcc_ir_cache_switch_func(TCCState *s, int func_token, TCCFuncSwitchSnapshot
   {
     if (s->func_switch_cache[i] && s->func_switch_cache[i]->token == func_token)
     {
-      tcc_ir_switch_func_snapshot_free(snap);
+      if (s->ir_late_reopt_phase)
+      {
+        tcc_ir_switch_func_snapshot_free(s->func_switch_cache[i]);
+        snap->token = func_token;
+        s->func_switch_cache[i] = snap;
+      }
+      else
+      {
+        tcc_ir_switch_func_snapshot_free(snap);
+      }
       return;
     }
   }

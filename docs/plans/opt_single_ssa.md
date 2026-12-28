@@ -167,6 +167,22 @@ that costs nothing is deleted, not ported. Six more passes run just before the s
 (3,309 lines), `sret_nrvo` (2,555), `param_home_fwd`. Moving `sra` ahead of early SSA alone was tried and made code larger (Phase 2.1), because
 later passes expose aggregates; it is retried here, when those passes run in SSA.
 
+- **`ssa-mid-calls` (done, `2026-12-28`):** Ablation confirmed all three passes pay (`const_call_replace`: `+3,681 B` `-O2`, `+3,248 B` `-Os`;
+  `ssa:switch_call_replace`: `+3,340 B` `-O2`, `+3,324 B` `-Os`; `symaddr_cse`: `+42,454 B` `-O1`, `+42,840 B` `-O2`, `+43,272 B` `-Os`).
+  Moved `const_call_replace` and `ssa:switch_call_replace` ahead of `run_ssa_prep_passes` (refreshing cached const/switch summaries on
+  `ir_late_reopt_phase` recompiles); moved symbol-address value numbering and budgeted loop-free NCA hoisting (`>= 3` non-lval uses, call/loop
+  barrier check for unbudgeted `< 3`-use addresses, direct lval accesses kept intact for TU-wide summaries) into `ssa:gvn` and deleted
+  `flat/memory/symaddr_cse.c` (541 LOC); fixed a latent multi-def TEMP overwrite hazard in `cprop_symref_cse` and `ssa_opt_symref_operand_cse`
+  exposed on `444_iv_ptr_walk_inner_loop.c`. Measured against `feat/ssa-rotate` (5,910 files / 23,372 compiles):
+  - **Allocated bytes:** `-O0` `+0 B`, `-O1` `-386 B`, `-O2` `-21 B`, `-Os` `-66 B` (`0` status changes, `128` objects smaller vs `112` larger;
+    only `20021120-1.c` `+104 B` and `20020402-2.c` `+136 B` exceed `+100 B`, both 28–32 global-variable stress tests trading literal loads for
+    callee-saved frame push/pop or spills).
+  - **Executed instructions (QEMU `-O2`, 25 benchmarks):** `20/25` byte-identical, `mibench_rijndael` `-69` (`-2.08%`), `mibench_dijkstra` `-3`
+    (`-0.16%`), `444_iv_ptr_walk_inner_loop` `+0`, `bench_linked_list` `+1`, `443_licm_invariant_slot_read` `+2`.
+  - **Compile cost (`perf stat instructions:u`, 300 IR tests):** `-O0` `-0.26%`, `-O1` `+0.25%`, `-O2` `+0.08%`, `-Os` `+0.10%`.
+  - **Correctness:** 3,000 O-level differential fuzz seeds (`0` divergent), 4-seed `TCC_SHUFFLE_BLOCKS`, x86_64 gate, golden IR, unit (`616`
+    tests in `ssaopt`), frontend, asm, and selfhost suites all green.
+
 ### Step 7: drop the second construction
 
 `run_early_ssa_stage` hands its `cfg` and `ssa` to `tcc_ir_opt_run_ssa_pipeline`; the two schedules (`SM_EARLY`, `SM_MAIN`) become one. The fallback in

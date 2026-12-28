@@ -331,8 +331,7 @@ UNITY_MEMBERS_opt_flat_memory_cse = \
 	source/opt/flat/memory/global_base_share.c \
 	source/opt/flat/memory/global_deref_cse.c \
 	source/opt/flat/memory/invariant_global_load_hoist.c \
-	source/opt/flat/memory/stack_addr_cse.c \
-	source/opt/flat/memory/symaddr_cse.c
+	source/opt/flat/memory/stack_addr_cse.c
 UNITY_MEMBERS_opt_flat_memory_dse = \
 	source/opt/flat/memory/bitfield_unit_narrow.c \
 	source/opt/flat/memory/byte_store_merge.c \

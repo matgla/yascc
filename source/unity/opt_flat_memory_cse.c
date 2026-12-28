@@ -20,6 +20,3 @@
 #include "../opt/flat/memory/stack_addr_cse.c"
 #undef STACK_CSE_MAX_ENTRIES
 #undef USING_GLOBALS
-#include "../opt/flat/memory/symaddr_cse.c"
-#undef SYMADDR_CSE_MAX_HOISTS
-#undef USING_GLOBALS

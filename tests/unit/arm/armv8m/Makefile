@@ -146,7 +146,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/scalar/known_bits.c \
 	$(TOP)/source/opt/flat/scalar/const_prop_tmp.c \
 	$(TOP)/source/opt/flat/scalar/const_var_prop.c \
-	$(TOP)/source/opt/flat/memory/symaddr_cse.c \
 	$(TOP)/source/opt/flat/memory/dse.c \
 	$(TOP)/source/opt/flat/memory/param_home_fwd.c \
 	$(TOP)/source/opt/flat/memory/sret_nrvo.c \
@@ -488,7 +487,6 @@ UT_LOCAL_SRCS := \
 	test_ld_script.c \
 	test_opt_self_store.c \
 	test_opt_knownbits.c \
-	test_opt_symaddr_cse.c \
 	test_opt_helpers.c \
 	test_opt_utils.c \
 	test_opt_stack_addr_cse.c \
