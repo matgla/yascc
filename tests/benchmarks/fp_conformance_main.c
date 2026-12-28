@@ -57,6 +57,7 @@ int main(void)
   printf("FP conformance build: %s\r\n", FP_CONFORMANCE_BUILD_ID);
 
   failures = fp_conformance_run();
+  fp_conformance_print_tolerated();
 
   if (failures == 0)
     printf("\r\nFP CONFORMANCE: PASS\r\n");

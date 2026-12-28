@@ -253,8 +253,9 @@ python3 tests/benchmarks/run_fp_conformance.py <host> --opt-level 1 \
 ```
 
 `--allow-ftz` applies only to the DCP configuration: the coprocessor flushes
-subnormals to zero and has no path that doesn't. The soft-float baseline (the
-same script without those flags) stays held to full IEEE-754.
+subnormals to zero and has no path that doesn't. It accepts exactly the flushed
+result and prints how many there were. The soft-float baseline (the same script
+without those flags) stays held to full IEEE-754.
 
 **Current limits**
 
