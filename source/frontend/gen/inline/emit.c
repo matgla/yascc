@@ -395,7 +395,7 @@ void gen_late_reopt_functions(TCCState *s)
     tccpp_setfile_replay(fn->filename);
     pp_pack_enter(s, fn->pack, saved_pack);
     OptSnap saved_snap;
-    opt_snap_enter(s, &fn->opts, &saved_snap);
+    opt_snap_enter(s, fn->opts, &saved_snap);
     const int saved_anchor = tcc_diag_anchor_enter(s, fn->anchor);
     begin_macro_kept(compile_ts);
     next();
@@ -545,7 +545,7 @@ static void emit_inline_functions(TCCState *s, int owed_only)
         tccpp_setfile_replay(fn->filename);
         pp_pack_enter(s, fn->pack, saved_pack);
         OptSnap saved_snap;
-        opt_snap_enter(s, &fn->opts, &saved_snap);
+        opt_snap_enter(s, fn->opts, &saved_snap);
         const int saved_anchor = tcc_diag_anchor_enter(s, fn->anchor);
         begin_macro_kept(fn->func_str);
         next();
@@ -948,6 +948,7 @@ void free_deferred_functions(TCCState *s)
     tcc_free(s->deferred_data[i]->pack);
   }
   dynarray_reset(&s->deferred_data, &s->nb_deferred_data);
+  dynarray_reset(&s->deferred_attrs, &s->nb_deferred_attrs);
   for (int i = 0; i < nb_deferred_scratch; i++)
     tcc_free(deferred_scratch[i]);
   tcc_free(deferred_scratch);
@@ -1580,7 +1581,7 @@ void check_uncompiled_inline_functions(TCCState *s)
     tccpp_setfile_replay(fn->filename);
     pp_pack_enter(s, fn->pack, saved_pack);
     OptSnap saved_snap;
-    opt_snap_enter(s, &fn->opts, &saved_snap);
+    opt_snap_enter(s, fn->opts, &saved_snap);
     const int saved_anchor = tcc_diag_anchor_enter(s, fn->anchor);
     begin_macro_kept(body);
     next();

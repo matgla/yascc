@@ -734,7 +734,7 @@ void ra_alive_build(TCCIRState *ir, RaAliveInfo *info, int max_vreg_pos)
  * block (blocks entered only that way are not in the RPO, so such a function
  * is iterated over all blocks).  A function whose bit sets would be too large
  * to be worth their memory falls back to ra_widen_intervals_by_loops.  */
-#define RA_WIDEN_MAX_WORDS (1 << 19) /* uint64 words over the three per-block matrices live at once: 4 MiB */
+#define RA_WIDEN_MAX_WORDS (1 << 19) /* uint64 words over the three per-block matrices of every row: past it, the loop rule */
 
 /* Conservative stand-in for the liveness widening: a value can leave its linear
  * range forward and re-enter it backward only through a backward edge whose
@@ -943,13 +943,13 @@ void ra_widen_intervals_by_liveness(TCCIRState *ir, const RaVregIdx *vx, uint32_
     tcc_free(dense);
     return;
   }
-  const int bw = (nd + 63) / 64;
+  const int bw_all = (nd + 63) / 64;
   size_t max_words = RA_WIDEN_MAX_WORDS;
 #ifdef CONFIG_TCC_DEBUG
   if (getenv("TCC_RA_WIDEN_MAX_WORDS"))
     max_words = (size_t)strtoul(getenv("TCC_RA_WIDEN_MAX_WORDS"), NULL, 10);
 #endif
-  if (nb <= 0 || (size_t)3 * (size_t)nb * (size_t)bw > max_words)
+  if (nb <= 0 || (size_t)3 * (size_t)nb * (size_t)bw_all > max_words)
   {
     tcc_free(call_param_head); tcc_free(param_sibling);
     tcc_ir_cfg_free(cfg);
@@ -995,83 +995,132 @@ void ra_widen_intervals_by_liveness(TCCIRState *ir, const RaVregIdx *vx, uint32_
     }
   }
 
-  const size_t mat = (size_t)nb * bw;
-  uint64_t *use_b = tcc_mallocz(sizeof(uint64_t) * mat);
-  uint64_t *def_b = tcc_mallocz(sizeof(uint64_t) * mat);
-  uint64_t *in_b = tcc_mallocz(sizeof(uint64_t) * mat);
-  uint64_t *row = tcc_malloc(sizeof(uint64_t) * bw);
-  uint64_t *lo = tcc_malloc(sizeof(uint64_t) * bw);        /* live-out of one block */
-  uint64_t *seed = tcc_mallocz(sizeof(uint64_t) * bw);     /* defined on entry: the parameters */
+  /* A strip of the rows at a time, see RA_LIVE_STRIP_WORDS. */
+  const int strip = ra_live_strip(3, nb, bw_all);
+  const size_t mat_max = (size_t)nb * strip;
+  uint64_t *use_b = tcc_malloc(sizeof(uint64_t) * mat_max);
+  uint64_t *def_b = tcc_malloc(sizeof(uint64_t) * mat_max);
+  uint64_t *in_b = tcc_malloc(sizeof(uint64_t) * mat_max);
+  uint64_t *row = tcc_malloc(sizeof(uint64_t) * strip);
+  uint64_t *lo = tcc_malloc(sizeof(uint64_t) * strip);   /* live-out of one block */
+  uint64_t *seed = tcc_malloc(sizeof(uint64_t) * strip); /* defined on entry: the parameters */
+  int *idx_of = tcc_malloc(sizeof(int) * nd);
+  for (int idx = 0; idx < vsize; idx++)
+    if (dense[idx] >= 0) idx_of[dense[idx]] = idx;
+  int widened = 0;
 
-  #define W_ROW(vr) (tcc_ir_vreg_is_valid(ir, (vr)) ? dense[ra_vidx(vx, (vr))] : -1)
+  #define W_ROW(vr) (tcc_ir_vreg_is_valid(ir, (vr)) ? ra_live_strip_bit(dense[ra_vidx(vx, (vr))], k0, nk) : -1)
 
-  for (int idx = vx->base[TCCIR_VREG_TYPE_PARAM]; idx < vsize; idx++)
-    if (dense[idx] >= 0)
-      tcc_bitspan_set(seed, dense[idx]);
-
-  for (int b = 0; b < nb; b++)
+  for (int k0 = 0; k0 < nd; k0 += strip * 64)
   {
-    uint64_t *ub = use_b + (size_t)b * bw, *db = def_b + (size_t)b * bw;
-    int s = cfg->blocks[b].start_idx, e = cfg->blocks[b].end_idx;
-    for (int i = s; i < e && i < n; i++)
+    const int nk = nd - k0 < strip * 64 ? nd - k0 : strip * 64;
+    const int bw = (nk + 63) / 64;
+    const size_t mat = (size_t)nb * bw;
+    memset(use_b, 0, sizeof(uint64_t) * mat);
+    memset(def_b, 0, sizeof(uint64_t) * mat);
+    memset(in_b, 0, sizeof(uint64_t) * mat);
+    tcc_bitspan_zero(seed, bw);
+
+    for (int idx = vx->base[TCCIR_VREG_TYPE_PARAM]; idx < vsize; idx++)
     {
-      int32_t def = -1, hd = 0, uses[4], nu = 0;
-      ra_co_ops(ir, &ir->compact_instructions[i], &def, &hd, uses, &nu);
-      for (int k = 0; k < nu; k++)
+      const int r = ra_live_strip_bit(dense[idx], k0, nk);
+      if (r >= 0)
+        tcc_bitspan_set(seed, r);
+    }
+
+    for (int b = 0; b < nb; b++)
+    {
+      uint64_t *ub = use_b + (size_t)b * bw, *db = def_b + (size_t)b * bw;
+      int s = cfg->blocks[b].start_idx, e = cfg->blocks[b].end_idx;
+      for (int i = s; i < e && i < n; i++)
       {
-        int r = W_ROW(uses[k]);
-        if (r >= 0 && !tcc_bitspan_test(db, r)) tcc_bitspan_set(ub, r);
-      }
-      for (int p = call_param_head[i]; p >= 0; p = param_sibling[p])
-      {
-        int r = W_ROW(irop_get_vreg(tcc_ir_op_get_src1(ir, &ir->compact_instructions[p])));
-        if (r >= 0 && !tcc_bitspan_test(db, r)) tcc_bitspan_set(ub, r);
-      }
-      if (hd)
-      {
-        int r = W_ROW(def);
-        if (r >= 0) tcc_bitspan_set(db, r);
-      }
-      else if (ir->compact_instructions[i].op == TCCIR_OP_STORE)
-      {
-        /* A VAR's register write is a STORE, which ra_co_ops counts as a use:
-         * without the def the VAR was never "possibly defined", so one written
-         * in a branch of a loop did not stay live round the back edge. */
-        const IROperand d = tcc_ir_op_get_dest(ir, &ir->compact_instructions[i]);
-        /* (the variable's slot or register, not a store through it) */
-        if (irop_has_vreg(d) && (!d.is_lval || irop_get_tag(d) == IROP_TAG_STACKOFF) && !irop_is_llocal(d) &&
-            TCCIR_DECODE_VREG_TYPE(irop_get_vreg(d)) == TCCIR_VREG_TYPE_VAR)
+        int32_t def = -1, hd = 0, uses[4], nu = 0;
+        ra_co_ops(ir, &ir->compact_instructions[i], &def, &hd, uses, &nu);
+        for (int k = 0; k < nu; k++)
         {
-          int r = W_ROW(irop_get_vreg(d));
+          int r = W_ROW(uses[k]);
+          if (r >= 0 && !tcc_bitspan_test(db, r)) tcc_bitspan_set(ub, r);
+        }
+        for (int p = call_param_head[i]; p >= 0; p = param_sibling[p])
+        {
+          int r = W_ROW(irop_get_vreg(tcc_ir_op_get_src1(ir, &ir->compact_instructions[p])));
+          if (r >= 0 && !tcc_bitspan_test(db, r)) tcc_bitspan_set(ub, r);
+        }
+        if (hd)
+        {
+          int r = W_ROW(def);
           if (r >= 0) tcc_bitspan_set(db, r);
+        }
+        else if (ir->compact_instructions[i].op == TCCIR_OP_STORE)
+        {
+          /* A VAR's register write is a STORE, which ra_co_ops counts as a use:
+           * without the def the VAR was never "possibly defined", so one written
+           * in a branch of a loop did not stay live round the back edge. */
+          const IROperand d = tcc_ir_op_get_dest(ir, &ir->compact_instructions[i]);
+          /* (the variable's slot or register, not a store through it) */
+          if (irop_has_vreg(d) && (!d.is_lval || irop_get_tag(d) == IROP_TAG_STACKOFF) && !irop_is_llocal(d) &&
+              TCCIR_DECODE_VREG_TYPE(irop_get_vreg(d)) == TCCIR_VREG_TYPE_VAR)
+          {
+            int r = W_ROW(irop_get_vreg(d));
+            if (r >= 0) tcc_bitspan_set(db, r);
+          }
         }
       }
     }
-  }
 
-  /* Live-in / live-out, backward. */
-  for (int changed = 1, guard = 0; changed && (has_ijump || guard++ < nb + 4);)
-  {
-    changed = 0;
-    for (int ri = norder - 1; ri >= 0; ri--)
+    /* Live-in / live-out, backward. */
+    for (int changed = 1, guard = 0; changed && (has_ijump || guard++ < nb + 4);)
     {
-      int b = order[ri];
-      uint64_t *li = in_b + (size_t)b * bw;
-      ra_widen_live_out(cfg, b, in_b, bw, is_ijump, xsucc, lo);
-      changed |= tcc_bitspan_or_andnot(li, use_b + (size_t)b * bw, lo, def_b + (size_t)b * bw, bw);
+      changed = 0;
+      for (int ri = norder - 1; ri >= 0; ri--)
+      {
+        int b = order[ri];
+        uint64_t *li = in_b + (size_t)b * bw;
+        ra_widen_live_out(cfg, b, in_b, bw, is_ijump, xsucc, lo);
+        changed |= tcc_bitspan_or_andnot(li, use_b + (size_t)b * bw, lo, def_b + (size_t)b * bw, bw);
+      }
     }
-  }
 
-  tcc_free(use_b);
+    /* Possibly-defined, forward: reach_b[b] = (entry seed or any pred's reach) | defs(b). */
+    uint64_t *reach_b = use_b; /* possibly-defined at block exit; the uses are done with */
+    memset(reach_b, 0, sizeof(uint64_t) * mat);
+    for (int changed = 1, guard = 0; changed && (has_ijump || guard++ < nb + 4);)
+    {
+      changed = 0;
+      for (int ri = 0; ri < norder; ri++)
+      {
+        int b = order[ri];
+        tcc_bitspan_zero(row, bw);
+        if (b == 0)
+          tcc_bitspan_or(row, seed, bw);
+        for (int ib = 0; has_ijump && ib < nb; ib++)
+          if (is_ijump[ib])
+            tcc_bitspan_or(row, reach_b + (size_t)ib * bw, bw);
+        for (int pi = 0; pi < cfg->blocks[b].num_preds; pi++)
+        {
+          int pb = cfg->blocks[b].preds[pi];
+          if (pb >= 0 && pb < nb) tcc_bitspan_or(row, reach_b + (size_t)pb * bw, bw);
+        }
+        uint64_t *rb = reach_b + (size_t)b * bw, *db = def_b + (size_t)b * bw;
+        for (int w = 0; w < bw; w++)
+        {
+          uint64_t v = row[w] | db[w];
+          if (v != rb[w]) { rb[w] = v; changed = 1; }
+        }
+      }
+    }
 
-  /* Possibly-defined, forward: reach_b[b] = (entry seed or any pred's reach) | defs(b). */
-  uint64_t *reach_b = tcc_mallocz(sizeof(uint64_t) * mat); /* possibly-defined at block exit */
-  for (int changed = 1, guard = 0; changed && (has_ijump || guard++ < nb + 4);)
-  {
-    changed = 0;
+    /* Widen: live-in (and possibly defined) at a block covers its first
+     * instruction, live-out covers its last.  Live-in without a use or live-out
+     * in the block is impossible, so the points between are covered by the
+     * range's own references. */
     for (int ri = 0; ri < norder; ri++)
     {
       int b = order[ri];
+      const uint32_t first = (uint32_t)cfg->blocks[b].start_idx;
+      const uint32_t last = (uint32_t)(cfg->blocks[b].end_idx - 1);
+      if (cfg->blocks[b].end_idx <= cfg->blocks[b].start_idx || last >= (uint32_t)n)
+        continue;
       tcc_bitspan_zero(row, bw);
       if (b == 0)
         tcc_bitspan_or(row, seed, bw);
@@ -1083,63 +1132,27 @@ void ra_widen_intervals_by_liveness(TCCIRState *ir, const RaVregIdx *vx, uint32_
         int pb = cfg->blocks[b].preds[pi];
         if (pb >= 0 && pb < nb) tcc_bitspan_or(row, reach_b + (size_t)pb * bw, bw);
       }
-      uint64_t *rb = reach_b + (size_t)b * bw, *db = def_b + (size_t)b * bw;
+      ra_widen_live_out(cfg, b, in_b, bw, is_ijump, xsucc, lo);
+      const uint64_t *li = in_b + (size_t)b * bw, *rb = reach_b + (size_t)b * bw;
       for (int w = 0; w < bw; w++)
       {
-        uint64_t v = row[w] | db[w];
-        if (v != rb[w]) { rb[w] = v; changed = 1; }
-      }
-    }
-  }
-
-  tcc_free(def_b);
-
-  /* Widen: live-in (and possibly defined) at a block covers its first
-   * instruction, live-out covers its last.  Live-in without a use or live-out
-   * in the block is impossible, so the points between are covered by the
-   * range's own references. */
-  int *idx_of = tcc_malloc(sizeof(int) * nd);
-  for (int idx = 0; idx < vsize; idx++)
-    if (dense[idx] >= 0) idx_of[dense[idx]] = idx;
-  int widened = 0;
-  for (int ri = 0; ri < norder; ri++)
-  {
-    int b = order[ri];
-    const uint32_t first = (uint32_t)cfg->blocks[b].start_idx;
-    const uint32_t last = (uint32_t)(cfg->blocks[b].end_idx - 1);
-    if (cfg->blocks[b].end_idx <= cfg->blocks[b].start_idx || last >= (uint32_t)n)
-      continue;
-    tcc_bitspan_zero(row, bw);
-    if (b == 0)
-      tcc_bitspan_or(row, seed, bw);
-    for (int ib = 0; has_ijump && ib < nb; ib++)
-      if (is_ijump[ib])
-        tcc_bitspan_or(row, reach_b + (size_t)ib * bw, bw);
-    for (int pi = 0; pi < cfg->blocks[b].num_preds; pi++)
-    {
-      int pb = cfg->blocks[b].preds[pi];
-      if (pb >= 0 && pb < nb) tcc_bitspan_or(row, reach_b + (size_t)pb * bw, bw);
-    }
-    ra_widen_live_out(cfg, b, in_b, bw, is_ijump, xsucc, lo);
-    const uint64_t *li = in_b + (size_t)b * bw, *rb = reach_b + (size_t)b * bw;
-    for (int w = 0; w < bw; w++)
-    {
-      for (int pass = 0; pass < 2; pass++)
-      {
-        uint64_t bits = pass == 0 ? (li[w] & row[w]) : (lo[w] & rb[w]);
-        const uint32_t at = pass == 0 ? first : last;
-        for (; bits; bits &= bits - 1)
+        for (int pass = 0; pass < 2; pass++)
         {
-          int k = w * 64 + tcc_bitspan_ctz64(bits);
-          if (k >= nd) break;
-          int idx = idx_of[k];
-          if (starts[idx] > at) { starts[idx] = at; widened++; }
-          if (ends[idx] < at) { ends[idx] = at; widened++; }
-          /* Live INTO the instruction at `at` (pass 0): the value is already
-           * in its register when that instruction runs, so a call / dispatch /
-           * asm sitting exactly at the range start still clobbers it.  The
-           * crossing tests are exclusive of the start; tell the caller. */
-          if (pass == 0 && starts[idx] == at) live_in_at_start[idx] = 1;
+          uint64_t bits = pass == 0 ? (li[w] & row[w]) : (lo[w] & rb[w]);
+          const uint32_t at = pass == 0 ? first : last;
+          for (; bits; bits &= bits - 1)
+          {
+            int k = w * 64 + tcc_bitspan_ctz64(bits);
+            if (k >= nk) break;
+            int idx = idx_of[k0 + k];
+            if (starts[idx] > at) { starts[idx] = at; widened++; }
+            if (ends[idx] < at) { ends[idx] = at; widened++; }
+            /* Live INTO the instruction at `at` (pass 0): the value is already
+             * in its register when that instruction runs, so a call / dispatch /
+             * asm sitting exactly at the range start still clobbers it.  The
+             * crossing tests are exclusive of the start; tell the caller. */
+            if (pass == 0 && starts[idx] == at) live_in_at_start[idx] = 1;
+          }
         }
       }
     }
@@ -1152,7 +1165,7 @@ void ra_widen_intervals_by_liveness(TCCIRState *ir, const RaVregIdx *vx, uint32_
   tcc_free(seed);
   tcc_free(lo);
   tcc_free(row);
-  tcc_free(in_b); tcc_free(reach_b);
+  tcc_free(in_b); tcc_free(def_b); tcc_free(use_b);
   tcc_free(call_param_head); tcc_free(param_sibling);
   tcc_free(xsucc);
   tcc_free(is_ijump);

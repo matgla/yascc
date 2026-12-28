@@ -257,7 +257,7 @@ static int try_inline_cleanup_call(Sym *fs, Sym *vs)
   int saved_pack[PACK_STACK_SIZE + 1];
   pp_pack_enter(tcc_state, inline_fn->pack, saved_pack);
   OptSnap saved_snap;
-  opt_snap_enter(tcc_state, &inline_fn->opts, &saved_snap);
+  opt_snap_enter(tcc_state, inline_fn->opts, &saved_snap);
   const char *saved_diag_replay_file = tcc_state->diag_replay_file;
   if (inline_fn->filename)
     tcc_state->diag_replay_file = inline_fn->filename;

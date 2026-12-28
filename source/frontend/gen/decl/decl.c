@@ -1061,7 +1061,7 @@ static void save_body_cut(TokenString *str, int stop, Sym *sym)
   tcc_error("unexpected end of file");
 }
 
-static void save_function_body(TokenString **str, int **pack, OptSnap *snap, int compiled_now, Sym *sym)
+static void save_function_body(TokenString **str, int **pack, const OptSnap **snap, int compiled_now, Sym *sym)
 {
   TCCState *s1 = tcc_state;
   int captures = pp_pack_captures;
@@ -1078,7 +1078,11 @@ static void save_function_body(TokenString **str, int **pack, OptSnap *snap, int
    * below (in-body #pragma comment(option) directives in, the look-ahead
    * token past '}' out). */
   if (snap)
-    opt_snap_take(tcc_state, snap);
+  {
+    OptSnap now;
+    opt_snap_take(tcc_state, &now);
+    *snap = opt_snap_intern(s1, &now);
+  }
   s1->save_body_opts.valid = 0;
   if ((stop = setjmp(jb)) != 0)
   {
@@ -1106,7 +1110,7 @@ static void save_function_body(TokenString **str, int **pack, OptSnap *snap, int
   skip_or_save_block(str);
   if (snap && s1->save_body_opts.valid)
   {
-    *snap = s1->save_body_opts;
+    *snap = opt_snap_intern(s1, &s1->save_body_opts);
     s1->save_body_opts.valid = 0;
   }
   s1->save_body_jmp = saved_jmp;
@@ -1433,7 +1437,7 @@ static void define_global_function(Sym *sym, Section *ad_section)
       TokenString *saved_replay = tcc_state->compile_replay;
       tcc_state->compile_replay = compile_ts;
       OptSnap saved_snap;
-      opt_snap_enter(tcc_state, &fn->opts, &saved_snap);
+      opt_snap_enter(tcc_state, fn->opts, &saved_snap);
       begin_macro(compile_ts, 2); /* borrowed tokens: only the header is freed */
       next();
       gen_function(sym);
@@ -1548,7 +1552,7 @@ static void define_global_function(Sym *sym, Section *ad_section)
         TokenString *saved_replay = tcc_state->compile_replay;
         tcc_state->compile_replay = compile_ts;
         OptSnap saved_snap;
-        opt_snap_enter(tcc_state, &fn->opts, &saved_snap);
+        opt_snap_enter(tcc_state, fn->opts, &saved_snap);
         begin_macro(compile_ts, 2); /* borrowed tokens: only the header is freed */
         next();
         gen_function(sym);
@@ -1579,7 +1583,7 @@ static void define_global_function(Sym *sym, Section *ad_section)
           TokenString *saved_replay = tcc_state->compile_replay;
           tcc_state->compile_replay = compile_ts;
           OptSnap saved_snap;
-          opt_snap_enter(tcc_state, &fn->opts, &saved_snap);
+          opt_snap_enter(tcc_state, fn->opts, &saved_snap);
           begin_macro(compile_ts, 2); /* borrowed tokens: only the header is freed */
           next();
           gen_function(sym);
@@ -1622,7 +1626,7 @@ static void define_global_function(Sym *sym, Section *ad_section)
             TokenString *saved_replay = tcc_state->compile_replay;
             tcc_state->compile_replay = compile_ts;
             OptSnap saved_snap;
-            opt_snap_enter(tcc_state, &fn->opts, &saved_snap);
+            opt_snap_enter(tcc_state, fn->opts, &saved_snap);
             begin_macro(compile_ts, 2); /* borrowed tokens: only the header is freed */
             next();
             gen_function(sym);
@@ -1646,7 +1650,7 @@ static void define_global_function(Sym *sym, Section *ad_section)
             TokenString *ts = fn->func_str;
             fn->func_str = NULL;
             OptSnap saved_snap;
-            opt_snap_enter(tcc_state, &fn->opts, &saved_snap);
+            opt_snap_enter(tcc_state, fn->opts, &saved_snap);
             begin_macro_kept(ts);
             next();
             gen_function(sym);
@@ -1709,7 +1713,7 @@ static void define_global_function(Sym *sym, Section *ad_section)
         TokenString *saved_replay = tcc_state->compile_replay;
         tcc_state->compile_replay = compile_ts;
         OptSnap saved_snap;
-        opt_snap_enter(tcc_state, &fn->opts, &saved_snap);
+        opt_snap_enter(tcc_state, fn->opts, &saved_snap);
         begin_macro(compile_ts, 2); /* borrowed tokens: only the header is freed */
         next();
         gen_function(sym);
@@ -1746,7 +1750,7 @@ static void define_global_function(Sym *sym, Section *ad_section)
           TokenString *ts = fn->func_str;
           fn->func_str = NULL;
           OptSnap saved_snap;
-          opt_snap_enter(tcc_state, &fn->opts, &saved_snap);
+          opt_snap_enter(tcc_state, fn->opts, &saved_snap);
           begin_macro_kept(ts);
           next();
           gen_function(sym);
@@ -1948,7 +1952,7 @@ void define_deferred_function(DeferredFunc *d)
   tccpp_setfile_replay(d->filename);
   pp_pack_enter(tcc_state, d->pack, saved_pack);
   OptSnap saved_snap;
-  opt_snap_enter(tcc_state, &d->opts, &saved_snap);
+  opt_snap_enter(tcc_state, d->opts, &saved_snap);
   /* Replayed through a borrowed header, so save_function_body can adopt the
    * body itself; if nothing does, it goes here as before. */
   TokenString *saved_deferred = tcc_state->deferred_body;
@@ -2003,6 +2007,26 @@ static void size_array_from_saved_init(CType *type, TokenString *init)
   tok = saved_tok;
   tokc = saved_tokc;
   file->line_num = saved_line;
+}
+
+/* AD as a copy the deferred objects share.  Most say nothing, and 192 bytes of
+ * it for each of the two thousand constants of a Zig kernel were 0.36 MB.  A
+ * declaration's attributes are usually those of one just before: only the last
+ * few are compared.  static_line has been read by now (-Wredundant-static) and
+ * would tell every two of them apart. */
+static const AttributeDef *deferred_attrs_share(const AttributeDef *of)
+{
+  TCCState *s1 = tcc_state;
+  AttributeDef ad;
+  memcpy(&ad, of, sizeof ad); /* the padding too: bytes are compared */
+  ad.static_line = 0;
+  for (int i = s1->nb_deferred_attrs - 1; i >= 0 && i >= s1->nb_deferred_attrs - 8; i--)
+    if (!memcmp(s1->deferred_attrs[i], &ad, sizeof ad))
+      return s1->deferred_attrs[i];
+  AttributeDef *copy = tcc_malloc(sizeof *copy);
+  memcpy(copy, &ad, sizeof *copy);
+  dynarray_add(&s1->deferred_attrs, &s1->nb_deferred_attrs, copy);
+  return copy;
 }
 
 /* -fdrop-unused-statics: save the initializer of a file-scope static object
@@ -2088,7 +2112,7 @@ static int defer_static_data(CType *type, AttributeDef *ad, int r, int v)
   d->anchor = tcc_state->diag_anchor;
   d->sym = sym;
   d->type = *type;
-  d->ad = *ad;
+  d->ad = deferred_attrs_share(ad);
   d->r = r;
   d->pack = pack;
   /* As a saved body is: a 16-byte header, the tokens in the spill file. */
@@ -2111,7 +2135,8 @@ static void define_deferred_data_replay(void *arg)
   d->init = NULL;
   begin_macro_kept(init);
   next();
-  decl_initializer_alloc(&d->type, &d->ad, d->r, 1, d->sym->v, 1);
+  AttributeDef ad = *d->ad; /* the definition writes into its own */
+  decl_initializer_alloc(&d->type, &ad, d->r, 1, d->sym->v, 1);
   if (tok != TOK_EOF)
     expect("';'");
   end_macro();
@@ -2185,7 +2210,7 @@ void check_dropped_function(DeferredFunc *d, TokenString *body)
   tccpp_setfile_replay(d->filename);
   pp_pack_enter(tcc_state, d->pack, saved_pack);
   OptSnap saved_snap;
-  opt_snap_enter(tcc_state, &d->opts, &saved_snap);
+  opt_snap_enter(tcc_state, d->opts, &saved_snap);
   begin_macro_kept(body);
   next();
   gen_function_check_only(d->sym);

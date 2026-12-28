@@ -403,7 +403,7 @@ int try_inline_const_eval(Sym *func_sym, SValue *args, int nb_args)
   ts->allocated_len = 1; /* pretend heap so tok_str_buf returns data.str */
   ts->len = fn->func_str->len;
   pp_pack_enter(tcc_state, fn->pack, saved_pack);
-  opt_snap_enter(tcc_state, &fn->opts, &saved_snap);
+  opt_snap_enter(tcc_state, fn->opts, &saved_snap);
   begin_macro(ts, 2);
 
   /* Set up error recovery: expressions like x++ on a constant parameter

@@ -2857,6 +2857,7 @@ LIBTCCAPI void tcc_delete(TCCState *s1)
   tcc_free(s1->diag_once);
   tcc_error_stash_free(s1);
   dynarray_reset(&s1->interned_files, &s1->nb_interned_files);
+  dynarray_reset(&s1->opt_snaps, &s1->nb_opt_snaps);
   dynarray_reset(&s1->hot_text_flash_names, &s1->nb_hot_text_flash_names);
   dynarray_reset(&s1->ram_text_names, &s1->nb_ram_text_names);
   dynarray_reset(&s1->ram_text_section_names, &s1->nb_ram_text_section_names);

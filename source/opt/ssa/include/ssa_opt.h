@@ -34,9 +34,18 @@ typedef struct IRQuadCompact IRQuadCompact;
 enum { SSA_USE_INSTR = 0, SSA_USE_PHI = 1 };
 
 typedef struct IRSSAUse {
+#if TCC_IR_SMALL_QUAD
+  /* On the device a function's instructions, blocks and a phi's operands are
+   * counted in 16 bits (small_ir.h): half the size, for the fourteen thousand
+   * lists of the largest function of a Zig kernel. */
+  uint16_t idx;
+  uint16_t slot : 15;
+  uint16_t kind : 1;
+#else
   int idx;               /* instruction index (INSTR) or block (PHI) */
   signed int slot : 31;  /* phi operand slot (PHI only) */
   unsigned int kind : 1; /* SSA_USE_INSTR / SSA_USE_PHI */
+#endif
 } IRSSAUse;
 
 typedef struct IRSSAVregInfo {
