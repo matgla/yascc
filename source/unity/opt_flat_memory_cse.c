@@ -13,10 +13,6 @@
 #undef GDCSE_MAX_ENTRIES
 #undef GDCSE_MAX_USES
 #undef USING_GLOBALS
-#include "../opt/flat/memory/invariant_global_load_hoist.c"
-#undef IGLH_MAX_TRACKED
-#undef IGLH_MAX_WRITTEN
-#undef USING_GLOBALS
 #include "../opt/flat/memory/stack_addr_cse.c"
 #undef STACK_CSE_MAX_ENTRIES
 #undef USING_GLOBALS

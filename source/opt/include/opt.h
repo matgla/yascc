@@ -206,15 +206,6 @@ int tcc_ir_sret_dealias(struct TCCIRState *ir);
 /* Does an address into frame bytes [lo, hi) escape (sret_nrvo.c)? */
 int tcc_ir_frame_range_escapes(struct TCCIRState *ir, int lo, int hi);
 
-/* Forwards a load of a copied local field (`x=G; ... x.field`) to the source global `G.field`. */
-int tcc_ir_opt_copy_source_load_fwd(struct TCCIRState *ir);
-
-/* Forwards STORE GlobalSym(X) into later in-BB deref reads; invalidated by calls, aliasing stores, BB boundaries. */
-int tcc_ir_opt_global_sl_fwd(struct TCCIRState *ir);
-
-/* Cross-BB CSE of global ASSIGN/LOAD; requires forward-only control flow and no aliasing stores. */
-int tcc_ir_opt_invariant_global_load_hoist(struct TCCIRState *ir);
-
 /* CSEs a global lvalue operand read >1 time in one straight-line clobber-free region into a single ASSIGN. */
 int tcc_ir_opt_global_deref_cse(struct TCCIRState *ir);
 int tcc_ir_opt_deref_operand_cse(struct TCCIRState *ir);

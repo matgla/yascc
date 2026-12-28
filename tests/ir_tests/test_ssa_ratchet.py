@@ -32,7 +32,7 @@ CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "un
 FLAT_MIDDLE = set("""
 uninit_ub const_local_table yf_promote ptr_local_fwd const_var_prop symref_prop global_init
 known_bits string_calls mem_inline switch_collapse setif_fuse propagation_group compact_nops_pre_jthread
-compact_nops_pre_slfwd ZZ_csfwd ZZ_padrof ZZ_ladrof ZZ_gslfwd ZZ_iglh ZZ_dead_init_via_call escape_copy_call
+compact_nops_pre_slfwd ZZ_dead_init_via_call escape_copy_call
 dead_vla_struct alloca_load_fwd zero_vla byte_store_merge slot_const_store_fold dse dead_static_store
 dead_local_slot dead_lea_store dead_temp_local inplace_arith global_base_share dead_pre_inf ZZ_late_cleanup_1
 memmove_to_indexed_stores ZZ2_shl32 ZZ2_paf ZZ2_dle1 ZZ2_vtf ZZ2_p64t ZZ2_lge ZZ2_a64n ZZ2_af ZZ2_sel sret_nrvo

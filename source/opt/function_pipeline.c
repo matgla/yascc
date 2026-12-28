@@ -875,36 +875,6 @@ static void run_opt_pipeline(TCCIRState *ir)
 /* ================================================================== */
 /*  Phase 3: store/load forwarding + memory-group passes              */
 /* ================================================================== */
-static void run_store_load_fwd_passes(TCCIRState *ir)
-{
-  /* Redirect copied-local-field loads to their source global BEFORE store-load
-   * forwarding collapses the copy field-stores; the redirected global loads then
-   * CSE with the independent source loads. */
-  if (TCC_OPT(tcc_state, opt_store_load_fwd) && !tcc_ir_frame_shared_with_nested(ir))
-  {
-    tcc_ir_opt_copy_source_load_fwd(ir);
-    DUMP_IR_AFTER_PASS(ir, "ZZ_csfwd");
-  }
-  if (TCC_OPT(tcc_state, opt_redundant_store))
-  {
-    tcc_ir_opt_struct_copy_roundtrip_elim(ir);
-  }
-
-  if (TCC_OPT(tcc_state, opt_store_load_fwd) && !tcc_ir_frame_shared_with_nested(ir))
-  {
-    tcc_ir_opt_param_addrof_const_fold(ir);
-    DUMP_IR_AFTER_PASS(ir, "ZZ_padrof");
-    tcc_ir_opt_local_addrof_const_fold(ir);
-    DUMP_IR_AFTER_PASS(ir, "ZZ_ladrof");
-    if (TCC_OPT(tcc_state, opt_store_load_fwd))
-      tcc_ir_opt_global_sl_fwd(ir);
-    DUMP_IR_AFTER_PASS(ir, "ZZ_gslfwd");
-    if (TCC_OPT(tcc_state, opt_store_load_fwd))
-      tcc_ir_opt_invariant_global_load_hoist(ir);
-    DUMP_IR_AFTER_PASS(ir, "ZZ_iglh");
-  }
-}
-
 /* ================================================================== */
 /*  Phase 4: dead-store, call-result, late cleanup                    */
 /* ================================================================== */
@@ -1327,7 +1297,6 @@ void tcc_ir_opt_run_function_pipeline(TCCIRState *ir, Sym *sym, int func_var,
   run_early_ssa_stage(ir);
   run_propagation_passes(ir);
   run_opt_pipeline(ir);
-  run_store_load_fwd_passes(ir);
   run_dead_store_and_cleanup(ir);
   run_post_pipeline_passes(ir);
 

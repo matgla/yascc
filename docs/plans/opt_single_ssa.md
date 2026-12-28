@@ -182,6 +182,23 @@ later passes expose aggregates; it is retried here, when those passes run in SSA
   - **Compile cost (`perf stat instructions:u`, 300 IR tests):** `-O0` `-0.26%`, `-O1` `+0.25%`, `-O2` `+0.08%`, `-Os` `+0.10%`.
   - **Correctness:** 3,000 O-level differential fuzz seeds (`0` divergent), 4-seed `TCC_SHUFFLE_BLOCKS`, x86_64 gate, golden IR, unit (`616`
     tests in `ssaopt`), frontend, asm, and selfhost suites all green.
+- **`ssa-mid-memory` (done, `2026-12-28`):** Ablated all six flat passes in `run_store_load_fwd_passes`: `local_addrof_const_fold` was 100% idle
+  (`+0 B` across `-O1`/`-O2`/`-Os`) and dropped without porting; `param_addrof_const_fold` (`+48/+56/+56 B`), `invariant_global_load_hoist`
+  (`+404/+412/+408 B`), `global_sl_fwd` (`+444/+1,280/+1,220 B`), `struct_copy_roundtrip_elim` (`+1,480/+1,480/+1,480 B`), and
+  `copy_source_load_fwd` (`+7,464/+7,432/+7,444 B`) were folded into SSA. Taught `ssa:load_cse` to CSE `ASSIGN` global-deref operands, preserve
+  global load/store state across `PURE`/`CONST` calls, rebuild stale dominators after intra-round branch folds, and forward writable-global copy
+  reads (`lcse_copy_source_load_fwd`, using CFG dominance and SSA def-use demanded-bits / bitfield-RMW analysis, preserving `is_complex`/`ldbl`
+  on LP64 x87 `long double` reads); taught `ssa:copy_fwd` (`cfw_self_copy`) to delete trivial self-copies left after round-trip forwarding; and
+  taught `ssa:slot_const` + `ssa:dce` (`dce_dead_param_addr_stores`) to fold and clean up non-escaping `&param` stores via dominance. Removed
+  `run_store_load_fwd_passes` (`ZZ_csfwd`, `ZZ_padrof`, `ZZ_ladrof`, `ZZ_gslfwd`, `ZZ_iglh`) and deleted `flat/memory/global_sl_fwd.c`,
+  `flat/memory/copy_source_load_fwd.c`, and `flat/memory/invariant_global_load_hoist.c` (~1,813 LOC). Measured against `feat/ssa-mid-calls`
+  (5,910 files / 23,372 compiles):
+  - **Allocated bytes:** `-O0` `+0 B`, `-O1` `-5,373 B`, `-O2` `-5,267 B`, `-Os` `-4,765 B` (`0` status changes, `203` objects smaller vs `50`
+    larger; zero files grow by `> 100 B`, largest growth `+84 B` on `postmod-1.c-O1`).
+  - **Executed instructions (QEMU `-O2`, 1,873 IR tests):** `-2,003` instructions (`-0.019%` over differing objects).
+  - **Compile cost (`perf stat instructions:u`, 300 IR tests):** `-O0` `-0.20%`, `-O1` `+0.32%`, `-O2` `+0.32%`, `-Os` `+0.31%`.
+  - **Correctness:** 3,000 O-level differential fuzz seeds (`0` divergent), 4-seed `TCC_SHUFFLE_BLOCKS`, x86_64 gate (`+2` new passes, `0`
+    regressed), golden IR (`23/23`), all 12 unit suites (`622` tests in `ssaopt`), frontend, asm, and selfhost suites all green.
 
 ### Step 7: drop the second construction
 

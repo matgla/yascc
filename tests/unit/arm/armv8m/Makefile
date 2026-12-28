@@ -150,7 +150,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/memory/param_home_fwd.c \
 	$(TOP)/source/opt/flat/memory/sret_nrvo.c \
 	$(TOP)/source/opt/flat/memory/yf_promote.c \
-	$(TOP)/source/opt/flat/memory/global_sl_fwd.c \
 	$(TOP)/source/opt/flat/memory/dead_local_slot.c \
 	$(TOP)/source/opt/flat/memory/dead_temp_local.c \
 	$(TOP)/source/opt/flat/memory/dead_static_store.c \
@@ -233,7 +232,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/memory/struct_arg_split.c \
 	$(TOP)/source/opt/flat/memory/slot_const_store_fold.c \
 	$(TOP)/source/opt/flat/memory/sra.c \
-	$(TOP)/source/opt/flat/memory/invariant_global_load_hoist.c \
 	$(TOP)/source/opt/flat/memory/deref_operand_cse.c \
 	$(TOP)/source/opt/flat/memory/rmw_byte_clear.c \
 	$(TOP)/source/opt/flat/memory/struct_copy_roundtrip_elim.c \
@@ -1496,6 +1494,7 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/memory/global_store_dse.c \
 	$(TOP)/source/opt/ssa/memory/ptr_store_dse.c \
 	$(TOP)/source/opt/ssa/memory/copy_fwd.c \
+	$(TOP)/source/opt/ssa/memory/slot_const.c \
 	$(TOP)/source/opt/ssa/memory/deref_indexed.c \
 	$(TOP)/source/opt/ssa/cfg/guard_collapse.c \
 	$(TOP)/source/opt/ssa/cfg/branch.c \

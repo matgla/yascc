@@ -729,10 +729,17 @@ struct Sym *external_global_sym(int v, struct CType *type)
   return NULL;
 }
 
+static int utb_next_tok = 512;
+
 int tok_alloc_const(const char *str)
 {
-  (void)str;
-  return 0;
+  for (int i = UTB_TOKEN_BASE; i < UTB_MAX_TOK; i++)
+    if (utb_tok_names[i] && strcmp(utb_tok_names[i], str) == 0)
+      return i;
+  if (utb_next_tok >= UTB_MAX_TOK)
+    return 0;
+  utb_tok_names[utb_next_tok] = str;
+  return utb_next_tok++;
 }
 
 /* What libtcc.c's error printing reads of the preprocessor: a pass may report an
@@ -855,6 +862,15 @@ int cstr_printf(CString *cs, const char *fmt, ...)
  * it in both files is a multiple-definition link error under -fno-common). */
 #ifdef UT_SSA_OPT_REAL
 const char *funcname;
+
+struct CType;
+int type_size(const struct CType *type, int *a)
+{
+  (void)type;
+  if (a)
+    *a = 4;
+  return 4;
+}
 #endif
 
 /* yasc error unions (frontend/gen/expr/yasc_errors.c): ir/codegen.c's test

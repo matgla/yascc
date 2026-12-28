@@ -32,9 +32,7 @@ FLAT_OPT_SRC = \
 	source/opt/flat/memory/dse.c \
 	source/opt/flat/memory/param_home_fwd.c \
 	source/opt/flat/memory/sret_nrvo.c \
-	source/opt/flat/memory/global_sl_fwd.c \
 	source/opt/flat/memory/yf_promote.c \
-	source/opt/flat/memory/copy_source_load_fwd.c \
 	source/opt/flat/memory/dead_local_slot.c \
 	source/opt/flat/memory/dead_temp_local.c \
 	source/opt/flat/memory/dead_static_store.c \
@@ -101,7 +99,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/loop/func_purity.c \
 	source/opt/flat/loop/licm.c \
 	source/opt/flat/loop/stack_param_promote.c \
-	source/opt/flat/memory/invariant_global_load_hoist.c \
 	source/opt/flat/memory/global_deref_cse.c \
 	source/opt/flat/memory/deref_operand_cse.c \
 	source/opt/flat/memory/bitfield_unit_narrow.c \

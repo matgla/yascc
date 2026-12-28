@@ -330,7 +330,6 @@ UNITY_MEMBERS_opt_flat_memory_cse = \
 	source/opt/flat/memory/deref_operand_cse.c \
 	source/opt/flat/memory/global_base_share.c \
 	source/opt/flat/memory/global_deref_cse.c \
-	source/opt/flat/memory/invariant_global_load_hoist.c \
 	source/opt/flat/memory/stack_addr_cse.c
 UNITY_MEMBERS_opt_flat_memory_dse = \
 	source/opt/flat/memory/bitfield_unit_narrow.c \
@@ -345,8 +344,6 @@ UNITY_MEMBERS_opt_flat_memory_dse = \
 	source/opt/flat/memory/slot_const_store_fold.c \
 	source/opt/flat/memory/store_inplace_arith.c
 UNITY_MEMBERS_opt_flat_memory_fwd = \
-	source/opt/flat/memory/copy_source_load_fwd.c \
-	source/opt/flat/memory/global_sl_fwd.c \
 	source/opt/flat/memory/param_copy_alias.c \
 	source/opt/flat/memory/param_home_fwd.c \
 	source/opt/flat/memory/ptr_local_fwd.c \

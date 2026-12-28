@@ -3,7 +3,7 @@
  *  already covered by test_opt_memory.c (sl_forward guard cases) or
  *  test_opt_store_fwd.c (byte_store_merge, store_redundant,
  *  dead_static_store, dead_local_slot, dead_temp_local, global_base_share) or
- *  test_opt_global_sl_fwd.c (global_sl_fwd).  (deref_fwd was retired 2026-07-14 —
+ *  ssa:load_cse (global_sl_fwd moved there).  (deref_fwd was retired 2026-07-14 —
  *  subsumed by ssa:load_cse.)
  *
  *  This file adds coverage for the remaining bare `int tcc_ir_opt_<name>
@@ -14,7 +14,6 @@
  *  contract this still follows):
  *
  *    - addrof_var_fwd            (tcc_ir_opt_addrof_var_fwd)
- *    - invariant_global_load_hoist (tcc_ir_opt_invariant_global_load_hoist)
  *    - rmw_byte_clear            (tcc_ir_opt_rmw_byte_clear)
  *    - struct_copy_roundtrip_elim (tcc_ir_opt_struct_copy_roundtrip_elim)
  *    - const_memcpy_to_dest      (tcc_ir_opt_const_memcpy_to_dest)
@@ -38,7 +37,6 @@
 
 /* Pass entry points (defined in ir/opt_memory.c; forward-declared here to
  * avoid pulling in the optimizer engine headers). */
-int tcc_ir_opt_invariant_global_load_hoist(TCCIRState *ir);
 int tcc_ir_opt_rmw_byte_clear(TCCIRState *ir);
 int tcc_ir_opt_struct_copy_roundtrip_elim(TCCIRState *ir);
 int tcc_ir_opt_const_memcpy_to_dest(TCCIRState *ir);
@@ -118,74 +116,6 @@ static int emit_call3(TCCIRState *ir, IROperand callee, int call_id,
            utb_imm((int32_t)TCCIR_ENCODE_PARAM(call_id, 2), I32));
   return utb_emit(ir, TCCIR_OP_FUNCCALLVOID, UTB_NONE, callee,
                   utb_imm((int32_t)TCCIR_ENCODE_CALL(call_id, 3), I32));
-}
-
-/* ================================================================ invariant_global_load_hoist */
-
-/* POSITIVE: the same non-volatile, never-directly-stored global is loaded
- * twice with only a pure ALU op between -- the second load is replaced by an
- * ASSIGN from the first load's result temp. */
-UT_TEST(test_invariant_global_load_hoist_second_load_becomes_assign)
-{
-  TCCIRState *ir = utb_new();
-  utb_pools_init(ir);
-
-  Sym sym_g;
-  memset(&sym_g, 0, sizeof(sym_g));
-  sym_g.type.t = I32;
-
-  uint32_t sidx1 = tcc_ir_pool_add_symref(ir, &sym_g, 0, 0);
-  IROperand g1 = irop_make_symref(0, sidx1, 1, I32);
-  uint32_t sidx2 = tcc_ir_pool_add_symref(ir, &sym_g, 0, 0);
-  IROperand g2 = irop_make_symref(0, sidx2, 1, I32);
-
-  int load1 = utb_emit(ir, TCCIR_OP_LOAD, utb_temp(0, I32), g1, UTB_NONE);
-  utb_emit(ir, TCCIR_OP_ADD, utb_temp(1, I32), utb_temp(0, I32), utb_imm(1, I32));
-  int load2 = utb_emit(ir, TCCIR_OP_LOAD, utb_temp(2, I32), g2, UTB_NONE);
-  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(2, I32), UTB_NONE);
-
-  int changes = tcc_ir_opt_invariant_global_load_hoist(ir);
-
-  UT_ASSERT(changes > 0);
-  UT_ASSERT_EQ(utb_op(ir, load1), TCCIR_OP_LOAD);
-  UT_ASSERT_EQ(utb_op(ir, load2), TCCIR_OP_ASSIGN);
-  IROperand s1 = utb_src1(ir, load2);
-  UT_ASSERT_EQ(utb_vreg(s1), utb_vreg(utb_temp(0, I32)));
-
-  utb_free(ir);
-  return 0;
-}
-
-/* NEGATIVE (guard): the global is directly STORE-written somewhere in the
- * function, so the two loads may observe different values -- no hoist. */
-UT_TEST(test_invariant_global_load_hoist_written_global_kept)
-{
-  TCCIRState *ir = utb_new();
-  utb_pools_init(ir);
-
-  Sym sym_g;
-  memset(&sym_g, 0, sizeof(sym_g));
-  sym_g.type.t = I32;
-
-  uint32_t sidx1 = tcc_ir_pool_add_symref(ir, &sym_g, 0, 0);
-  IROperand g1 = irop_make_symref(0, sidx1, 1, I32);
-  uint32_t sidx2 = tcc_ir_pool_add_symref(ir, &sym_g, 0, 0);
-  IROperand g2 = irop_make_symref(0, sidx2, 1, I32);
-  uint32_t sidx3 = tcc_ir_pool_add_symref(ir, &sym_g, 0, 0);
-  IROperand g3 = irop_make_symref(0, sidx3, 1, I32);
-
-  utb_emit(ir, TCCIR_OP_LOAD, utb_temp(0, I32), g1, UTB_NONE);
-  utb_emit(ir, TCCIR_OP_STORE, g3, utb_imm(9, I32), UTB_NONE);
-  int load2 = utb_emit(ir, TCCIR_OP_LOAD, utb_temp(2, I32), g2, UTB_NONE);
-  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(2, I32), UTB_NONE);
-
-  int changes = tcc_ir_opt_invariant_global_load_hoist(ir);
-
-  UT_ASSERT_EQ(changes, 0);
-  UT_ASSERT_EQ(utb_op(ir, load2), TCCIR_OP_LOAD);
-
-  utb_free(ir);
-  return 0;
 }
 
 /* ================================================================ deref_operand_cse */

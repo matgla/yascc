@@ -3495,3 +3495,17 @@ def test_waiting_sums_sink_to_their_stores():
     insns = _disassemble(_compile("live_through_loops", ("-O2",)))["sums"]
     assert _count_mnem_regex(insns, r"^str(\.w)?\s|^strd") >= 8
     assert not [i for i in insns if "[sp" in i[1]], f"spills in {insns}"
+
+
+@pytest.mark.parametrize("opt", ["-O1", "-O2", "-Os"])
+def test_global_store_forwarded_to_read(opt):
+    """`G = x * 3; return G + 1;` reads G back from the register it was stored
+    from: ssa:load_cse forwards the store (flat global_sl_fwd is gone)."""
+    src = "int G;\nint f(int x) { G = x * 3; return G + 1; }\n"
+    rc, err, obj = _compile_regpair_src(src, opt)
+    assert rc == 0, err
+    fn = _disassemble(obj)["f"]
+    st = [k for k, (m, _) in enumerate(fn) if m.startswith("str")]
+    assert st, fn
+    reloads = [i for i in fn[st[0] + 1:] if i[0].startswith("ldr")]
+    assert not reloads, f"{opt}: G re-read after its store: {fn}"

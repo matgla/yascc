@@ -11,7 +11,6 @@ command a screen of all of it.
 
 From [opt_single_ssa.md](../plans/opt_single_ssa.md), in an order they can be done:
 
-- [ssa-mid-memory](ssa-mid-memory.md) (M): memory forwarding into SSA
 - [ssa-mid-propagation](ssa-mid-propagation.md) (L): the propagation group into SSA
 - [ssa-mid-target](ssa-mid-target.md) (M): target fusions behind SSA
 - [ssa-early-unroll](ssa-early-unroll.md) (L): unroll without leaving SSA; after ssa-cfg-edit

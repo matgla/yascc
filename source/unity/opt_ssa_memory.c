@@ -41,6 +41,10 @@
 #undef GLOAD_MAX
 #undef GSTORE_MAX
 #undef ILOAD_MAX
+#undef LCSE_CSF_ALL64
+#undef LCSE_CSF_MAX_BLOCK_COPY
+#undef LCSE_CSF_MAX_FIELDS
+#undef LCSE_CSF_MAX_REGION
 #undef LCSE_JOIN_MAX_BLOCKS
 #undef SSTORE_MAX
 #undef TVSTORE_MAX
@@ -54,4 +58,7 @@
 #undef SC_MAX_RUN
 #undef SC_MAX_WRITES
 #undef SC_NONE
+#undef SC_PARAM_BAND
+#undef SC_PARAM_MAX
+#undef SC_PARAM_STRIDE
 #undef USING_GLOBALS
