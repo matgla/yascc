@@ -346,10 +346,24 @@ if(BUILD_FP_CONFORMANCE)
             set(FP_MFPU_FLAG "-mfpu=${FP_MFPU}")
         endif()
 
+        # -mfloat-abi=soft emits no FP instruction whatever -mfpu= says: inline
+        # codegen needs softfp, whose calls are the soft ABI's, as the SDK's.
+        set(FP_CONF_ARCH_FLAGS ${BENCH_ARCH_FLAGS})
+        if(NOT FP_MFPU STREQUAL "")
+            list(REMOVE_ITEM FP_CONF_ARCH_FLAGS "-mfloat-abi=soft")
+            list(APPEND FP_CONF_ARCH_FLAGS "-mfloat-abi=softfp")
+        endif()
+        # The library's double calls are the DCP's too.
+        set(FP_CONF_DEFS "")
+        if(FP_LIB STREQUAL "rp2350fp")
+            set(FP_CONF_DEFS "-DFP_CONFORMANCE_FTZ_DOUBLE")
+        endif()
+
         set(FP_CONF_OBJ "${CMAKE_CURRENT_BINARY_DIR}/fp_conformance_tcc.o")
         add_custom_command(
             OUTPUT ${FP_CONF_OBJ}
-            COMMAND ${TCC_EXE} -c ${TCC_DIALECT_FLAGS} ${BENCH_ARCH_FLAGS} ${FP_MFPU_FLAG} -O${BENCHMARK_OPT_LEVEL} -g
+            COMMAND ${TCC_EXE} -c ${TCC_DIALECT_FLAGS} ${FP_CONF_ARCH_FLAGS} ${FP_MFPU_FLAG} ${FP_CONF_DEFS}
+                -O${BENCHMARK_OPT_LEVEL} -g
                 -I${FP_CONF_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../../include
                 ${TCC_LIBC_INCLUDE_FLAGS}

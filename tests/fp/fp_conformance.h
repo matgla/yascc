@@ -78,4 +78,10 @@ int fp_conformance_run(void);
 int fp_conformance_run_double(void);
 int fp_conformance_run_float(void);
 
+/* The last run's results that differ from IEEE-754 and were accepted, being
+ * exactly those of a unit that flushes subnormal doubles to zero (only a build
+ * for the RP2350 DCP accepts any).  print_ names them per operation. */
+int fp_conformance_tolerated(void);
+void fp_conformance_print_tolerated(void);
+
 #endif /* FP_CONFORMANCE_H */

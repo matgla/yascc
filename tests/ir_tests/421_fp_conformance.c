@@ -27,6 +27,8 @@ int main(void)
 {
   int failures = fp_conformance_run();
 
+  if (fp_conformance_tolerated() != 0)
+    fp_conformance_print_tolerated();
   if (failures == 0)
     printf("FP conformance: PASS\n");
   else

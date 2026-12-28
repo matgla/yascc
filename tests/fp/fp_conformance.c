@@ -42,27 +42,26 @@ static int fail_by_op_subnormal[2][FP_OP_COUNT];
 static int total_by_op[2][FP_OP_COUNT];
 
 /* Vectors whose divergence is the documented flush-to-zero deviation rather
- * than a defect (see below).  Reported only alongside real failures: a clean
- * run's output has to stay the three lines 421_fp_conformance.expect matches,
- * and that one file has to serve both the soft-float and the DCP build. */
-static int tolerated_ftz;
+ * than a defect (see below), per op.  fp_conformance_tolerated() has the sum:
+ * whoever runs the suite prints it, so a pass that rests on it says so. */
+static int tolerated_by_op[FP_OP_COUNT];
 
 /* The RP2350 double coprocessor flushes subnormal operands and results to zero
  * and offers no path that doesn't -- pico-sdk's own double_aeabi_dcp.S behaves
  * identically and says so.  docs/userspace_floating_point.md documents this as
  * the accepted trade-off of CONFIG_BUILD_USERSPACE_HARDWARE_FP on that part.
  *
- * So on a DCP build a double-bank mismatch with a subnormal operand or
- * reference result is expected behaviour, and counting it as a failure would
- * leave this gate permanently red -- which costs more than it catches, because
- * a red gate stops reporting the divergences that ARE defects.  Those still
- * fail: the tolerance is exactly "one of the values involved is subnormal",
- * nothing wider, and single precision (FPv5-SP, fully IEEE) is never
- * tolerated.  tcc defines the macro only for -mfpu=rp2350.
+ * So on a DCP build such a mismatch is expected, and counting it as a failure
+ * would leave this gate permanently red -- which costs more than it catches.
+ * But only the flushed result itself is accepted (ftz_expected), not any
+ * result of a vector with a subnormal in it, only of the operations the DCP
+ * does (the others have a software path), and never in single precision
+ * (FPv5-SP, fully IEEE).
  *
- * The benchmark runner reaches the same conclusion from the outside with
- * `tests/benchmarks/run_fp_conformance.py --allow-ftz`. */
-#ifdef __TCC_DOUBLE_FLUSHES_SUBNORMALS__
+ * tcc defines __TCC_DOUBLE_FLUSHES_SUBNORMALS__ for -mfpu=rp2350.  A build
+ * that reaches the DCP through librp2350fp's calls defines
+ * FP_CONFORMANCE_FTZ_DOUBLE (tests/benchmarks/CMakeLists.txt). */
+#if defined(__TCC_DOUBLE_FLUSHES_SUBNORMALS__) || defined(FP_CONFORMANCE_FTZ_DOUBLE)
 #define FP_TOLERATE_SUBNORMAL_DOUBLE 1
 #else
 #define FP_TOLERATE_SUBNORMAL_DOUBLE 0
@@ -134,6 +133,51 @@ static int d_is_nan_bits(uint64_t b)
 static int f_is_nan_bits(uint32_t b)
 {
   return ((b & 0x7f800000u) == 0x7f800000u) && ((b & 0x007fffffu) != 0);
+}
+
+#define D_SIGN 0x8000000000000000ull
+#define D_INF 0x7ff0000000000000ull
+
+/* a < b (-1), a == b (0) or a > b (1) of two doubles that are not NaN */
+static int d_compare_bits(uint64_t a, uint64_t b)
+{
+  int64_t x = (a & D_SIGN) ? -(int64_t)(a & ~D_SIGN) : (int64_t)a;
+  int64_t y = (b & D_SIGN) ? -(int64_t)(b & ~D_SIGN) : (int64_t)b;
+  return x < y ? -1 : x > y;
+}
+
+/* Is GOT what V gives on a unit that takes a subnormal operand as a zero of its
+ * sign and returns one for a subnormal result?  Worked out on the bits, never
+ * with the floating point under test.  A flushed operand leaves an operation
+ * with a zero, whose result needs no arithmetic. */
+static int is_ftz_result(const fp_vec64 *v, uint64_t got)
+{
+  uint64_t a = v->a, b = v->b, sign;
+  const int sub_a = d_is_subnormal_bits(a), sub_b = d_is_subnormal_bits(b);
+
+  if (v->op != FPOP_ADD && v->op != FPOP_SUB && v->op != FPOP_MUL && v->op != FPOP_CMPALL)
+    return 0;
+  if (!sub_a && !sub_b)
+    return v->op != FPOP_CMPALL && d_is_subnormal_bits(v->r) && got == (v->r & D_SIGN);
+  if (d_is_nan_bits(a) || d_is_nan_bits(b))
+    return 0; /* the reference result holds: nothing to deviate in */
+  if (sub_a)
+    a &= D_SIGN;
+  if (sub_b)
+    b &= D_SIGN;
+  if (v->op == FPOP_CMPALL)
+  {
+    const int c = d_compare_bits(a, b);
+    return got == (c < 0 ? FPC_LT | FPC_LE | FPC_NE : c > 0 ? FPC_GT | FPC_GE | FPC_NE : FPC_EQ | FPC_LE | FPC_GE);
+  }
+  sign = (a ^ b) & D_SIGN;
+  if (v->op == FPOP_MUL)
+    return ((a & ~D_SIGN) == D_INF || (b & ~D_SIGN) == D_INF) ? d_is_nan_bits(got) : got == sign;
+  if (v->op == FPOP_SUB)
+    b ^= D_SIGN;
+  if ((a & ~D_SIGN) == 0 && (b & ~D_SIGN) == 0)
+    return got == (a & b); /* -0 only when both are */
+  return got == ((a & ~D_SIGN) == 0 ? b : a);
 }
 
 /* printf on a 32-bit target has no portable 64-bit hex specifier we can rely
@@ -245,9 +289,9 @@ int fp_conformance_run_double(void)
       /* the payload is unspecified; only NaN-ness is required */
       int ok = (v->op == FPOP_NARROW) ? f_is_nan_bits((uint32_t)got) : d_is_nan_bits(got);
       int bad = !ok;
-      if (bad && sub && FP_TOLERATE_SUBNORMAL_DOUBLE)
+      if (bad && FP_TOLERATE_SUBNORMAL_DOUBLE && is_ftz_result(v, got))
       {
-        tolerated_ftz++;
+        tolerated_by_op[v->op]++;
         bad = 0;
       }
       tally(FP_BANK_D, v->op, bad, sub);
@@ -261,9 +305,9 @@ int fp_conformance_run_double(void)
 
     {
       int bad = (got != v->r);
-      if (bad && sub && FP_TOLERATE_SUBNORMAL_DOUBLE)
+      if (bad && FP_TOLERATE_SUBNORMAL_DOUBLE && is_ftz_result(v, got))
       {
-        tolerated_ftz++;
+        tolerated_by_op[v->op]++;
         bad = 0;
       }
       tally(FP_BANK_D, v->op, bad, sub);
@@ -360,12 +404,30 @@ static void print_histogram(int bank, const char *tag)
   }
 }
 
+int fp_conformance_tolerated(void)
+{
+  int op, n = 0;
+  for (op = 0; op < FP_OP_COUNT; op++)
+    n += tolerated_by_op[op];
+  return n;
+}
+
+void fp_conformance_print_tolerated(void)
+{
+  int op;
+  printf("FP conformance: %d double results flushed to zero, accepted:", fp_conformance_tolerated());
+  for (op = 0; op < FP_OP_COUNT; op++)
+    if (tolerated_by_op[op])
+      printf(" %s %d", op_name(op), tolerated_by_op[op]);
+  printf("\r\n");
+}
+
 int fp_conformance_run(void)
 {
   int fd, ff;
 
   reported = 0;
-  tolerated_ftz = 0;
+  memset(tolerated_by_op, 0, sizeof(tolerated_by_op));
   memset(fail_by_op, 0, sizeof(fail_by_op));
   memset(fail_by_op_subnormal, 0, sizeof(fail_by_op_subnormal));
   memset(total_by_op, 0, sizeof(total_by_op));
@@ -388,13 +450,7 @@ int fp_conformance_run(void)
     for (bank = 0; bank < 2; bank++)
       for (op = 0; op < FP_OP_COUNT; op++)
         sub += fail_by_op_subnormal[bank][op];
-    /* The RP2350 DCP has no subnormal support -- it flushes to zero, as does
-     * pico-sdk's own double_aeabi_dcp.S.  Splitting the count lets the runner
-     * accept that deviation (--allow-ftz) while still failing on anything
-     * else, so the gate stays meaningful instead of permanently red. */
     printf("FP conformance: %d of %d failures involve subnormals\r\n", sub, fd + ff);
-    if (tolerated_ftz)
-      printf("FP conformance: %d subnormal double deviations tolerated (flush-to-zero build)\r\n", tolerated_ftz);
   }
 
   printf("FP conformance: double %d failed / %d, float %d failed / %d\r\n", fd, FP_VECTORS_D_COUNT, ff,

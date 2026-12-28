@@ -93,6 +93,9 @@ def build_image(compiler: str, opt_level: str, fp_lib: str, mfpu: str, clean: bo
     if not elf.exists():
         raise SystemExit(f"expected image not produced: {elf}")
 
+    if compiler == "TCC" and mfpu:
+        check_inline(build_dir / "fp_conformance_tcc.o", mfpu)
+
     size = subprocess.run(["arm-none-eabi-size", str(elf)], capture_output=True, text=True)
     print(size.stdout.strip())
     return elf
@@ -100,7 +103,7 @@ def build_image(compiler: str, opt_level: str, fp_lib: str, mfpu: str, clean: bo
 
 FAIL_LINE = re.compile(r"^FP FAIL .*$", re.MULTILINE)
 BYOP_LINE = re.compile(r"^FP BY-OP .*$", re.MULTILINE)
-SUBNORMAL = re.compile(r"FP conformance: (\d+) of (\d+) failures involve subnormals")
+TOLERATED = re.compile(r"FP conformance: (\d+) double results flushed to zero, accepted:(.*)")
 SUMMARY = re.compile(r"FP conformance: double (\d+) failed / (\d+), float (\d+) failed / (\d+)")
 VERDICT = re.compile(r"FP CONFORMANCE: (PASS|FAIL)(?: failures=(\d+))?")
 BUILD_ID = re.compile(r"FP conformance build: (\S+)")
@@ -117,10 +120,12 @@ def report(output: str, allow_ftz: bool = False) -> int:
     if bid:
         print(f"  build:  {bid.group(1)}")
 
+    t = TOLERATED.search(output)
+    flushed = int(t.group(1)) if t else 0
     m = SUMMARY.search(output)
     if m:
         df, dt, ff, ft = (int(x) for x in m.groups())
-        print(f"  double: {dt - df}/{dt} passed")
+        print(f"  double: {dt - df - flushed}/{dt} passed" + (f", {flushed} flushed to zero ({t.group(2).strip()})" if flushed else ""))
         print(f"  float:  {ft - ff}/{ft} passed")
 
     for line in FAIL_LINE.findall(output)[:20]:
@@ -135,36 +140,41 @@ def report(output: str, allow_ftz: bool = False) -> int:
             print(f"  {line}")
 
     v = VERDICT.search(output)
-    if not v:
+    if not v or not t:
         print("  no verdict found in serial output")
         _print_hardfault_details(output)
         return -1
 
-    if v.group(1) == "PASS":
-        print("  VERDICT: PASS")
-        return 0
-
+    # The image accepts a result that is not IEEE's only when it is exactly the
+    # one of a unit that flushes subnormals, as the RP2350 DCP does, and says how
+    # many there were.  That needs --allow-ftz: soft float has no such excuse.
     n = int(v.group(2) or 0)
+    if v.group(1) != "PASS":
+        print(f"  VERDICT: FAIL ({n} vectors)")
+        return max(n, 1)
+    if flushed and not allow_ftz:
+        print(f"  VERDICT: FAIL ({flushed} subnormals flushed, without --allow-ftz)")
+        return flushed
+    print(f"  VERDICT: PASS{f' with FTZ ({flushed} results flushed to zero, 0 other)' if flushed else ''}")
+    return 0
 
-    # The RP2350 DCP flushes subnormals to zero and has no path that doesn't --
-    # pico-sdk's own DCP routines don't either. --allow-ftz accepts exactly that
-    # deviation and nothing more, so a real regression still turns the gate red.
-    if allow_ftz:
-        s = SUBNORMAL.search(output)
-        if not s:
-            print("  VERDICT: FAIL -- --allow-ftz given but the image reports no "
-                  "subnormal breakdown (rebuild tests/fp/fp_conformance.c)")
-            return n
-        sub, tot = int(s.group(1)), int(s.group(2))
-        rest = tot - sub
-        if rest == 0:
-            print(f"  VERDICT: PASS with FTZ ({sub} subnormal-flush deviations, 0 other)")
-            return 0
-        print(f"  VERDICT: FAIL ({rest} non-subnormal vectors; {sub} subnormal ignored)")
-        return rest
 
-    print(f"  VERDICT: FAIL ({n} vectors)")
-    return n
+# What -mfpu= must leave in the code of the double and the float operations: the
+# DCP is coprocessor 4.
+INLINE_INSN = {
+    "rp2350": (r"\b(cdp2?|mcrr2?|mrc2?)\s+(p?4|4),", r"\bvadd\.f32\b"),
+    "fpv5-sp-d16": (r"\bvadd\.f32\b",),
+}
+
+
+def check_inline(obj: Path, mfpu: str) -> None:
+    """Stop unless OBJ does its arithmetic with MFPU's instructions.  A run of
+    the library's calls would pass as one of the inline code: it did while the
+    image was built with -mfloat-abi=soft, which overrides -mfpu=."""
+    text = subprocess.run(["arm-none-eabi-objdump", "-d", str(obj)], capture_output=True, text=True, check=True).stdout
+    for insn in INLINE_INSN.get(mfpu, ()):
+        if not re.search(insn, text):
+            raise SystemExit(f"{obj}: built with -mfpu={mfpu} but has no instruction like {insn}")
 
 
 # (fp_lib, -mfpu, allow_ftz) per FP mode.  The DCP column is the only one that
@@ -216,8 +226,8 @@ def main() -> int:
                    choices=["softfp", "rp2350fp", "vfpv4sp", "vfpv5dp"],
                    help="FP runtime library from lib/fp (default: softfp)")
     p.add_argument("--allow-ftz", action="store_true",
-                   help="treat subnormal-flush deviations as expected (the RP2350 DCP "
-                        "has no subnormal support); still fails on anything else")
+                   help="accept double results that are exactly those of a unit flushing "
+                        "subnormals to zero (the RP2350 DCP); still fails on anything else")
     p.add_argument("--mfpu", default="",
                    help="value for TCC's -mfpu= (e.g. rp2350 for inline DCP/VFP)")
     p.add_argument("--matrix", action="store_true",
