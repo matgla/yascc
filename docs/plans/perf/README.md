@@ -32,3 +32,7 @@ that closes it. Moved here from `docs/bugs` on 2026-12-24.
 
 - [`ssa:gvn` counts a pointee write through a PARAM as a write to its cell](gvn-param-mutated-counts-pointee-writes.md) (missed CSE; small)
 - [malloc free-list scan depends on the heap layout](malloc-free-list-scan-heap-base-shift.md) (userspace libc, not the compiler)
+
+## The device zig (2026-12-28)
+
+- [A local aligned past a frame slot loses NRVO](perf-overaligned-local-loses-nrvo.md)

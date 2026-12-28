@@ -2625,194 +2625,231 @@ static void ssa_deconstruct_coalesce_copies(TCCIRState *ir)
   tcc_free(use_cnt);
 }
 
+/* The VARs of the `V_dst <-- V_src` copies, numbered densely in VAR order, and
+ * the ones each call's parameters read. */
+typedef struct {
+  int *dense;      /* VAR position -> index here, or -1 */
+  int *var;        /* index -> VAR position */
+  int nvar;
+  int count;
+  int words;       /* of a bit set over the indices */
+  int *param_head; /* call id -> its first entry in param_next / param_var */
+  int *param_next;
+  int *param_var;
+  int ncalls;
+} SSACopyVars;
+
+/* The bit sets and the interference matrix take COUNT^2 / 4 bytes and more. */
+#define SSA_COPY_VARS_MAX 8192
+
+static int ssa_dc_copy_var(const SSACopyVars *cv, int32_t vr)
+{
+  if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_VAR)
+    return -1;
+  int pos = TCCIR_DECODE_VREG_POSITION(vr);
+  return pos < cv->nvar ? cv->dense[pos] : -1;
+}
+
+static int ssa_dc_is_var_copy(TCCIRState *ir, const IRQuadCompact *q)
+{
+  if (q->op != TCCIR_OP_ASSIGN)
+    return 0;
+  IROperand d = tcc_ir_op_get_dest(ir, q);
+  IROperand s = tcc_ir_op_get_src1(ir, q);
+  int32_t dvr = irop_get_vreg(d);
+  int32_t svr = irop_get_vreg(s);
+  return !d.is_lval && !s.is_lval && dvr >= 0 && svr >= 0 && dvr != svr &&
+         TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_VAR && TCCIR_DECODE_VREG_TYPE(svr) == TCCIR_VREG_TYPE_VAR;
+}
+
+static void ssa_dc_copy_vars_free(SSACopyVars *cv)
+{
+  tcc_free(cv->dense);
+  tcc_free(cv->var);
+  tcc_free(cv->param_head);
+  tcc_free(cv->param_next);
+  tcc_free(cv->param_var);
+}
+
+/* Returns 0, with nothing allocated, when there is no copy or there are too
+ * many variables. */
+static int ssa_dc_copy_vars_init(TCCIRState *ir, SSACopyVars *cv)
+{
+  const int n = ir->next_instruction_index;
+  memset(cv, 0, sizeof(*cv));
+  cv->nvar = ir->next_local_variable;
+  cv->dense = tcc_mallocz(sizeof(int) * (size_t)cv->nvar);
+  int nparams = 0;
+  for (int i = 0; i < n; i++) {
+    const IRQuadCompact *q = &ir->compact_instructions[i];
+    if (ssa_dc_is_var_copy(ir, q)) {
+      int dv = TCCIR_DECODE_VREG_POSITION(irop_get_vreg(tcc_ir_op_get_dest(ir, q)));
+      int sv = TCCIR_DECODE_VREG_POSITION(irop_get_vreg(tcc_ir_op_get_src1(ir, q)));
+      if (dv < cv->nvar && sv < cv->nvar)
+        cv->dense[dv] = cv->dense[sv] = 1;
+    } else if (q->op == TCCIR_OP_FUNCPARAMVAL) {
+      int cid = TCCIR_DECODE_CALL_ID((uint32_t)tcc_ir_op_src2_imm(ir, q));
+      nparams++;
+      if (cid >= cv->ncalls)
+        cv->ncalls = cid + 1;
+    }
+  }
+  for (int v = 0; v < cv->nvar; v++)
+    cv->dense[v] = cv->dense[v] ? cv->count++ : -1;
+  if (cv->count == 0 || cv->count > SSA_COPY_VARS_MAX) {
+    tcc_free(cv->dense);
+    return 0;
+  }
+  cv->words = (cv->count + 63) / 64;
+  cv->var = tcc_malloc(sizeof(int) * (size_t)cv->count);
+  for (int v = 0; v < cv->nvar; v++)
+    if (cv->dense[v] >= 0)
+      cv->var[cv->dense[v]] = v;
+
+  cv->param_head = tcc_malloc(sizeof(int) * (size_t)(cv->ncalls + 1));
+  cv->param_next = tcc_malloc(sizeof(int) * (size_t)(nparams + 1));
+  cv->param_var = tcc_malloc(sizeof(int) * (size_t)(nparams + 1));
+  for (int c = 0; c < cv->ncalls; c++)
+    cv->param_head[c] = -1;
+  nparams = 0;
+  for (int i = 0; i < n; i++) {
+    const IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op != TCCIR_OP_FUNCPARAMVAL)
+      continue;
+    int v = ssa_dc_copy_var(cv, irop_get_vreg(tcc_ir_op_get_src1(ir, q)));
+    if (v < 0)
+      continue;
+    int cid = TCCIR_DECODE_CALL_ID((uint32_t)tcc_ir_op_src2_imm(ir, q));
+    cv->param_var[nparams] = v;
+    cv->param_next[nparams] = cv->param_head[cid];
+    cv->param_head[cid] = nparams++;
+  }
+  return 1;
+}
+
+/* The variable Q writes whole, or -1. */
+static int ssa_dc_copy_var_def(const SSACopyVars *cv, TCCIRState *ir, const IRQuadCompact *q)
+{
+  if (!irop_config[q->op].has_dest || q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC)
+    return -1;
+  IROperand d = tcc_ir_op_get_dest(ir, q);
+  return irop_dest_defines_vreg(d) ? ssa_dc_copy_var(cv, irop_get_vreg(d)) : -1;
+}
+
+/* Add the variables Q reads to LIVE; a call reads its parameters'. */
+static void ssa_dc_copy_var_uses(const SSACopyVars *cv, TCCIRState *ir, const IRQuadCompact *q, uint64_t *live)
+{
+  int v[4] = {-1, -1, -1, -1};
+  if (irop_config[q->op].has_dest && ssa_dc_copy_var_def(cv, ir, q) < 0)
+    v[0] = ssa_dc_copy_var(cv, irop_get_vreg(tcc_ir_op_get_dest(ir, q)));
+  if (irop_config[q->op].has_src1)
+    v[1] = ssa_dc_copy_var(cv, irop_get_vreg(tcc_ir_op_get_src1(ir, q)));
+  if (irop_config[q->op].has_src2)
+    v[2] = ssa_dc_copy_var(cv, irop_get_vreg(tcc_ir_op_get_src2(ir, q)));
+  if (tcc_ir_op_is_mac(q->op))
+    v[3] = ssa_dc_copy_var(cv, irop_get_vreg(tcc_ir_op_get_accum(ir, q)));
+  for (int k = 0; k < 4; k++)
+    if (v[k] >= 0)
+      live[v[k] / 64] |= 1ULL << (v[k] % 64);
+  if (q->op == TCCIR_OP_FUNCCALLVAL || q->op == TCCIR_OP_FUNCCALLVOID) {
+    int cid = TCCIR_DECODE_CALL_ID((uint32_t)tcc_ir_op_src2_imm(ir, q));
+    for (int k = cid < cv->ncalls ? cv->param_head[cid] : -1; k >= 0; k = cv->param_next[k])
+      live[cv->param_var[k] / 64] |= 1ULL << (cv->param_var[k] % 64);
+  }
+}
+
 /* Coalesce non-interfering `V_dst <-- V_src` copies left when phi promotion
  * turns sequential lifetimes of one original variable (e.g. `i` across
- * back-to-back loops) into distinct VARs. */
+ * back-to-back loops) into distinct VARs.  Left alone they cost a copy per phi
+ * operand: a function of thousands of blocks grew to thirty times its size. */
 static void ssa_deconstruct_coalesce_disjoint_vars(TCCIRState *ir)
 {
   int n = ir ? ir->next_instruction_index : 0;
-  int nvar = ir ? ir->next_local_variable : 0;
-  if (n < 2 || nvar < 2 || nvar > 512 || n > 8192)
-    return;
-
-  int has_var_copy = 0;
-  for (int i = 0; i < n; i++) {
-    const IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op != TCCIR_OP_ASSIGN)
-      continue;
-    IROperand d = tcc_ir_op_get_dest(ir, q);
-    IROperand s = tcc_ir_op_get_src1(ir, q);
-    int32_t dvr = irop_get_vreg(d);
-    int32_t svr = irop_get_vreg(s);
-    if (!d.is_lval && !s.is_lval && dvr >= 0 && svr >= 0 && dvr != svr &&
-        TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_VAR &&
-        TCCIR_DECODE_VREG_TYPE(svr) == TCCIR_VREG_TYPE_VAR) {
-      has_var_copy = 1;
-      break;
-    }
-  }
-  if (!has_var_copy)
+  SSACopyVars cv;
+  if (n < 2 || ir->next_local_variable < 2 || !ssa_dc_copy_vars_init(ir, &cv))
     return;
 
   IRCFG *cfg = tcc_ir_cfg_build(ir);
   if (!cfg || cfg->num_blocks <= 0) {
     tcc_ir_cfg_free(cfg);
+    ssa_dc_copy_vars_free(&cv);
     return;
   }
 
   int nb = cfg->num_blocks;
-  int words = (nvar + 63) / 64;
+  const int nvar = cv.count;
+  const int words = cv.words;
   uint64_t *live_in = tcc_mallocz((size_t)nb * (size_t)words * sizeof(uint64_t));
-  uint64_t *live_out = tcc_mallocz((size_t)nb * (size_t)words * sizeof(uint64_t));
   uint64_t *live = tcc_mallocz((size_t)words * sizeof(uint64_t));
 
-  /* Liveness dataflow over direct/indirect VAR occurrences. */
-  for (int iter = 0; iter < 64; iter++) {
-    int changed = 0;
+#define SSA_DC_LIVE_OUT(bb) \
+  do { \
+    memset(live, 0, (size_t)words * sizeof(uint64_t)); \
+    for (int s = 0; s < (bb)->num_succs; s++) { \
+      int sb = (bb)->succs[s]; \
+      if (sb >= 0 && sb < nb) \
+        for (int w = 0; w < words; w++) \
+          live[w] |= live_in[(size_t)sb * (size_t)words + (size_t)w]; \
+    } \
+  } while (0)
+
+  /* Liveness: the sets only grow, so this ends. */
+  for (int changed = 1; changed;) {
+    changed = 0;
     for (int b = nb - 1; b >= 0; b--) {
-      IRBasicBlock *bb = &cfg->blocks[b];
-      uint64_t *out_b = &live_out[(size_t)b * (size_t)words];
+      const IRBasicBlock *bb = &cfg->blocks[b];
       uint64_t *in_b = &live_in[(size_t)b * (size_t)words];
-      memset(out_b, 0, (size_t)words * sizeof(uint64_t));
-      for (int s = 0; s < bb->num_succs; s++) {
-        int sb = bb->succs[s];
-        if (sb >= 0 && sb < nb) {
-          uint64_t *in_s = &live_in[(size_t)sb * (size_t)words];
-          for (int w = 0; w < words; w++)
-            out_b[w] |= in_s[w];
-        }
-      }
-      memcpy(live, out_b, (size_t)words * sizeof(uint64_t));
+      SSA_DC_LIVE_OUT(bb);
       for (int i = bb->end_idx - 1; i >= bb->start_idx; i--) {
         const IRQuadCompact *q = &ir->compact_instructions[i];
         if (q->op == TCCIR_OP_NOP)
           continue;
-        if (irop_config[q->op].has_dest) {
-          IROperand d = tcc_ir_op_get_dest(ir, q);
-          int32_t dvr = irop_get_vreg(d);
-          if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_VAR) {
-            int vp = TCCIR_DECODE_VREG_POSITION(dvr);
-            if (vp >= 0 && vp < nvar) {
-              if (irop_dest_defines_vreg(d) && q->op != TCCIR_OP_STORE_INDEXED &&
-                  q->op != TCCIR_OP_STORE_POSTINC)
-                live[vp / 64] &= ~(1ULL << (vp % 64));
-              else
-                live[vp / 64] |= (1ULL << (vp % 64));
-            }
-          }
-        }
-        if (q->op == TCCIR_OP_FUNCCALLVAL || q->op == TCCIR_OP_FUNCCALLVOID) {
-          int cid = TCCIR_DECODE_CALL_ID((uint32_t)tcc_ir_op_src2_imm(ir, q));
-          for (int k = 0; k < n; k++) {
-            const IRQuadCompact *pk = &ir->compact_instructions[k];
-            if (pk->op != TCCIR_OP_FUNCPARAMVAL ||
-                TCCIR_DECODE_CALL_ID((uint32_t)tcc_ir_op_src2_imm(ir, pk)) != cid)
-              continue;
-            IROperand po = tcc_ir_op_get_src1(ir, pk);
-            int32_t pvr = irop_get_vreg(po);
-            if (pvr >= 0 && TCCIR_DECODE_VREG_TYPE(pvr) == TCCIR_VREG_TYPE_VAR) {
-              int vp = TCCIR_DECODE_VREG_POSITION(pvr);
-              if (vp >= 0 && vp < nvar)
-                live[vp / 64] |= (1ULL << (vp % 64));
-            }
-          }
-        }
-        for (int s = 0; s < 3; s++) {
-          IROperand op;
-          if (s == 0) { if (!irop_config[q->op].has_src1) continue; op = tcc_ir_op_get_src1(ir, q); }
-          else if (s == 1) { if (!irop_config[q->op].has_src2) continue; op = tcc_ir_op_get_src2(ir, q); }
-          else { if (!tcc_ir_op_is_mac(q->op)) continue; op = tcc_ir_op_get_accum(ir, q); }
-          int32_t vr = irop_get_vreg(op);
-          if (vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_VAR) {
-            int vp = TCCIR_DECODE_VREG_POSITION(vr);
-            if (vp >= 0 && vp < nvar)
-              live[vp / 64] |= (1ULL << (vp % 64));
-          }
-        }
+        int dv = ssa_dc_copy_var_def(&cv, ir, q);
+        if (dv >= 0)
+          live[dv / 64] &= ~(1ULL << (dv % 64));
+        ssa_dc_copy_var_uses(&cv, ir, q, live);
       }
       if (memcmp(in_b, live, (size_t)words * sizeof(uint64_t)) != 0) {
         memcpy(in_b, live, (size_t)words * sizeof(uint64_t));
         changed = 1;
       }
     }
-    if (!changed)
-      break;
   }
 
-  /* Build symmetric interference matrix over VARs. */
+  /* Build symmetric interference matrix over the variables. */
   uint64_t *adj = tcc_mallocz((size_t)nvar * (size_t)words * sizeof(uint64_t));
   for (int b = 0; b < nb; b++) {
-    IRBasicBlock *bb = &cfg->blocks[b];
-    memcpy(live, &live_out[(size_t)b * (size_t)words], (size_t)words * sizeof(uint64_t));
+    const IRBasicBlock *bb = &cfg->blocks[b];
+    SSA_DC_LIVE_OUT(bb);
     for (int i = bb->end_idx - 1; i >= bb->start_idx; i--) {
       const IRQuadCompact *q = &ir->compact_instructions[i];
       if (q->op == TCCIR_OP_NOP)
         continue;
-      if (irop_config[q->op].has_dest) {
-        IROperand d = tcc_ir_op_get_dest(ir, q);
-        int32_t dvr = irop_get_vreg(d);
-        if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_VAR &&
-            irop_dest_defines_vreg(d) && q->op != TCCIR_OP_STORE_INDEXED &&
-            q->op != TCCIR_OP_STORE_POSTINC) {
-          int dv = TCCIR_DECODE_VREG_POSITION(dvr);
-          if (dv >= 0 && dv < nvar) {
-            int skip_src = -1;
-            if (q->op == TCCIR_OP_ASSIGN) {
-              IROperand s = tcc_ir_op_get_src1(ir, q);
-              int32_t svr = irop_get_vreg(s);
-              if (!s.is_lval && svr >= 0 && TCCIR_DECODE_VREG_TYPE(svr) == TCCIR_VREG_TYPE_VAR)
-                skip_src = TCCIR_DECODE_VREG_POSITION(svr);
-            }
-            for (int w = 0; w < words; w++) {
-              uint64_t m = live[w];
-              while (m) {
-                int bit = __builtin_ctzll(m);
-                m &= m - 1;
-                int ov = w * 64 + bit;
-                if (ov == dv || ov == skip_src)
-                  continue;
-                adj[(size_t)dv * (size_t)words + (size_t)(ov / 64)] |= (1ULL << (ov % 64));
-                adj[(size_t)ov * (size_t)words + (size_t)(dv / 64)] |= (1ULL << (dv % 64));
-              }
-            }
-            live[dv / 64] &= ~(1ULL << (dv % 64));
-          }
-        } else if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_VAR) {
-          int vp = TCCIR_DECODE_VREG_POSITION(dvr);
-          if (vp >= 0 && vp < nvar)
-            live[vp / 64] |= (1ULL << (vp % 64));
+      int dv = ssa_dc_copy_var_def(&cv, ir, q);
+      if (dv >= 0) {
+        int skip_src = -1;
+        if (q->op == TCCIR_OP_ASSIGN) {
+          IROperand s = tcc_ir_op_get_src1(ir, q);
+          if (!s.is_lval)
+            skip_src = ssa_dc_copy_var(&cv, irop_get_vreg(s));
         }
-      }
-      if (q->op == TCCIR_OP_FUNCCALLVAL || q->op == TCCIR_OP_FUNCCALLVOID) {
-        int cid = TCCIR_DECODE_CALL_ID((uint32_t)tcc_ir_op_src2_imm(ir, q));
-        for (int k = 0; k < n; k++) {
-          const IRQuadCompact *pk = &ir->compact_instructions[k];
-          if (pk->op != TCCIR_OP_FUNCPARAMVAL ||
-              TCCIR_DECODE_CALL_ID((uint32_t)tcc_ir_op_src2_imm(ir, pk)) != cid)
-            continue;
-          IROperand po = tcc_ir_op_get_src1(ir, pk);
-          int32_t pvr = irop_get_vreg(po);
-          if (pvr >= 0 && TCCIR_DECODE_VREG_TYPE(pvr) == TCCIR_VREG_TYPE_VAR) {
-            int vp = TCCIR_DECODE_VREG_POSITION(pvr);
-            if (vp >= 0 && vp < nvar)
-              live[vp / 64] |= (1ULL << (vp % 64));
+        for (int w = 0; w < words; w++) {
+          uint64_t m = live[w];
+          while (m) {
+            int ov = w * 64 + __builtin_ctzll(m);
+            m &= m - 1;
+            if (ov == dv || ov == skip_src)
+              continue;
+            adj[(size_t)dv * (size_t)words + (size_t)(ov / 64)] |= (1ULL << (ov % 64));
+            adj[(size_t)ov * (size_t)words + (size_t)(dv / 64)] |= (1ULL << (dv % 64));
           }
         }
+        live[dv / 64] &= ~(1ULL << (dv % 64));
       }
-      for (int s = 0; s < 3; s++) {
-        IROperand op;
-        if (s == 0) { if (!irop_config[q->op].has_src1) continue; op = tcc_ir_op_get_src1(ir, q); }
-        else if (s == 1) { if (!irop_config[q->op].has_src2) continue; op = tcc_ir_op_get_src2(ir, q); }
-        else { if (!tcc_ir_op_is_mac(q->op)) continue; op = tcc_ir_op_get_accum(ir, q); }
-        int32_t vr = irop_get_vreg(op);
-        if (vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_VAR) {
-          int vp = TCCIR_DECODE_VREG_POSITION(vr);
-          if (vp >= 0 && vp < nvar)
-            live[vp / 64] |= (1ULL << (vp % 64));
-        }
-      }
+      ssa_dc_copy_var_uses(&cv, ir, q, live);
     }
   }
+#undef SSA_DC_LIVE_OUT
 
   int *rep = tcc_malloc(sizeof(int) * (size_t)nvar);
   for (int v = 0; v < nvar; v++)
@@ -2821,22 +2858,17 @@ static void ssa_deconstruct_coalesce_disjoint_vars(TCCIRState *ir)
   int merged = 0;
   for (int i = 0; i < n; i++) {
     const IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op != TCCIR_OP_ASSIGN)
+    if (!ssa_dc_is_var_copy(ir, q))
       continue;
     IROperand d = tcc_ir_op_get_dest(ir, q);
     IROperand s = tcc_ir_op_get_src1(ir, q);
     int32_t dvr = irop_get_vreg(d);
     int32_t svr = irop_get_vreg(s);
-    if (d.is_lval || s.is_lval || dvr < 0 || svr < 0 || dvr == svr)
-      continue;
-    if (TCCIR_DECODE_VREG_TYPE(dvr) != TCCIR_VREG_TYPE_VAR ||
-        TCCIR_DECODE_VREG_TYPE(svr) != TCCIR_VREG_TYPE_VAR)
-      continue;
     if (irop_get_btype(d) != irop_get_btype(s) || d.is_unsigned != s.is_unsigned)
       continue;
-    int dv = TCCIR_DECODE_VREG_POSITION(dvr);
-    int sv = TCCIR_DECODE_VREG_POSITION(svr);
-    if (dv < 0 || dv >= nvar || sv < 0 || sv >= nvar)
+    int dv = ssa_dc_copy_var(&cv, dvr);
+    int sv = ssa_dc_copy_var(&cv, svr);
+    if (dv < 0 || sv < 0)
       continue;
     IRLiveInterval *dli = tcc_ir_vreg_live_interval(ir, dvr);
     IRLiveInterval *sli = tcc_ir_vreg_live_interval(ir, svr);
@@ -2885,12 +2917,10 @@ static void ssa_deconstruct_coalesce_disjoint_vars(TCCIRState *ir)
         do { \
           IROperand _o = getter(ir, q); \
           int32_t _vr = irop_get_vreg(_o); \
-          if (_vr >= 0 && TCCIR_DECODE_VREG_TYPE(_vr) == TCCIR_VREG_TYPE_VAR) { \
-            int _vp = TCCIR_DECODE_VREG_POSITION(_vr); \
-            if (_vp >= 0 && _vp < nvar && rep[_vp] != _vp) { \
-              irop_set_vreg(&_o, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, rep[_vp])); \
-              setter(ir, q, _o); \
-            } \
+          int _vp = ssa_dc_copy_var(&cv, _vr); \
+          if (_vp >= 0 && rep[_vp] != _vp) { \
+            irop_set_vreg(&_o, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, cv.var[rep[_vp]])); \
+            setter(ir, q, _o); \
           } \
         } while (0)
       if (irop_config[q->op].has_dest) VREMAP(tcc_ir_op_get_dest, tcc_ir_op_set_dest);
@@ -2912,8 +2942,8 @@ static void ssa_deconstruct_coalesce_disjoint_vars(TCCIRState *ir)
   tcc_free(adj);
   tcc_free(live);
   tcc_free(live_in);
-  tcc_free(live_out);
   tcc_ir_cfg_free(cfg);
+  ssa_dc_copy_vars_free(&cv);
 }
 
 void tcc_ir_ssa_deconstruct(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
