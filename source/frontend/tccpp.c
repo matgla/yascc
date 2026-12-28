@@ -10540,6 +10540,8 @@ ST_FUNC void preprocess_end(TCCState *s1)
 #ifdef CONFIG_TCC_ASM
   tcc_asm_cleanup();
 #endif
+  /* the saved bodies' and the token names' file: tccelf_end_file has read the last names */
+  tok_str_spill_close();
   tccpp_delete(s1);
 }
 

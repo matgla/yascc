@@ -906,6 +906,7 @@ Section *function_text_section(TCCState *s1, Sym *sym);
 void gen_inline_functions(TCCState *s);
 void gen_owed_inline_functions(TCCState *s);
 InlineFunc *inline_fn_lookup(TCCState *s, Sym *sym);
+void inline_fn_index_free(TCCState *s);
 void guard_head_register(TCCState *s, Sym *sym, TokenString *head, const int *pack, int *free_names);
 InlineFunc *guard_head_lookup(TCCState *s, Sym *sym);
 void gen_deferred_function_bodies(TCCState *s);

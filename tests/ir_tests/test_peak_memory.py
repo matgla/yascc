@@ -8,14 +8,19 @@ liveness, the coalescer, SSA construction) grows with the square of a function:
 RA_LIVE_STRIP_WORDS).
 """
 
-import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 TCC = Path(__file__).parent.parent.parent / "armv8m-tcc"
 LIMIT_KB = 48 * 1024
+# From a small process of its own: a child's ru_maxrss starts at the size of the
+# process that forked it, and pytest's is larger than the compiler's.
+MEASURE = """import resource, subprocess, sys
+subprocess.run(sys.argv[1:], check=True)
+print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)"""
 
 pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
 
@@ -31,8 +36,8 @@ def test_large_function_peak(tmp_path, opt):
         pytest.skip("ASan's shadow and quarantine are in the peak")
     src = tmp_path / "t.c"
     src.write_text(_source(6000))
-    child = subprocess.Popen([str(TCC), opt, "-c", str(src), "-o", str(tmp_path / "t.o")])
-    _, status, usage = os.wait4(child.pid, 0)
-    child.returncode = os.waitstatus_to_exitcode(status)
-    assert child.returncode == 0
-    assert usage.ru_maxrss < LIMIT_KB, f"peak {usage.ru_maxrss} KB"
+    cmd = [str(TCC), opt, "-c", str(src), "-o", str(tmp_path / "t.o")]
+    proc = subprocess.run([sys.executable, "-c", MEASURE, *cmd], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    peak = int(proc.stdout)
+    assert peak < LIMIT_KB, f"peak {peak} KB"
