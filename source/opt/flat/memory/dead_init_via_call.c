@@ -152,6 +152,13 @@ int tcc_ir_opt_dead_init_via_call(TCCIRState *ir)
             if (k == 2 && !irop_config[tq->op].has_src2)
               continue;
             IROperand op = tcc_ir_op_get_src1_or_2(ir, tq, k != 1);
+            if (op.is_lval && irop_get_vreg(op) >= 0 && !irop_dest_defines_vreg(op))
+            {
+              /* Dereference through a pointer vreg (`T*DEREF*` / `V*LLOCAL*`):
+               * may alias the stack slot (e.g. `t = x[zero]` before indexed fusion). */
+              slot_read = 1;
+              continue;
+            }
             if (!irop_is_local(op) || irop_get_tag(op) != IROP_TAG_STACKOFF)
               continue;
             if (tq->op == TCCIR_OP_LEA || (!op.is_lval && tq->op == TCCIR_OP_ASSIGN))

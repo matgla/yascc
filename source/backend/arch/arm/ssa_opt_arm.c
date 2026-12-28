@@ -149,6 +149,12 @@ int ssa_gen_arm_fuse_mul_add_to_mla(IRSSAOptCtx *ctx, int instr_idx)
   else
     return 0; /* a lvalue use loads through the product */
 
+  /* Do not fuse when the accumulator is a pointer dereference through a vreg:
+   * let `ssa:deref_indexed` split it into a separate load first so MLA receives
+   * a register accumulator (and `ra:licm` can hoist an invariant product). */
+  if (accum.is_lval && irop_get_vreg(accum) >= 0 && !irop_dest_defines_vreg(accum))
+    return 0;
+
   /* If the accumulator is defined by a SHL/SHR, the ARM backend can fold the
    * shift into the ADD's barrel-shifter operand (e.g. `add Rd, Rn, Rm, lsl
    * #N`). MLA has no barrel-shifter on its accumulator, so fusing would
@@ -834,8 +840,25 @@ static int arm_addreg_value_ok(IROperand v)
   return bt != IROP_BTYPE_INT64 && bt != IROP_BTYPE_FLOAT32 && bt != IROP_BTYPE_FLOAT64;
 }
 
-/* t (lea_vr) = ADD(a, b) of two registers, single-def, every use an address
- * of a LOAD / STORE, and a, b still hold their values at mem_idx. */
+static int arm_addreg_plain_reg(IROperand o)
+{
+  return o.tag == IROP_TAG_VREG && !o.is_lval && !irop_is_local(o) && !irop_is_llocal(o) &&
+         !irop_is_sym(o) && !irop_is_64bit(o);
+}
+
+static int arm_addreg_base_op_ok(IROperand o)
+{
+  if (arm_addreg_plain_reg(o))
+    return 1;
+  if (!o.is_lval && !irop_is_local(o) && !irop_is_llocal(o) && o.tag == IROP_TAG_SYMREF)
+    return 1;
+  return !o.is_lval && !irop_is_llocal(o) && !o.is_param &&
+         o.tag == IROP_TAG_STACKOFF && irop_get_vreg(o) < 0;
+}
+
+/* t (lea_vr) = ADD(base, idx) where idx is a register and base is a register,
+ * global address, or direct frame-object address, single-def, every use an
+ * address of a LOAD / STORE, and base, idx still hold their values at mem_idx. */
 static int arm_addreg_base(IRSSAOptCtx *ctx, int32_t lea_vr, int mem_idx, IROperand *out_a, IROperand *out_b)
 {
   TCCIRState *ir = ctx->ir;
@@ -875,15 +898,27 @@ static int arm_addreg_base(IRSSAOptCtx *ctx, int32_t lea_vr, int mem_idx, IROper
     return 0;
   IROperand a = tcc_ir_op_get_src1(ir, dq);
   IROperand b = tcc_ir_op_get_src2(ir, dq);
-  if (a.tag != IROP_TAG_VREG || b.tag != IROP_TAG_VREG || a.is_lval || b.is_lval || irop_is_local(a) || irop_is_local(b) ||
-      irop_is_llocal(a) || irop_is_llocal(b) || irop_is_sym(a) || irop_is_sym(b))
+  if (irop_is_64bit(tcc_ir_op_get_dest(ir, dq)))
     return 0;
-  if (irop_is_64bit(a) || irop_is_64bit(b) || irop_is_64bit(tcc_ir_op_get_dest(ir, dq)))
+  IROperand base_op, idx_op;
+  if (arm_addreg_base_op_ok(a) && arm_addreg_plain_reg(b))
+  {
+    base_op = a;
+    idx_op = b;
+  }
+  else if (arm_addreg_plain_reg(a) && arm_addreg_base_op_ok(b))
+  {
+    base_op = b;
+    idx_op = a;
+  }
+  else
+  {
     return 0;
-  if (!arm_indexed_operands_hold(ctx, vi->def_instr, mem_idx, b, a))
+  }
+  if (!arm_indexed_operands_hold(ctx, vi->def_instr, mem_idx, idx_op, base_op))
     return 0;
-  *out_a = a;
-  *out_b = b;
+  *out_a = base_op;
+  *out_b = idx_op;
   return 1;
 }
 

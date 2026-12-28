@@ -1761,9 +1761,153 @@ static unsigned fcmp_outcomes_mirror(unsigned s)
   return (s & (XF_EQ | XF_UN)) | ((s & XF_LT) ? XF_GT : 0) | ((s & XF_GT) ? XF_LT : 0);
 }
 
-/* Redundant zero-test over a straight-line fallthrough run whose fact dominates
- * the second test (bail on any merge point): two `TEST_ZERO/CMP,#0` of a
- * pure-equal value, the first branch deciding the second (e.g.
+static void ssa_fill_single_entry_preds(TCCIRState *ir, int n, int *pred_count)
+{
+  memset(pred_count, 0, (size_t)n * sizeof(int));
+  if (n <= 0)
+    return;
+  pred_count[0] = 1;
+  for (int i = 0; i < n; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) {
+      int t = (int)tcc_ir_op_dest_u_imm32(ir, q);
+      if (t >= 0 && t < n)
+        pred_count[t]++;
+    } else if (q->op == TCCIR_OP_SWITCH_TABLE) {
+      int tid = (int)tcc_ir_op_src2_imm(ir, q);
+      if (tid >= 0 && tid < ir->num_switch_tables) {
+        TCCIRSwitchTable *tbl = &ir->switch_tables[tid];
+        for (int j = 0; j < tbl->num_entries; j++)
+          if (tbl->targets[j] >= 0 && tbl->targets[j] < n)
+            pred_count[tbl->targets[j]]++;
+        if (tbl->default_target >= 0 && tbl->default_target < n)
+          pred_count[tbl->default_target]++;
+      }
+    } else if (q->op == TCCIR_OP_INLINE_ASM) {
+      for (int k = 0, t; (t = tcc_ir_asm_goto_target(ir, q, k)) >= 0; k++)
+        if (t < n)
+          pred_count[t]++;
+    }
+    if (i + 1 < n && q->op != TCCIR_OP_JUMP && q->op != TCCIR_OP_RETURNVALUE &&
+        q->op != TCCIR_OP_RETURNVOID && q->op != TCCIR_OP_SWITCH_TABLE &&
+        q->op != TCCIR_OP_IJUMP && !tcc_ir_cfg_instr_ends_flow(ir, q))
+      pred_count[i + 1]++;
+  }
+  if (ir->func_has_label_addr) {
+    for (int k = 0; k < ir->label_count; k++) {
+      int p = ir->label_pos[IR_LABEL_WORDS * k + 1];
+      if (p >= 0 && p < n)
+        pred_count[p] += 2;
+    }
+  }
+}
+
+/* Block-order-independent SSA expression equality over immutable SSA TEMPs
+ * and read-only parameters, used when following an unconditional JUMP along a
+ * single-entry (`pred_count <= 1`) path. */
+static int ssa_branch_expr_equal_ssa(IRSSAOptCtx *ctx, IROperand a, IROperand b, int depth)
+{
+  TCCIRState *ir = ctx->ir;
+  if (depth > 12)
+    return 0;
+  if (irop_is_immediate(a) || irop_is_immediate(b))
+    return irop_is_immediate(a) && irop_is_immediate(b) &&
+           irop_get_imm64_ex(ir, a) == irop_get_imm64_ex(ir, b);
+  if (a.is_lval || b.is_lval ||
+      tcc_ir_operand_names_volatile_var(ir, a) || tcc_ir_operand_names_volatile_var(ir, b))
+    return 0;
+  if (irop_get_tag(a) != IROP_TAG_VREG || irop_get_tag(b) != IROP_TAG_VREG)
+    return ir_opt_nonvreg_expr_equal(ir, a, b);
+
+  int32_t avr = irop_get_vreg(a), bvr = irop_get_vreg(b);
+  if (avr < 0 || bvr < 0)
+    return 0;
+  if (avr == bvr) {
+    int type = TCCIR_DECODE_VREG_TYPE(avr);
+    if (type == TCCIR_VREG_TYPE_TEMP) {
+      IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, avr);
+      return vi && ssa_opt_def_total(vi) == 1 && !tcc_ir_vreg_flag_addrtaken_get(ir, avr);
+    }
+    return !tcc_ir_vreg_flag_addrtaken_get(ir, avr) &&
+           tcc_ir_find_defining_instruction(ir, avr, ir->next_instruction_index) < 0;
+  }
+
+  if (TCCIR_DECODE_VREG_TYPE(avr) != TCCIR_VREG_TYPE_TEMP ||
+      TCCIR_DECODE_VREG_TYPE(bvr) != TCCIR_VREG_TYPE_TEMP)
+    return 0;
+  IRSSAVregInfo *avi = ssa_opt_vinfo(ctx, avr), *bvi = ssa_opt_vinfo(ctx, bvr);
+  if (!avi || !bvi || avi->def_phi_block >= 0 || bvi->def_phi_block >= 0 ||
+      avi->def_count != 1 || bvi->def_count != 1 || avi->def_instr < 0 || bvi->def_instr < 0)
+    return 0;
+
+  int da = avi->def_instr, db = bvi->def_instr;
+  IRQuadCompact *qa = &ir->compact_instructions[da], *qb = &ir->compact_instructions[db];
+  if (qa->op != qb->op || tcc_ir_instr_access_is_volatile(ir, qa) || tcc_ir_instr_access_is_volatile(ir, qb))
+    return 0;
+  switch (qa->op) {
+  case TCCIR_OP_ASSIGN:
+    return ssa_branch_expr_equal_ssa(ctx, tcc_ir_op_get_src1(ir, qa), tcc_ir_op_get_src1(ir, qb), depth + 1);
+  case TCCIR_OP_ADD:
+  case TCCIR_OP_OR:
+  case TCCIR_OP_AND:
+  case TCCIR_OP_XOR:
+  case TCCIR_OP_MUL:
+  case TCCIR_OP_BOOL_OR:
+  case TCCIR_OP_BOOL_AND: {
+    IROperand a1 = tcc_ir_op_get_src1(ir, qa), a2 = tcc_ir_op_get_src2(ir, qa);
+    IROperand b1 = tcc_ir_op_get_src1(ir, qb), b2 = tcc_ir_op_get_src2(ir, qb);
+    return (ssa_branch_expr_equal_ssa(ctx, a1, b1, depth + 1) &&
+            ssa_branch_expr_equal_ssa(ctx, a2, b2, depth + 1)) ||
+           (ssa_branch_expr_equal_ssa(ctx, a1, b2, depth + 1) &&
+            ssa_branch_expr_equal_ssa(ctx, a2, b1, depth + 1));
+  }
+  case TCCIR_OP_SUB:
+  case TCCIR_OP_SHL:
+  case TCCIR_OP_SHR:
+  case TCCIR_OP_SAR:
+  case TCCIR_OP_ROR:
+  case TCCIR_OP_UMOD:
+  case TCCIR_OP_IMOD:
+  case TCCIR_OP_UDIV:
+  case TCCIR_OP_DIV:
+  case TCCIR_OP_PDIV:
+    return ssa_branch_expr_equal_ssa(ctx, tcc_ir_op_get_src1(ir, qa), tcc_ir_op_get_src1(ir, qb), depth + 1) &&
+           ssa_branch_expr_equal_ssa(ctx, tcc_ir_op_get_src2(ir, qa), tcc_ir_op_get_src2(ir, qb), depth + 1);
+  case TCCIR_OP_FUNCCALLVAL: {
+    Sym *ca = tcc_ir_op_src1_sym(ir, qa), *cb = tcc_ir_op_src1_sym(ir, qb);
+    if (!ca || !cb)
+      return 0;
+    const char *na = ir_opt_helper_table_name(ca), *nb = ir_opt_helper_table_name(cb);
+    if (!ir_opt_is_pure_helper_name(na) || !nb || strcmp(na, nb) != 0)
+      return 0;
+    int argc = TCCIR_DECODE_CALL_ARGC((uint32_t)tcc_ir_op_src2_imm(ir, qa));
+    if (argc != TCCIR_DECODE_CALL_ARGC((uint32_t)tcc_ir_op_src2_imm(ir, qb)))
+      return 0;
+    for (int p = 0; p < argc; p++) {
+      IROperand pa, pb;
+      if (!ir_opt_get_call_param_operand(ir, da, p, &pa) ||
+          !ir_opt_get_call_param_operand(ir, db, p, &pb) ||
+          !ssa_branch_expr_equal_ssa(ctx, pa, pb, depth + 1))
+        return 0;
+    }
+    return 1;
+  }
+  default:
+    return 0;
+  }
+}
+
+static int ssa_branch_path_expr_equal(IRSSAOptCtx *ctx, IROperand a, int a_at,
+                                      IROperand b, int b_at, int jumped)
+{
+  if (!jumped && a_at < b_at && ir_opt_pure_expr_equal(ctx->ir, a, a_at, b, b_at, 0))
+    return 1;
+  return ssa_branch_expr_equal_ssa(ctx, a, b, 0);
+}
+
+/* Redundant zero-test over a single-entry fallthrough/jump run whose fact
+ * dominates the second test (bail on any merge point): two `TEST_ZERO/CMP,#0`
+ * of a pure-equal value, the first branch deciding the second (e.g.
  * `isunordered(x,y)` recomputed).  Built once (not per gen) to keep it linear
  * across the corpus.  Floating-point compare chains: ssa_fold_fp_cmp_chains. */
 static int ssa_fold_redundant_flag_cmps(IRSSAOptCtx *ctx)
@@ -1773,7 +1917,10 @@ static int ssa_fold_redundant_flag_cmps(IRSSAOptCtx *ctx)
   if (n < 4)
     return 0;
 
-  uint8_t *is_merge = ir_opt_build_merge_bitmap(ir, n);
+  int *pred_count = tcc_malloc((size_t)n * sizeof(int));
+  uint32_t *seen = tcc_mallocz((size_t)n * sizeof(uint32_t));
+  uint32_t walk_id = 0;
+  ssa_fill_single_entry_preds(ir, n, pred_count);
   int changes = 0;
 
   for (int i = 0; i < n; i++) {
@@ -1794,31 +1941,46 @@ static int ssa_fold_redundant_flag_cmps(IRSSAOptCtx *ctx)
       default: continue;
       }
 
-      /* Index-by-index so a NOP merge point (post-SSA DCE) is not skipped. */
-      for (int t2 = jump1_idx + 1; t2 + 1 < n; t2++) {
-        if (is_merge[t2 / 8] & (1 << (t2 % 8)))
+      ++walk_id;
+      int jumped = 0;
+      for (int t2 = jump1_idx + 1; t2 >= 0 && t2 + 1 < n;) {
+        if (pred_count[t2] > 1 || seen[t2] == walk_id)
           break;
-        if (ir->compact_instructions[t2].op == TCCIR_OP_NOP)
+        seen[t2] = walk_id;
+        IRQuadCompact *tq = &ir->compact_instructions[t2];
+        if (tq->op == TCCIR_OP_NOP) {
+          t2++;
           continue;
+        }
+        if (tq->op == TCCIR_OP_JUMP) {
+          t2 = (int)tcc_ir_op_dest_u_imm32(ir, tq);
+          jumped = 1;
+          continue;
+        }
         IROperand expr2;
         if (!ssa_match_zero_test(ir, t2, &expr2)) {
           if (!ir_opt_is_pure_fallthrough_instruction(ir, t2))
             break;
+          t2++;
           continue;
         }
         int jump2_idx = ir_opt_next_non_nop(ir, t2 + 1);
         if (jump2_idx < 0 || ir->compact_instructions[jump2_idx].op != TCCIR_OP_JUMPIF)
           break;
-        if (!ir_opt_pure_expr_equal(ir, expr1, i, expr2, t2, 0))
+        if (!ssa_branch_path_expr_equal(ctx, expr1, i, expr2, t2, jumped)) {
+          t2++;
           continue;
+        }
         int tok2 = (int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[jump2_idx]);
         if ((known_zero && tok2 == TOK_EQ) || (!known_zero && tok2 == TOK_NE)) {
           ssa_opt_nop_instr(ctx, t2);
           ssa_rewrite_jumpif(ctx, jump2_idx, 1);
+          ssa_fill_single_entry_preds(ir, n, pred_count);
           changes++;
         } else if ((known_zero && tok2 == TOK_NE) || (!known_zero && tok2 == TOK_EQ)) {
           ssa_opt_nop_instr(ctx, t2);
           ssa_rewrite_jumpif(ctx, jump2_idx, 0);
+          ssa_fill_single_entry_preds(ir, n, pred_count);
           changes++;
         }
         break;
@@ -1826,7 +1988,8 @@ static int ssa_fold_redundant_flag_cmps(IRSSAOptCtx *ctx)
     }
   }
 
-  tcc_free(is_merge);
+  tcc_free(seen);
+  tcc_free(pred_count);
   return changes;
 }
 
@@ -1853,12 +2016,14 @@ static int fp_cmp_at(TCCIRState *ir, int k, IROperand *a, IROperand *b, int *is_
   return 0;
 }
 
-static int fp_cmp_pair(TCCIRState *ir, int at, IROperand a, IROperand b, int k, IROperand a2, IROperand b2,
-                       int *swapped)
+static int fp_cmp_pair(IRSSAOptCtx *ctx, int at, IROperand a, IROperand b, int k, IROperand a2, IROperand b2,
+                       int jumped, int *swapped)
 {
-  if (ir_opt_pure_expr_equal(ir, a, at, a2, k, 0) && ir_opt_pure_expr_equal(ir, b, at, b2, k, 0))
+  if (ssa_branch_path_expr_equal(ctx, a, at, a2, k, jumped) &&
+      ssa_branch_path_expr_equal(ctx, b, at, b2, k, jumped))
     return *swapped = 0, 1;
-  if (ir_opt_pure_expr_equal(ir, a, at, b2, k, 0) && ir_opt_pure_expr_equal(ir, b, at, a2, k, 0))
+  if (ssa_branch_path_expr_equal(ctx, a, at, b2, k, jumped) &&
+      ssa_branch_path_expr_equal(ctx, b, at, a2, k, jumped))
     return *swapped = 1, 1;
   return 0;
 }
@@ -1867,8 +2032,8 @@ static int fp_cmp_pair(TCCIRState *ir, int at, IROperand a, IROperand b, int k, 
  * `__aeabi_[fd]cmpun(a,b)`, isunordered), the outcomes left narrow at each
  * later branch on a compare of the same pair, in either order, until one is
  * decided (gcc.c-torture ieee/compare-fp-3: `x==y && x!=y`, `x<y && x>y`,
- * `isunordered(x,y) || x>=y || x<y`).  Only a straight run: stops at a merge
- * point or an impure op.  The compare helpers are impure calls GVN never
+ * `isunordered(x,y) || x>=y || x<y`).  Only a single-entry run: stops at a
+ * merge point or an impure op.  The compare helpers are impure calls GVN never
  * merges, so this stays a dominance scan. */
 static int ssa_fold_fp_cmp_chains(IRSSAOptCtx *ctx)
 {
@@ -1876,7 +2041,10 @@ static int ssa_fold_fp_cmp_chains(IRSSAOptCtx *ctx)
   int n = ir->next_instruction_index;
   if (n < 4)
     return 0;
-  uint8_t *is_merge = ir_opt_build_merge_bitmap(ir, n);
+  int *pred_count = tcc_malloc((size_t)n * sizeof(int));
+  uint32_t *seen = tcc_mallocz((size_t)n * sizeof(uint32_t));
+  uint32_t walk_id = 0;
+  ssa_fill_single_entry_preds(ir, n, pred_count);
   int changes = 0;
   for (int i = 0; i < n; i++) {
     IRQuadCompact *q = &ir->compact_instructions[i];
@@ -1917,24 +2085,36 @@ static int ssa_fold_fp_cmp_chains(IRSSAOptCtx *ctx)
     } else
       continue;
 
-    for (int scan = jump1_idx + 1; scan < n; scan++) {
-      if (is_merge[scan / 8] & (1 << (scan % 8)))
+    ++walk_id;
+    int jumped = 0;
+    for (int scan = jump1_idx + 1; scan >= 0 && scan < n;) {
+      if (pred_count[scan] > 1 || seen[scan] == walk_id)
         break;
+      seen[scan] = walk_id;
       IRQuadCompact *sq = &ir->compact_instructions[scan];
-      if (sq->op == TCCIR_OP_NOP)
+      if (sq->op == TCCIR_OP_NOP) {
+        scan++;
         continue;
+      }
+      if (sq->op == TCCIR_OP_JUMP) {
+        scan = (int)tcc_ir_op_dest_u_imm32(ir, sq);
+        jumped = 1;
+        continue;
+      }
       IROperand a2, b2;
       int call2;
       if (!fp_cmp_at(ir, scan, &a2, &b2, &call2)) {
         if (!ir_opt_is_pure_fallthrough_instruction(ir, scan))
           break;
+        scan++;
         continue;
       }
       int jump2_idx = ir_opt_next_non_nop(ir, scan + 1);
       if (jump2_idx < 0 || ir->compact_instructions[jump2_idx].op != TCCIR_OP_JUMPIF)
         break;
       int swapped;
-      if (a2.btype != a.btype || b2.btype != a.btype || !fp_cmp_pair(ir, i, a, b, scan, a2, b2, &swapped))
+      if (a2.btype != a.btype || b2.btype != a.btype ||
+          !fp_cmp_pair(ctx, i, a, b, scan, a2, b2, jumped, &swapped))
         break;
       unsigned s2 = fcmp_tok_outcomes((int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[jump2_idx]));
       if (!s2)
@@ -1946,7 +2126,16 @@ static int ssa_fold_fp_cmp_chains(IRSSAOptCtx *ctx)
       int taken = (known & ~s2) == 0 ? 1 : (known & s2) == 0 ? 0 : -1;
       if (taken < 0) {
         known &= ~s2; /* the fall-through: this branch not taken */
-        scan = jump2_idx;
+        for (int m = scan + 1; m <= jump2_idx; m++) {
+          if (pred_count[m] > 1) {
+            jump2_idx = -1;
+            break;
+          }
+          seen[m] = walk_id;
+        }
+        if (jump2_idx < 0)
+          break;
+        scan = jump2_idx + 1;
         continue;
       }
       /* The compare goes too unless another flag reader follows. */
@@ -1957,11 +2146,13 @@ static int ssa_fold_fp_cmp_chains(IRSSAOptCtx *ctx)
       ssa_rewrite_jumpif(ctx, jump2_idx, taken);
       if (!more)
         ssa_opt_nop_instr(ctx, scan);
+      ssa_fill_single_entry_preds(ir, n, pred_count);
       changes++;
       break; /* the CFG changed under the scan */
     }
   }
-  tcc_free(is_merge);
+  tcc_free(seen);
+  tcc_free(pred_count);
   return changes;
 }
 

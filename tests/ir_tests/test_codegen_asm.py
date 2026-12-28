@@ -3509,3 +3509,48 @@ def test_global_store_forwarded_to_read(opt):
     assert st, fn
     reloads = [i for i in fn[st[0] + 1:] if i[0].startswith("ldr")]
     assert not reloads, f"{opt}: G re-read after its store: {fn}"
+
+
+@pytest.mark.parametrize("opt", ["-O1", "-O2", "-Os"])
+def test_target_fusions_behind_ssa(opt, tmp_path):
+    """Target fusions (addresses, select, 64-bit halves) run behind the last
+    SSA form without lengthening `a < b ? a : b`, `(x >> 32) + (unsigned)x`
+    or `a[i + 4]`."""
+    src = (
+        "int sel(int a, int b) { return a < b ? a : b; }\n"
+        "unsigned halves(unsigned long long x) { return (x >> 32) + (unsigned)x; }\n"
+        "int idx(int *a, int i) { return a[i + 4]; }\n"
+    )
+    c_file = tmp_path / "target_shapes.c"
+    o_file = tmp_path / "target_shapes.o"
+    c_file.write_text(src)
+    r = subprocess.run(
+        [str(TCC), "-w", "-ccompat", opt, "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft",
+         "-dump-ir-passes=all", "-c", str(c_file), "-o", str(o_file)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    funcs = _disassemble(o_file)
+    assert len(funcs["sel"]) <= 4, f"{opt} sel grew: {funcs['sel']}"
+    assert len(funcs["halves"]) <= 8, f"{opt} halves grew: {funcs['halves']}"
+    assert len(funcs["idx"]) <= 3, f"{opt} idx grew: {funcs['idx']}"
+
+    names = re.findall(r"^=== AFTER (\S+?)(?:: \S+)? ===$", r.stdout, re.M)
+    if names:
+        # Check on the first function's dump block (`sel`): two ssa_rename markers.
+        sel_blocks = re.findall(r"^=== AFTER (\S+?)(?:: sel)? ===$",
+                                r.stdout.split("=== IR BEFORE OPTIMIZATIONS: halves ===")[0], re.M)
+        if sel_blocks.count("ssa_rename") >= 2:
+            first = sel_blocks.index("ssa_rename")
+            last = len(sel_blocks) - 1 - sel_blocks[::-1].index("ssa_rename")
+            middle = sel_blocks[first:last]
+            after_last = sel_blocks[last:]
+            forbidden = {
+                n for n in middle
+                if n in {"byte_store_merge", "inplace_arith", "global_base_share", "memmove_to_indexed_stores"}
+                or n.startswith("compact_nops_pre_")
+                or n.startswith("ZZ2_")
+            }
+            assert not forbidden, f"{opt}: target passes still between SSA forms: {sorted(forbidden)}"
+            assert "ZZ2_sel" in after_last, f"{opt}: ZZ2_sel not dumped behind last SSA form: {after_last}"
+

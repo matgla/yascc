@@ -1731,7 +1731,7 @@ static void ssa_insert_nop_at(TCCIRState *ir, int pos)
  * header's entry.  Unused NOPs are removed when laying out blocks / compacting. */
 static int ssa_pad_fallthrough_joins(TCCIRState *ir, IRCFG *cfg)
 {
-  if (!cfg || cfg->num_blocks < 2 || ir->func_has_asm_goto || cfg->label_block)
+  if (!cfg || cfg->num_blocks < 2 || ir->func_has_label_addr || ir->func_has_asm_goto || cfg->label_block)
     return 0;
   int added = 0;
   for (int b = cfg->num_blocks - 2; b >= 0; b--) {

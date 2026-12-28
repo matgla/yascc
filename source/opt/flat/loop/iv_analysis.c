@@ -490,6 +490,8 @@ static void iv_scan_free(IVScan *sc)
 
 /* The vreg a LOAD reads through or a STORE writes through at instruction j,
  * or -1. */
+static int iv_alu_deref_consumer_op(int op);
+
 static int32_t iv_deref_vreg_at(TCCIRState *ir, IRQuadCompact *uq)
 {
   if (uq->op == TCCIR_OP_LOAD || uq->op == TCCIR_OP_LOAD_INDEXED)
@@ -501,6 +503,21 @@ static int32_t iv_deref_vreg_at(TCCIRState *ir, IRQuadCompact *uq)
   {
     if (tcc_ir_op_dest_is_lval(ir, uq))
       return tcc_ir_op_dest_vreg(ir, uq);
+  }
+  else if (iv_alu_deref_consumer_op(uq->op))
+  {
+    if (irop_config[uq->op].has_src1)
+    {
+      IROperand s1 = tcc_ir_op_get_src1(ir, uq);
+      if (s1.is_lval && !irop_dest_defines_vreg(s1))
+        return irop_get_vreg(s1);
+    }
+    if (irop_config[uq->op].has_src2)
+    {
+      IROperand s2 = tcc_ir_op_get_src2(ir, uq);
+      if (s2.is_lval && !irop_dest_defines_vreg(s2))
+        return irop_get_vreg(s2);
+    }
   }
   return -1;
 }
@@ -571,12 +588,40 @@ static int iv_div_addr_is_dereffed(TCCIRState *ir, IVScan *sc, int32_t dest_vr)
  * for the eliminability check (the SHL/MUL, or the fused MLA itself). */
 /* The address DEST_VR is a pure walk: every use is the address of a plain
  * 32-bit LOAD/STORE (one of them in the loop) -- the counter check aside. */
+static int iv_alu_deref_consumer_op(int op)
+{
+  switch (op)
+  {
+  case TCCIR_OP_ADD: case TCCIR_OP_SUB: case TCCIR_OP_MUL:
+  case TCCIR_OP_AND: case TCCIR_OP_OR:  case TCCIR_OP_XOR:
+  case TCCIR_OP_SHL: case TCCIR_OP_SAR: case TCCIR_OP_SHR:
+  case TCCIR_OP_CMP:
+    return 1;
+  default:
+    return 0;
+  }
+}
+
 static int iv_scaled_deref_pure_walk(TCCIRState *ir, IRLoop *loop, int32_t dest_vr, int stride)
 {
   if (tcc_ir_opt_pass_disabled("iv_scaled_deref"))
     return 0;
   if (dest_vr < 0 || stride < 1 || stride > 255)
     return 0;
+
+  int def_idx = -1;
+  for (int j = 0; j < ir->next_instruction_index; j++)
+  {
+    IRQuadCompact *dq = &ir->compact_instructions[j];
+    if (dq->op == TCCIR_OP_NOP || !irop_config[dq->op].has_dest ||
+        dq->op == TCCIR_OP_STORE_INDEXED || dq->op == TCCIR_OP_STORE_POSTINC)
+      continue;
+    IROperand d = tcc_ir_op_get_dest(ir, dq);
+    if (!d.is_lval && irop_get_vreg(d) == dest_vr)
+    {
+      def_idx = (def_idx < 0) ? j : -2;
+    }
+  }
 
   int in_loop_access = 0;
   for (int j = 0; j < ir->next_instruction_index; j++)
@@ -608,6 +653,43 @@ static int iv_scaled_deref_pure_walk(TCCIRState *ir, IRLoop *loop, int32_t dest_
         if (irop_get_vreg(val) != dest_vr)
           continue;
         return 0; /* address also stored/loaded as a value — not a pure walk */
+      }
+    }
+
+    /* Folded deref operand on an ALU/CMP consumer (`V2 <- V2 ADD T2*DEREF*`),
+     * when straight-line from `def_idx` with no memory write in between so
+     * `transform_derived_iv` can split the LOAD into `def_idx`. */
+    if (def_idx >= 0 && j > def_idx && j >= loop->start_idx && j <= loop->end_idx &&
+        iv_alu_deref_consumer_op(uq->op))
+    {
+      int s1_hit = irop_config[uq->op].has_src1 && tcc_ir_op_src1_vreg(ir, uq) == dest_vr;
+      int s2_hit = irop_config[uq->op].has_src2 && tcc_ir_op_src2_vreg(ir, uq) == dest_vr;
+      int d_hit = irop_config[uq->op].has_dest && tcc_ir_op_dest_vreg(ir, uq) == dest_vr;
+      if (!d_hit && (s1_hit ^ s2_hit))
+      {
+        IROperand deref = tcc_ir_op_get_src1_or_2(ir, uq, s2_hit);
+        if (deref.is_lval && !irop_is_local(deref) && !irop_is_llocal(deref) &&
+            irop_get_btype(deref) == IROP_BTYPE_INT32 && !tcc_ir_access_is_volatile(ir, deref))
+        {
+          int straight_ok = 1;
+          for (int k = def_idx + 1; k <= j; k++)
+          {
+            IRQuadCompact *kq = &ir->compact_instructions[k];
+            if (kq->is_jump_target || kq->op == TCCIR_OP_JUMP || kq->op == TCCIR_OP_JUMPIF ||
+                kq->op == TCCIR_OP_IJUMP || kq->op == TCCIR_OP_SWITCH_TABLE)
+            {
+              straight_ok = 0;
+              break;
+            }
+          }
+          if (straight_ok &&
+              (j <= def_idx + 1 || ir_xform_range_preserves_memory(ir, def_idx + 1, j - 1)) &&
+              !ir_xform_range_writes_addrtaken(ir, def_idx, j))
+          {
+            in_loop_access = 1;
+            continue;
+          }
+        }
       }
     }
 
@@ -854,24 +936,56 @@ int find_derived_ivs(TCCIRState *ir, IRLoop *loop, InductionVar *ivs, int num_iv
       continue;
     if (!tcc_ir_vreg_has_single_use(ir, dv, -1))
       continue;
-    /* The one use must be an indexed access's INDEX slot inside this loop. */
+    /* The one use must be an indexed access's INDEX slot (or single-use
+     * `sh = dv << scale` feeding `addr = base + sh`) inside this loop. */
     for (int bj = 0; bj < loop->num_body_instrs; bj++)
     {
       IRQuadCompact *uq = &ir->compact_instructions[loop->body_instrs[bj]];
-      if ((uq->op != TCCIR_OP_LOAD_INDEXED && uq->op != TCCIR_OP_STORE_INDEXED) ||
-          tcc_ir_op_src2_vreg(ir, uq) != dv)
-        continue;
-      IROperand sc = tcc_ir_op_get_scale(ir, uq);
-      if (!irop_is_immediate(sc))
+      if ((uq->op == TCCIR_OP_LOAD_INDEXED || uq->op == TCCIR_OP_STORE_INDEXED) &&
+          tcc_ir_op_src2_vreg(ir, uq) == dv)
+      {
+        IROperand sc_op = tcc_ir_op_get_scale(ir, uq);
+        if (!irop_is_immediate(sc_op))
+          break;
+        int scale = (int)irop_get_imm64_ex(ir, sc_op);
+        if (scale < 0 || scale > 3)
+          break;
+        affine_def[naffine] = i;
+        affine_base[naffine] = tcc_ir_op_get_dest_or_src1(ir, uq, uq->op == TCCIR_OP_LOAD_INDEXED);
+        affine_stride[naffine] = ivs[iv_k].step * (1 << scale);
+        naffine++;
         break;
-      int scale = (int)irop_get_imm64_ex(ir, sc);
-      if (scale < 0 || scale > 3)
+      }
+      if (uq->op == TCCIR_OP_SHL && !tcc_ir_barrel_shift_at(ir, uq) &&
+          tcc_ir_op_src1_vreg(ir, uq) == dv && tcc_ir_op_src2_is_imm(ir, uq))
+      {
+        int scale = (int)tcc_ir_op_src2_imm(ir, uq);
+        int32_t sh_vr = tcc_ir_op_dest_vreg(ir, uq);
+        if (scale < 1 || scale > 3 || sh_vr < 0 || tcc_ir_op_dest_is_lval(ir, uq) ||
+            TCCIR_DECODE_VREG_TYPE(sh_vr) != TCCIR_VREG_TYPE_TEMP ||
+            !tcc_ir_vreg_has_single_use(ir, sh_vr, -1))
+          break;
+        for (int bk = 0; bk < loop->num_body_instrs; bk++)
+        {
+          IRQuadCompact *aq = &ir->compact_instructions[loop->body_instrs[bk]];
+          if (aq->op != TCCIR_OP_ADD || tcc_ir_barrel_shift_at(ir, aq))
+            continue;
+          int s1_match = (tcc_ir_op_src1_vreg(ir, aq) == sh_vr);
+          int s2_match = (tcc_ir_op_src2_vreg(ir, aq) == sh_vr);
+          if (!s1_match && !s2_match)
+            continue;
+          int32_t add_vr = tcc_ir_op_dest_vreg(ir, aq);
+          if (add_vr >= 0 && iv_div_addr_is_dereffed(ir, &sc, add_vr))
+          {
+            affine_def[naffine] = i;
+            affine_base[naffine] = s2_match ? tcc_ir_op_get_src1(ir, aq) : tcc_ir_op_get_src2(ir, aq);
+            affine_stride[naffine] = ivs[iv_k].step * (1 << scale);
+            naffine++;
+          }
+          break;
+        }
         break;
-      affine_def[naffine] = i;
-      affine_base[naffine] = tcc_ir_op_get_dest_or_src1(ir, uq, uq->op == TCCIR_OP_LOAD_INDEXED);
-      affine_stride[naffine] = ivs[iv_k].step * (1 << scale);
-      naffine++;
-      break;
+      }
     }
   }
   /* The SHL of every deref-form DIV admitted into a group below joins the
@@ -958,11 +1072,36 @@ int find_derived_ivs(TCCIRState *ir, IRLoop *loop, InductionVar *ivs, int num_iv
     }
 
     int iv_idx = iv_find_through_copy(ir, ivs, num_ivs, iv_vr, shl_idx);
+    int aff_off_idx = -1, aff_k = 0;
+    if (iv_idx < 0 && !is_mul)
+    {
+      int def = tcc_ir_find_defining_instruction(ir, iv_vr, shl_idx);
+      if (def >= 0)
+      {
+        for (int a = 0; a < naffine; a++)
+        {
+          if (affine_def[a] == def)
+          {
+            IRQuadCompact *dq = &ir->compact_instructions[def];
+            int64_t k = tcc_ir_op_src2_imm(ir, dq);
+            int k_iv = iv_find_by_vreg(ivs, num_ivs, tcc_ir_op_src1_vreg(ir, dq));
+            if (k_iv >= 0 && k >= -1024 && k <= 1024)
+            {
+              iv_idx = k_iv;
+              aff_off_idx = def;
+              aff_k = (dq->op == TCCIR_OP_SUB) ? -(int)k : (int)k;
+            }
+            break;
+          }
+        }
+      }
+    }
 
     if (iv_idx < 0)
       continue; /* SHL/MUL operand is not an IV */
 
     int stride;
+    int byte_offset = 0;
     if (is_mul)
     {
       int mul_const = (int)irop_get_imm64_ex(ir, shl_src2);
@@ -972,6 +1111,12 @@ int find_derived_ivs(TCCIRState *ir, IRLoop *loop, InductionVar *ivs, int num_iv
     {
       int shift = (int)irop_get_imm64_ex(ir, shl_src2);
       stride = ivs[iv_idx].step * (1 << shift);
+      if (aff_off_idx >= 0)
+      {
+        byte_offset = aff_k * (1 << shift);
+        if (byte_offset < -4095 || byte_offset > 4095)
+          continue;
+      }
     }
 
     /* ADD result must be used (dead-code check); multiple uses are fine */
@@ -1020,20 +1165,48 @@ int find_derived_ivs(TCCIRState *ir, IRLoop *loop, InductionVar *ivs, int num_iv
        * the same base it reads through the group's pointer at an immediate,
        * and the group is a win whether or not its own access post-increments
        * (the offset subtractions and the scaled indexes go regardless). */
-      IROperand base_here = tcc_ir_op_get_src1(ir, q);
+      IROperand base_here = *base_op;
+      if (aff_off_idx >= 0)
+        joins_group = 1;
       for (int a = 0; a < naffine && !joins_group; a++)
         if (affine_stride[a] == stride && iv_same_base(ir, affine_base[a], base_here))
           joins_group = 1;
-      if (joins_group && ngroup_allow < IV_AFFINE_MAX + 8)
+      if (joins_group)
       {
-        int allow_tmp[IV_AFFINE_MAX + 8];
-        int nt = ngroup_allow;
-        memcpy(allow_tmp, group_allow, sizeof(int) * (size_t)ngroup_allow);
-        allow_tmp[nt++] = shl_idx;
-        if (!iv_ctr_eliminable_list(ir, loop, ivs[iv_idx].vreg, ivs[iv_idx].def_idx, allow_tmp, nt))
-          joins_group = 0;
+        if (aff_off_idx >= 0)
+        {
+          /* This access's `iv +/- k` is already in group_allow; allow any
+           * sibling non-offset `W[i]` SHL in the loop as well. */
+          int allow_tmp[IV_AFFINE_MAX + 16];
+          int nt = ngroup_allow;
+          memcpy(allow_tmp, group_allow, sizeof(int) * (size_t)ngroup_allow);
+          for (int bj = 0; bj < loop->num_body_instrs && nt < IV_AFFINE_MAX + 16; bj++)
+          {
+            int si = loop->body_instrs[bj];
+            IRQuadCompact *sq = &ir->compact_instructions[si];
+            if (sq->op == TCCIR_OP_SHL && !tcc_ir_barrel_shift_at(ir, sq) &&
+                tcc_ir_op_src1_vreg(ir, sq) == ivs[iv_idx].vreg && tcc_ir_op_src2_is_imm(ir, sq) &&
+                ivs[iv_idx].step * (1 << (int)tcc_ir_op_src2_imm(ir, sq)) == stride)
+              allow_tmp[nt++] = si;
+          }
+          if (!iv_ctr_eliminable_list(ir, loop, ivs[iv_idx].vreg, ivs[iv_idx].def_idx, allow_tmp, nt))
+            joins_group = 0;
+        }
+        else if (ngroup_allow < IV_AFFINE_MAX + 8)
+        {
+          int allow_tmp[IV_AFFINE_MAX + 8];
+          int nt = ngroup_allow;
+          memcpy(allow_tmp, group_allow, sizeof(int) * (size_t)ngroup_allow);
+          allow_tmp[nt++] = shl_idx;
+          if (!iv_ctr_eliminable_list(ir, loop, ivs[iv_idx].vreg, ivs[iv_idx].def_idx, allow_tmp, nt))
+            joins_group = 0;
+          else
+            group_allow[ngroup_allow++] = shl_idx;
+        }
         else
-          group_allow[ngroup_allow++] = shl_idx;
+        {
+          joins_group = 0;
+        }
       }
     }
     if (iv_div_addr_is_dereffed(ir, &sc, dest_vr) && !joins_group &&
@@ -1062,8 +1235,8 @@ int find_derived_ivs(TCCIRState *ir, IRLoop *loop, InductionVar *ivs, int num_iv
     divs[num_divs].use_idx = i;
     divs[num_divs].shl_idx = shl_idx;
     divs[num_divs].share_with = -1;
-    divs[num_divs].offset = 0;
-    divs[num_divs].off_idx = -1;
+    divs[num_divs].offset = byte_offset;
+    divs[num_divs].off_idx = aff_off_idx;
     divs[num_divs].origin = 0;
     num_divs++;
 

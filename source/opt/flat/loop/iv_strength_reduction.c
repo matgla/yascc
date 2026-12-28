@@ -110,7 +110,12 @@ static int sr_div_value_stays_in_regs(TCCIRState *ir, int lo, int hi, int32_t se
         {
           int addr_slot =
               ((q->op == TCCIR_OP_LOAD || q->op == TCCIR_OP_LOAD_INDEXED) && slots[r] == 1) ||
-              ((q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED) && slots[r] == 3);
+              ((q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED) && slots[r] == 3) ||
+              ((slots[r] == 1 || slots[r] == 2) && !irop_dest_defines_vreg(reads[r]) &&
+               q->op != TCCIR_OP_LEA && q->op != TCCIR_OP_BLOCK_COPY &&
+               q->op != TCCIR_OP_FUNCCALLVAL && q->op != TCCIR_OP_FUNCCALLVOID &&
+               q->op != TCCIR_OP_INLINE_ASM && q->op != TCCIR_OP_STORE &&
+               q->op != TCCIR_OP_STORE_INDEXED && q->op != TCCIR_OP_STORE_POSTINC);
           if (!addr_slot)
             return 0;
           /* The address is consumed here; the loaded/stored VALUE is memory
@@ -503,10 +508,80 @@ int transform_derived_iv(TCCIRState *ir, IRLoop *loop, InductionVar *iv, Derived
   }
   else
   {
-    add_q->op = TCCIR_OP_ASSIGN;
-    tcc_ir_op_set_src1(ir, add_q, ptr_op);
-    tcc_ir_op_set_src2(ir, add_q, null_op);
-    /* dest stays (the address temp); an MLA's accum at +3 is now orphaned. */
+    int split_load = 0;
+    int32_t addr_vr = tcc_ir_op_dest_vreg(ir, add_q);
+    int addr_uses = 0;
+    if (addr_vr >= 0 && TCCIR_DECODE_VREG_TYPE(addr_vr) == TCCIR_VREG_TYPE_TEMP)
+    {
+      for (int u = 0; u < ir->next_instruction_index && addr_uses < 2; u++)
+      {
+        if (u == new_use_idx)
+          continue;
+        IRQuadCompact *uq = &ir->compact_instructions[u];
+        if (uq->op == TCCIR_OP_NOP)
+          continue;
+        if (irop_config[uq->op].has_src1 && tcc_ir_op_src1_vreg(ir, uq) == addr_vr)
+          addr_uses++;
+        if (irop_config[uq->op].has_src2 && tcc_ir_op_src2_vreg(ir, uq) == addr_vr)
+          addr_uses++;
+        if (irop_config[uq->op].has_dest && tcc_ir_op_dest_vreg(ir, uq) == addr_vr)
+          addr_uses++;
+        if (uq->op == TCCIR_OP_MLA && tcc_ir_op_accum_vreg(ir, uq) == addr_vr)
+          addr_uses++;
+      }
+    }
+    if (addr_uses == 1)
+    {
+      for (int k = new_use_idx + 1; k < ir->next_instruction_index; k++)
+      {
+        IRQuadCompact *kq = &ir->compact_instructions[k];
+        if (kq->is_jump_target || kq->op == TCCIR_OP_JUMP || kq->op == TCCIR_OP_JUMPIF ||
+            kq->op == TCCIR_OP_IJUMP || kq->op == TCCIR_OP_SWITCH_TABLE)
+          break;
+        if (kq->op == TCCIR_OP_NOP)
+          continue;
+        int s1_hit = irop_config[kq->op].has_src1 && tcc_ir_op_src1_vreg(ir, kq) == addr_vr;
+        int s2_hit = irop_config[kq->op].has_src2 && tcc_ir_op_src2_vreg(ir, kq) == addr_vr;
+        if (!s1_hit && !s2_hit)
+          continue;
+        if ((s1_hit ^ s2_hit) && kq->op != TCCIR_OP_LOAD && kq->op != TCCIR_OP_STORE &&
+            kq->op != TCCIR_OP_LEA && kq->op != TCCIR_OP_LOAD_INDEXED && kq->op != TCCIR_OP_STORE_INDEXED &&
+            (k <= new_use_idx + 1 || ir_xform_range_preserves_memory(ir, new_use_idx + 1, k - 1)) &&
+            !ir_xform_range_writes_addrtaken(ir, new_use_idx, k))
+        {
+          IROperand deref = tcc_ir_op_get_src1_or_2(ir, kq, s2_hit);
+          if (deref.is_lval && !irop_is_local(deref) && !irop_is_llocal(deref) &&
+              irop_get_btype(deref) == IROP_BTYPE_INT32 && !tcc_ir_access_is_volatile(ir, deref))
+          {
+            int32_t val_vr = tcc_ir_get_vreg_temp(ir);
+            IROperand val_op = irop_make_vreg(val_vr, IROP_BTYPE_INT32);
+            val_op.is_unsigned = deref.is_unsigned;
+            IROperand ptr_lval = ptr_op;
+            ptr_lval.is_lval = 1;
+            ptr_lval.btype = IROP_BTYPE_INT32;
+            ptr_lval.is_unsigned = deref.is_unsigned;
+            irop_carry_access_marks(&ptr_lval, deref);
+            add_q->op = TCCIR_OP_LOAD;
+            tcc_ir_op_set_dest(ir, add_q, val_op);
+            tcc_ir_op_set_src1(ir, add_q, ptr_lval);
+            tcc_ir_op_set_src2(ir, add_q, null_op);
+            if (s2_hit)
+              tcc_ir_op_set_src2(ir, kq, val_op);
+            else
+              tcc_ir_op_set_src1(ir, kq, val_op);
+            split_load = 1;
+          }
+        }
+        break;
+      }
+    }
+    if (!split_load)
+    {
+      add_q->op = TCCIR_OP_ASSIGN;
+      tcc_ir_op_set_src1(ir, add_q, ptr_op);
+      tcc_ir_op_set_src2(ir, add_q, null_op);
+      /* dest stays (the address temp); an MLA's accum at +3 is now orphaned. */
+    }
   }
 
   /* Step 2b (INDEXED-DIV): insert a vestigial NOP after the LOAD/STORE; report its pos via out_postnop_origpos for the caller's APPLY_SHIFT. */

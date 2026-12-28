@@ -270,13 +270,56 @@ static int glh_single_def_of(TCCIRState *ir, int32_t vr)
  * NON-IMMEDIATE component somewhere in the chain excludes everything it can
  * produce.  A weak symbol is refused for the same reason that pass refuses
  * one: it can be interposed onto another definition. */
+static int glh_is_counter_var(TCCIRState *ir, int32_t vr)
+{
+  if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_VAR)
+    return 0;
+  if (tcc_ir_vreg_flag_addrtaken_get(ir, vr))
+    return 0;
+  IRLiveInterval *li = tcc_ir_try_get_live_interval(ir, vr);
+  if (li && (li->addrtaken || li->is_volatile))
+    return 0;
+  int defs = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    if (q->op == TCCIR_OP_LEA && irop_config[q->op].has_src1 && tcc_ir_op_src1_vreg(ir, q) == vr)
+      return 0;
+    if (!irop_config[q->op].has_dest)
+      continue;
+    IROperand d = tcc_ir_op_get_dest(ir, q);
+    if (irop_get_vreg(d) != vr || !irop_dest_defines_vreg(d))
+      continue;
+    defs++;
+    if (q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_STORE) {
+      IROperand s1 = tcc_ir_op_get_src1(ir, q);
+      if (!irop_is_immediate(s1) || s1.is_lval || irop_is_sym(s1))
+        return 0;
+    } else if (q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB) {
+      IROperand s1 = tcc_ir_op_get_src1(ir, q);
+      IROperand s2 = tcc_ir_op_get_src2(ir, q);
+      if (irop_get_vreg(s1) != vr || !irop_dest_defines_vreg(s1) ||
+          !irop_is_immediate(s2) || s2.is_lval || irop_is_sym(s2))
+        return 0;
+    } else {
+      return 0;
+    }
+  }
+  return defs > 0;
+}
+
 /* True when op is provably a non-address displacement (cannot carry the base
  * of another object, including via uintptr_t address differences). */
 static int glh_is_disp(TCCIRState *ir, IROperand op, int depth)
 {
   if (irop_is_immediate(op))
     return 1;
-  if (depth <= 0 || op.tag != IROP_TAG_VREG || irop_is_local(op))
+  if (depth <= 0)
+    return 0;
+  if (irop_dest_defines_vreg(op) && glh_is_counter_var(ir, irop_get_vreg(op)))
+    return 1;
+  if (op.tag != IROP_TAG_VREG || irop_is_local(op))
     return 0;
   if (op.is_lval) {
     int bt = irop_get_btype(op);
@@ -635,6 +678,8 @@ static int tcc_ir_hoist_invariant_global_loads(TCCIRState *ir, IRLoops *loops)
           if (cand[c].sym == ref->sym && cand[c].addend == ref->addend && cand[c].btype == bt && cand[c].is_unsigned == op.is_unsigned) {
             IROperand nv = irop_make_vreg(cand[c].tmp, bt);
             nv.is_unsigned = op.is_unsigned;
+            if (q->op == TCCIR_OP_LOAD && side == 0)
+              q->op = TCCIR_OP_ASSIGN;
             if (side == 0) tcc_ir_set_src1(ir, idx, nv);
             else tcc_ir_set_src2(ir, idx, nv);
             rewrote++;
@@ -2156,6 +2201,18 @@ static int tcc_ir_hoist_invariant_field_ptr_loads(TCCIRState *ir, IRLoops *loops
             fph_note_read_type(&locs[found], s);
           if (found >= 0 && !irop_access_alias_ptr(s))
             locs[found].marked = 0;
+          if (found >= 0 && q->op == TCCIR_OP_LOAD && side == 0 && !tcc_ir_op_dest_is_lval(ir, q) &&
+              locs[found].form_a_idx < 0 && locs[found].n_occ == 0)
+          {
+            int32_t dvr = tcc_ir_op_dest_vreg(ir, q);
+            if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP &&
+                tcc_ir_vreg_has_single_def(ir, dvr))
+            {
+              locs[found].form_a_idx = idx;
+              locs[found].value = dvr;
+              continue;
+            }
+          }
           if (found >= 0 && locs[found].n_occ < FPH_MAX_OCC)
           {
             locs[found].occ[locs[found].n_occ].idx = idx;
@@ -2234,6 +2291,8 @@ static int tcc_ir_hoist_invariant_field_ptr_loads(TCCIRState *ir, IRLoops *loops
         IROperand s = locs[c].occ[o].side ? tcc_ir_op_get_src2(ir, q) : tcc_ir_op_get_src1(ir, q);
         IROperand nv = irop_make_vreg(locs[c].value, irop_get_btype(s));
         nv.is_unsigned = s.is_unsigned;
+        if (q->op == TCCIR_OP_LOAD && !locs[c].occ[o].side)
+          q->op = TCCIR_OP_ASSIGN;
         if (locs[c].occ[o].side)
           tcc_ir_set_src2(ir, locs[c].occ[o].idx, nv);
         else
@@ -2259,7 +2318,9 @@ static int tcc_ir_hoist_invariant_field_ptr_loads(TCCIRState *ir, IRLoops *loops
        * byte field loaded as its pointer's INT32 read the bytes after it too. */
       IROperand ldest = irop_make_vreg(locs[c].value, locs[c].bt);
       ldest.is_unsigned = locs[c].uns;
-      IROperand lbase = irop_make_vreg(locs[c].root, irop_get_btype(locs[c].src_op));
+      int base_bt = locs[c].src_op.is_lval ? (PTR_SIZE == 8 ? IROP_BTYPE_INT64 : IROP_BTYPE_INT32)
+                                           : irop_get_btype(locs[c].src_op);
+      IROperand lbase = irop_make_vreg(locs[c].root, base_bt);
       lbase.is_unsigned = locs[c].src_op.is_unsigned;
       /* Same access, same marks: volatility/alias-class/alignment facts of
        * the occurrence carry to the preheader load's base operand. */
@@ -2329,6 +2390,8 @@ int ssa_opt_licm_field_ptr_load(TCCIRState *ir)
     changed += n;
     if (!n)
       break;
+    if (round == 0 && TCC_OPT(tcc_state, opt_dce))
+      tcc_ir_opt_dce(ir);
   }
   return changed;
 }
@@ -2430,7 +2493,7 @@ static int licm_feeds_from_invariant_chain(TCCIRState *ir, const LicmVTab *defs,
 static int licm_op_is_speculatable(int op)
 {
   switch (op) {
-  case TCCIR_OP_ADD: case TCCIR_OP_SUB: case TCCIR_OP_MUL:
+  case TCCIR_OP_ADD: case TCCIR_OP_SUB: case TCCIR_OP_MUL: case TCCIR_OP_MLA:
   case TCCIR_OP_AND: case TCCIR_OP_OR: case TCCIR_OP_XOR:
   case TCCIR_OP_SHL: case TCCIR_OP_SHR: case TCCIR_OP_SAR: case TCCIR_OP_ROR:
   case TCCIR_OP_ASSIGN: case TCCIR_OP_LEA:
@@ -2509,7 +2572,9 @@ static int licm_mla_split_candidate(TCCIRState *ir, IRQuadCompact *q, const Licm
       return 0;
   }
   IROperand c = tcc_ir_op_get_accum(ir, q);
-  return licm_is_plain_reg(c) && !irop_is_64bit(c);
+  return ((licm_is_plain_reg(c) && !irop_is_64bit(c)) ||
+          (irop_get_tag(c) == IROP_TAG_SYMREF && !c.is_lval && !irop_is_local(c)) ||
+          (irop_is_immediate(c) && !c.is_lval && !irop_is_64bit(c)));
 }
 
 /* Q is the only instruction anywhere that names each of its register sources:
@@ -2519,10 +2584,13 @@ static int licm_sole_reader_of_sources(TCCIRState *ir, int idx)
 {
   IRQuadCompact *q = &ir->compact_instructions[idx];
   int nsrc = 0;
-  for (int side = 0; side < 2; side++) {
-    if (side == 0 ? !irop_config[q->op].has_src1 : !irop_config[q->op].has_src2)
+  int n_sides = (q->op == TCCIR_OP_MLA) ? 3 : 2;
+  for (int side = 0; side < n_sides; side++) {
+    if (side == 0 && !irop_config[q->op].has_src1)
       continue;
-    IROperand s = tcc_ir_op_get_src1_or_2(ir, q, side != 0);
+    if (side == 1 && !irop_config[q->op].has_src2)
+      continue;
+    IROperand s = (side == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, side != 0);
     if (irop_is_immediate(s) || irop_get_tag(s) == IROP_TAG_SYMREF)
       continue;
     if (!licm_is_plain_reg(s))
@@ -2561,11 +2629,14 @@ static int licm_late_register_cost(TCCIRState *ir, int idx, int *register_cost)
   int cost = 1;
   if (!licm_is_plain_reg(dest) || irop_is_64bit(dest))
     return 0;
-  for (int side = 0; side < 2; side++) {
-    if (side == 0 ? !irop_config[q->op].has_src1 : !irop_config[q->op].has_src2)
+  int n_sides = (q->op == TCCIR_OP_MLA) ? 3 : 2;
+  for (int side = 0; side < n_sides; side++) {
+    if (side == 0 && !irop_config[q->op].has_src1)
       continue;
-    IROperand src = tcc_ir_op_get_src1_or_2(ir, q, side != 0);
-    if (irop_is_immediate(src))
+    if (side == 1 && !irop_config[q->op].has_src2)
+      continue;
+    IROperand src = (side == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, side != 0);
+    if (irop_is_immediate(src) || (irop_get_tag(src) == IROP_TAG_SYMREF && !src.is_lval && !irop_is_local(src)))
       continue;
     if (q->op == TCCIR_OP_LOAD && side == 0 && src.is_lval)
       src.is_lval = 0; /* the address register a stable load reads through */
@@ -2788,10 +2859,12 @@ static IRLoops *licm_run(TCCIRState *ir, int late)
               IRQuadCompact *q = &ir->compact_instructions[ii];
               if (q->op == TCCIR_OP_NOP)
                 continue;
-              for (int side = 0; side < 2; side++) {
+              int n_sides = (q->op == TCCIR_OP_MLA) ? 3 : 2;
+              for (int side = 0; side < n_sides; side++) {
                 if (side == 0 && !irop_config[q->op].has_src1) continue;
                 if (side == 1 && !irop_config[q->op].has_src2) continue;
-                LicmVInfo *e = licm_vt_find(&defs, irop_get_vreg(tcc_ir_op_get_src1_or_2(ir, q, side != 0)));
+                IROperand sop = (side == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, side != 0);
+                LicmVInfo *e = licm_vt_find(&defs, irop_get_vreg(sop));
                 if (e)
                   e->use_count++;
               }
@@ -2969,11 +3042,12 @@ static IRLoops *licm_run(TCCIRState *ir, int late)
                  * the loop (licm_slot_read_is_invariant). */
                 {
                   int has_deref = 0;
-                  for (int oi = 0; oi < 2 && !has_deref; oi++) {
+                  int n_sides = (q->op == TCCIR_OP_MLA) ? 3 : 2;
+                  for (int oi = 0; oi < n_sides && !has_deref; oi++) {
                     IROperand s;
                     if (oi == 0 && !irop_config[q->op].has_src1) continue;
                     if (oi == 1 && !irop_config[q->op].has_src2) continue;
-                    s = tcc_ir_op_get_src1_or_2(ir, q, oi != 0);
+                    s = (oi == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, oi != 0);
                     if (!(s.is_lval || irop_op_is_lval(s))) continue;
                     if (licm_is_direct_slot_read(s) &&
                         licm_slot_read_is_invariant(ir, cfg, in_loop, s, &slot_ctx))
@@ -2986,12 +3060,13 @@ static IRLoops *licm_run(TCCIRState *ir, int late)
                 }
                 /* Check all source operands */
                 int all_inv = 1;
-                for (int oi = 0; oi < 2 && all_inv; oi++) {
+                int n_sides = (q->op == TCCIR_OP_MLA) ? 3 : 2;
+                for (int oi = 0; oi < n_sides && all_inv; oi++) {
                   if (oi == 0 && !irop_config[q->op].has_src1)
                     continue;
                   if (oi == 1 && !irop_config[q->op].has_src2)
                     continue;
-                  IROperand op = tcc_ir_op_get_src1_or_2(ir, q, oi != 0);
+                  IROperand op = (oi == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, oi != 0);
                   int tag = irop_get_tag(op);
                   if (tag == IROP_TAG_IMM32 || tag == IROP_TAG_I64 ||
                       tag == IROP_TAG_F32 || tag == IROP_TAG_F64 ||
@@ -3215,12 +3290,13 @@ static IRLoops *licm_run(TCCIRState *ir, int late)
                * already — see hoisted_dest above. */
               {
                 int src_unhoisted = 0;
-                for (int oi = 0; oi < 2 && !src_unhoisted; oi++) {
+                int n_sides = (q->op == TCCIR_OP_MLA) ? 3 : 2;
+                for (int oi = 0; oi < n_sides && !src_unhoisted; oi++) {
                   if (oi == 0 && !irop_config[q->op].has_src1)
                     continue;
                   if (oi == 1 && !irop_config[q->op].has_src2)
                     continue;
-                  IROperand sop = tcc_ir_op_get_src1_or_2(ir, q, oi != 0);
+                  IROperand sop = (oi == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, oi != 0);
                   const LicmVInfo *se = licm_vt_find(&defs, irop_get_vreg(sop));
                   if (se && !se->hoisted)
                     src_unhoisted = 1;

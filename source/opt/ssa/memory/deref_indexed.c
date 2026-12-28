@@ -91,6 +91,17 @@ static int di_base_ok(IROperand o)
   return di_plain_reg(o);
 }
 
+/* With a register index (`[base, idx]` or `[base, idx, lsl #s]`), a direct
+ * frame-object address `Addr[StackLoc[off]]` is also a valid indexed base
+ * (stackoff_indexed_base_cse / loop_addr_hoist park it once alias passes finish). */
+static int di_reg_idx_base_ok(IROperand o)
+{
+  if (di_base_ok(o))
+    return 1;
+  return !o.is_lval && !irop_is_llocal(o) && !o.is_param &&
+         irop_get_tag(o) == IROP_TAG_STACKOFF && irop_get_vreg(o) < 0;
+}
+
 /* The only definition of TEMP `vr`, an instruction with a single use, or -1. */
 static int di_single_def_single_use(IRSSAOptCtx *ctx, int32_t vr)
 {
@@ -430,7 +441,7 @@ static int di_try(IRSSAOptCtx *ctx, int i, int side)
   int scale = 0, shl_idx = -1;
   for (int s = 0; s < 2 && shl_idx < 0; s++) {
     IROperand o = s ? a1 : a2, other = s ? a2 : a1;
-    if (!di_plain_reg(o) || !di_base_ok(other))
+    if (!di_plain_reg(o) || !di_reg_idx_base_ok(other))
       continue;
     /* The shift may have other readers (GVN shares `i << 1` between `s[i]`
      * and `us[i]`): it stays for them, and dies with its last one. */
@@ -515,9 +526,12 @@ static int di_try(IRSSAOptCtx *ctx, int i, int side)
         return 0;
       base = a1;
       index = irop_make_imm32(0, k, IROP_BTYPE_INT32);
-    } else if (di_plain_reg(a1) && di_plain_reg(a2)) {
+    } else if (di_reg_idx_base_ok(a1) && di_plain_reg(a2)) {
       base = a1;
       index = a2;
+    } else if (di_plain_reg(a1) && di_reg_idx_base_ok(a2)) {
+      base = a2;
+      index = a1;
     } else {
       return 0;
     }
@@ -562,6 +576,80 @@ static int di_try(IRSSAOptCtx *ctx, int i, int side)
   return 1;
 }
 
+#if PTR_SIZE == 8
+/* On targets without `ssa_gen_arm` (LP64), fuse standalone `T <- base ADD (i SHL #s);
+ * D <- *T [LOAD]` and `*T <-- val [STORE]` into `LOAD_INDEXED` / `STORE_INDEXED`
+ * so `ssa:addr_reassoc` still sees scaled indexed taps after `gens_fusion` moves
+ * behind SSA. */
+static int di_try_standalone_lp64(IRSSAOptCtx *ctx, int i)
+{
+  TCCIRState *ir = ctx->ir;
+  IRQuadCompact *q = &ir->compact_instructions[i];
+  int is_store = (q->op == TCCIR_OP_STORE);
+  if (q->op != TCCIR_OP_LOAD && !is_store)
+    return 0;
+  IROperand deref = is_store ? tcc_ir_op_get_dest(ir, q) : tcc_ir_op_get_src1(ir, q);
+  IROperand val = is_store ? tcc_ir_op_get_src1(ir, q) : tcc_ir_op_get_dest(ir, q);
+  if (!di_valid_deref_op(deref) || val.is_lval)
+    return 0;
+  if (!is_store && !di_plain_reg(val))
+    return 0;
+  if (is_store && !di_plain_reg(val) && !(irop_is_immediate(val) && !irop_is_sym(val)))
+    return 0;
+  if (is_store && irop_get_btype(deref) != irop_get_btype(val))
+    return 0;
+
+  int add_idx = di_single_def_single_use(ctx, irop_get_vreg(deref));
+  if (add_idx < 0 || add_idx >= i)
+    return 0;
+  IRQuadCompact *aq = &ir->compact_instructions[add_idx];
+  if (aq->op != TCCIR_OP_ADD || tcc_ir_barrel_shift_at(ir, aq) ||
+      ctx->cfg->instr_to_block[add_idx] != ctx->cfg->instr_to_block[i])
+    return 0;
+  IROperand a1 = tcc_ir_op_get_src1(ir, aq), a2 = tcc_ir_op_get_src2(ir, aq);
+  for (int s = 0; s < 2; s++) {
+    IROperand o = s ? a1 : a2, base = s ? a2 : a1;
+    if (!di_plain_reg(o) || !di_reg_idx_base_ok(base))
+      continue;
+    IRSSAVregInfo *svi = ssa_opt_vinfo(ctx, irop_get_vreg(o));
+    int d = svi && ssa_opt_def_total(svi) == 1 ? svi->def_instr : -1;
+    if (d < 0 || d >= add_idx || ir->compact_instructions[d].op != TCCIR_OP_SHL)
+      continue;
+    IRQuadCompact *sq = &ir->compact_instructions[d];
+    IROperand amt = tcc_ir_op_get_src2(ir, sq), idx = tcc_ir_op_get_src1(ir, sq);
+    if (amt.tag != IROP_TAG_IMM32 || amt.is_lval || !di_plain_reg(idx))
+      continue;
+    int32_t k = (int32_t)irop_get_imm64_ex(ir, amt);
+    if (k < 1 || k > 3 || !di_holds(ctx, idx, d, i) || !di_holds(ctx, base, add_idx, i))
+      continue;
+    IROperand dest_op = val;
+    if (!is_store && !irop_indexed_load_dest(&dest_op, deref))
+      return 0;
+    tcc_ir_pool_ensure(ir, 4);
+    int pb = ir->iroperand_pool_count;
+    for (int m = 0; m < 4; m++)
+      tcc_ir_pool_add(ir, IROP_NONE);
+    base.is_lval = 0;
+    irop_carry_access_marks(&base, deref);
+    q = &ir->compact_instructions[i];
+    if (is_store) {
+      ir->iroperand_pool[pb + 0] = base;
+      ir->iroperand_pool[pb + 1] = val;
+    } else {
+      ir->iroperand_pool[pb + 0] = dest_op;
+      ir->iroperand_pool[pb + 1] = base;
+    }
+    ir->iroperand_pool[pb + 2] = idx;
+    ir->iroperand_pool[pb + 3] = irop_make_imm32(0, k, IROP_BTYPE_INT32);
+    q->op = is_store ? TCCIR_OP_STORE_INDEXED : TCCIR_OP_LOAD_INDEXED;
+    q->operand_base = pb;
+    ir->compact_instructions[add_idx].op = TCCIR_OP_NOP;
+    return 1;
+  }
+  return 0;
+}
+#endif
+
 int ssa_opt_deref_indexed(IRSSAOptCtx *ctx)
 {
   TCCIRState *ir = ctx->ir;
@@ -587,6 +675,12 @@ int ssa_opt_deref_indexed(IRSSAOptCtx *ctx)
         }
         continue;
       }
+#if PTR_SIZE == 8
+      if ((q->op == TCCIR_OP_LOAD || q->op == TCCIR_OP_STORE) && !tcc_ir_barrel_shift_at(ir, q)) {
+        changes += di_try_standalone_lp64(ctx, i);
+        continue;
+      }
+#endif
       if (!di_consumer_op(q->op) || tcc_ir_barrel_shift_at(ir, q))
         continue;
       /* Both sides may be derefs: the second one's ADD sits between the first

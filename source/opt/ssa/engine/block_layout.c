@@ -92,8 +92,8 @@ void ssa_opt_lay_out_blocks(TCCIRState *ir, IRCFG *cfg, const int *order)
 
 static int shuffle_ok(TCCIRState *ir)
 {
-  if (!shuffle_blocks_seed() || !tcc_state || TCC_OPT(tcc_state, optimize) < 1 || ir->func_has_asm_goto ||
-      ir->next_instruction_index < 4)
+  if (!shuffle_blocks_seed() || !tcc_state || TCC_OPT(tcc_state, optimize) < 1 || ir->func_has_label_addr ||
+      ir->func_has_asm_goto || ir->next_instruction_index < 4)
     return 0;
   for (int i = 0; i < ir->next_instruction_index; i++)
     if (ir->compact_instructions[i].op == TCCIR_OP_IJUMP)
@@ -503,7 +503,7 @@ void ssa_opt_strip_pad_nops(TCCIRState *ir, IRCFG *cfg, const IRSSAState *ssa)
 {
   if (!ir || !cfg || !ssa || ssa->pad_orig_hi <= ssa->pad_orig_lo)
     return;
-  if (cfg->num_blocks < 2 || ir->func_has_asm_goto || cfg->label_block)
+  if (cfg->num_blocks < 2 || ir->func_has_label_addr || ir->func_has_asm_goto || cfg->label_block)
     return;
   const int n = ir->next_instruction_index;
   const int nb = cfg->num_blocks;

@@ -556,34 +556,8 @@ static void setup_register_allocation(TCCIRState *ir, int func_var)
     tcc_state->registers_for_allocator = 12;
 }
 
-/* ================================================================== */
-/*  Post-RA micro-optimizations: bitfield, barrel shift, narrow, etc. */
-/* ================================================================== */
-static void run_post_ra_optimizations(TCCIRState *ir)
-{
-  if (TCC_OPT(tcc_state, optimize) > 0)
-    tcc_ir_opt_bitfield_insert_to_bfi(ir);
-
-  if (TCC_OPT(tcc_state, optimize) > 0)
-    tcc_ir_barrel_shift_fusion(ir);
-
-  if (TCC_OPT(tcc_state, optimize) > 0)
-    tcc_ir_opt_shift_pair_to_ubfx(ir);
-
-  if (TCC_OPT(tcc_state, optimize) > 0)
-    tcc_ir_opt_narrow_store_value_btype(ir);
-}
-
-/* ================================================================== */
-/*  SSA register allocation + post-RA passes (phi hoist, diamond fwd, */
-/*  abort tail merge)                                                 */
-/* ================================================================== */
 void tcc_ir_backend_prepare_ssa(TCCIRState *ir)
 {
-  TCCPassTimer ra_pt;
-  tcc_pass_timing_begin(&ra_pt, "ra:post_ra");
-  run_post_ra_optimizations(ir);
-  tcc_pass_timing_end(&ra_pt, -1);
   if (TCC_OPT(tcc_state, optimize) > 0 && !tcc_ir_opt_pass_disabled("ra:stack_param_promote"))
     tcc_ir_promote_loop_stack_params(ir);
 }

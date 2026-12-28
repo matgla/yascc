@@ -350,22 +350,23 @@ int tcc_ir_opt_select(TCCIRState *ir)
     if (then_start >= n)
       continue;
 
-    /* Safety: the then-block (fall-through) must not be a jump target from
-     * elsewhere, and the else-block must only be targeted by this JUMPIF.
-     * Otherwise NOP'ing the blocks would break other control flow. */
+    /* A diamond is then-arm; else-arm, entered only at its top: a label or case
+     * between the JUMPIF and the else block (including NOPs leading into
+     * else_start) means other code enters in between.
+     * Arms are a handful of instructions, so a far else target is no diamond. */
+    if (else_target <= i || else_target > n || else_target - i > 64)
+      continue;
     if (JT_HAS_OTHER(then_start, i))
       continue;
     if (JT_HAS_OTHER(else_target, i))
       continue;
-    /* A diamond is then-arm; else-arm, entered only at its top: a label or case
-     * between the JUMPIF and the else block means other code lies in between.
-     * Arms are a handful of instructions, so a far else target is no diamond. */
-    if (else_target <= i || else_target > n || else_target - i > 64)
-      continue;
     {
+      int else_first = (else_target < n) ? ir_skip_nops_forward(ir, else_target, n) : n;
+      int lim = (else_first < n) ? else_first : n - 1;
       int inner = 0;
-      for (int k = i + 1; k < else_target && !inner; k++)
-        inner = jt_cnt[k] > 0;
+      for (int k = i + 1; k <= lim && !inner; k++)
+        if (k != else_target)
+          inner = jt_cnt[k] > 0;
       if (inner)
         continue;
     }
@@ -648,8 +649,11 @@ int tcc_ir_opt_select(TCCIRState *ir)
       {
         int mvia = (int)tcc_ir_op_dest_imm(ir, &ir->compact_instructions[then_jmp]);
         int mvia_i = (mvia >= 0 && mvia < n) ? ir_skip_nops_forward(ir, mvia, n) : n;
+        int mvia_other = (mvia < 0 || mvia >= n) ? 1 : JT_HAS_OTHER(mvia, then_jmp);
+        for (int k = mvia + 1; !mvia_other && k <= mvia_i && k < n; k++)
+          mvia_other = jt_cnt[k] > 0;
         if (mvia_i < n && ir->compact_instructions[mvia_i].op == TCCIR_OP_ASSIGN &&
-            !JT_HAS_OTHER(mvia_i, then_jmp))
+            !mvia_other)
         {
           IRQuadCompact *masg = &ir->compact_instructions[mvia_i];
           IROperand tm = tcc_ir_op_get_dest(ir, masg);

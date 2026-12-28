@@ -1,3 +1,5 @@
 0000: P0***DEREF*** <-- #0 [STORE]
-0001: P0 <-- #0 STORE_INDEXED #4
-0002: P0 <-- #0 STORE_INDEXED #8
+0001: T4 <-- P0 ADD #4
+0002: T4***DEREF*** <-- #0 [STORE]
+0003: T5 <-- P0 ADD #8
+0004: T5***DEREF*** <-- #0 [STORE]

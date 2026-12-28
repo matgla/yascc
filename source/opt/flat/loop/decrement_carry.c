@@ -110,8 +110,8 @@ static int dtc_op_redefines_counter(TCCIRState *ir, IRQuadCompact *q, int32_t v)
 {
   if (!irop_config[q->op].has_dest || tcc_ir_op_dest_vreg(ir, q) != v)
     return 0;
-  if (tcc_ir_op_dest_is_lval(ir, q))
-    return 0; /* a store through an lval home, not a write to V */
+  if (!irop_dest_defines_vreg(tcc_ir_op_get_dest(ir, q)))
+    return 0; /* a store through a pointer, not a write to V */
   return !dtc_op_reads_counter(ir, q, v);
 }
 
@@ -374,8 +374,11 @@ int dtc_try_region_cfg(TCCIRState *ir, IRCFG *cfg, const uint8_t *member,
     return 0;
 
   /* Latch SUB: above the CMP, separated only by ops that neither branch,
- * mention V, nor are branched to. */
+   * mention V, nor are branched to.  Accepts both `V <-- V SUB #K` and the
+   * pre-`inplace_arith` two-quad form `T <-- V SUB #K; V <-- T [STORE/ASSIGN]`. */
   int s = -1;
+  int s_store = -1;
+  int32_t s_tmp = -1;
   for (int i = c - 1; i >= start && i >= c - 8; i--)
   {
     IRQuadCompact *q = &ir->compact_instructions[i];
@@ -388,11 +391,52 @@ int dtc_try_region_cfg(TCCIRState *ir, IRCFG *cfg, const uint8_t *member,
       s = i;
       break;
     }
+    if ((q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_ASSIGN) &&
+        tcc_ir_op_dest_vreg(ir, q) == v && irop_dest_defines_vreg(tcc_ir_op_get_dest(ir, q)) &&
+        !tcc_ir_op_src1_is_lval(ir, q))
+    {
+      int32_t tv = tcc_ir_op_src1_vreg(ir, q);
+      if (tv >= 0 && tv != v && TCCIR_DECODE_VREG_TYPE(tv) == TCCIR_VREG_TYPE_TEMP)
+      {
+        int p = i - 1;
+        while (p >= start && ir->compact_instructions[p].op == TCCIR_OP_NOP &&
+               !ir->compact_instructions[p + 1].is_jump_target)
+          p--;
+        if (p >= start && !ir->compact_instructions[i].is_jump_target)
+        {
+          IRQuadCompact *pq = &ir->compact_instructions[p];
+          if (pq->op == TCCIR_OP_SUB && tcc_ir_op_dest_vreg(ir, pq) == tv &&
+              !tcc_ir_op_dest_is_lval(ir, pq) &&
+              tcc_ir_op_src1_vreg(ir, pq) == v && tcc_ir_op_src2_is_imm(ir, pq) &&
+              tcc_ir_op_src2_imm(ir, pq) == k)
+          {
+            s = p;
+            s_store = i;
+            s_tmp = tv;
+            break;
+          }
+        }
+      }
+    }
     if (!dtc_window_op_ok(ir, q, v))
       return 0;
   }
   if (s < 0)
     return 0;
+  if (s_tmp >= 0)
+  {
+    for (int i = 0; i < n; i++)
+    {
+      if (i == s || i == s_store)
+        continue;
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (q->op == TCCIR_OP_NOP)
+        continue;
+      if ((irop_config[q->op].has_dest && tcc_ir_op_dest_vreg(ir, q) == s_tmp) ||
+          dtc_op_reads_counter(ir, q, s_tmp))
+        return 0;
+    }
+  }
   IRQuadCompact *latch_sub = &ir->compact_instructions[s];
   if (tcc_ir_op_get_dest(ir, latch_sub).btype == IROP_BTYPE_INT64)
     return 0;
@@ -471,18 +515,20 @@ int dtc_try_region_cfg(TCCIRState *ir, IRCFG *cfg, const uint8_t *member,
     if (tcc_ir_op_has_value_slot3(q->op) && tcc_ir_op_accum_vreg(ir, q) == v && i >= g && i <= end)
       return 0;
     if (irop_config[q->op].has_dest && tcc_ir_op_dest_vreg(ir, q) == v &&
-        !(i == s || i < g || i > end))
+        !(i == s || i == s_store || i < g || i > end))
       return 0;
   }
 
   /* Apply: the old latch SUB is NOPed FIRST (an insert at the guard would
    * shift its index), and the pool is pre-ensured so no insert fails halfway. */
-  IROperand sub_dest = tcc_ir_op_get_dest(ir, latch_sub);
+  IROperand sub_dest = s_store >= 0 ? cmp_s1 : tcc_ir_op_get_dest(ir, latch_sub);
   IROperand sub_src1 = tcc_ir_op_get_src1(ir, latch_sub);
   IROperand sub_src2 = tcc_ir_op_get_src2(ir, latch_sub);
   int c_blk = (update_cfg && cfg) ? cfg->instr_to_block[c] : -1;
   int g_blk = (update_cfg && cfg) ? cfg->instr_to_block[guard_jmpif] : -1;
   ir->compact_instructions[s].op = TCCIR_OP_NOP;
+  if (s_store >= 0)
+    ir->compact_instructions[s_store].op = TCCIR_OP_NOP;
   tcc_ir_pool_ensure(ir, exit_idx >= 0 ? 9 : 6);
   /* Latch SUB moves after the latch CMP. */
   if (insert_instr_at(ir, c + 1, TCCIR_OP_SUB, sub_dest, sub_src1, sub_src2) < 0)

@@ -34,6 +34,7 @@
 #include "opt/flat/bool.h"
 #include "opt/flat/call_result.h"
 #include "opt/flat/if_convert.h"
+#include "opt/flat/narrow_store.h"
 #include "opt/flat/indexed_chain.h"
 #include "opt/flat/pair_reorder.h"
 #include "opt/flat/disp.h"
@@ -820,7 +821,6 @@ static void run_propagation_passes(TCCIRState *ir)
   DUMP_IR_AFTER_PASS(ir, "propagation_group");
 
   tcc_ir_opt_compact_nops(ir);
-  DUMP_IR_AFTER_PASS(ir, "compact_nops_pre_jthread");
 }
 
 /* ================================================================== */
@@ -866,9 +866,6 @@ static void run_opt_pipeline(TCCIRState *ir)
     tcc_ir_opt_gens_bool_ex(&pipeline_ctx);
   }
 
-  tcc_ir_opt_compact_nops(ir);
-  DUMP_IR_AFTER_PASS(ir, "compact_nops_pre_slfwd");
-
   tcc_ir_opt_ctx_free(&pipeline_ctx);
   dbg_scan_overlap(ir, "P2-after-pipeline_ctx");
 }
@@ -881,6 +878,15 @@ static void run_opt_pipeline(TCCIRState *ir)
 /* ================================================================== */
 static void run_dead_store_and_cleanup(TCCIRState *ir)
 {
+  /* `mem_inline` in `run_propagation_passes` expands `memcpy(&local, ...)` into
+   * `T = Addr[StackLoc] + k; *T = ...`; fold those direct stack-slot derefs
+   * before DSE, dead-local-slot elimination, NRVO and SRA inspect the frame. */
+  if (TCC_OPT(tcc_state, opt_const_prop) && !tcc_ir_opt_pass_disabled("ssa:stack_addr_simplify"))
+  {
+    if (tcc_ir_opt_stack_addr_simplify_ex(ir, 1) > 0 && TCC_OPT(tcc_state, opt_dce))
+      tcc_ir_opt_dce(ir);
+  }
+
   {
     IROptCtx cr_ctx;
     tcc_ir_opt_ctx_init(&cr_ctx, ir);
@@ -1061,6 +1067,7 @@ void tcc_ir_opt_run_post_ssa_passes(TCCIRState *ir)
 {
   if (!ir || !tcc_state || TCC_OPT(tcc_state, optimize) < 1)
     return;
+  run_opt_pipeline(ir);
   int lc_ch = 0;
   if (TCC_OPT(tcc_state, opt_redundant_store) && !tcc_ir_opt_pass_disabled("byte_store_merge") &&
       tcc_ir_opt_byte_store_merge(ir) > 0)
@@ -1091,6 +1098,10 @@ void tcc_ir_opt_run_post_ssa_passes(TCCIRState *ir)
   if (lc_ch)
     tcc_ir_opt_compact_nops(ir);
   run_post_pipeline_passes(ir);
+  tcc_ir_opt_bitfield_insert_to_bfi(ir);
+  tcc_ir_barrel_shift_fusion(ir);
+  tcc_ir_opt_shift_pair_to_ubfx(ir);
+  tcc_ir_opt_narrow_store_value_btype(ir);
 }
 
 /* ================================================================== */
@@ -1331,7 +1342,6 @@ void tcc_ir_opt_run_function_pipeline(TCCIRState *ir, Sym *sym, int func_var,
   run_ssa_prep_passes(ir);
   run_early_ssa_stage(ir);
   run_propagation_passes(ir);
-  run_opt_pipeline(ir);
   run_dead_store_and_cleanup(ir);
   if (TCC_OPT(tcc_state, optimize) == 0)
     run_o0_post_pipeline_passes(ir);

@@ -109,6 +109,7 @@ int tcc_ir_opt_cmp_stack_addr_fold(struct TCCIRState *ir);
 
 /* Rewrites derefs through known stack-address temps to direct StackLoc accesses; folds stack-address differences. */
 int tcc_ir_opt_stack_addr_simplify(struct TCCIRState *ir);
+int tcc_ir_opt_stack_addr_simplify_ex(struct TCCIRState *ir, int temp_only);
 
 /* ZEXT + SHL #32 + ZEXT + OR -> PACK64. */
 int tcc_ir_opt_pack64(struct TCCIRState *ir);

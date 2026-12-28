@@ -241,10 +241,33 @@ int tcc_ir_opt_ub_only_body_elide(TCCIRState *ir)
     _t;                                                                                                                \
   })
 
+  /* Fast check: if no instruction reads an uninitialised VAR or stack slot,
+   * no TEMP can be genuinely tainted (a loop's phi TEMP cycle whose entry copy
+   * was coalesced away post-RA would otherwise stay 1 in the greatest fixpoint). */
+  int any_uninit_src = 0;
+  for (int i = 0; i < n && !any_uninit_src; i++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    if (irop_config[q->op].has_src1 && SRC_IS_UNINIT_READ(tcc_ir_op_get_src1(ir, q)))
+      any_uninit_src = 1;
+    if (!any_uninit_src && irop_config[q->op].has_src2 && SRC_IS_UNINIT_READ(tcc_ir_op_get_src2(ir, q)))
+      any_uninit_src = 1;
+    if (!any_uninit_src &&
+        (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC) &&
+        SRC_IS_UNINIT_READ(tcc_ir_op_get_dest(ir, q)))
+      any_uninit_src = 1;
+  }
+  if (!any_uninit_src)
+    return 0;
+
   /* Greatest fixpoint: a TEMP is tainted only when ALL of its definitions read
      an uninit value or a tainted TEMP.  After phi resolution a TEMP may have
      one definition per incoming edge, so tainting on "any def" treats a store
-     that is UB on only one path as unconditional UB. */
+     that is UB on only one path as unconditional UB.  A phi_pinned TEMP had an
+     incoming coalesced copy removed post-RA (ra_phi_copy_needed / ra:fwd_diamond),
+     so it carries an implicit untainted definition. */
   uint8_t temp_has_def[(UB_ELIDE_MAX_TEMPS + 7) / 8] = {0};
   for (int i = 0; i < n; i++)
   {
@@ -259,6 +282,9 @@ int tcc_ir_opt_ub_only_body_elide(TCCIRState *ir)
       continue;
     int dpos = TCCIR_DECODE_VREG_POSITION(dvr);
     if (dpos < 0 || dpos >= UB_ELIDE_MAX_TEMPS)
+      continue;
+    IRLiveInterval *dli = tcc_ir_try_get_live_interval(ir, dvr);
+    if (dli && dli->phi_pinned)
       continue;
     temp_has_def[dpos >> 3] |= (uint8_t)(1u << (dpos & 7));
     temp_tainted[dpos >> 3] |= (uint8_t)(1u << (dpos & 7));
