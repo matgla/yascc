@@ -624,3 +624,404 @@ UT_TEST(test_ssa_early_unroll_interlevel_slot_fwd)
   eu_free_ctx(ctx, ir);
   return 0;
 }
+
+/* 9. ssa:loop_const_sim in SSA form: 25-trip diamond loop folded to constant. */
+UT_TEST(test_ssa_loop_const_sim_multi_trip_diamond)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 16;
+
+  /* B0 [0..2]: t0 = 0 (i); t1 = 1 (acc); NOP
+   * B1 [3..4]: i(t2) = phi(B0:t0, B4:t9); acc(t3) = phi(B0:t1, B4:t8);
+   *            CMP t2, #25; JUMPIF >= 14 (B5)
+   * B2 [5..7]: t4 = t2 & 1; CMP t4, #0; JUMPIF == 10 (B3)
+   * B2b[8..9]: t5 = t3 + t2; JUMP 11 (B4)
+   * B3 [10..10]: t6 = t3 ^ t2; (falls into B4)
+   * B4 [11..13]: t8 = phi(B2b:t5, B3:t6); t9 = t2 + 1; JUMP 3 (B1)
+   * B5 [14..14]: RETURN t3 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(0), eu_imm(0), IROP_NONE);             /* 0 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(1), eu_imm(1), IROP_NONE);             /* 1 */
+  eu_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);                /* 2 */
+  eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, eu_tmp(2), eu_imm(25));               /* 3 (B1) */
+  eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(14), eu_imm(UT_GE), IROP_NONE);        /* 4 */
+  eu_add_raw(ir, TCCIR_OP_AND, eu_tmp(4), eu_tmp(2), eu_imm(1));                /* 5 (B2) */
+  eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, eu_tmp(4), eu_imm(0));                /* 6 */
+  eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(10), eu_imm(UT_EQ), IROP_NONE);        /* 7 */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(5), eu_tmp(3), eu_tmp(2));                /* 8 (B2b) */
+  eu_add_raw(ir, TCCIR_OP_JUMP, eu_imm(11), IROP_NONE, IROP_NONE);              /* 9 */
+  eu_add_raw(ir, TCCIR_OP_XOR, eu_tmp(6), eu_tmp(3), eu_tmp(2));                /* 10 (B3) */
+  eu_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);                /* 11 (B4) */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(9), eu_tmp(2), eu_imm(1));                /* 12 */
+  eu_add_raw(ir, TCCIR_OP_JUMP, eu_imm(3), IROP_NONE, IROP_NONE);               /* 13 */
+  eu_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, eu_tmp(3), IROP_NONE);        /* 14 (B5) */
+  ir->compact_instructions[3].is_jump_target = 1;
+  ir->compact_instructions[10].is_jump_target = 1;
+  ir->compact_instructions[11].is_jump_target = 1;
+  ir->compact_instructions[14].is_jump_target = 1;
+
+  IRSSAState *ssa = NULL;
+  IRCFG *cfg = NULL;
+  IRSSAOptCtx *ctx = eu_make_ctx(ir, &ssa, &cfg);
+  int h_preds[2] = {cfg->instr_to_block[0], cfg->instr_to_block[12]};
+  int32_t h_i[2] = {eu_tvr(0), eu_tvr(9)};
+  int32_t h_a[2] = {eu_tvr(1), eu_tvr(8)};
+  eu_add_phi(ssa, cfg->instr_to_block[3], eu_tvr(2), h_i, h_preds, 2);
+  eu_add_phi(ssa, cfg->instr_to_block[3], eu_tvr(3), h_a, h_preds, 2);
+
+  int m_preds[2] = {cfg->instr_to_block[8], cfg->instr_to_block[10]};
+  int32_t m_a[2] = {eu_tvr(5), eu_tvr(6)};
+  eu_add_phi(ssa, cfg->instr_to_block[11], eu_tvr(8), m_a, m_preds, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  int expected = 1;
+  for (int i = 0; i < 25; i++)
+    expected = (i & 1) ? (expected + i) : (expected ^ i);
+
+  UT_ASSERT(ssa_opt_loop_const_sim_ssa(ctx) > 0);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  UT_ASSERT_EQ(eu_has_reachable_cycle(ctx->cfg), 0);
+
+  ssa_opt_cprop(ctx);
+  int found = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_RETURNVALUE) {
+      IROperand s1 = tcc_ir_op_get_src1(ir, q);
+      if (irop_is_immediate(s1) && irop_get_imm32(s1) == expected)
+        found = 1;
+      else {
+        IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, irop_get_vreg(s1));
+        if (vi && vi->def_instr >= 0 &&
+            ir->compact_instructions[vi->def_instr].op == TCCIR_OP_ASSIGN &&
+            tcc_ir_op_src1_imm(ir, &ir->compact_instructions[vi->def_instr]) == expected)
+          found = 1;
+      }
+    }
+  }
+  UT_ASSERT_EQ(found, 1);
+
+  eu_free_ctx(ctx, ir);
+  return 0;
+}
+
+/* 10. ssa:loop_const_sim in SSA form: 2-level nested constant loop simulated outermost-first. */
+UT_TEST(test_ssa_loop_const_sim_nested_2level)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 18;
+
+  /* for (i = 0; i < 12; i++) for (j = 0; j < 10; j++) s = (s * 3 + i) ^ j; */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(0), eu_imm(0), IROP_NONE);             /* 0 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(1), eu_imm(7), IROP_NONE);             /* 1 */
+  eu_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);                /* 2 */
+  eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, eu_tmp(2), eu_imm(12));               /* 3 (B1 outer h) */
+  eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(16), eu_imm(UT_GE), IROP_NONE);        /* 4 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(4), eu_imm(0), IROP_NONE);             /* 5 (B2) */
+  eu_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);                /* 6 */
+  eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, eu_tmp(5), eu_imm(10));               /* 7 (B3 inner h) */
+  eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(14), eu_imm(UT_GE), IROP_NONE);        /* 8 */
+  eu_add_raw(ir, TCCIR_OP_MUL, eu_tmp(7), eu_tmp(6), eu_imm(3));                /* 9 (B4) */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(8), eu_tmp(7), eu_tmp(2));                /* 10 */
+  eu_add_raw(ir, TCCIR_OP_XOR, eu_tmp(9), eu_tmp(8), eu_tmp(5));                /* 11 */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(10), eu_tmp(5), eu_imm(1));               /* 12 */
+  eu_add_raw(ir, TCCIR_OP_JUMP, eu_imm(7), IROP_NONE, IROP_NONE);               /* 13 */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(11), eu_tmp(2), eu_imm(1));               /* 14 (B5) */
+  eu_add_raw(ir, TCCIR_OP_JUMP, eu_imm(3), IROP_NONE, IROP_NONE);               /* 15 */
+  eu_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, eu_tmp(3), IROP_NONE);        /* 16 (B6) */
+  ir->compact_instructions[3].is_jump_target = 1;
+  ir->compact_instructions[7].is_jump_target = 1;
+  ir->compact_instructions[14].is_jump_target = 1;
+  ir->compact_instructions[16].is_jump_target = 1;
+
+  IRSSAState *ssa = NULL;
+  IRCFG *cfg = NULL;
+  IRSSAOptCtx *ctx = eu_make_ctx(ir, &ssa, &cfg);
+  int out_preds[2] = {cfg->instr_to_block[0], cfg->instr_to_block[14]};
+  int32_t out_i[2] = {eu_tvr(0), eu_tvr(11)};
+  int32_t out_s[2] = {eu_tvr(1), eu_tvr(6)};
+  eu_add_phi(ssa, cfg->instr_to_block[3], eu_tvr(2), out_i, out_preds, 2);
+  eu_add_phi(ssa, cfg->instr_to_block[3], eu_tvr(3), out_s, out_preds, 2);
+
+  int in_preds[2] = {cfg->instr_to_block[5], cfg->instr_to_block[9]};
+  int32_t in_j[2] = {eu_tvr(4), eu_tvr(10)};
+  int32_t in_s[2] = {eu_tvr(3), eu_tvr(9)};
+  eu_add_phi(ssa, cfg->instr_to_block[7], eu_tvr(5), in_j, in_preds, 2);
+  eu_add_phi(ssa, cfg->instr_to_block[7], eu_tvr(6), in_s, in_preds, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  uint32_t exp_u = 7;
+  for (uint32_t i = 0; i < 12; i++)
+    for (uint32_t j = 0; j < 10; j++)
+      exp_u = (exp_u * 3u + i) ^ j;
+
+  UT_ASSERT(ssa_opt_loop_const_sim_ssa(ctx) > 0);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  UT_ASSERT_EQ(eu_has_reachable_cycle(ctx->cfg), 0);
+
+  ssa_opt_cprop(ctx);
+  int found = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_RETURNVALUE) {
+      IROperand s1 = tcc_ir_op_get_src1(ir, q);
+      if (irop_is_immediate(s1) && (uint32_t)irop_get_imm32(s1) == exp_u)
+        found = 1;
+      else {
+        IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, irop_get_vreg(s1));
+        if (vi && vi->def_instr >= 0 &&
+            ir->compact_instructions[vi->def_instr].op == TCCIR_OP_ASSIGN &&
+            (uint32_t)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[vi->def_instr]) == exp_u)
+          found = 1;
+      }
+    }
+  }
+  UT_ASSERT_EQ(found, 1);
+
+  eu_free_ctx(ctx, ir);
+  return 0;
+}
+
+/* 11. ssa:loop_const_sim in SSA form: narrow unsigned byte sign preserved & memory refused. */
+UT_TEST(test_ssa_loop_const_sim_narrow_and_memory_guard)
+{
+  /* Part A: narrow uint8_t temp (254) carried out of a 20-trip loop keeps is_unsigned=1. */
+  {
+    TCCIRState *ir = utb_new();
+    ir->next_temporary_variable = 10;
+    IROperand t0 = eu_tmp(0);
+    IROperand t1_u8 = utb_unsigned(utb_temp(1, IROP_BTYPE_INT8));
+    IROperand t2 = eu_tmp(2);
+    IROperand t3_u8 = utb_unsigned(utb_temp(3, IROP_BTYPE_INT8));
+    IROperand t4_u8 = utb_unsigned(utb_temp(4, IROP_BTYPE_INT8));
+    IROperand t5 = eu_tmp(5);
+
+    eu_add_raw(ir, TCCIR_OP_ASSIGN, t0, eu_imm(0), IROP_NONE);                  /* 0 */
+    eu_add_raw(ir, TCCIR_OP_ASSIGN, t1_u8, irop_make_imm32(-1, 250, IROP_BTYPE_INT8), IROP_NONE); /* 1 */
+    eu_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);              /* 2 */
+    eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, t2, eu_imm(20));                    /* 3 (B1) */
+    eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(8), eu_imm(UT_GE), IROP_NONE);       /* 4 */
+    eu_add_raw(ir, TCCIR_OP_ASSIGN, t4_u8, irop_make_imm32(-1, 254, IROP_BTYPE_INT8), IROP_NONE); /* 5 (B2) */
+    eu_add_raw(ir, TCCIR_OP_ADD, t5, t2, eu_imm(1));                            /* 6 */
+    eu_add_raw(ir, TCCIR_OP_JUMP, eu_imm(3), IROP_NONE, IROP_NONE);             /* 7 */
+    eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(6), t3_u8, IROP_NONE);               /* 8 (B3) */
+    eu_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, eu_tmp(6), IROP_NONE);      /* 9 */
+    ir->compact_instructions[3].is_jump_target = 1;
+    ir->compact_instructions[8].is_jump_target = 1;
+
+    IRSSAState *ssa = NULL;
+    IRCFG *cfg = NULL;
+    IRSSAOptCtx *ctx = eu_make_ctx(ir, &ssa, &cfg);
+    int preds[2] = {cfg->instr_to_block[0], cfg->instr_to_block[5]};
+    int32_t ivs[2] = {eu_tvr(0), eu_tvr(5)};
+    int32_t uvs[2] = {utb_vreg(t1_u8), utb_vreg(t4_u8)};
+    eu_add_phi(ssa, cfg->instr_to_block[3], eu_tvr(2), ivs, preds, 2);
+    IRPhiNode *uphi = eu_add_phi(ssa, cfg->instr_to_block[3], utb_vreg(t3_u8), uvs, preds, 2);
+    uphi->btype = IROP_BTYPE_INT8;
+    uphi->is_unsigned = 1;
+    tcc_ir_ssa_opt_rebuild(ctx);
+
+    UT_ASSERT(ssa_opt_loop_const_sim_ssa(ctx) > 0);
+    UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+    UT_ASSERT_EQ(eu_has_reachable_cycle(ctx->cfg), 0);
+
+    /* Residual definition feeding B3's read must carry is_unsigned=1 and value 254. */
+    int ok_u8 = 0;
+    for (int i = 0; i < ir->next_instruction_index; i++) {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (q->op == TCCIR_OP_ASSIGN && irop_get_vreg(tcc_ir_op_get_dest(ir, q)) == eu_tvr(6)) {
+        IROperand s1 = tcc_ir_op_get_src1(ir, q);
+        IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, irop_get_vreg(s1));
+        if (vi && vi->def_instr >= 0) {
+          IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
+          IROperand dd = tcc_ir_op_get_dest(ir, dq);
+          if (dd.is_unsigned == 1 && (tcc_ir_op_src1_imm(ir, dq) & 0xff) == 254)
+            ok_u8 = 1;
+        }
+      }
+    }
+    UT_ASSERT_EQ(ok_u8, 1);
+    eu_free_ctx(ctx, ir);
+  }
+
+  /* Part B: loop writing stack memory is declined (returns 0). */
+  {
+    TCCIRState *ir = utb_new();
+    ir->next_temporary_variable = 8;
+    IROperand slot = irop_make_stackoff(-1, -8, 1, 0, I32);
+    eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(0), eu_imm(0), IROP_NONE);           /* 0 */
+    eu_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);              /* 1 */
+    eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, eu_tmp(1), eu_imm(20));             /* 2 (B1) */
+    eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(7), eu_imm(UT_GE), IROP_NONE);       /* 3 */
+    eu_add_raw(ir, TCCIR_OP_STORE, slot, eu_tmp(1), IROP_NONE);                 /* 4 (B2) */
+    eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(2), eu_tmp(1), eu_imm(1));              /* 5 */
+    eu_add_raw(ir, TCCIR_OP_JUMP, eu_imm(2), IROP_NONE, IROP_NONE);             /* 6 */
+    eu_add_raw(ir, TCCIR_OP_RETURNVOID, IROP_NONE, IROP_NONE, IROP_NONE);       /* 7 (B3) */
+    ir->compact_instructions[2].is_jump_target = 1;
+    ir->compact_instructions[7].is_jump_target = 1;
+
+    IRSSAState *ssa = NULL;
+    IRCFG *cfg = NULL;
+    IRSSAOptCtx *ctx = eu_make_ctx(ir, &ssa, &cfg);
+    int preds[2] = {cfg->instr_to_block[0], cfg->instr_to_block[4]};
+    int32_t ivs[2] = {eu_tvr(0), eu_tvr(2)};
+    eu_add_phi(ssa, cfg->instr_to_block[2], eu_tvr(1), ivs, preds, 2);
+    tcc_ir_ssa_opt_rebuild(ctx);
+
+    UT_ASSERT_EQ(ssa_opt_loop_const_sim_ssa(ctx), 0);
+    UT_ASSERT_EQ(eu_has_reachable_cycle(ctx->cfg), 1);
+    eu_free_ctx(ctx, ir);
+  }
+  return 0;
+}
+
+/* 12. Regression for shuffled-block promoted-var narrow btype (212_fuzz shuffle=7):
+ * ASSIGN/PHI register transfers keep full 32-bit values even when tagged INT8,
+ * while LOAD from a non-immediate INT8 register source still extends by src1. */
+UT_TEST(test_ssa_loop_const_sim_narrow_phi_btype_32bit_value)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 14;
+  IROperand t0 = eu_tmp(0);
+  IROperand t1_i8 = utb_unsigned(utb_temp(1, IROP_BTYPE_INT8));
+  IROperand t2 = eu_tmp(2);
+  IROperand t3 = eu_tmp(3);
+  IROperand t4_i8 = utb_unsigned(utb_temp(4, IROP_BTYPE_INT8));
+  IROperand t5 = eu_tmp(5);
+  IROperand t6 = eu_tmp(6);
+  IROperand t7 = eu_tmp(7);
+  IROperand t8_s8 = utb_temp(8, IROP_BTYPE_INT8);
+  IROperand t9 = eu_tmp(9);
+  IROperand t10 = eu_tmp(10);
+
+  /* B0 [0..3]: t0 = 0; t1_i8 = 1662366621; t2 = 0; NOP
+   * B1 [4..5]: i(t3)=phi(B0:t0, B2:t10); u(t4_i8)=phi(B0:t1_i8, B2:t7); acc(t5)=phi(B0:t2, B2:t9);
+   *            CMP t3, #20; JUMPIF >= 12 (B3)
+   * B2 [6..11]: t6 = t4_i8 XOR #0x12345678; t8_s8 = LOAD(t6 as signed INT8);
+   *             t9 = t5 + t8_s8; t7 = t6 + #1; t10 = t3 + #1; JUMP 4
+   * B3 [12..12]: RETURN t5 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, t0, eu_imm(0), IROP_NONE);                                     /* 0 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, t1_i8, irop_make_imm32(-1, 1662366621, IROP_BTYPE_INT8), IROP_NONE); /* 1 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, t2, eu_imm(0), IROP_NONE);                                     /* 2 */
+  eu_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);                                 /* 3 */
+  eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, t3, eu_imm(20));                                       /* 4 (B1) */
+  eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(12), eu_imm(UT_GE), IROP_NONE);                         /* 5 */
+  eu_add_raw(ir, TCCIR_OP_XOR, t6, t4_i8, eu_imm(0x12345678));                                   /* 6 (B2) */
+  eu_add_raw(ir, TCCIR_OP_LOAD, t8_s8, utb_temp(6, IROP_BTYPE_INT8), IROP_NONE);                 /* 7 */
+  eu_add_raw(ir, TCCIR_OP_ADD, t9, t5, t8_s8);                                                   /* 8 */
+  eu_add_raw(ir, TCCIR_OP_ADD, t7, t6, eu_imm(1));                                               /* 9 */
+  eu_add_raw(ir, TCCIR_OP_ADD, t10, t3, eu_imm(1));                                              /* 10 */
+  eu_add_raw(ir, TCCIR_OP_JUMP, eu_imm(4), IROP_NONE, IROP_NONE);                                /* 11 */
+  eu_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, t5, IROP_NONE);                                /* 12 (B3) */
+  ir->compact_instructions[4].is_jump_target = 1;
+  ir->compact_instructions[12].is_jump_target = 1;
+
+  IRSSAState *ssa = NULL;
+  IRCFG *cfg = NULL;
+  IRSSAOptCtx *ctx = eu_make_ctx(ir, &ssa, &cfg);
+  int preds[2] = {cfg->instr_to_block[0], cfg->instr_to_block[6]};
+  int32_t ivs[2] = {eu_tvr(0), eu_tvr(10)};
+  int32_t uvs[2] = {utb_vreg(t1_i8), eu_tvr(7)};
+  int32_t avs[2] = {eu_tvr(2), eu_tvr(9)};
+  eu_add_phi(ssa, cfg->instr_to_block[4], eu_tvr(3), ivs, preds, 2);
+  IRPhiNode *uphi = eu_add_phi(ssa, cfg->instr_to_block[4], utb_vreg(t4_i8), uvs, preds, 2);
+  uphi->btype = IROP_BTYPE_INT8;
+  uphi->is_unsigned = 1;
+  eu_add_phi(ssa, cfg->instr_to_block[4], eu_tvr(5), avs, preds, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  uint32_t u = 1662366621u;
+  uint32_t acc = 0;
+  for (int i = 0; i < 20; i++) {
+    uint32_t x = u ^ 0x12345678u;
+    int32_t ext = (int8_t)(uint8_t)x;
+    acc = (uint32_t)((int32_t)acc + ext);
+    u = x + 1u;
+  }
+
+  UT_ASSERT(ssa_opt_loop_const_sim_ssa(ctx) > 0);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  UT_ASSERT_EQ(eu_has_reachable_cycle(ctx->cfg), 0);
+
+  ssa_opt_cprop(ctx);
+  uint32_t got = 0;
+  int found = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_RETURNVALUE) {
+      IROperand s1 = tcc_ir_op_get_src1(ir, q);
+      if (irop_is_immediate(s1)) {
+        got = (uint32_t)irop_get_imm32(s1);
+        found = 1;
+      } else {
+        IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, irop_get_vreg(s1));
+        if (vi && vi->def_instr >= 0 &&
+            ir->compact_instructions[vi->def_instr].op == TCCIR_OP_ASSIGN) {
+          got = (uint32_t)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[vi->def_instr]);
+          found = 1;
+        }
+      }
+    }
+  }
+  UT_ASSERT_EQ(found, 1);
+  UT_ASSERT_EQ((int32_t)got, (int32_t)acc);
+
+  /* Also ensure u itself was not truncated to 8 bits on trip 0: if we return t4_i8
+   * on a fresh 1-trip copy, u after 1 trip is (1662366621 ^ 0x12345678) + 1. */
+  eu_free_ctx(ctx, ir);
+
+  ir = utb_new();
+  ir->next_temporary_variable = 10;
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, t0, eu_imm(0), IROP_NONE);                                     /* 0 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, t1_i8, irop_make_imm32(-1, 1662366621, IROP_BTYPE_INT8), IROP_NONE); /* 1 */
+  eu_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);                                 /* 2 */
+  eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, t3, eu_imm(20));                                       /* 3 (B1) */
+  eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(9), eu_imm(UT_GE), IROP_NONE);                          /* 4 */
+  eu_add_raw(ir, TCCIR_OP_SHR, t6, t4_i8, eu_imm(16));                                           /* 5 (B2) */
+  eu_add_raw(ir, TCCIR_OP_XOR, t7, t4_i8, t6);                                                   /* 6 */
+  eu_add_raw(ir, TCCIR_OP_ADD, t5, t3, eu_imm(1));                                               /* 7 */
+  eu_add_raw(ir, TCCIR_OP_JUMP, eu_imm(3), IROP_NONE, IROP_NONE);                                /* 8 */
+  eu_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, t4_i8, IROP_NONE);                             /* 9 (B3) */
+  ir->compact_instructions[3].is_jump_target = 1;
+  ir->compact_instructions[9].is_jump_target = 1;
+
+  ctx = eu_make_ctx(ir, &ssa, &cfg);
+  int preds2[2] = {cfg->instr_to_block[0], cfg->instr_to_block[5]};
+  int32_t ivs2[2] = {eu_tvr(0), eu_tvr(5)};
+  int32_t uvs2[2] = {utb_vreg(t1_i8), eu_tvr(7)};
+  eu_add_phi(ssa, cfg->instr_to_block[3], eu_tvr(3), ivs2, preds2, 2);
+  uphi = eu_add_phi(ssa, cfg->instr_to_block[3], utb_vreg(t4_i8), uvs2, preds2, 2);
+  uphi->btype = IROP_BTYPE_INT8;
+  uphi->is_unsigned = 1;
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  u = 1662366621u;
+  for (int i = 0; i < 20; i++)
+    u ^= (u >> 16);
+
+  UT_ASSERT(ssa_opt_loop_const_sim_ssa(ctx) > 0);
+  ssa_opt_cprop(ctx);
+  found = 0;
+  got = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_RETURNVALUE) {
+      IROperand s1 = tcc_ir_op_get_src1(ir, q);
+      if (irop_is_immediate(s1)) {
+        got = (uint32_t)irop_get_imm32(s1);
+        found = 1;
+      } else {
+        IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, irop_get_vreg(s1));
+        if (vi && vi->def_instr >= 0 &&
+            ir->compact_instructions[vi->def_instr].op == TCCIR_OP_ASSIGN) {
+          got = (uint32_t)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[vi->def_instr]);
+          found = 1;
+        }
+      }
+    }
+  }
+  UT_ASSERT_EQ(found, 1);
+  UT_ASSERT_EQ((int32_t)got, (int32_t)u);
+
+  eu_free_ctx(ctx, ir);
+  return 0;
+}

@@ -414,7 +414,6 @@ static void lay_out_order_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa
 
   IRCFG *new_cfg = tcc_ir_cfg_build_keep(ir, keep, total_nb);
   tcc_ir_cfg_compute_dominators(new_cfg);
-  tcc_ir_cfg_compute_dom_frontiers(new_cfg);
   if (new_cfg->num_blocks != total_nb) {
     const int nnb = new_cfg->num_blocks;
     int *in_b = tcc_malloc(sizeof(int) * (size_t)total_nb);

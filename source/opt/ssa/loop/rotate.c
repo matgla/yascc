@@ -1337,7 +1337,6 @@ static void rot_materialize_epilogue_void(IRSSAOptCtx *ctx)
   }
   IRCFG *new_cfg = tcc_ir_cfg_build_keep(ir, keep, nb + 1);
   tcc_ir_cfg_compute_dominators(new_cfg);
-  tcc_ir_cfg_compute_dom_frontiers(new_cfg);
   if (new_cfg->num_blocks == nb + 1) {
     ctx->ssa->block_phis = tcc_realloc(ctx->ssa->block_phis, sizeof(IRPhiNode *) * (size_t)new_cfg->num_blocks);
     ctx->ssa->block_phis[nb] = NULL;
@@ -1507,7 +1506,10 @@ int ssa_opt_rotate(IRSSAOptCtx *ctx)
   if (!ctx || !ctx->ir || !ctx->cfg || !ctx->ssa)
     return 0;
   TCCIRState *ir = ctx->ir;
-  if (ir->func_has_asm_goto || ctx->cfg->label_block || ctx->cfg->num_blocks <= 1)
+  if (ir->func_has_asm_goto || ctx->cfg->label_block)
+    return 0;
+  ssa_opt_refresh_cfg(ctx);
+  if (!ssa_opt_cfg_has_loop(ctx->cfg))
     return 0;
 
   rot_materialize_epilogue_void(ctx);

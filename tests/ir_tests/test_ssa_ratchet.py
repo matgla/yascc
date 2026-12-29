@@ -33,7 +33,7 @@ FLAT_MIDDLE = set("""
 sret_nrvo
 block_copy_init small_memset_to_store small_global_memset_to_store ssa:mem_init ssa:cfg_cleanup
 ssa:stack_addr_simplify ssa:reroll ssa:licm ssa:licm_global_load ssa:licm_field_ptr
-ssa:loop_guard_elim ssa:bounds_iv ssa:first_iter_exit ssa:ptr_iv_exit_subst ssa:loop_const_sim
+ssa:loop_guard_elim ssa:bounds_iv ssa:first_iter_exit ssa:ptr_iv_exit_subst
 ssa:iv_strength_reduction ssa:loop_unroll_partial sra param_home_fwd
 """.split())
 

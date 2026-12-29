@@ -149,7 +149,6 @@ static void eu_materialize_epilogue_void(IRSSAOptCtx *ctx)
   }
   IRCFG *new_cfg = tcc_ir_cfg_build_keep(ir, keep, nb + 1);
   tcc_ir_cfg_compute_dominators(new_cfg);
-  tcc_ir_cfg_compute_dom_frontiers(new_cfg);
   if (new_cfg->num_blocks == nb + 1) {
     ctx->ssa->block_phis = tcc_realloc(ctx->ssa->block_phis,
                                        sizeof(IRPhiNode *) * (size_t)new_cfg->num_blocks);
@@ -216,6 +215,9 @@ static void eu_materialize_epilogue_void(IRSSAOptCtx *ctx)
 static int eu_resolve_const_i32(IRSSAOptCtx *ctx, int32_t vr, int32_t *out)
 {
   TCCIRState *ir = ctx->ir;
+  uint8_t load_bt[6];
+  uint8_t load_uns[6];
+  int nloads = 0;
   for (int hop = 0; hop < 6; hop++) {
     if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
       return 0;
@@ -234,16 +236,24 @@ static int eu_resolve_const_i32(IRSSAOptCtx *ctx, int32_t vr, int32_t *out)
       return 0;
     if (irop_is_immediate(s) && !s.is_lval) {
       int32_t v = (int32_t)irop_get_imm64_ex(ir, s);
-      if (dbt == IROP_BTYPE_INT8)
-        v = d.is_unsigned ? (int32_t)(uint8_t)v : (int32_t)(int8_t)v;
-      else if (dbt == IROP_BTYPE_INT16)
-        v = d.is_unsigned ? (int32_t)(uint16_t)v : (int32_t)(int16_t)v;
+      for (int k = nloads - 1; k >= 0; k--) {
+        if (load_bt[k] == IROP_BTYPE_INT8)
+          v = load_uns[k] ? (int32_t)(uint8_t)v : (int32_t)(int8_t)v;
+        else if (load_bt[k] == IROP_BTYPE_INT16)
+          v = load_uns[k] ? (int32_t)(uint16_t)v : (int32_t)(int16_t)v;
+      }
       *out = v;
       return 1;
     }
+    int sbt = irop_get_btype(s);
     if (irop_get_tag(s) != IROP_TAG_VREG || s.is_lval || irop_is_llocal(s) || irop_is_sym(s) ||
-        irop_get_btype(s) != IROP_BTYPE_INT32)
+        (sbt != IROP_BTYPE_INT32 && sbt != IROP_BTYPE_INT16 && sbt != IROP_BTYPE_INT8))
       return 0;
+    if (dq->op == TCCIR_OP_LOAD && (sbt == IROP_BTYPE_INT8 || sbt == IROP_BTYPE_INT16)) {
+      load_bt[nloads] = (uint8_t)sbt;
+      load_uns[nloads] = (uint8_t)s.is_unsigned;
+      nloads++;
+    }
     vr = irop_get_vreg(s);
   }
   return 0;
@@ -1288,6 +1298,10 @@ static int eu_try_counted_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
     if (nchain != member_cnt || chain[nchain - 1] != l)
       return 0;
   }
+
+  for (int ci = 1; ci < nchain; ci++)
+    if (ctx->ssa->block_phis[chain[ci]])
+      return 0;
 
   /* Collect header-PHI induction variables. */
   EuIV ivs[MAX_IV];
@@ -2377,17 +2391,20 @@ static int eu_try_midexit_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
   if (!li->is_leaf || li->noutside != 1 || li->single_outside < 0 ||
       li->real_insns > EU_MAX_SPAN)
     return 0;
-  int for_layout = (li->latch < 0);
-  for (int b = 0; b < cfg->num_blocks && !for_layout; b++) {
-    if (!member[b])
-      continue;
-    if (cfg->blocks[b].start_idx < cfg->blocks[h].start_idx ||
-        cfg->blocks[b].start_idx > cfg->blocks[li->latch].start_idx)
-      for_layout = 1;
+  int h_has_exit = 0, h_goes_to_latch = 0;
+  for (int s = 0; s < cfg->blocks[h].num_succs; s++) {
+    int sb = cfg->blocks[h].succs[s];
+    if (sb >= 0 && sb < cfg->num_blocks && !member[sb])
+      h_has_exit = 1;
+    if (sb == li->latch)
+      h_goes_to_latch = 1;
   }
+  int for_layout = (li->latch < 0) ||
+                   (li->latch != h && h_has_exit && !h_goes_to_latch &&
+                    cfg->blocks[li->latch].num_succs == 1);
   if (for_layout && tcc_state && TCC_OPT(tcc_state, optimize_size))
     return 0;
-  if (!eu_body_may_midexit(ctx, member, li->is_nested))
+  if (for_layout && !eu_body_may_midexit(ctx, member, li->is_nested))
     return 0;
 
   /* Verify every instruction in `member[]` is legal to clone, and match
@@ -2573,7 +2590,10 @@ int ssa_opt_early_unroll_ssa(IRSSAOptCtx *ctx)
   if (!ctx || !ctx->ir || !ctx->cfg || !ctx->ssa)
     return 0;
   TCCIRState *ir = ctx->ir;
-  if (ir->func_has_asm_goto || ctx->cfg->label_block || ctx->cfg->num_blocks <= 1)
+  if (ir->func_has_asm_goto || ctx->cfg->label_block)
+    return 0;
+  ssa_opt_refresh_cfg(ctx);
+  if (!ssa_opt_cfg_has_loop(ctx->cfg))
     return 0;
   for (int i = 0; i < ir->next_instruction_index; i++) {
     TccIrOp op = ir->compact_instructions[i].op;

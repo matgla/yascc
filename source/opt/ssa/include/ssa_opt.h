@@ -133,6 +133,28 @@ int tcc_ir_ssa_opt_ptr_silent_store(IRSSAOptCtx *ctx);
 /* Run only the target-specific generators registered via
  * tcc_ir_ssa_opt_register_target. Iterates a few times for convergence. */
 int tcc_ir_ssa_opt_run_target(IRSSAOptCtx *ctx);
+void tcc_ir_opt_run_ssa_early_ctx(IRSSAOptCtx *ctx);
+void tcc_ir_opt_run_ssa_early_interlevel_ctx(IRSSAOptCtx *ctx);
+int ssa_opt_refresh_cfg(IRSSAOptCtx *ctx);
+
+static inline int ssa_opt_cfg_has_loop(IRCFG *cfg)
+{
+  if (!cfg || cfg->num_blocks <= 1)
+    return 0;
+  if (!cfg->dom_tin)
+    tcc_ir_cfg_compute_dominators(cfg);
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    if (cfg->dom_tin[b] < 0)
+      continue;
+    const IRBasicBlock *bb = &cfg->blocks[b];
+    for (int s = 0; s < bb->num_succs; s++) {
+      int sb = bb->succs[s];
+      if (sb >= 0 && sb < cfg->num_blocks && tcc_ir_cfg_dominates(cfg, sb, b))
+        return 1;
+    }
+  }
+  return 0;
+}
 
 /* Run a generator table over all instructions */
 int ssa_opt_run_gens(IRSSAOptCtx *ctx, const IRSSAOptGen *gens, int count);
@@ -258,6 +280,7 @@ int ssa_opt_ptr_iv_exit_subst(struct TCCIRState *ir);
  * (lcs_fold_region).  Flat IR, right after ssa_opt_ptr_iv_exit_subst.
  * Gated by opt_loop_unroll (-O2).  See docs/plan_legacy_loop_const_sim_ssa.md. */
 int ssa_opt_loop_const_sim(struct TCCIRState *ir);
+int ssa_opt_loop_const_sim_ssa(struct IRSSAOptCtx *ctx);
 
 /* Loop unrolling / constant-trip elimination (ssa:loop_unroll).  Per natural
  * loop (innermost-first), runs the shared mutators try_eliminate_loop ->

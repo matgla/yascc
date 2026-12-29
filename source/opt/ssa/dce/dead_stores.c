@@ -366,6 +366,8 @@ typedef struct SdsState
   SdsCand *cands;
   int ncands, cands_cap;
   int *instr_cand; /* instruction index -> cand index, or -1 */
+  int *instr_ssa_blk; /* instruction index -> head of SSA blocks starting here */
+  int *ssa_blk_next;
 
   int nbits, nwords;
   uint32_t mask_globals[SDS_MAX_WORDS];
@@ -1291,10 +1293,12 @@ static void sds_gen_classified_read(const SdsState *s, int cls, int r, int64_t l
       }
     } else {
       sds_root_set_all(rt, live);
-      if (rt->kind == SDS_ROOT_FRAME && !rt->sym) {
+      if (rt->kind == SDS_ROOT_FRAME && !rt->sym &&
+          (s->ir->frame_obj_count == 0 || rt->id == 1 || rt->may_ambig)) {
         for (int i = 0; i < s->nactive_frame_roots; i++) {
           int k = s->active_frame_roots[i];
-          if (k != r)
+          if (k != r &&
+              (s->ir->frame_obj_count == 0 || s->roots[k].id == 1 || s->roots[k].may_ambig))
             sds_root_set_all(&s->roots[k], live);
         }
       }
@@ -1407,7 +1411,25 @@ static void sds_nop_call_and_params(IRSSAOptCtx *ctx, int call_idx, int call_id)
   ssa_opt_nop_instr(ctx, call_idx);
 }
 
-static int sds_transfer_instr(SdsState *s, int i, uint32_t *live, int do_delete)
+static void sds_transfer_phis_at_instr(const SdsState *s, int i, uint32_t *live)
+{
+  if (!s->instr_ssa_blk || s->nactive_ptr_roots <= 0)
+    return;
+  for (int sb = s->instr_ssa_blk[i]; sb >= 0; sb = s->ssa_blk_next[sb]) {
+    for (IRPhiNode *phi = s->ctx->ssa->block_phis[sb]; phi; phi = phi->next) {
+      int32_t dvr = phi->dest_vreg;
+      if (dvr < 0 || TCCIR_DECODE_VREG_TYPE(dvr) != TCCIR_VREG_TYPE_TEMP)
+        continue;
+      for (int k = 0; k < s->nactive_ptr_roots; k++) {
+        int r = s->active_ptr_roots[k];
+        if (s->roots[r].id == dvr || s->roots[r].idx_vr == dvr)
+          sds_root_set_all(&s->roots[r], live);
+      }
+    }
+  }
+}
+
+static int sds_transfer_instr_body(SdsState *s, int i, uint32_t *live, int do_delete)
 {
   TCCIRState *ir = s->ir;
   IRQuadCompact *q = &ir->compact_instructions[i];
@@ -1733,6 +1755,13 @@ static int sds_transfer_instr(SdsState *s, int i, uint32_t *live, int do_delete)
   return 0;
 }
 
+static int sds_transfer_instr(SdsState *s, int i, uint32_t *live, int do_delete)
+{
+  int ch = sds_transfer_instr_body(s, i, live, do_delete);
+  sds_transfer_phis_at_instr(s, i, live);
+  return ch;
+}
+
 /* ============================================================================
  * One Full Round of Unified Backward Dead-Store Analysis + Elimination
  * ============================================================================ */
@@ -1859,6 +1888,25 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
   for (int i = 0; i < s.nvar; i++) { s.pt_var[i] = SDS_PT_UNSET; s.var_to_root[i] = -1; }
   for (int i = 0; i < s.nparam; i++) { s.pt_param[i] = SDS_PT_EXT; s.param_to_root[i] = -1; }
   for (int i = 0; i < n; i++) s.instr_cand[i] = -1;
+  if (ctx->ssa && ctx->ssa->block_phis && ctx->ssa->cfg && ctx->ssa->cfg->num_blocks > 0) {
+    int snb = ctx->ssa->cfg->num_blocks;
+    s.instr_ssa_blk = tcc_malloc((size_t)n * sizeof(int));
+    s.ssa_blk_next = tcc_malloc((size_t)snb * sizeof(int));
+    for (int i = 0; i < n; i++)
+      s.instr_ssa_blk[i] = -1;
+    for (int sb = 0; sb < snb; sb++) {
+      s.ssa_blk_next[sb] = -1;
+      if (!ctx->ssa->block_phis[sb])
+        continue;
+      int pos = ctx->ssa->cfg->blocks[sb].start_idx;
+      if (pos < 0)
+        pos = 0;
+      else if (pos >= n)
+        pos = n - 1;
+      s.ssa_blk_next[sb] = s.instr_ssa_blk[pos];
+      s.instr_ssa_blk[pos] = sb;
+    }
+  }
 
   /* Scan parameter redefinitions and address-taken parameters. */
   for (int i = 0; i < n; i++) {
@@ -2481,6 +2529,8 @@ cleanup:
   tcc_free(s.active_frame_roots);
   tcc_free(s.cands);
   tcc_free(s.instr_cand);
+  tcc_free(s.instr_ssa_blk);
+  tcc_free(s.ssa_blk_next);
   tcc_free(s.pt_tmp);
   tcc_free(s.pt_var);
   tcc_free(s.pt_param);

@@ -2440,6 +2440,88 @@ UT_TEST(test_dce_dead_pre_inf_loop)
 }
 
 /* ========================================================================
+ * Regression (532_unreachable_branches uleb under TCC_SHUFFLE_BLOCKS=2):
+ * STORE_INDEXED keyed on an SSA PHI index must NOT be killed by a later
+ * STORE_INDEXED using the same PHI vreg across an iteration that redefines
+ * the PHI at block entry.
+ * ======================================================================== */
+
+UT_TEST(test_dce_preserves_store_indexed_across_phi_index_redef)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/5, /*temps=*/10);
+  c.ir->next_parameter = 2;
+
+  /* B0 [0..1]: T7 = 0; JMP 6 (B3)
+   * B1 [2..3]: T8 = T6 + 1; JMP 6 (B3)
+   * B2 [4..5]: P1[T6] = T5 (byte); JMP 2 (B1)
+   * B3 [6..9]: T6 = PHI(B0:T7, B1:T8); T0 = P0 & 127; T1 = P0 >> 7; P0 = T1;
+   *            CMP P0, #0; JUMPIF != 4 (B2)
+   * B4 [12..14]: P1[T6] = T0 (byte); T3 = T6 + 1; RETURN T3 */
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(7, I32), utb_imm(0, I32));          /* 0 */
+  ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(7, I32), UTB_NONE);                    /* 1 */
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(8, I32), utb_temp(6, I32), utb_imm(1, I32)); /* 2 */
+  ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(7, I32), UTB_NONE);                    /* 3 */
+  ssa_add_instr3(&c, TCCIR_OP_OR, utb_temp(5, I32), utb_temp(0, I32), utb_imm(128, I32)); /* 4 */
+  int loop_store = ssa_add_instr4(&c, TCCIR_OP_STORE_INDEXED,
+                                  utb_param(1, IROP_BTYPE_INT8),
+                                  utb_temp(5, IROP_BTYPE_INT8),
+                                  utb_temp(6, I32),
+                                  utb_imm(0, I32));                               /* 5 */
+  ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(2, I32), UTB_NONE);                    /* 6 */
+  ssa_add_instr3(&c, TCCIR_OP_AND, utb_temp(0, I32), utb_param(0, I32), utb_imm(127, I32)); /* 7 */
+  ssa_add_instr3(&c, TCCIR_OP_SHR, utb_temp(1, I32), utb_param(0, I32), utb_imm(7, I32));   /* 8 */
+  ssa_add_instr(&c, TCCIR_OP_STORE, utb_param(0, I32), utb_temp(1, I32));                   /* 9 */
+  ssa_add_instr3(&c, TCCIR_OP_CMP, UTB_NONE, utb_param(0, I32), utb_imm(0, I32));           /* 10 */
+  ssa_add_instr3(&c, TCCIR_OP_JUMPIF, utb_imm(4, I32), utb_imm(0x95 /* TOK_NE */, I32), UTB_NONE); /* 11 */
+  int exit_store = ssa_add_instr4(&c, TCCIR_OP_STORE_INDEXED,
+                                  utb_param(1, IROP_BTYPE_INT8),
+                                  utb_temp(0, IROP_BTYPE_INT8),
+                                  utb_temp(6, I32),
+                                  utb_imm(0, I32));                               /* 12 */
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(3, I32), utb_temp(6, I32), utb_imm(1, I32));    /* 13 */
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(3, I32));            /* 14 */
+
+  c.ir->compact_instructions[2].is_jump_target = 1;
+  c.ir->compact_instructions[4].is_jump_target = 1;
+  c.ir->compact_instructions[7].is_jump_target = 1;
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  int b3 = c.cfg->instr_to_block[7];
+  int b0 = c.cfg->instr_to_block[0];
+  int b1 = c.cfg->instr_to_block[2];
+  IRPhiNode *phi = tcc_mallocz(sizeof(*phi));
+  phi->dest_vreg = utb_vreg(utb_temp(6, I32));
+  phi->btype = IROP_BTYPE_INT32;
+  phi->num_operands = 2;
+  phi->cap_operands = 2;
+  phi->operands = tcc_mallocz(2 * sizeof(*phi->operands));
+  phi->operands[0].pred_block = b0;
+  phi->operands[0].vreg = utb_vreg(utb_temp(7, I32));
+  phi->operands[1].pred_block = b1;
+  phi->operands[1].vreg = utb_vreg(utb_temp(8, I32));
+  phi->next = c.ssa->block_phis[b3];
+  c.ssa->block_phis[b3] = phi;
+
+  c.ctx = tcc_mallocz(sizeof(*c.ctx));
+  tcc_ir_ssa_opt_init(c.ctx, c.ir, c.ssa, c.cfg);
+
+  static TCCState st;
+  memset(&st, 0, sizeof(st));
+  st.optimize = 2;
+  st.opt_dce = 1;
+  st.opt_dead_store = 1;
+  tcc_enter_state(&st);
+  ssa_opt_dce(c.ctx);
+  tcc_exit_state(&st);
+  UT_ASSERT_EQ(utb_op(c.ir, loop_store), TCCIR_OP_STORE_INDEXED);
+  UT_ASSERT_EQ(utb_op(c.ir, exit_store), TCCIR_OP_STORE_INDEXED);
+
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+/* ========================================================================
  * Suite registration
  * ======================================================================== */
 

@@ -123,6 +123,7 @@ void tcc_ir_opt_run_ssa_pipeline(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
     }
     tcc_ir_dump_after_pass(ir, "ssa:memmove_global_fwd");
     tcc_ir_ssa_opt_free(&ssa_opt_ctx);
+    cfg = ssa->cfg;
   }
   ssa_opt_strip_pad_nops(ir, cfg, ssa);
   tcc_ir_dump_ssa_after_pass(ir, ssa, "ssa_phi_opt");
@@ -196,6 +197,7 @@ enum
   SSA_SLOT_dup_diamond,
   SSA_SLOT_pure_call_cse,
   SSA_SLOT_phi_simplify,
+  SSA_SLOT_loop_const_sim,
   SSA_SLOT_dead_loop,
   SSA_SLOT_decrement_to_zero,
   SSA_SLOT_stack_deref_fold,
@@ -218,7 +220,8 @@ enum
   SG_VRP,        /* -fopt-vrp */
   SG_O1,         /* optimize > 0 */
   SG_O2,         /* optimize >= 2 */
-  SG_O1_SLFWD    /* optimize > 0 and -fopt-store-load-fwd */
+  SG_O1_SLFWD,   /* optimize > 0 and -fopt-store-load-fwd */
+  SG_UNROLL      /* -fopt-loop-unroll */
 };
 
 static int ssa_gate_open(int gate)
@@ -232,6 +235,7 @@ static int ssa_gate_open(int gate)
   case SG_O1: return TCC_OPT(tcc_state, optimize) > 0;
   case SG_O2: return TCC_OPT(tcc_state, optimize) >= 2;
   case SG_O1_SLFWD: return TCC_OPT(tcc_state, optimize) > 0 && TCC_OPT(tcc_state, opt_store_load_fwd);
+  case SG_UNROLL: return TCC_OPT(tcc_state, opt_loop_unroll) != 0;
   default: return 1;
   }
 }
@@ -285,7 +289,9 @@ static int ssa_run_list(IRSSAOptCtx *ctx, SsaRun *r, const SsaPass *list, int n,
 {
   int changes = 0;
   for (int i = 0; i < n; i++)
-    if ((list[i].modes & mode) && (req == 0 || (list[i].modes & req)))
+    if (req == 0 ? (list[i].modes & mode)
+                 : (((list[i].modes & mode) || !(list[i].modes & SM_BOTH)) &&
+                    (list[i].modes & req)))
       changes += ssa_run_one(ctx, r, &list[i]);
   return changes;
 }
@@ -335,6 +341,7 @@ static const SsaPass ssa_passes[] = {
   P(fold, SG_ALWAYS, SM_MAIN | SM_EARLY, "ssa:fold", ssa_opt_fold),
   P(cprop, SG_ALWAYS, SM_MAIN | SM_EARLY, "ssa:cprop", ssa_opt_cprop),
   P(const_prop_tmp, SG_ALWAYS, SM_MAIN | SM_EARLY, "ssa:const_prop_tmp", ssa_opt_const_prop_tmp),
+  P(stack_deref_fold, SG_O1, SM_INTERLEVEL, "ssa:stack_deref_fold", ssa_opt_stack_deref_fold),
   P(load_cse, SG_ALWAYS, SM_BOTH | SM_EARLY, "ssa:load_cse", ssa_opt_load_cse),
   P(slot_const, SG_O1_SLFWD, SM_BOTH | SM_EARLY, "ssa:slot_const", ssa_opt_slot_const),
   P(diamond_store_fwd, SG_ALWAYS, SM_BOTH | SM_EARLY, "ssa:diamond_store_fwd", ssa_opt_diamond_store_fwd),
@@ -359,6 +366,7 @@ static const SsaPass ssa_passes[] = {
   P(dup_diamond, SG_ALWAYS, SM_BOTH | SM_EARLY, "ssa:dup_diamond", ssa_opt_dup_diamond),
   P(pure_call_cse, SG_ALWAYS, SM_MAIN | SM_EARLY, "ssa:pure_call_cse", ssa_opt_pure_call_cse),
   P(phi_simplify, SG_ALWAYS, SM_BOTH | SM_EARLY, "ssa:phi_simplify", ssa_opt_phi_simplify),
+  P(loop_const_sim, SG_UNROLL, SM_BOTH, "ssa:loop_const_sim", ssa_opt_loop_const_sim_ssa),
   /* -O2, not -O1: gcc deletes a pure counting loop only at -O2 -- its -O1
    * folds the body to a constant but still runs the trip count.  Gating this
    * at -O1 made our -O1 strictly stronger than its gcc peer, to the point
@@ -367,9 +375,10 @@ static const SsaPass ssa_passes[] = {
    * belongs to the heavy tier alongside unrolling/LICM/IV-strength-red. */
   P(dead_loop, SG_O2, SM_MAIN, "ssa:dead_loop", ssa_opt_dead_loop),
   P(decrement_to_zero, SG_O1, SM_MAIN, "ssa:decrement_to_zero", ssa_opt_decrement_to_zero_ssa),
-  P(stack_deref_fold, SG_O1, SM_BOTH | SM_INTERLEVEL, "ssa:stack_deref_fold", ssa_opt_stack_deref_fold),
+  P(stack_deref_fold, SG_O1, SM_BOTH, "ssa:stack_deref_fold", ssa_opt_stack_deref_fold),
   /* After stack_deref_fold: a field read through `t1 = &t0` is a StackLoc only now. */
   P(copy_fwd, SG_O1_SLFWD, SM_BOTH | SM_INTERLEVEL, "ssa:copy_fwd", ssa_opt_copy_fwd),
+  P(load_cse, SG_ALWAYS, SM_INTERLEVEL, "ssa:load_cse", ssa_opt_load_cse),
   P(load_combine, SG_O2, SM_BOTH | SM_EARLY, "ssa:load_combine", ssa_opt_load_combine),
   P(deref_indexed, SG_O1, SM_BOTH, "ssa:deref_indexed", ssa_opt_deref_indexed),
   P(orphan_cmp, SG_ALWAYS, SM_MAIN | SM_EARLY, "ssa:orphan_cmp", ssa_run_orphan_cmp),
@@ -476,22 +485,44 @@ int tcc_ir_ssa_opt_run(IRSSAOptCtx *ctx)
   return total;
 }
 
+static void ssa_run_early_ctx_impl(IRSSAOptCtx *ctx, uint8_t req)
+{
+  if (!ctx || !ctx->ir || !ctx->cfg || !ctx->ssa ||
+      (tcc_state && TCC_OPT(tcc_state, optimize) < 1))
+    return;
+  const int has_promotable = (ctx->ssa->is_promotable != NULL);
+  const uint8_t mode = has_promotable ? SM_MAIN : SM_FB;
+  SsaRun r = {1, {0}};
+  int iteration = 0, changes, total = 0;
+  ctx->is_early = 1;
+  do {
+    iteration++;
+    changes = ssa_run_list(ctx, &r, ssa_passes, SSA_COUNTOF(ssa_passes), mode, req);
+    total += changes;
+  } while (changes > 0 && iteration < 3);
+  if (total > 0) {
+    if (!ssa_opt_refresh_cfg(ctx))
+      tcc_ir_ssa_opt_rebuild(ctx);
+  }
+}
+
+void tcc_ir_opt_run_ssa_early_ctx(IRSSAOptCtx *ctx)
+{
+  ssa_run_early_ctx_impl(ctx, SM_EARLY);
+}
+
+void tcc_ir_opt_run_ssa_early_interlevel_ctx(IRSSAOptCtx *ctx)
+{
+  ssa_run_early_ctx_impl(ctx, SM_EARLY | SM_INTERLEVEL);
+}
+
 static void ssa_run_early_impl(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa, uint8_t req)
 {
   IRSSAOptCtx ssa_opt_ctx;
-  const int has_promotable = (ssa && ssa->is_promotable != NULL);
-  const uint8_t mode = has_promotable ? SM_MAIN : SM_FB;
-  SsaRun r = {1, {0}};
-  int iteration = 0, changes;
-
   if (!ir || !cfg || !ssa || (tcc_state && TCC_OPT(tcc_state, optimize) < 1))
     return;
   tcc_ir_ssa_opt_init(&ssa_opt_ctx, ir, ssa, cfg);
-  ssa_opt_ctx.is_early = 1;
-  do {
-    iteration++;
-    changes = ssa_run_list(&ssa_opt_ctx, &r, ssa_passes, SSA_COUNTOF(ssa_passes), mode, req);
-  } while (changes > 0 && iteration < 3);
+  ssa_run_early_ctx_impl(&ssa_opt_ctx, req);
   tcc_ir_ssa_opt_free(&ssa_opt_ctx);
 }
 

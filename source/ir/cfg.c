@@ -660,6 +660,35 @@ void tcc_ir_cfg_compute_dominators(IRCFG *cfg)
         }
       }
     }
+
+    /* Populate dominator-tree children slices in ascending block order so every
+     * dominator-tree walk works immediately without computing dom_frontier. */
+    tcc_free(cfg->dom_children_store);
+    for (int b = 0; b < nb; b++)
+      cfg->blocks[b].num_dom_children = 0;
+    int total_dc = 0;
+    for (int b = 1; b < nb; b++) {
+      int idom = cfg->blocks[b].idom;
+      if (idom >= 0 && idom != b) {
+        cfg->blocks[idom].num_dom_children++;
+        total_dc++;
+      }
+    }
+    cfg->dom_children_store = total_dc ? tcc_malloc((size_t)total_dc * sizeof(int)) : NULL;
+    int *dslot = cfg->dom_children_store;
+    for (int b = 0; b < nb; b++) {
+      IRBasicBlock *bb = &cfg->blocks[b];
+      bb->dom_children = bb->num_dom_children ? dslot : NULL;
+      dslot += bb->num_dom_children;
+      bb->num_dom_children = 0;
+    }
+    for (int b = 1; b < nb; b++) {
+      int idom = cfg->blocks[b].idom;
+      if (idom >= 0 && idom != b) {
+        IRBasicBlock *ib = &cfg->blocks[idom];
+        ib->dom_children[ib->num_dom_children++] = b;
+      }
+    }
   }
   tcc_free(scratch);
 }

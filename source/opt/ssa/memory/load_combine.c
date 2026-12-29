@@ -28,6 +28,7 @@
 
 #define LC_MAX_TERMS 8
 #define LC_MAX_DEPTH 48
+#define LC_MAX_NODES 128
 
 typedef struct
 {
@@ -42,6 +43,8 @@ typedef struct
 typedef struct
 {
   TCCIRState *ir;
+  IRCFG *cfg;
+  IRSSAState *ssa;
   int *def_idx;     /* per TEMP position: defining instruction, -1 none, -2 several */
   int ntemp;
   uint8_t *param_def; /* per PARAM position: defined somewhere */
@@ -50,6 +53,9 @@ typedef struct
   LcTerm terms[LC_MAX_TERMS];
   int nterms;
   int lo, hi; /* lowest / highest instruction index of the chain (loads and ops) */
+  int nodes[LC_MAX_NODES];
+  int nnodes;
+  int overflow;
 } LcCtx;
 
 static int lc_def_of(LcCtx *c, int32_t vr)
@@ -80,6 +86,15 @@ static void lc_note(LcCtx *c, int d)
     c->lo = d;
   if (d > c->hi)
     c->hi = d;
+  for (int i = 0; i < c->nnodes; i++)
+    if (c->nodes[i] == d)
+      return;
+  if (c->nnodes >= LC_MAX_NODES)
+  {
+    c->overflow = 1;
+    return;
+  }
+  c->nodes[c->nnodes++] = d;
 }
 
 /* `AND x, #0xff` or `UBFX x, lsb 0, width 8`: the low byte of x, zero-extended.
@@ -347,6 +362,116 @@ static int lc_range_ok(LcCtx *c, int lo, int hi)
   return 1;
 }
 
+static int lc_chain_ok(LcCtx *c, int r)
+{
+  TCCIRState *ir = c->ir;
+  IRCFG *cfg = c->cfg;
+  if (c->overflow)
+    return 0;
+  if (!cfg || cfg->num_instrs != ir->next_instruction_index ||
+      ir->func_has_label_addr || ir->func_has_asm_goto || cfg->label_block)
+    return c->hi == r && c->lo < r && lc_range_ok(c, c->lo, r);
+
+  int rb = cfg->instr_to_block[r];
+  if (rb < 0 || rb >= cfg->num_blocks)
+    return 0;
+
+  int rev[64];
+  int nblk = 0;
+  rev[nblk++] = rb;
+  for (;;)
+  {
+    int all_in = 1;
+    for (int ni = 0; ni < c->nnodes; ni++)
+    {
+      int nb = cfg->instr_to_block[c->nodes[ni]];
+      int found = 0;
+      for (int bi = 0; bi < nblk; bi++)
+        if (rev[bi] == nb)
+          found = 1;
+      if (!found)
+      {
+        all_in = 0;
+        break;
+      }
+    }
+    if (all_in)
+      break;
+    if (nblk >= 64)
+      return 0;
+    int cur = rev[nblk - 1];
+    if (cfg->blocks[cur].num_preds != 1)
+      return 0;
+    if (c->ssa && c->ssa->block_phis && c->ssa->block_phis[cur] != NULL)
+      return 0;
+    int pred = cfg->blocks[cur].preds[0];
+    if (pred < 0 || pred >= cfg->num_blocks || cfg->blocks[pred].num_succs != 1 ||
+        cfg->blocks[pred].succs[0] != cur)
+      return 0;
+    for (int bi = 0; bi < nblk; bi++)
+      if (rev[bi] == pred)
+        return 0;
+    rev[nblk++] = pred;
+  }
+
+  int path[64];
+  for (int i = 0; i < nblk; i++)
+    path[i] = rev[nblk - 1 - i];
+
+  int first_idx = ir->next_instruction_index;
+  int has_before_r = (nblk > 1);
+  for (int ni = 0; ni < c->nnodes; ni++)
+  {
+    int d = c->nodes[ni];
+    int db = cfg->instr_to_block[d];
+    if (db == rb)
+    {
+      if (d > r)
+        return 0;
+      if (d < r)
+        has_before_r = 1;
+    }
+    if (db == path[0] && d < first_idx)
+      first_idx = d;
+  }
+  if (!has_before_r || first_idx >= ir->next_instruction_index)
+    return 0;
+
+  const uint32_t mask = IR_HZ_ALL & ~(IR_HZ_MEM_READ | IR_HZ_SRC_LVAL | IR_HZ_BRANCH | IR_HZ_JOIN | IR_HZ_JOIN_END);
+  for (int step = 0; step < nblk; step++)
+  {
+    int b = path[step];
+    int bs = cfg->blocks[b].start_idx, be = cfg->blocks[b].end_idx;
+    int term_i = -1;
+    if (step < nblk - 1)
+    {
+      for (int k = be - 1; k >= bs; k--)
+        if (ir->compact_instructions[k].op != TCCIR_OP_NOP)
+        {
+          term_i = k;
+          break;
+        }
+    }
+    int s_lo = (step == 0) ? (first_idx + 1) : bs;
+    int s_hi = (step == nblk - 1) ? r : (be - 1);
+    for (int i = s_lo; i <= s_hi; i++)
+    {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (i > bs && q->is_jump_target && c->jt_in[i])
+        return 0;
+      if (i == r || q->op == TCCIR_OP_NOP)
+        continue;
+      if (step < nblk - 1 && i == term_i && q->op == TCCIR_OP_JUMP)
+        continue;
+      if (ir_q_hazards(ir, q, mask))
+        return 0;
+      if (ir_op_has(q->op, IR_HZ_BRANCH) || ir_op_has(q->op, IROP_A_NO_FALLTHROUGH))
+        return 0;
+    }
+  }
+  return 1;
+}
+
 static int lc_try_root(LcCtx *c, int r)
 {
   TCCIRState *ir = c->ir;
@@ -359,6 +484,8 @@ static int lc_try_root(LcCtx *c, int r)
   c->nterms = 0;
   c->lo = r;
   c->hi = -1;
+  c->nnodes = 0;
+  c->overflow = 0;
   if (!lc_collect(c, rv, 0, irop_get_btype(dest) == IROP_BTYPE_INT64 ? 64 : 32, 0))
     return 0;
   int n = c->nterms;
@@ -378,8 +505,8 @@ static int lc_try_root(LcCtx *c, int r)
     if (byshift[j]->base != base || byshift[j]->off != off0 + j) /* the load forms may differ */
       return 0;
   /* The whole chain (the root included, recorded by lc_collect) lies in one
-   * straight run that ends at the root. */
-  if (c->hi != r || c->lo >= r || !lc_range_ok(c, c->lo, r))
+   * straight single-edge CFG run that ends at the root. */
+  if (!lc_chain_ok(c, r))
     return 0;
 
   /* Build the wide load in place of the root.  May be unaligned: LDR/LDRH
@@ -450,6 +577,8 @@ int ssa_opt_load_combine(IRSSAOptCtx *ctx)
   LcCtx c;
   memset(&c, 0, sizeof c);
   c.ir = ir;
+  c.cfg = ctx->cfg;
+  c.ssa = ctx->ssa;
   c.ntemp = ir->next_temporary_variable;
   c.nparam = ir->next_parameter;
   if (c.ntemp <= 0)
@@ -499,16 +628,51 @@ int ssa_opt_load_combine(IRSSAOptCtx *ctx)
   }
 
   int changed = 0;
-  /* Later roots first: the root of a chain must be seen before its inner ORs. */
-  for (int r = n - 1; r >= 0; r--)
+  /* Dominated roots first so outer ORs are combined before inner ORs that feed
+   * them, independent of linear block order. */
+  if (ctx->cfg && ctx->cfg->dom_tin && ctx->cfg->num_instrs == n && ctx->cfg->num_blocks > 0)
   {
-    if (ir->compact_instructions[r].op != TCCIR_OP_OR)
-      continue;
-    if (lc_try_root(&c, r))
+    int nb = ctx->cfg->num_blocks;
+    int *blk_ord = tcc_malloc(sizeof(int) * (size_t)nb);
+    for (int b = 0; b < nb; b++)
     {
-      /* the root is now a load: later (earlier-index) roots that fed it are dead */
-      c.def_idx[TCCIR_DECODE_VREG_POSITION(irop_get_vreg(tcc_ir_op_get_dest(ir, &ir->compact_instructions[r])))] = r;
-      changed++;
+      int j = b;
+      int dt = ctx->cfg->dom_tin[b];
+      while (j > 0 && ctx->cfg->dom_tin[blk_ord[j - 1]] < dt)
+      {
+        blk_ord[j] = blk_ord[j - 1];
+        j--;
+      }
+      blk_ord[j] = b;
+    }
+    for (int bi = 0; bi < nb; bi++)
+    {
+      int b = blk_ord[bi];
+      for (int r = ctx->cfg->blocks[b].end_idx - 1; r >= ctx->cfg->blocks[b].start_idx; r--)
+      {
+        if (ir->compact_instructions[r].op != TCCIR_OP_OR)
+          continue;
+        if (lc_try_root(&c, r))
+        {
+          c.def_idx[TCCIR_DECODE_VREG_POSITION(irop_get_vreg(tcc_ir_op_get_dest(ir, &ir->compact_instructions[r])))] = r;
+          changed++;
+        }
+      }
+    }
+    tcc_free(blk_ord);
+  }
+  else
+  {
+    for (int r = n - 1; r >= 0; r--)
+    {
+      if (ir->compact_instructions[r].op != TCCIR_OP_OR)
+        continue;
+      if (lc_try_root(&c, r))
+      {
+        /* the root is now a load: later (earlier-index) roots that fed it are dead */
+        c.def_idx[TCCIR_DECODE_VREG_POSITION(irop_get_vreg(tcc_ir_op_get_dest(ir, &ir->compact_instructions[r])))] = r;
+        changed++;
+      }
     }
   }
   tcc_free(c.def_idx);

@@ -28,6 +28,14 @@
 #undef SSA_IVSR_MAX_PASSES
 #include "../opt/ssa/loop/loop_cand.c"
 #include "../opt/ssa/loop/loop_const_sim.c"
+#undef SLCS_MAX_CALLS
+#undef SLCS_MAX_ESC
+#undef SLCS_MAX_OUTER_TRIPS
+#undef SLCS_MAX_PARAMS
+#undef SLCS_MAX_PHIS
+#undef SLCS_MAX_POS
+#undef SLCS_MAX_SPAN
+#undef SLCS_MAX_STEPS
 #undef SSA_LCS_MAX_SPAN
 #undef SSA_LOOP_CONST_SIM_MAX_PASSES
 #include "../opt/ssa/loop/loop_unroll.c"

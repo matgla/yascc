@@ -471,7 +471,13 @@ void ssa_edit_begin(IRSSAOptCtx *ctx)
   if (e->orig_end > 0 && e->orig_nb > 0) {
     int last_b = e->orig_nb - 1;
     int last_i = edit_last_non_nop(ir, e, last_b);
-    if (last_i >= 0) {
+    if (last_i < 0) {
+      int jidx = edit_append_raw(ir, TCCIR_OP_JUMP,
+                                 irop_make_imm32(-1, 0, IROP_BTYPE_INT32),
+                                 IROP_NONE, IROP_NONE);
+      e->block_end[last_b] = ir->next_instruction_index;
+      edit_set_fixup(e, jidx, -1);
+    } else {
       IRQuadCompact *lq = &ir->compact_instructions[last_i];
       if (!edit_is_hard_terminator(ir, lq)) {
         if (lq->op == TCCIR_OP_JUMPIF || lq->op == TCCIR_OP_INLINE_ASM) {
@@ -836,8 +842,17 @@ static int edit_can_redirect(IRSSAOptCtx *ctx, int from, int old_to, int *out_ki
   if (from < 0 || from >= e->cur_nb)
     return 0;
   int last_i = edit_last_non_nop(ir, e, from);
-  if (last_i < 0)
+  if (last_i < 0) {
+    if (from < e->orig_nb && from + 1 == old_to) {
+      int tail = e->block_end[from] - 1;
+      if (tail >= e->block_start[from] && ir->compact_instructions[tail].op == TCCIR_OP_NOP) {
+        *out_kind = 4;
+        *out_idx = tail;
+        return 1;
+      }
+    }
     return 0;
+  }
   IRQuadCompact *lq = &ir->compact_instructions[last_i];
   if (lq->op == TCCIR_OP_JUMP) {
     if (edit_jump_target_block(ctx, last_i) == old_to) {
@@ -1067,6 +1082,7 @@ void ssa_edit_commit(IRSSAOptCtx *ctx)
   }
 
   IRCFG *new_cfg = tcc_ir_cfg_build_keep(ir, e->block_start, e->cur_nb);
+  tcc_ir_cfg_compute_dominators(new_cfg);
   if (ctx->cfg)
     tcc_ir_cfg_free(ctx->cfg);
   ctx->cfg = new_cfg;
@@ -1570,4 +1586,193 @@ int ssa_edit_check(IRSSAOptCtx *ctx)
   tcc_ir_ssa_opt_free(&fresh);
   tcc_free(def_cnt);
   return faults;
+}
+
+static int ssa_cfg_block_has_succ(const IRBasicBlock *bb, int sb)
+{
+  for (int i = 0; i < bb->num_succs; i++)
+    if (bb->succs[i] == sb)
+      return 1;
+  return 0;
+}
+
+static int ssa_cfg_edges_stale(TCCIRState *ir, IRCFG *cfg)
+{
+  if (!ir || !cfg)
+    return 0;
+  if (cfg->num_instrs != ir->next_instruction_index)
+    return 1;
+  const int nb = cfg->num_blocks;
+  const int n = cfg->num_instrs;
+  for (int b = 0; b < nb; b++) {
+    const IRBasicBlock *bb = &cfg->blocks[b];
+    int last_i = -1;
+    for (int i = bb->end_idx - 1; i >= bb->start_idx; i--) {
+      if (ir->compact_instructions[i].op != TCCIR_OP_NOP) {
+        last_i = i;
+        break;
+      }
+    }
+    if (last_i < 0) {
+      int fb = (b + 1 < nb) ? (b + 1) : -1;
+      if (fb < 0 ? (bb->num_succs != 0) : (bb->num_succs != 1 || bb->succs[0] != fb))
+        return 1;
+      continue;
+    }
+    IRQuadCompact *lq = &ir->compact_instructions[last_i];
+    if (lq->op == TCCIR_OP_JUMP) {
+      int t = (int)tcc_ir_op_dest_imm(ir, lq);
+      int tb = (t >= 0 && t < n) ? cfg->instr_to_block[t] : -1;
+      if (tb >= 0 && t != cfg->blocks[tb].start_idx)
+        return 1;
+      if (tb < 0 ? (bb->num_succs != 0) : (bb->num_succs != 1 || bb->succs[0] != tb))
+        return 1;
+    } else if (lq->op == TCCIR_OP_JUMPIF) {
+      int t = (int)tcc_ir_op_dest_imm(ir, lq);
+      int tb = (t >= 0 && t < n) ? cfg->instr_to_block[t] : -1;
+      int fb = (b + 1 < nb) ? (b + 1) : -1;
+      if (tb >= 0 && t != cfg->blocks[tb].start_idx)
+        return 1;
+      int exp_ns = (tb >= 0) + (fb >= 0 && fb != tb);
+      if (bb->num_succs != exp_ns)
+        return 1;
+      if (tb >= 0 && !ssa_cfg_block_has_succ(bb, tb))
+        return 1;
+      if (fb >= 0 && !ssa_cfg_block_has_succ(bb, fb))
+        return 1;
+    } else if (lq->op == TCCIR_OP_SWITCH_TABLE) {
+      int tid = (int)tcc_ir_op_src2_imm(ir, lq);
+      if (tid < 0 || tid >= ir->num_switch_tables)
+        return 1;
+      const TCCIRSwitchTable *tbl = &ir->switch_tables[tid];
+      int dt = tbl->default_target;
+      int db = (dt >= 0 && dt < n) ? cfg->instr_to_block[dt] : -1;
+      if (db >= 0 && (dt != cfg->blocks[db].start_idx || !ssa_cfg_block_has_succ(bb, db)))
+        return 1;
+      for (int ti = 0; ti < tbl->num_entries; ti++) {
+        int et = tbl->targets[ti];
+        int eb = (et >= 0 && et < n) ? cfg->instr_to_block[et] : -1;
+        if (eb >= 0 && (et != cfg->blocks[eb].start_idx || !ssa_cfg_block_has_succ(bb, eb)))
+          return 1;
+      }
+    } else if (lq->op == TCCIR_OP_INLINE_ASM && tcc_ir_asm_goto_target(ir, lq, 0) >= 0) {
+      continue;
+    } else if (edit_is_hard_terminator(ir, lq)) {
+      if (lq->op != TCCIR_OP_IJUMP && bb->num_succs != 0)
+        return 1;
+    } else {
+      int fb = (b + 1 < nb) ? (b + 1) : -1;
+      if (fb < 0 ? (bb->num_succs != 0) : (bb->num_succs != 1 || bb->succs[0] != fb))
+        return 1;
+    }
+  }
+  return 0;
+}
+
+/* Refresh `ctx->cfg` (keeping existing block starts/IDs) when in-place passes
+ * such as `ssa:branch` or `ssa:dce` changed block terminators without updating
+ * `cfg->blocks[].succs/preds`. */
+int ssa_opt_refresh_cfg(IRSSAOptCtx *ctx)
+{
+  if (!ctx || !ctx->ir || !ctx->cfg || !ctx->ssa)
+    return 0;
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  if (ir->func_has_asm_goto || cfg->label_block || !ssa_cfg_edges_stale(ir, cfg))
+    return 0;
+
+  const int old_nb = cfg->num_blocks;
+  if (old_nb <= 0)
+    return 0;
+  int *keep = tcc_malloc(sizeof(int) * (size_t)old_nb);
+  int *ends = tcc_malloc(sizeof(int) * (size_t)old_nb);
+  for (int b = 0; b < old_nb; b++) {
+    keep[b] = cfg->blocks[b].start_idx;
+    ends[b] = cfg->blocks[b].end_idx;
+  }
+
+  IRCFG *new_cfg = tcc_ir_cfg_build_keep(ir, keep, old_nb);
+  tcc_ir_cfg_compute_dominators(new_cfg);
+
+  if (new_cfg->num_blocks != old_nb) {
+    const int nnb = new_cfg->num_blocks;
+    int *in_b = tcc_malloc(sizeof(int) * (size_t)old_nb);
+    int *out_b = tcc_malloc(sizeof(int) * (size_t)old_nb);
+    for (int ob = 0; ob < old_nb; ob++) {
+      int s = keep[ob], en = ends[ob];
+      in_b[ob] = (s >= 0 && s < new_cfg->num_instrs) ? new_cfg->instr_to_block[s] : 0;
+      out_b[ob] = (en > s && en - 1 < new_cfg->num_instrs) ? new_cfg->instr_to_block[en - 1] : in_b[ob];
+    }
+    IRPhiNode **nphis = tcc_mallocz(sizeof(IRPhiNode *) * (size_t)nnb);
+    for (int ob = 0; ob < old_nb; ob++)
+      nphis[in_b[ob]] = ctx->ssa->block_phis[ob];
+    for (int b = 0; b < nnb; b++) {
+      for (IRPhiNode *phi = nphis[b]; phi; phi = phi->next) {
+        for (int k = 0; k < phi->num_operands; k++) {
+          int op = phi->operands[k].pred_block;
+          if (op >= 0 && op < old_nb)
+            phi->operands[k].pred_block = out_b[op];
+        }
+      }
+    }
+    tcc_free(ctx->ssa->block_phis);
+    ctx->ssa->block_phis = nphis;
+    if (ctx->ssa->block_after) {
+      int *nafter = tcc_malloc(sizeof(int) * (size_t)nnb);
+      for (int b = 0; b < nnb; b++)
+        nafter[b] = -1;
+      for (int ob = 0; ob < old_nb && ob < ctx->ssa->block_after_len; ob++) {
+        int af = ctx->ssa->block_after[ob];
+        if (af >= 0 && af < old_nb)
+          nafter[in_b[ob]] = out_b[af];
+      }
+      for (int ob = 0; ob < old_nb; ob++) {
+        for (int sub = in_b[ob] + 1; sub <= out_b[ob] && sub < nnb; sub++)
+          nafter[sub] = sub - 1;
+      }
+      tcc_free(ctx->ssa->block_after);
+      ctx->ssa->block_after = nafter;
+      ctx->ssa->block_after_len = nnb;
+    }
+    tcc_free(in_b);
+    tcc_free(out_b);
+  }
+
+  tcc_free(keep);
+  tcc_free(ends);
+
+  /* Drop PHI operands from edges that no longer exist in `new_cfg`. */
+  int pruned = 0;
+  for (int b = 0; b < new_cfg->num_blocks; b++) {
+    const IRBasicBlock *bb = &new_cfg->blocks[b];
+    for (IRPhiNode *phi = ctx->ssa->block_phis[b]; phi; phi = phi->next) {
+      int w = 0;
+      for (int k = 0; k < phi->num_operands; k++) {
+        int pb = phi->operands[k].pred_block;
+        int alive = 0;
+        for (int pi = 0; pi < bb->num_preds; pi++) {
+          if (bb->preds[pi] == pb) {
+            alive = 1;
+            break;
+          }
+        }
+        if (alive) {
+          phi->operands[w++] = phi->operands[k];
+        } else {
+          pruned = 1;
+        }
+      }
+      phi->num_operands = w;
+    }
+  }
+
+  tcc_ir_cfg_free(cfg);
+  ctx->cfg = new_cfg;
+  ctx->ssa->cfg = new_cfg;
+  tcc_ir_ssa_opt_rebuild(ctx);
+  if (pruned) {
+    ssa_opt_phi_simplify(ctx);
+    tcc_ir_ssa_opt_rebuild(ctx);
+  }
+  return 1;
 }

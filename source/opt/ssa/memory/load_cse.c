@@ -3699,7 +3699,6 @@ int ssa_opt_load_cse(IRSSAOptCtx *ctx)
     fresh = tcc_ir_cfg_build(ctx->ir);
     if (fresh && fresh->num_blocks > 0) {
       tcc_ir_cfg_compute_dominators(fresh);
-      tcc_ir_cfg_compute_dom_frontiers(fresh);
       ctx->cfg = fresh;
       tcc_free(reachable);
       reachable = ssa_opt_compute_reachable_blocks(ctx);

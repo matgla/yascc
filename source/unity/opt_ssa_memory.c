@@ -35,6 +35,7 @@
 #undef USING_GLOBALS
 #include "../opt/ssa/memory/load_combine.c"
 #undef LC_MAX_DEPTH
+#undef LC_MAX_NODES
 #undef LC_MAX_TERMS
 #undef USING_GLOBALS
 #include "../opt/ssa/memory/load_cse.c"
