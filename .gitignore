@@ -21,6 +21,7 @@ vgcore.*
 a.out
 tcc_g
 yasc
+lib/tcc/
 tcc_c
 tcc_p
 *-yasc
