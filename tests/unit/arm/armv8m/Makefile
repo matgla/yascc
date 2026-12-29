@@ -361,6 +361,7 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/opt/ssa/dce/dead_phi_cycles.c \
 	$(TOP)/source/opt/ssa/dce/dead_overwrite_stores.c \
 	$(TOP)/source/opt/ssa/dce/dead_global_stores.c \
+	$(TOP)/source/opt/ssa/dce/dead_stores.c \
 	$(TOP)/source/opt/ssa/dce/var_liveness.c \
 	$(TOP)/source/opt/ssa/dce/dce.c \
 	$(TOP)/source/opt/ssa/loop/dead_loop.c \
@@ -1479,6 +1480,7 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/dce/dead_phi_cycles.c \
 	$(TOP)/source/opt/ssa/dce/dead_overwrite_stores.c \
 	$(TOP)/source/opt/ssa/dce/dead_global_stores.c \
+	$(TOP)/source/opt/ssa/dce/dead_stores.c \
 	$(TOP)/source/opt/ssa/dce/var_liveness.c \
 	$(TOP)/source/opt/ssa/dce/dce.c \
 	$(TOP)/source/opt/ssa/scalar/fold.c \

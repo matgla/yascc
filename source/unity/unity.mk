@@ -389,6 +389,7 @@ UNITY_MEMBERS_opt_ssa_dce = \
 	source/opt/ssa/dce/dead_global_stores.c \
 	source/opt/ssa/dce/dead_overwrite_stores.c \
 	source/opt/ssa/dce/dead_phi_cycles.c \
+	source/opt/ssa/dce/dead_stores.c \
 	source/opt/ssa/dce/stackloc_stores.c \
 	source/opt/ssa/dce/var_liveness.c
 UNITY_MEMBERS_opt_ssa_engine = \

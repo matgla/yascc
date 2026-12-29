@@ -421,6 +421,7 @@ int ssa_opt_dce(IRSSAOptCtx *ctx)
         inner += dce_temp_worklist(ctx);
       changes += inner;
     } while (inner > 0);
+    changes += dce_unified_dead_stores(ctx);
     changes += dce_dead_overwrite_stores(ctx);
     if (!tcc_ir_opt_pass_disabled("ssa:dce:global_store"))
       changes += dce_dead_global_stores(ctx);
@@ -437,6 +438,13 @@ int ssa_opt_dce(IRSSAOptCtx *ctx)
         changes += vl + dce_temp_worklist(ctx);
     }
     if (changes) {
+      ssa_opt_rebuild_uses(ctx);
+      changes += dce_temp_worklist(ctx);
+      changes += dce_call_result(ctx);
+      if (!tcc_ir_opt_pass_disabled("ssa:dce:pure_void_call"))
+        changes += dce_pure_void_calls(ctx);
+      if (!tcc_ir_opt_pass_disabled("ssa:dce:orphan_params"))
+        changes += dce_orphan_params(ctx);
       ssa_opt_rebuild_uses(ctx);
       changes += dce_temp_worklist(ctx);
     }

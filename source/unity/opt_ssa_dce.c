@@ -12,6 +12,11 @@
 #undef BM_TEST
 #undef MARK_TEMP_LIVE
 #undef USING_GLOBALS
+#include "../opt/ssa/dce/dead_stores.c"
+#undef SDS_BIT
+#undef SDS_CLR
+#undef SDS_SET
+#undef USING_GLOBALS
 #include "../opt/ssa/dce/stackloc_stores.c"
 #undef SL_HASH
 #undef SL_HASH_SIZE

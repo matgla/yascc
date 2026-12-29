@@ -32,3 +32,5 @@ int dce_dead_phi_cycles(struct IRSSAOptCtx *ctx);
 int dce_dead_overwrite_stores(struct IRSSAOptCtx *ctx);
 int dce_dead_global_stores(struct IRSSAOptCtx *ctx);
 int dce_var_liveness(struct IRSSAOptCtx *ctx);
+int dce_call_result(struct IRSSAOptCtx *ctx);
+int dce_unified_dead_stores(struct IRSSAOptCtx *ctx);

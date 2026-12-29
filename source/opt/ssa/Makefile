@@ -44,6 +44,7 @@ SSA_OPT_SRC = \
 	source/opt/ssa/dce/dead_phi_cycles.c \
 	source/opt/ssa/dce/dead_overwrite_stores.c \
 	source/opt/ssa/dce/dead_global_stores.c \
+	source/opt/ssa/dce/dead_stores.c \
 	source/opt/ssa/dce/var_liveness.c \
 	source/opt/ssa/dce/dce.c \
 	source/opt/ssa/loop/rotate.c \
