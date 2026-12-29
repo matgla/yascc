@@ -954,7 +954,7 @@ static void sc_mark_crossed(ScState *s, int n)
 int ssa_opt_slot_const(IRSSAOptCtx *ctx)
 {
   TCCIRState *ir = ctx->ir;
-  int n = ir->next_instruction_index, stores = 0, frame = 0, changes = 0;
+  int n = ir->next_instruction_index, stores = 0, frame = 0, changes = 0, clt_changes = 0;
   if (!ctx->cfg || ctx->no_stack_fwd || tcc_ir_frame_shared_with_nested(ir))
     return 0;
   for (int i = 0; i < n; i++)
@@ -971,8 +971,20 @@ int ssa_opt_slot_const(IRSSAOptCtx *ctx)
       stores |= (d.is_lval || q->op == TCCIR_OP_STORE_INDEXED) &&
                 (sc_is_const_value(v) || (irop_get_tag(v) == IROP_TAG_VREG && !v.is_lval));
   }
-  if (!stores || !frame)
+  if (!frame)
     return 0;
+  if (!stores)
+  {
+    if (!ir->clt_done && tcc_state && TCC_OPT(tcc_state, opt_const_prop) &&
+        !tcc_ir_opt_pass_disabled("const_local_table"))
+    {
+      ir->clt_done = 1;
+      clt_changes = tcc_ir_opt_const_local_table_ssa(ir, ctx->ssa);
+      if (clt_changes > 0)
+        ssa_opt_rebuild_uses(ctx);
+    }
+    return clt_changes;
+  }
 
   ScState s = {.ctx = ctx, .ir = ir};
   s.param_set = tcc_mallocz(ir->next_parameter + 1);
@@ -1058,5 +1070,18 @@ int ssa_opt_slot_const(IRSSAOptCtx *ctx)
   tcc_free(s.barrier);
   tcc_free(s.bad);
   tcc_free(s.w);
-  return changes;
+  if (!ir->clt_done && tcc_state && TCC_OPT(tcc_state, opt_const_prop) &&
+      !tcc_ir_opt_pass_disabled("const_local_table"))
+  {
+    ir->clt_done = 1;
+    if (changes > 0)
+    {
+      ssa_opt_rebuild_uses(ctx);
+      changes += ssa_opt_dce_light(ctx);
+    }
+    clt_changes = tcc_ir_opt_const_local_table_ssa(ir, ctx->ssa);
+    if (clt_changes > 0)
+      ssa_opt_rebuild_uses(ctx);
+  }
+  return clt_changes + changes;
 }

@@ -82,17 +82,11 @@ static const IROptPass ssa_prep_passes[] = {
 static const IROptPass propagation_passes[] = {
   /* Runs first so later passes don't work on a body that is about to collapse. */
   PASS_GATED("uninit_ub", tcc_ir_opt_uninit_local_ub, FLAG(opt_dce)),
-  /* A constant local table only read through its address is read from .rodata instead. */
-  PASS_GATED_CTX("const_local_table", tcc_ir_opt_const_local_table_ex, FLAG(opt_const_prop)),
   /* -fyasc-facts: `int x; get(&x);` with a no-escape parameter -- x gets a register, its slot is used around the calls. */
   PASS_GATED("yf_promote", tcc_ir_opt_yf_promote, FLAG(opt_store_load_fwd)),
   /* Again: SSA splits an inlined `p = &v; ... p++`, so each load through it names one local now. */
   PASS_GATED("ptr_local_fwd", tcc_ir_opt_ptr_local_fwd, FLAG(opt_store_load_fwd)),
   PASS_GATED("const_var_prop", tcc_ir_opt_const_var_prop, FLAG(opt_const_prop)),
-  /* After SSA, when an inlined `p = &g` is a temp of its own: the load through it becomes one by name... */
-  PASS_GATED("symref_prop", tcc_ir_opt_symref_const_prop, FLAG(opt_const_prop)),
-  /* ...and a word of a const global becomes its value. */
-  PASS_GATED("global_init", tcc_ir_opt_global_init_prop, FLAG(opt_const_prop)),
   PASS_GATED_CTX("known_bits", tcc_ir_opt_known_bits_ex, FLAG(opt_const_prop)),
   PASS_GATED("string_calls", tcc_ir_opt_const_string_calls, FLAG(opt_const_prop)),
   /* After the string folds (a folded call can shrink below the inline

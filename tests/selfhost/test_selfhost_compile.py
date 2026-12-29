@@ -364,7 +364,6 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/flat/scalar/const_prop_tmp.c",
     "source/opt/flat/scalar/const_string_calls.c",
     "source/opt/flat/scalar/const_var_prop.c",
-    "source/opt/flat/scalar/global_init_prop.c",
     "source/opt/flat/scalar/known_bits.c",
     "source/opt/flat/scalar/narrow_store.c",
     "source/opt/flat/scalar/sdiv_pow2.c",
@@ -372,7 +371,6 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/flat/scalar/self_copy.c",
     "source/opt/flat/scalar/stack_addr_fold.c",
     "source/opt/flat/scalar/switch_collapse.c",
-    "source/opt/flat/scalar/symref_const_prop.c",
     "source/opt/flat/scalar/var_tmp_fwd.c",
     "source/opt/flat/scalar/var_to_tmp.c",
     # source/opt/ra/

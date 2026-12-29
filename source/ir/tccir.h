@@ -962,6 +962,9 @@ typedef struct TCCIRState
   /* ssa:loop_unroll copied loads from a const table with the IV as index:
    * the constant-index loads it left fold (ssa:unroll_cascade). */
   uint8_t unrolled_table_loads;
+  /* ssa:slot_const ran const_local_table on this function (once, before
+   * stack-deref folding turns pointer writes into direct slot stores). */
+  uint8_t clt_done;
 
   /* Optimization module data - opaque pointer to keep IR arch-independent */
   TCCFPMatCache *opt_fp_mat_cache;

@@ -828,6 +828,80 @@ static int ssa_gen_cprop_copy_var_stackoff(IRSSAOptCtx *ctx, int idx)
   return 1;
 }
 
+/* Single-use `T <- &sym+addend [ASSIGN]`: substitute `&sym+addend` directly
+ * into `T`'s lone use (preserving use-site lval/STRUCT/complex/nonvolatile
+ * marks) when `T` is not shared across multiple consumers.  Never touch inline
+ * asm memory markers ("m"), which must keep the register address so objects
+ * past +/-4 KB stay reachable. */
+static int ssa_gen_cprop_symref_single_use(IRSSAOptCtx *ctx, int idx)
+{
+  TCCIRState *ir = ctx->ir;
+  if (tcc_state && !TCC_OPT(tcc_state, opt_const_prop))
+    return 0;
+  if (tcc_ir_opt_pass_disabled("symref_prop"))
+    return 0;
+  IRQuadCompact *q = &ir->compact_instructions[idx];
+  IROperand dest = tcc_ir_op_get_dest(ir, q);
+  IROperand src1 = tcc_ir_op_get_src1(ir, q);
+  if (dest.is_lval || irop_is_llocal(dest) ||
+      src1.is_lval || irop_is_local(src1) || irop_is_llocal(src1) ||
+      src1.tag != IROP_TAG_SYMREF)
+    return 0;
+  int32_t dvr = irop_get_vreg(dest);
+  if (dvr < 0 || TCCIR_DECODE_VREG_TYPE(dvr) != TCCIR_VREG_TYPE_TEMP)
+    return 0;
+  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, dvr);
+  if (!vi || vi->def_phi_block >= 0 || vi->def_count != 1 || vi->use_count != 1 ||
+      vi->uses[0].kind != SSA_USE_INSTR)
+    return 0;
+
+  int ui = vi->uses[0].idx;
+  IRQuadCompact *uq = &ir->compact_instructions[ui];
+  if (uq->op == TCCIR_OP_ASM_INPUT || uq->op == TCCIR_OP_ASM_OUTPUT ||
+      tcc_ir_barrel_shift_at(ir, uq))
+    return 0;
+  if ((uq->op == TCCIR_OP_STORE || uq->op == TCCIR_OP_STORE_INDEXED ||
+       uq->op == TCCIR_OP_STORE_POSTINC) &&
+      irop_get_vreg(tcc_ir_op_get_dest(ir, uq)) == dvr)
+    return 0;
+
+  uint32_t pool_idx = irop_get_btype(src1) == IROP_BTYPE_STRUCT
+                          ? (uint32_t)(uint16_t)src1.u.s.aux_data
+                          : (uint32_t)src1.u.pool_idx;
+  int call_op = (uq->op == TCCIR_OP_FUNCCALLVAL || uq->op == TCCIR_OP_FUNCCALLVOID);
+  for (int slot = 0; slot < 2; slot++)
+  {
+    if (slot == 0 && call_op)
+      continue;
+    int has = (slot == 0) ? irop_config[uq->op].has_src1 : irop_config[uq->op].has_src2;
+    if (!has)
+      continue;
+    IROperand opnd = tcc_ir_op_get_src1_or_2(ir, uq, slot != 0);
+    if (irop_is_sym(opnd) || irop_get_vreg(opnd) != dvr)
+      continue;
+    const int use_btype = irop_get_btype(opnd);
+    if (use_btype == IROP_BTYPE_STRUCT && pool_idx > INT16_MAX)
+      return 0;
+    IROperand new_opnd = irop_make_symref(-1, pool_idx, opnd.is_lval, use_btype);
+    if (use_btype == IROP_BTYPE_STRUCT)
+    {
+      new_opnd.u.s.ctype_idx = opnd.u.s.ctype_idx;
+      new_opnd.u.s.aux_data = (int16_t)pool_idx;
+    }
+    new_opnd.is_unsigned = opnd.is_unsigned;
+    new_opnd.is_complex = opnd.is_complex;
+    if (opnd.is_lval)
+      new_opnd.aux = opnd.aux;
+    if (slot == 0)
+      tcc_ir_set_src1(ir, ui, new_opnd);
+    else
+      tcc_ir_set_src2(ir, ui, new_opnd);
+    ssa_opt_remove_use_instr(vi, ui);
+    return 1;
+  }
+  return 0;
+}
+
 /* Chain dispatcher: ssa_opt_run_gens breaks after the first table entry per op,
  * so one wrapper per op picks the right leaf by src tag. */
 static OPT_WALK_NOINLINE int ssa_gen_cprop_assign_any(IRSSAOptCtx *ctx, int idx)
@@ -844,8 +918,10 @@ static OPT_WALK_NOINLINE int ssa_gen_cprop_assign_any(IRSSAOptCtx *ctx, int idx)
   }
   if (src.tag == IROP_TAG_STACKOFF)
     return ssa_gen_cprop_copy_var_stackoff(ctx, idx);
-  if (src.tag == IROP_TAG_SYMREF)
-    return opt_dsl_dispatch_cprop_symref_cse(ctx, idx);
+  if (src.tag == IROP_TAG_SYMREF) {
+    int r = opt_dsl_dispatch_cprop_symref_cse(ctx, idx);
+    return r ? r : ssa_gen_cprop_symref_single_use(ctx, idx);
+  }
   if (src.tag == IROP_TAG_IMM32 || src.tag == IROP_TAG_F32)
     return ssa_gen_cprop_imm(ctx, idx);
   return 0;

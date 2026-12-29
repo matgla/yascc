@@ -780,6 +780,7 @@ static int run_early_ssa_step(TCCIRState *ir, int next_kind, int allow_unroll)
 #define EARLY_UNROLL_LEVELS 3
 static void run_early_ssa_stage(TCCIRState *ir)
 {
+  ir->clt_done = 0;
   if (!tcc_state || !TCC_OPT(tcc_state, opt_loop_unroll) || tcc_ir_opt_pass_disabled("ssa:early") ||
       tcc_ir_opt_pass_disabled("ssa:early_unroll")) {
     run_early_ssa_step(ir, EARLY_NEXT_NONE, 0);
@@ -788,6 +789,7 @@ static void run_early_ssa_stage(TCCIRState *ir)
   if (run_early_ssa_step(ir, EARLY_NEXT_UNROLL, 1) != EARLY_DID_UNROLL)
     return;
   for (int level = 0; level < EARLY_UNROLL_LEVELS; level++) {
+    ir->clt_done = 0;
     tcc_ir_opt_compact_nops(ir);
     DUMP_IR_AFTER_PASS(ir, "ssa:early_unroll");
     int allow_next = (level + 1 < EARLY_UNROLL_LEVELS);
@@ -795,6 +797,7 @@ static void run_early_ssa_stage(TCCIRState *ir)
     if (r == EARLY_DID_NONE)
       return;
     if (r == EARLY_DID_SLOTS) {
+      ir->clt_done = 0;
       tcc_ir_opt_compact_nops(ir);
       int r2 = run_early_ssa_step(ir, allow_next ? EARLY_NEXT_UNROLL : EARLY_NEXT_NONE, allow_next);
       if (r2 != EARLY_DID_UNROLL)

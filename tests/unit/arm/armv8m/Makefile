@@ -157,8 +157,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/memory/byte_store_merge.c \
 	$(TOP)/source/opt/flat/memory/mem_inline.c \
 	$(TOP)/source/opt/ssa/memory/diamond_store_fwd.c \
-	$(TOP)/source/opt/flat/scalar/global_init_prop.c \
-	$(TOP)/source/opt/flat/scalar/symref_const_prop.c \
 	$(TOP)/source/opt/flat/scalar/stack_addr_fold.c \
 	$(TOP)/source/opt/analysis/du_chains.c \
 	$(TOP)/source/opt/flat/scalar/const_string_calls.c \

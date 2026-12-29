@@ -3554,3 +3554,28 @@ def test_target_fusions_behind_ssa(opt, tmp_path):
             assert not forbidden, f"{opt}: target passes still between SSA forms: {sorted(forbidden)}"
             assert "ZZ2_sel" in after_last, f"{opt}: ZZ2_sel not dumped behind last SSA form: {after_last}"
 
+
+def test_unrolled_static_const_table_folds(tmp_path):
+    """ssa-mid-propagation Step 2: every word of a `static const` table folds
+    to its constant value after unrolling (not only element 0)."""
+    src = (
+        "static const int tbl[4] = { 10, 20, 30, 40 };\n"
+        "int unrolled_const_table(void) {\n"
+        "  int s = 0;\n"
+        "  for (int i = 0; i < 4; i++) s += tbl[i];\n"
+        "  return s;\n"
+        "}\n"
+    )
+    c_file = tmp_path / "ssa_mid_prop_tbl.c"
+    o_file = tmp_path / "ssa_mid_prop_tbl.o"
+    c_file.write_text(src)
+    r = subprocess.run(
+        [str(TCC), "-w", "-ccompat", "-O2", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft",
+         "-c", str(c_file), "-o", str(o_file)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    funcs = _disassemble(o_file)
+    assert not [m for m, _ in funcs["unrolled_const_table"] if m.startswith("ldr")], funcs["unrolled_const_table"]
+
+

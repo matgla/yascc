@@ -16,8 +16,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/scalar/const_string_calls.c \
 	source/opt/flat/scalar/const_call_fold.c \
 	source/opt/flat/scalar/addrof_const_fold.c \
-	source/opt/flat/scalar/global_init_prop.c \
-	source/opt/flat/scalar/symref_const_prop.c \
 	source/opt/flat/scalar/stack_addr_fold.c \
 	source/opt/flat/scalar/call_result.c \
 	source/opt/flat/scalar/self_arith.c \

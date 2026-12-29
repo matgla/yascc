@@ -365,10 +365,8 @@ UNITY_MEMBERS_opt_flat_scalar_const = \
 	source/opt/flat/scalar/const_prop_tmp.c \
 	source/opt/flat/scalar/const_string_calls.c \
 	source/opt/flat/scalar/const_var_prop.c \
-	source/opt/flat/scalar/global_init_prop.c \
 	source/opt/flat/scalar/stack_addr_fold.c \
-	source/opt/flat/scalar/switch_collapse.c \
-	source/opt/flat/scalar/symref_const_prop.c
+	source/opt/flat/scalar/switch_collapse.c
 UNITY_MEMBERS_opt_ra = \
 	source/opt/ra/branch_thread.c \
 	source/opt/ra/const_branch_fold.c \

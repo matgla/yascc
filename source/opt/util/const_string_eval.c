@@ -60,8 +60,9 @@ int ir_opt_eval_const_string_operand(TCCIRState *ir, IROperand op, int use_idx, 
   if (!tcc_ir_vreg_has_single_def(ir, vr))
     return 0;
 
-  def_idx = tcc_ir_find_defining_instruction(ir, vr, use_idx);
-  if (def_idx < 0)
+  def_idx = tcc_ir_find_defining_instruction(
+      ir, vr, TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP ? ir->next_instruction_index : use_idx);
+  if (def_idx < 0 || def_idx == use_idx)
     return 0;
 
   q = &ir->compact_instructions[def_idx];
@@ -72,6 +73,7 @@ int ir_opt_eval_const_string_operand(TCCIRState *ir, IROperand op, int use_idx, 
   case TCCIR_OP_ASSIGN:
     return ir_opt_eval_const_string_operand(ir, tcc_ir_op_get_src1(ir, q), def_idx, out, depth + 1);
   case TCCIR_OP_ADD:
+  case TCCIR_OP_SUB:
   {
     IROperand base_op;
     uint64_t addend;
@@ -81,7 +83,8 @@ int ir_opt_eval_const_string_operand(TCCIRState *ir, IROperand op, int use_idx, 
     if (!ir_opt_eval_const_string_operand(ir, tcc_ir_op_get_src1(ir, q), def_idx, &base_op, depth + 1) ||
         !ir_opt_eval_const_u64(ir, tcc_ir_op_get_src2(ir, q), def_idx, &addend, depth + 1))
     {
-      if (!ir_opt_eval_const_string_operand(ir, tcc_ir_op_get_src2(ir, q), def_idx, &base_op, depth + 1) ||
+      if (q->op != TCCIR_OP_ADD ||
+          !ir_opt_eval_const_string_operand(ir, tcc_ir_op_get_src2(ir, q), def_idx, &base_op, depth + 1) ||
           !ir_opt_eval_const_u64(ir, tcc_ir_op_get_src1(ir, q), def_idx, &addend, depth + 1))
         return 0;
     }
@@ -93,7 +96,8 @@ int ir_opt_eval_const_string_operand(TCCIRState *ir, IROperand op, int use_idx, 
     if (!symref)
       return 0;
 
-    new_idx = tcc_ir_pool_add_symref(ir, symref->sym, symref->addend + (int32_t)addend, symref->flags);
+    int32_t delta = (q->op == TCCIR_OP_SUB) ? -(int32_t)addend : (int32_t)addend;
+    new_idx = tcc_ir_pool_add_symref(ir, symref->sym, symref->addend + delta, symref->flags);
     *out = irop_make_symref(irop_get_vreg(base_op), new_idx, base_op.is_lval,
                             irop_get_btype(base_op));
     return 1;

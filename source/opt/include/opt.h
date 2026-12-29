@@ -225,12 +225,6 @@ int tcc_ir_opt_local_addrof_const_fold(struct TCCIRState *ir);
 /* Propagates constant VARs exposed by store-load forwarding. */
 int tcc_ir_opt_const_var_prop(struct TCCIRState *ir);
 
-/* LOAD of a static global with a known, never-written initializer -> ASSIGN of the constant. */
-int tcc_ir_opt_global_init_prop(struct TCCIRState *ir);
-
-/* Propagates `ASSIGN T = symref(S, +A)` into later in-block uses so global_init_prop can fold against section data. */
-int tcc_ir_opt_symref_const_prop(struct TCCIRState *ir);
-
 /* Packs a constant-initialized _Complex float local used as a single FUNCPARAMVAL into a 64-bit immediate. */
 
 /* Sets sym->a.pure_via_sret when the only observable effect is writes through the sret-pointer parameter. */
@@ -298,7 +292,9 @@ typedef struct
 /* A symbol for `size` bytes (plus relocations) in `sec`, shared with any
  * identical image emitted earlier in this compilation. */
 struct Sym *bci_image_sym(struct Section *sec, const uint8_t *bytes, int size, const BciReloc *rel, int nrel);
+struct IRSSAState;
 int tcc_ir_opt_const_local_table(struct TCCIRState *ir);
+int tcc_ir_opt_const_local_table_ssa(struct TCCIRState *ir, const struct IRSSAState *ssa);
 /* Whether the frame object at frame_off only ever holds the constants it is initialised with. */
 int tcc_ir_is_const_local_table(struct TCCIRState *ir, int frame_off);
 int tcc_ir_opt_const_local_table_ex(struct IROptCtx *ctx);

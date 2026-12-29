@@ -13,11 +13,7 @@
 #include "../opt/flat/scalar/const_var_prop.c"
 #undef NEG_VREG_MAX
 #undef USING_GLOBALS
-#include "../opt/flat/scalar/global_init_prop.c"
-#undef USING_GLOBALS
 #include "../opt/flat/scalar/stack_addr_fold.c"
 #undef USING_GLOBALS
 #include "../opt/flat/scalar/switch_collapse.c"
-#undef USING_GLOBALS
-#include "../opt/flat/scalar/symref_const_prop.c"
 #undef USING_GLOBALS

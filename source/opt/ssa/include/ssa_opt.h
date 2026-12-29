@@ -77,7 +77,7 @@ typedef struct IRSSAOptCtx {
   int vinfo_cap;
   int changes;
   int no_stack_fwd;       /* disable stack store-load forwarding in load_cse */
-  int is_early;           /* 1 during run_early_ssa_stage (before global_init) */
+  int is_early;           /* 1 during run_early_ssa_stage */
   IRSSAEdit *edit;        /* non-NULL between ssa_edit_begin and ssa_edit_commit */
 } IRSSAOptCtx;
 

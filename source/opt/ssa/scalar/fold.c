@@ -2194,9 +2194,353 @@ static int fold_binary(IRSSAOptCtx *ctx, int i)
   return fold_binary_by_op(ctx, q, i);
 }
 
+/* ---- Constant global initializer folding (global_init in ssa:fold) ---------
+ *
+ * Resolves direct `&sym+addend` lvals, pointer derefs `*T` where `T` derives
+ * from `&sym+addend` through SSA ASSIGN/ADD/SUB chains (including addresses
+ * kept un-folded by ssa_opt_symref_defer_to_indexed_deref or hoisted by
+ * ssa:gvn), and constant-index `LOAD_INDEXED` ops against initialized
+ * read-only / TU-private static section data. */
+static int fold_resolve_symref_addr(IRSSAOptCtx *ctx, IROperand op, Sym **out_sym,
+                                    int64_t *out_addend, int depth)
+{
+  TCCIRState *ir = ctx->ir;
+  if (depth > 12 || op.is_lval || irop_is_local(op) || irop_is_llocal(op))
+    return 0;
+  if (irop_get_tag(op) == IROP_TAG_SYMREF)
+  {
+    IRPoolSymref *sr = irop_get_symref_ex(ir, op);
+    if (!sr || !sr->sym)
+      return 0;
+    *out_sym = sr->sym;
+    *out_addend = sr->addend;
+    return 1;
+  }
+  if (op.tag != IROP_TAG_VREG || irop_is_sym(op))
+    return 0;
+  int32_t vr = irop_get_vreg(op);
+  if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
+    return 0;
+  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
+  if (!vi || vi->def_phi_block >= 0 || vi->def_count != 1 || vi->def_instr < 0)
+    return 0;
+  int di = vi->def_instr;
+  IRQuadCompact *dq = &ir->compact_instructions[di];
+  if (tcc_ir_barrel_shift_at(ir, dq))
+    return 0;
+  if (dq->op == TCCIR_OP_ASSIGN)
+    return fold_resolve_symref_addr(ctx, tcc_ir_op_get_src1(ir, dq), out_sym, out_addend, depth + 1);
+  if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB)
+  {
+    IROperand s1 = tcc_ir_op_get_src1(ir, dq), s2 = tcc_ir_op_get_src2(ir, dq);
+    int32_t k = 0;
+    int64_t base_add = 0;
+    if ((fold_read_imm32(ir, s2, &k) || try_resolve_const_vreg(ctx, s2, di, &k)) &&
+        fold_resolve_symref_addr(ctx, s1, out_sym, &base_add, depth + 1))
+    {
+      *out_addend = (dq->op == TCCIR_OP_ADD) ? base_add + (int64_t)k : base_add - (int64_t)k;
+      return 1;
+    }
+    if (dq->op == TCCIR_OP_ADD &&
+        (fold_read_imm32(ir, s1, &k) || try_resolve_const_vreg(ctx, s1, di, &k)) &&
+        fold_resolve_symref_addr(ctx, s2, out_sym, &base_add, depth + 1))
+    {
+      *out_addend = base_add + (int64_t)k;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int fold_eval_const_global(TCCIRState *ir, Sym *sym, int64_t addend,
+                                  IROperand access_opnd, int result_btype,
+                                  int result_is_unsigned, IROperand *out_opnd)
+{
+  if (!tcc_state || !TCC_OPT(tcc_state, opt_const_prop) ||
+      tcc_ir_opt_pass_disabled("global_init"))
+    return 0;
+  if (!sym || access_opnd.is_complex || irop_is_ldouble(access_opnd))
+    return 0;
+  if (sym->a.weak || sym->a.dllimport || sym->a.tentative)
+    return 0;
+
+  const int ttype = sym->type.t;
+  if ((ttype & (VT_VLA | VT_VOLATILE)) || tcc_ir_access_is_volatile(ir, access_opnd))
+    return 0;
+
+  int is_const_q = (ttype & VT_CONSTANT) != 0;
+  if (!is_const_q && (ttype & VT_ARRAY) && sym->type.ref)
+    is_const_q = (sym->type.ref->type.t & VT_CONSTANT) != 0;
+
+  if (!is_const_q && sym->a.possibly_written)
+    return 0;
+  if (!(ttype & VT_STATIC) && !is_const_q)
+    return 0;
+  if ((ttype & VT_BTYPE) == VT_PTR && !is_const_q)
+    return 0;
+
+  if (!is_const_q)
+  {
+    if (sym->a.addrtaken)
+      return 0;
+    if (!tcc_state->ir_late_reopt_phase)
+    {
+      if (tcc_state->cur_func_sym && tcc_state->cur_func_sym->type.ref)
+        tcc_state->cur_func_sym->type.ref->f.func_late_reopt = 1;
+      return 0;
+    }
+  }
+
+  ElfSym *esym = elfsym(sym);
+  if (!esym || esym->st_shndx == SHN_UNDEF || esym->st_shndx == SHN_COMMON ||
+      esym->st_shndx >= tcc_state->nb_sections)
+    return 0;
+
+  Section *sec = tcc_state->sections[esym->st_shndx];
+  if (!sec)
+    return 0;
+  int is_bss = (sec->sh_type == SHT_NOBITS);
+  if (!is_bss && !sec->data)
+    return 0;
+
+  int read_size;
+  switch (result_btype)
+  {
+  case IROP_BTYPE_INT8:    read_size = 1; break;
+  case IROP_BTYPE_INT16:   read_size = 2; break;
+  case IROP_BTYPE_INT32:   read_size = 4; break;
+  case IROP_BTYPE_INT64:   read_size = 8; break;
+  case IROP_BTYPE_FLOAT32: read_size = 4; break;
+  case IROP_BTYPE_FLOAT64: read_size = 8; break;
+  case IROP_BTYPE_FUNC:    read_size = (PTR_SIZE == 4) ? 4 : 0; break;
+  default:                 read_size = 0; break;
+  }
+  if (read_size == 0)
+    return 0;
+
+  int64_t signed_off = (int64_t)esym->st_value + addend;
+  if (signed_off < (int64_t)esym->st_value)
+    return 0;
+  unsigned long off = (unsigned long)signed_off;
+  if (!is_bss && off + (unsigned long)read_size > sec->data_offset)
+    return 0;
+
+  int reloc_at_off = 0, reloc_overlap = 0;
+  Sym *reloc_target_sym = NULL;
+  int64_t reloc_data_addend = 0;
+
+  if (sec->reloc && sec->reloc->data && sec->reloc->data_offset)
+  {
+    ElfW_Rel *rel;
+    for_each_elem(sec->reloc, 0, rel, ElfW_Rel)
+    {
+      uint32_t r_off = (uint32_t)rel->r_offset;
+      int r_type = ELFW(R_TYPE)(rel->r_info);
+      uint32_t r_size = (r_type == R_ARM_ABS32) ? 4 : 1;
+      if (r_off + r_size <= off || r_off >= off + (unsigned long)read_size)
+        continue;
+      reloc_overlap = 1;
+      if (r_off == off && read_size == 4 && r_type == R_ARM_ABS32 && is_const_q)
+      {
+        int r_sym_idx = ELFW(R_SYM)(rel->r_info);
+        if (r_sym_idx > 0 && symtab_section && symtab_section->link)
+        {
+          ElfW(Sym) *tgt_esym = &((ElfW(Sym) *)symtab_section->data)[r_sym_idx];
+          const int deferred = (tgt_esym->st_name & ELF_NAME_DEFERRED) != 0;
+          const char *tname = deferred ? "" : (const char *)symtab_section->link->data + tgt_esym->st_name;
+          if (deferred || (tname && *tname))
+          {
+            int tok = deferred ? (int)(tgt_esym->st_name & ~ELF_NAME_DEFERRED) : tok_alloc_const(tname);
+            Sym *tsym = sym_find(tok);
+            if (tsym && tsym->c && elfsym(tsym) == tgt_esym)
+            {
+              int32_t a32 = 0;
+              if (!is_bss)
+                memcpy(&a32, sec->data + off, 4);
+              reloc_target_sym = tsym;
+              reloc_data_addend = a32;
+              reloc_at_off = 1;
+            }
+          }
+        }
+      }
+      break;
+    }
+  }
+
+  if (reloc_overlap && !reloc_at_off)
+    return 0;
+  if ((result_btype == IROP_BTYPE_FLOAT32 || result_btype == IROP_BTYPE_FLOAT64) && reloc_at_off)
+    return 0;
+  if (result_btype == IROP_BTYPE_FUNC && !reloc_at_off)
+    return 0;
+  if (label_diff_pending(sec, off, read_size))
+    return 0;
+
+  IROperand new_opnd;
+  if (reloc_at_off)
+  {
+    uint32_t pool_idx = tcc_ir_pool_add_symref(ir, reloc_target_sym, (int32_t)reloc_data_addend, 0);
+    new_opnd = irop_make_symref(-1, pool_idx, 0, result_btype);
+    new_opnd.is_unsigned = result_is_unsigned;
+  }
+  else if (result_btype == IROP_BTYPE_FLOAT32)
+  {
+    uint32_t fbits = 0;
+    if (!is_bss)
+      memcpy(&fbits, sec->data + off, 4);
+    new_opnd = irop_make_f32(-1, fbits);
+  }
+  else if (result_btype == IROP_BTYPE_FLOAT64)
+  {
+    uint64_t dbits = 0;
+    if (!is_bss)
+      memcpy(&dbits, sec->data + off, 8);
+    uint32_t pool_idx = tcc_ir_pool_add_f64(ir, dbits);
+    new_opnd = irop_make_f64(-1, pool_idx);
+  }
+  else
+  {
+    int64_t val = 0;
+    if (!is_bss)
+    {
+      memcpy(&val, sec->data + off, (size_t)read_size);
+      if (!result_is_unsigned && read_size < 8)
+      {
+        int shift = (8 - read_size) * 8;
+        val = (int64_t)((uint64_t)val << shift) >> shift;
+      }
+    }
+    if (result_btype == IROP_BTYPE_INT64 || val != (int64_t)(int32_t)val)
+    {
+      uint32_t pool_idx = tcc_ir_pool_add_i64(ir, val);
+      new_opnd = irop_make_i64(-1, pool_idx, result_btype);
+    }
+    else
+    {
+      new_opnd = irop_make_imm32(-1, (int32_t)val, result_btype);
+    }
+    new_opnd.is_unsigned = result_is_unsigned;
+  }
+
+  *out_opnd = new_opnd;
+  return 1;
+}
+
+static int fold_const_global_at(IRSSAOptCtx *ctx, int i)
+{
+  TCCIRState *ir = ctx->ir;
+  IRQuadCompact *q = &ir->compact_instructions[i];
+  if (q->op == TCCIR_OP_NOP || q->op == TCCIR_OP_ASM_INPUT || q->op == TCCIR_OP_ASM_OUTPUT ||
+      q->op == TCCIR_OP_INLINE_ASM || q->op == TCCIR_OP_LEA || q->op == TCCIR_OP_BLOCK_COPY ||
+      q->op == TCCIR_OP_LOAD_POSTINC || q->op == TCCIR_OP_STORE_POSTINC)
+    return 0;
+
+  if (q->op == TCCIR_OP_LOAD_INDEXED)
+  {
+    IROperand dest = ir->iroperand_pool[q->operand_base + 0];
+    IROperand base = ir->iroperand_pool[q->operand_base + 1];
+    IROperand idx_op = ir->iroperand_pool[q->operand_base + 2];
+    IROperand scale_op = ir->iroperand_pool[q->operand_base + 3];
+    int32_t idx_val = 0, scale = 0;
+    Sym *sym = NULL;
+    int64_t addend = 0;
+    IROperand new_opnd;
+    if (!is_value_dest(dest) || dest.is_complex || irop_is_ldouble(dest))
+      return 0;
+    if (!fold_read_imm32(ir, scale_op, &scale) || scale < 0 || scale > 3)
+      return 0;
+    if (!fold_read_imm32(ir, idx_op, &idx_val) && !try_resolve_const_vreg(ctx, idx_op, i, &idx_val))
+      return 0;
+    if (!fold_resolve_symref_addr(ctx, base, &sym, &addend, 0))
+      return 0;
+    if (!fold_eval_const_global(ir, sym, addend + ((int64_t)idx_val << scale), base,
+                                irop_get_btype(dest), dest.is_unsigned, &new_opnd))
+      return 0;
+    opt_dsl_drop_use(ctx, &base, i);
+    opt_dsl_drop_use(ctx, &idx_op, i);
+    q->op = TCCIR_OP_ASSIGN;
+    tcc_ir_set_src1(ir, i, new_opnd);
+    tcc_ir_set_src2(ir, i, IROP_NONE);
+    return 1;
+  }
+
+  int changes = 0;
+  int call_op = (q->op == TCCIR_OP_FUNCCALLVAL || q->op == TCCIR_OP_FUNCCALLVOID);
+  for (int slot = 0; slot < 2; slot++)
+  {
+    if (slot == 0 && call_op)
+      continue;
+    int has = (slot == 0) ? irop_config[q->op].has_src1 : irop_config[q->op].has_src2;
+    if (!has)
+      continue;
+    IROperand opnd = tcc_ir_op_get_src1_or_2(ir, q, slot != 0);
+    if (!opnd.is_lval)
+      continue;
+
+    Sym *sym = NULL;
+    int64_t addend = 0;
+    if (irop_is_sym(opnd))
+    {
+      IRPoolSymref *ref = irop_get_symref_ex(ir, opnd);
+      if (!ref || !ref->sym)
+        continue;
+      sym = ref->sym;
+      addend = ref->addend;
+    }
+    else if (!irop_is_local(opnd) && !irop_is_llocal(opnd) && opnd.tag == IROP_TAG_VREG)
+    {
+      IROperand ptr = opnd;
+      ptr.is_lval = 0;
+      if (!fold_resolve_symref_addr(ctx, ptr, &sym, &addend, 0))
+        continue;
+    }
+    else
+      continue;
+
+    int result_btype = irop_get_btype(opnd);
+    int result_is_unsigned = opnd.is_unsigned;
+    if (q->op == TCCIR_OP_LOAD && slot == 0)
+    {
+      IROperand dest = tcc_ir_op_get_dest(ir, q);
+      if (dest.is_complex || irop_is_ldouble(dest))
+        continue;
+      result_btype = irop_get_btype(dest);
+      result_is_unsigned = dest.is_unsigned;
+    }
+
+    IROperand new_opnd;
+    if (!fold_eval_const_global(ir, sym, addend, opnd, result_btype, result_is_unsigned, &new_opnd))
+      continue;
+    if (slot == 1 && tcc_ir_barrel_shift_at(ir, q) && irop_is_sym(new_opnd))
+      continue;
+
+    opt_dsl_drop_use(ctx, &opnd, i);
+    if (q->op == TCCIR_OP_LOAD && slot == 0)
+    {
+      q->op = TCCIR_OP_ASSIGN;
+      tcc_ir_set_src1(ir, i, new_opnd);
+    }
+    else if (slot == 0)
+      tcc_ir_set_src1(ir, i, new_opnd);
+    else
+      tcc_ir_set_src2(ir, i, new_opnd);
+    changes++;
+  }
+  return changes;
+}
+
 int ssa_opt_fold(IRSSAOptCtx *ctx)
 {
-  OPT_SSA_SWITCH_WALK(ctx, i, op,
+  TCCIRState *ir = ctx->ir;
+  int _comb_changes = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    int op = ir->compact_instructions[i].op;
+    if (op == TCCIR_OP_NOP)
+      continue;
+    _comb_changes += fold_const_global_at(ctx, i);
+    op = ir->compact_instructions[i].op;
+    switch (op) {
     case TCCIR_OP_BFI:    _comb_changes += opt_dsl_dispatch_fold_bfi(ctx, i); break;
     case TCCIR_OP_UBFX:   _comb_changes += opt_dsl_dispatch_fold_ubfx(ctx, i); break;
     case TCCIR_OP_SBFX:   _comb_changes += opt_dsl_dispatch_fold_sbfx(ctx, i); break;
@@ -2238,5 +2582,9 @@ int ssa_opt_fold(IRSSAOptCtx *ctx)
     case TCCIR_OP_REV64:
       _comb_changes += opt_dsl_dispatch_fold_rev64(ctx, i);
       break;
-  );
+    default:
+      break;
+    }
+  }
+  return _comb_changes;
 }

@@ -122,6 +122,32 @@ static void swap_blocks(TCCIRState *ir, int l, int b, int end)
  * copies pay for themselves by the branch and test each loses.  In a nest it
  * must fold: that size counts the loads of a local array, which do in every
  * copy when the array never changes. */
+static int is_const_table_symref_base(TCCIRState *ir, IROperand op)
+{
+  if (op.is_lval || irop_is_local(op) || irop_is_llocal(op))
+    return 0;
+  if (irop_get_tag(op) == IROP_TAG_VREG && !irop_is_sym(op))
+  {
+    int32_t vr = irop_get_vreg(op);
+    if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP ||
+        !tcc_ir_vreg_has_single_def(ir, vr))
+      return 0;
+    int di = tcc_ir_find_defining_instruction(ir, vr, ir->next_instruction_index);
+    if (di < 0 || ir->compact_instructions[di].op != TCCIR_OP_ASSIGN)
+      return 0;
+    op = tcc_ir_op_get_src1(ir, &ir->compact_instructions[di]);
+  }
+  if (irop_get_tag(op) != IROP_TAG_SYMREF || op.is_lval)
+    return 0;
+  IRPoolSymref *sr = irop_get_symref_ex(ir, op);
+  if (!sr || !sr->sym)
+    return 0;
+  int tt = sr->sym->type.t;
+  if (tt & VT_CONSTANT)
+    return 1;
+  return (tt & VT_ARRAY) && sr->sym->type.ref && (sr->sym->type.ref->type.t & VT_CONSTANT);
+}
+
 static int body_may_midexit(TCCIRState *ir, int b, int e)
 {
   int nested = 0;
@@ -142,9 +168,13 @@ static int body_may_midexit(TCCIRState *ir, int b, int e)
       continue;
     const IROperand s[2] = {tcc_ir_op_get_src1(ir, q), tcc_ir_op_get_src2(ir, q)};
     for (int x = 0; x < 2; x++)
+    {
+      if (is_const_table_symref_base(ir, s[x]))
+        return 1;
       if (irop_get_tag(s[x]) == IROP_TAG_STACKOFF && irop_get_vreg(s[x]) < 0 && !s[x].is_lval &&
           tcc_ir_is_const_local_table(ir, irop_get_stack_offset(s[x])))
         return 1;
+    }
   }
   return 0;
 }

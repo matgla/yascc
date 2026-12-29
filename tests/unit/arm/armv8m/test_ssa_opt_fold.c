@@ -1349,6 +1349,45 @@ UT_TEST(test_fold_symref_add_zero_defers_when_all_uses_are_derefs)
   return 0;
 }
 
+/* Constant-global initializer folding in ssa:fold: a non-const static whose
+ * address is never taken records func_late_reopt outside ir_late_reopt_phase
+ * even when accessed through a `T0 = &g + 4` SSA address chain. */
+UT_TEST(test_fold_const_global_chain_records_late_reopt)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/4);
+  static Sym gsym;
+  gsym.a = (struct SymAttr){0};
+  gsym.type.t = VT_INT | VT_STATIC;
+  gsym.type.ref = NULL;
+
+  static Sym func_sym, func_ref;
+  func_ref.f.func_late_reopt = 0;
+  func_sym.type.ref = &func_ref;
+
+  TCCState st = {0};
+  TCCState *saved_st = tcc_state;
+  st.cur_func_sym = &func_sym;
+  st.ir_late_reopt_phase = 0;
+  st.opt_const_prop = 1;
+  tcc_state = &st;
+
+  uint32_t sidx = tcc_ir_pool_add_symref(c.ir, &gsym, 0, 0);
+  IROperand sr = irop_make_symref(0, sidx, 0, I32);
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(0, I32), sr, utb_imm(4, I32));
+  int iload = ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(1, I32), utb_lval(utb_temp(0, I32)));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(1, I32));
+  fold_build_rebuild(&c);
+
+  int ch = ssa_opt_fold(c.ctx);
+  tcc_state = saved_st;
+
+  UT_ASSERT_EQ(ch, 0);
+  UT_ASSERT_EQ(utb_op(c.ir, iload), TCCIR_OP_LOAD);
+  UT_ASSERT_EQ((int)func_ref.f.func_late_reopt, 1);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
 /* ========================================================================
  * Suite registration
  * ======================================================================== */

@@ -30,7 +30,7 @@ CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "un
 
 # passes on flat IR between the first SSA form and the last, as -dump-ir-passes=all names them (ZZ*: a group's marker)
 FLAT_MIDDLE = set("""
-uninit_ub const_local_table yf_promote ptr_local_fwd const_var_prop symref_prop global_init
+uninit_ub yf_promote ptr_local_fwd const_var_prop
 known_bits string_calls mem_inline switch_collapse setif_fuse propagation_group
 ZZ_dead_init_via_call escape_copy_call
 dead_vla_struct alloca_load_fwd zero_vla slot_const_store_fold dse dead_static_store

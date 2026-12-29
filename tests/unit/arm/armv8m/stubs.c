@@ -729,6 +729,14 @@ struct Sym *external_global_sym(int v, struct CType *type)
   return NULL;
 }
 
+struct Sym *sym_find(int v)
+{
+  (void)v;
+  return NULL;
+}
+
+int nocode_wanted = 0;
+
 static int utb_next_tok = 512;
 
 int tok_alloc_const(const char *str)
