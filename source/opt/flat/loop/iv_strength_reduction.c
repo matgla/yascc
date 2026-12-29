@@ -258,6 +258,57 @@ static int sr_use_follows_iv_update(TCCIRState *ir, int def_idx, int use_idx)
   return 1;
 }
 
+/* A scaled `base + (iv << 1..3)` access followed by a mid-loop early exit
+ * before `iv`'s latch increment cannot fuse into post-increment `[p], #stride`,
+ * and when `iv`'s bound is a register `try_eliminate_iv_counter` must also
+ * keep `iv` (scaled `end` could wrap on early-exit bounds).  Creating `p`
+ * would keep `iv += 1; cmp iv, lim` and add `p += stride` per array. */
+static int sr_scaled_early_exit_unprofitable(TCCIRState *ir, IRLoop *loop,
+                                             const InductionVar *iv, const DerivedIV *div)
+{
+  if (div->use_after_def || div->shl_idx < 0 || div->off_idx >= 0 ||
+      (div->stride != 2 && div->stride != 4 && div->stride != 8))
+    return 0;
+  if (div->shl_idx >= ir->next_instruction_index ||
+      ir->compact_instructions[div->shl_idx].op != TCCIR_OP_SHL)
+    return 0;
+  if (div->use_idx < 0 || iv->def_idx <= div->use_idx || iv->def_idx >= ir->next_instruction_index)
+    return 0;
+
+  int has_early_exit = 0;
+  for (int k = div->use_idx + 1; k < iv->def_idx; k++)
+  {
+    IRQuadCompact *kq = &ir->compact_instructions[k];
+    if (kq->op == TCCIR_OP_RETURNVOID || kq->op == TCCIR_OP_RETURNVALUE)
+    {
+      has_early_exit = 1;
+      break;
+    }
+    if (kq->op == TCCIR_OP_JUMP || kq->op == TCCIR_OP_JUMPIF)
+    {
+      int jt = (int)tcc_ir_op_dest_imm(ir, kq);
+      if (jt < loop->header_idx || jt > loop->end_idx)
+      {
+        has_early_exit = 1;
+        break;
+      }
+    }
+  }
+  if (!has_early_exit)
+    return 0;
+
+  int n = ir->next_instruction_index;
+  for (int i = loop->end_idx; i >= loop->end_idx - 5 && i >= 0; i--)
+  {
+    if (i >= n || ir->compact_instructions[i].op != TCCIR_OP_CMP)
+      continue;
+    if (tcc_ir_op_src1_vreg(ir, &ir->compact_instructions[i]) != iv->vreg)
+      continue;
+    return !tcc_ir_op_src2_is_imm(ir, &ir->compact_instructions[i]);
+  }
+  return 0;
+}
+
 int transform_derived_iv(TCCIRState *ir, IRLoop *loop, InductionVar *iv, DerivedIV *div, int *out_ptr_vreg,
                                 int *out_idx_shift, int *out_postnop_origpos, int *out_stride_pos, int shared_ptr_vreg)
 {
@@ -280,6 +331,9 @@ int transform_derived_iv(TCCIRState *ir, IRLoop *loop, InductionVar *iv, Derived
 
   /* Shared-pointer rewrites unsupported (no escape analysis for the duplicate's use site); defer to re-detection (docs/bugs.md #2). */
   if (shared_ptr_vreg >= 0)
+    return 0;
+
+  if (sr_scaled_early_exit_unprofitable(ir, loop, iv, div))
     return 0;
 
   if (!sr_memory_base_invariant(ir, loop, div->base_op))

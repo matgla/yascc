@@ -1657,8 +1657,9 @@ static int gvn_dom_nca(const IRCFG *cfg, int a, int b)
   return a >= 0 ? a : 0;
 }
 
-static int gvn_symaddr_budget(TCCIRState *ir)
+static int gvn_symaddr_budget(IRSSAOptCtx *ctx)
 {
+  TCCIRState *ir = ctx->ir;
   int total_regs = (tcc_state && tcc_state->registers_for_allocator > 0)
                        ? tcc_state->registers_for_allocator
                        : 11;
@@ -1700,8 +1701,15 @@ static int gvn_symaddr_budget(TCCIRState *ir)
     const int has[3] = {irop_config[q->op].has_dest, irop_config[q->op].has_src1, irop_config[q->op].has_src2};
     for (int j = 0; j < 3; j++) {
       int32_t vr = has[j] ? irop_get_vreg(ops[j]) : -1;
-      if (vr >= 0 && ir->temporary_variables_live_intervals && !tcc_ir_vreg_is_valid(ir, vr))
+      if (vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP) {
+        int pos = TCCIR_DECODE_VREG_POSITION(vr);
+        if (pos < 0 || (pos >= ctx->vinfo_cap &&
+                        ir->temporary_variables_live_intervals &&
+                        !tcc_ir_vreg_is_valid(ir, vr)))
+          vr = -1;
+      } else if (vr >= 0 && ir->temporary_variables_live_intervals && !tcc_ir_vreg_is_valid(ir, vr)) {
         vr = -1;
+      }
       if (vr >= 0) {
         int k = 0;
         while (k < nset && set_vr[k] != vr)
@@ -1966,6 +1974,34 @@ static void gvn_hoist_symaddrs(IRSSAOptCtx *ctx, GVNState *st)
     GVNSymaddrCand *e = &cands[k];
     if (e->count < 3 || e->has_lval || e->rewrite_count < 2 || e->nca_blk < 0)
       continue;
+    /* An interior address of a symbol already parked in a register is one
+     * `add rX, base, #k` from it: a second long-lived register for it only
+     * raises pressure across the loops it spans (940_mem_helpers: `ref+80`
+     * beside `ref` spilled the outer counters). */
+    if (e->addend != 0) {
+      int sibling = 0;
+      for (int b = 0; b < st->num_budgeted_syms && !sibling; b++)
+        sibling = st->budgeted_syms[b].sym == e->sym;
+      for (int j = 0; j < ncands && !sibling; j++)
+        sibling = j != k && cands[j].sym == e->sym && cands[j].addend == 0 && cands[j].count >= 3 &&
+                  !cands[j].has_lval && cands[j].rewrite_count >= 2 && cands[j].nca_blk >= 0;
+      /* ... or one an earlier run already parked: an entry-block `T <- &sym`. */
+      for (int i = cfg->blocks[0].start_idx; i < cfg->blocks[0].end_idx && !sibling; i++) {
+        IRQuadCompact *aq = &ir->compact_instructions[i];
+        Sym *asym = NULL;
+        int32_t aadd = 0;
+        if (aq->op != TCCIR_OP_ASSIGN || tcc_ir_barrel_shift_at(ir, aq))
+          continue;
+        IROperand adst = tcc_ir_op_get_dest(ir, aq);
+        int32_t avr = irop_get_vreg(adst);
+        if (avr < 0 || adst.is_lval || TCCIR_DECODE_VREG_TYPE(avr) != TCCIR_VREG_TYPE_TEMP)
+          continue;
+        sibling = gvn_symref_addr_key(ir, tcc_ir_op_get_src1(ir, aq), &asym, &aadd) &&
+                  asym == e->sym && aadd == 0;
+      }
+      if (sibling)
+        continue;
+    }
     int dom = e->nca_blk;
     while (dom > 0 && (in_loop[dom] || cfg->blocks[dom].start_idx > e->min_use_idx)) {
       int id = cfg->blocks[dom].idom;
@@ -2062,7 +2098,7 @@ int ssa_opt_gvn(IRSSAOptCtx *ctx)
   GVNState st;
   memset(&st, 0, sizeof(st));
   st.table = table;
-  st.sym_budget = gvn_symaddr_budget(ctx->ir);
+  st.sym_budget = gvn_symaddr_budget(ctx);
 
   gvn_hoist_symaddrs(ctx, &st);
 

@@ -370,6 +370,32 @@ int dce_ret_path_frame_store(IRSSAOptCtx *ctx)
 }
 
 /* ============================================================================
+ * Result-less Pure Helper Calls
+ * ============================================================================ */
+
+/* A call to a pure runtime helper (`__aeabi_dadd`, ...) whose result was never
+ * named -- call_result turned `T <- CALL` into a void call once T lost its
+ * uses -- computes nothing anyone reads.  dce_temp_worklist only sees calls
+ * that still define a temp. */
+static int dce_pure_void_calls(IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  int changes = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op != TCCIR_OP_FUNCCALLVOID)
+      continue;
+    Sym *callee = tcc_ir_op_src1_sym(ir, q);
+    const char *name = callee ? ir_opt_helper_table_name(callee) : NULL;
+    if (!name || !(tcc_ir_is_pure_aeabi(name) || ir_opt_is_pure_helper_name(name)))
+      continue;
+    ssa_opt_nop_instr(ctx, i);
+    changes++;
+  }
+  return changes;
+}
+
+/* ============================================================================
  * Pass Driver
  * ============================================================================ */
 
@@ -398,6 +424,8 @@ int ssa_opt_dce(IRSSAOptCtx *ctx)
     changes += dce_dead_overwrite_stores(ctx);
     if (!tcc_ir_opt_pass_disabled("ssa:dce:global_store"))
       changes += dce_dead_global_stores(ctx);
+    if (!tcc_ir_opt_pass_disabled("ssa:dce:pure_void_call"))
+      changes += dce_pure_void_calls(ctx);
     if (!tcc_ir_opt_pass_disabled("ssa:dce:orphan_params"))
       changes += dce_orphan_params(ctx);
     changes += dce_dead_stackloc_stores(ctx);
