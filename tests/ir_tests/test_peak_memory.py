@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-TCC = Path(__file__).parent.parent.parent / "armv8m-tcc"
+TCC = Path(__file__).parent.parent.parent / "armv8m-yasc"
 LIMIT_KB = 100 * 1024
 LIMIT_ASAN_KB = 170 * 1024
 LINK_LIMIT_KB = 25500
@@ -33,7 +33,7 @@ MEASURE = """import resource, subprocess, sys
 subprocess.run(sys.argv[1:], check=True)
 print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)"""
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 
 def _source(n):

@@ -14,7 +14,7 @@ import pytest
 
 from fe_check_cases import ALL_CHECKS, TCC, Case
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 # no plain pointers in yasc (the safe default): V is `view` there, and IO
 # `inout` (a view parameter's target is read-only without it)

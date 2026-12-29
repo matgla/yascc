@@ -40,7 +40,7 @@ from pathlib import Path
 
 CURRENT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = CURRENT_DIR.parent.parent
-DEFAULT_COMPILER = REPO_ROOT / "armv8m-tcc"
+DEFAULT_COMPILER = REPO_ROOT / "armv8m-yasc"
 DEFAULT_OUTPUT_DIR = CURRENT_DIR / "pch_benchmark_results"
 TIME_BINARY = Path("/usr/bin/time")
 
@@ -448,7 +448,7 @@ def _compiler_metadata(compiler: Path) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Benchmark TinyCC PCH compile-time impact")
-    parser.add_argument("--compiler", type=Path, default=DEFAULT_COMPILER, help="Path to armv8m-tcc")
+    parser.add_argument("--compiler", type=Path, default=DEFAULT_COMPILER, help="Path to armv8m-yasc")
     parser.add_argument("--output-dir", "-o", type=Path, default=DEFAULT_OUTPUT_DIR, help="Directory for generated artifacts and summaries")
     parser.add_argument("--iterations", "-n", type=int, default=5, help="Measured iterations per mode")
     parser.add_argument("--warmup", type=int, default=1, help="Warmup iterations per mode")

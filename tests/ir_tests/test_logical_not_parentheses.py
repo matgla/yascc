@@ -10,7 +10,7 @@ import pytest
 
 from stmt_check_common import TCC, check_levels, check_option, check_system_header, diags, run
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 TEXT = "logical not is only applied to the left hand side of comparison"
 BITS = "suggest parentheses around operand of '!'"

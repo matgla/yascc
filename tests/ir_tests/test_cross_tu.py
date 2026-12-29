@@ -20,10 +20,10 @@ import pytest
 from cross_includes import INCLUDE_FLAGS
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-tcc"
+TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
 BASE_TCC_ENV = "TCC_BASELINE"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 USE = """\
 #include "api.h"
@@ -93,7 +93,7 @@ def test_return_type_mismatch(tmp_path):
     proc = _link(tmp_path, "-Wcross-tu")
     assert proc.returncode == 0
     assert _warnings(proc) == [
-        "tcc: warning: 'f' declared as 'int (int)' at api.h:1 in a.c, defined as 'long (int)' at b.c:2"
+        "yasc: warning: 'f' declared as 'int (int)' at api.h:1 in a.c, defined as 'long (int)' at b.c:2"
     ]
 
 
@@ -118,7 +118,7 @@ def test_mismatches(tmp_path, old, new, msg):
     _setup(tmp_path, DEF_OK.replace(old, new))
     _objects(tmp_path, "-Wcross-tu")
     proc = _link(tmp_path, "-Wcross-tu")
-    assert _warnings(proc) == ["tcc: warning: " + msg]
+    assert _warnings(proc) == ["yasc: warning: " + msg]
 
 
 def test_two_declarations(tmp_path):
@@ -136,7 +136,7 @@ def test_one_command(tmp_path):
     _setup(tmp_path, DEF_OK.replace("int f(const int x)", "long f(int x)"))
     proc = _tcc(tmp_path, "-ccompat", "-Wcross-tu", "a.c", "b.c", "st.c", "-nostdlib", "-o", "out")
     assert _warnings(proc) == [
-        "tcc: warning: 'f' declared as 'int (int)' at api.h:1 in a.c, defined as 'long (int)' at b.c:2"
+        "yasc: warning: 'f' declared as 'int (int)' at api.h:1 in a.c, defined as 'long (int)' at b.c:2"
     ]
 
 
@@ -291,7 +291,7 @@ def test_layouts_equal_is_quiet(tmp_path):
 def test_layout_differs(tmp_path, old, new, msg):
     proc = _layout(tmp_path, LAYOUT_A, LAYOUT_B.replace(old, new))
     assert proc.returncode == 0, proc.stderr
-    assert _warnings(proc) == ["tcc: warning: " + msg]
+    assert _warnings(proc) == ["yasc: warning: " + msg]
 
 
 def test_layout_in_header_and_werror(tmp_path):
@@ -302,7 +302,7 @@ def test_layout_in_header_and_werror(tmp_path):
     proc = _layout(tmp_path, use, defs, "-Werror=cross-tu")
     assert proc.returncode == 1
     assert _warnings(proc) == [
-        "tcc: error: 'struct s' has different layouts at b.c:2 and at api.h:1 in a.c ('use' uses it): "
+        "yasc: error: 'struct s' has different layouts at b.c:2 and at api.h:1 in a.c ('use' uses it): "
         "member 'b' is 'short' at offset 4 in b.c, 'int' at offset 4 in a.c"
     ]
 
@@ -312,7 +312,7 @@ def test_anonymous_struct_written_out(tmp_path):
     b = "typedef struct { int p; long q; } pair;\npair ga;\n"
     proc = _layout(tmp_path, a, b)
     assert _warnings(proc) == [
-        "tcc: warning: 'ga' declared as 'struct {int p; int q}' at a.c:2, defined as 'struct {int p; long q}' at b.c:2"
+        "yasc: warning: 'ga' declared as 'struct {int p; int q}' at a.c:2, defined as 'struct {int p; long q}' at b.c:2"
     ]
 
 
@@ -323,15 +323,15 @@ def test_layout_one_command_archive_and_r(tmp_path):
         "member 'x' is 'short' at offset 0 in b.c, 'int' at offset 0 in a.c"
     )
     proc = _layout(tmp_path, LAYOUT_A, b)
-    assert _warnings(proc) == ["tcc: warning: " + msg]
+    assert _warnings(proc) == ["yasc: warning: " + msg]
     proc = _tcc(tmp_path, "-ccompat", "-Wcross-tu", "a.c", "b.c", "st.c", "-nostdlib", "-o", "out")
-    assert _warnings(proc) == ["tcc: warning: " + msg]
+    assert _warnings(proc) == ["yasc: warning: " + msg]
     assert _tcc(tmp_path, "-ar", "rcs", "libb.a", "b.o").returncode == 0
     proc = _link(tmp_path, "-Wcross-tu", inputs=("a.o", "st.o", "libb.a"))
-    assert _warnings(proc) == ["tcc: warning: " + msg]
+    assert _warnings(proc) == ["yasc: warning: " + msg]
     assert _tcc(tmp_path, "-ccompat", "-Wcross-tu", "-r", "a.o", "b.o", "-o", "r.o").returncode == 0
     proc = _link(tmp_path, "-Wcross-tu", inputs=("r.o", "st.o"))
-    assert _warnings(proc) == ["tcc: warning: " + msg]
+    assert _warnings(proc) == ["yasc: warning: " + msg]
 
 
 # ---------------------------------------------------------------------------
@@ -343,8 +343,8 @@ def test_layout_one_command_archive_and_r(tmp_path):
 U_DEF = "struct s { int a; };\nint use(struct s *p) { return p->a; }\nlong g(int x) { return x; }\n"
 U_USE = "struct s { long long a; };\nint use(struct s *);\nint g(int);\nint f(void) { return use(0) + g(1); }\n"
 U_MSGS = [
-    "tcc: warning: 'g' declared as 'int (int)' at u.c:3 (y/u.c), defined as 'long (int)' at u.c:3 (x/u.c)",
-    "tcc: warning: 'struct s' has different layouts at u.c:1 (x/u.c) and at u.c:1 (y/u.c) ('use' uses it): "
+    "yasc: warning: 'g' declared as 'int (int)' at u.c:3 (y/u.c), defined as 'long (int)' at u.c:3 (x/u.c)",
+    "yasc: warning: 'struct s' has different layouts at u.c:1 (x/u.c) and at u.c:1 (y/u.c) ('use' uses it): "
     "member 'a' is 'int' at offset 0 in u.c (x/u.c), 'long long' at offset 0 in u.c (y/u.c)",
 ]
 
@@ -386,7 +386,7 @@ def test_one_file_compiled_twice(tmp_path):
     assert _tcc(tmp_path, "-ccompat", "-c", "st.c", "-o", "st.o").returncode == 0
     proc = _link(tmp_path, "-Wcross-tu", inputs=("d1.o", "d2.o", "st.o"))
     assert _warnings(proc) == [
-        "tcc: warning: 'struct s' has different layouts at d.c:2 (d1.o) and at d.c:5 (d2.o) ('use' uses it): "
+        "yasc: warning: 'struct s' has different layouts at d.c:2 (d1.o) and at d.c:5 (d2.o) ('use' uses it): "
         "member 'a' is 'int' at offset 0 in d.c (d1.o), 'char' at offset 0 in d.c (d2.o)"
     ]
 
@@ -399,7 +399,7 @@ def test_run_links_in_memory(tmp_path):
     # target has no crt1.o / libc to link with
     proc = _tcc(tmp_path, "-ccompat", "-Wcross-tu", "-nostdlib", "-run", "m.c", "a.c", "b.c", "st.c")
     assert proc.returncode == 0 and _warnings(proc) == [
-        "tcc: warning: 'f' declared as 'int (int)' at api.h:1 in a.c, defined as 'long (int)' at b.c:2"
+        "yasc: warning: 'f' declared as 'int (int)' at api.h:1 in a.c, defined as 'long (int)' at b.c:2"
     ]
 
 

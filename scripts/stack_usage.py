@@ -3,7 +3,7 @@
 
 Compile with
 
-    armv8m-tcc -c -fstack-usage -fcallgraph-info=su x.c -o x.o   # x.su, x.ci
+    armv8m-yasc -c -fstack-usage -fcallgraph-info=su x.c -o x.o   # x.su, x.ci
 
 and give this script the .ci files (or the directories holding them).  For
 each entry point (`main` unless -e names others) it follows every path through

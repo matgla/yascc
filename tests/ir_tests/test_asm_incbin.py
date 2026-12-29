@@ -12,12 +12,12 @@ from pathlib import Path
 import pytest
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-tcc"
+TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
 OBJCOPY = shutil.which("arm-none-eabi-objcopy")
 
 pytestmark = pytest.mark.skipif(
     OBJCOPY is None or not TCC.exists(),
-    reason="needs armv8m-tcc and arm-none-eabi-objcopy",
+    reason="needs armv8m-yasc and arm-none-eabi-objcopy",
 )
 
 BLOB = bytes(range(256)) * 2 + b"tail"

@@ -17,9 +17,9 @@ import pytest
 from cross_includes import INCLUDE_FLAGS
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-tcc"
+TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 FOO = "module foo export public {\n  int foo_f(void);\n}\nint foo_f(void) { return 4; }\n"
 USE = "import foo;\nint use(void) { return foo.foo_f(); }\n"

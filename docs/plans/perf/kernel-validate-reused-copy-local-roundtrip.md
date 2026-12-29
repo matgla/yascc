@@ -38,9 +38,9 @@ about 29, across 2,208 names:
 
 ## Reproducer
 
-`libs/tinycc/docs/plans/perf/repro/kernel-validate-reused-copy-local-roundtrip.c` is
+`apps/yascc/docs/plans/perf/repro/kernel-validate-reused-copy-local-roundtrip.c` is
 the data-relocation loop as kernel.c spells it
-(`libs/tinycc/bin/armv8m-tcc -O2 -fno-pic -c ...`); compare with
+(`apps/yascc/bin/armv8m-yasc -O2 -fno-pic -c ...`); compare with
 `arm-none-eabi-gcc -O2 -mcpu=cortex-m33` (19-instruction loop, hoisted
 `h->const_rodata_length`). In situ: `parser_Parser_validate__9133`,
 `parser_names_end__9128`, `parser_validate_hash__9129` in the kernel ELF of

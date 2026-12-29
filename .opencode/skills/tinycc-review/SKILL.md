@@ -17,15 +17,15 @@ In both modes finish one item completely, say in two lines what came out, then s
 
 ## Once, at the start
 
-Work in the tinycc tree inside yasos.zig (`libs/tinycc`): the cards and reports live there and nowhere else.
+Work in the tinycc tree inside yasos.zig (`apps/yascc`): the cards and reports live there and nowhere else.
 `git rev-parse --show-superproject-working-tree` prints a path there. When it prints nothing, you are in some other copy: say
-"start me in yasos.zig/libs/tinycc" and stop.
+"start me in yasos.zig/apps/yascc" and stop.
 
 Others build and commit in this tree. So:
 
 - write only in `docs/review/`, `docs/bugs/` and `/tmp/tinycc-review/`; leave changes you did not make alone;
-- do not run `configure`, `make` or `git submodule`; use the `./armv8m-tcc` that is there;
-- `find source -name '*.[ch]' -newer armv8m-tcc` must print nothing. When it prints files, the compiler is older than the code
+- do not run `configure`, `make` or `git submodule`; use the `./armv8m-yasc` that is there;
+- `find source -name '*.[ch]' -newer armv8m-yasc` must print nothing. When it prints files, the compiler is older than the code
   you read: ask the user for a build before you run a counterexample.
 
 ```
@@ -68,7 +68,7 @@ Read `docs/review/README.md` (the eight questions) and `docs/ir_checks.md`.
 `docs/plans/queue_gcc_dg.md` is a table of programs where a check saw a difference and nobody has said why.
 
 1. Take the first line with state `open` (or the one you were given). Reproduce it: compile that file
-   with `TCC_IR_EXEC=200 TCC_IR_VERIFY=1 ./armv8m-tcc -ccompat -w -O2 -c FILE -o /tmp/tinycc-review/x.o` (never /dev/null).
+   with `TCC_IR_EXEC=200 TCC_IR_VERIFY=1 ./armv8m-yasc -ccompat -w -O2 -c FILE -o /tmp/tinycc-review/x.o` (never /dev/null).
 2. Add `-dump-ir-passes=all` and compare the IR before and after the pass the report names. Work out what it relied on.
 3. Reduce it to a program of a few lines with a `main` that prints a result, and run it as below.
 4. Replace `open` by one of these. Never delete a line.
@@ -92,8 +92,8 @@ int main(void) { printf("%d\n", f(3)); return 0; }
 
 ```
 for o in 0 1 2 s; do python3 tests/ir_tests/run.py -c t.c --cflags="-ccompat -O$o"; done
-TCC_IR_EXEC=200 ./armv8m-tcc -ccompat -O2 -c t.c -o /tmp/tinycc-review/x.o     # names the guilty pass, if any
-./armv8m-tcc -ccompat -O2 -c t.c -o /tmp/tinycc-review/x.o -dump-ir-passes=all # the IR after every pass
+TCC_IR_EXEC=200 ./armv8m-yasc -ccompat -O2 -c t.c -o /tmp/tinycc-review/x.o     # names the guilty pass, if any
+./armv8m-yasc -ccompat -O2 -c t.c -o /tmp/tinycc-review/x.o -dump-ir-passes=all # the IR after every pass
 gcc -O0 -fsanitize=undefined,address -w t.c && ./a.out            # the program itself must be clean
 ```
 

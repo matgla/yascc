@@ -24,7 +24,7 @@ import pytest
 
 from fe_check_cases import ALL_CHECKS, TCC, Case, matches, run
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 DECLS = (
     "int g;\nunsigned u;\nlong long ll;\nunsigned long long ull;\nunsigned char uc;\nsigned char sc;\n"

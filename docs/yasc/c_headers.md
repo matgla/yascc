@@ -1,6 +1,6 @@
-# C headers written from yasc headers (`tcc -yasc-c-header`)
+# C headers written from yasc headers (`yasc -yasc-c-header`)
 
-A library's header is written once, in yasc. `tcc -yasc-c-header yasc/x.h -o x.h`
+A library's header is written once, in yasc. `yasc -yasc-c-header yasc/x.h -o x.h`
 writes the regular C header that gcc, clang and tcc's C units read. Nobody edits
 the C header; yasos libc commits both and checks them in CI (`make headers` /
 `make headers-check` in libs/libc, where both live in `include/`: the sources
@@ -21,7 +21,7 @@ error.
   gets the yasc declarations themselves. Everything else gets the translation:
 
 ```c
-/* Written by `tcc -yasc-c-header` from yasc/x.h: edit that file, not this one. ... */
+/* Written by `yasc -yasc-c-header` from yasc/x.h: edit that file, not this one. ... */
 #ifdef __YASC__
 #include "yasc/x.h"          /* "../yasc/sys/x.h" from sys/: found next to it, whatever the -I */
 #else

@@ -12,7 +12,7 @@ BUILD_DIR ?= .
 CC        ?= gcc
 AR        ?= ar
 # $(AR) may be the target compiler's built-in archiver (for example
-# `armv8m-tcc -ar`), so only what `ar rcs` means everywhere is used.
+# `armv8m-yasc -ar`), so only what `ar rcs` means everywhere is used.
 CFLAGS    ?=
 DEFINES   ?=
 

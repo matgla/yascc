@@ -73,16 +73,16 @@ if(BENCHMARK_COMPILER STREQUAL "TCC")
     message(STATUS "Building benchmark library with TCC -O${BENCHMARK_OPT_LEVEL}")
 
     # Find TCC compiler
-    find_program(TCC_EXE armv8m-tcc PATHS ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+    find_program(TCC_EXE armv8m-yasc PATHS ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 
     if(NOT TCC_EXE)
-        message(FATAL_ERROR "armv8m-tcc not found!")
+        message(FATAL_ERROR "armv8m-yasc not found!")
     endif()
 
     message(STATUS "Using TCC: ${TCC_EXE}")
 
     # Find TCC's soft-float runtime library for fair comparison with GCC's libgcc
-    # TCC_EXE is typically at <tcc_root>/armv8m-tcc, libs are at <tcc_root>/lib/fp/
+    # TCC_EXE is typically at <tcc_root>/armv8m-yasc, libs are at <tcc_root>/lib/fp/
     get_filename_component(TCC_DIR ${TCC_EXE} DIRECTORY)
     set(TCC_RUNTIME_LIB "${TCC_DIR}/armv8m-libtcc1.a")
     # Which FP runtime the benchmark links, and whether TCC lowers FP inline.

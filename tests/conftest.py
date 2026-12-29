@@ -6,7 +6,7 @@ def pytest_addoption(parser):
         "--compiler",
         action="store",
         default=None,
-        help="Path to the armv8m-tcc cross compiler",
+        help="Path to the armv8m-yasc cross compiler",
     )
     parser.addoption(
         "--target",

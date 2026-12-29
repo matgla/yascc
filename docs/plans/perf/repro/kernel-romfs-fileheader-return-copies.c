@@ -2,8 +2,8 @@
  *   fs_romfs_file_header_FileHeader_deinit__16419 (called once per directory step).
  *   (The `return try f(...)` half is fixed; its shape is tests/ir_tests/bug_sret_nrvo_partial_forward.c.)
  *
- *   libs/tinycc/bin/armv8m-tcc -O2 -fno-pic -ffunction-sections -mfloat-abi=hard \
- *     -mfpu=fpv5-sp-d16 -c libs/tinycc/docs/plans/perf/repro/kernel-romfs-fileheader-return-copies.c -o /tmp/r.o
+ *   apps/yascc/bin/armv8m-yasc -O2 -fno-pic -ffunction-sections -mfloat-abi=hard \
+ *     -mfpu=fpv5-sp-d16 -c apps/yascc/docs/plans/perf/repro/kernel-romfs-fileheader-return-copies.c -o /tmp/r.o
  */
 #include <stdint.h>
 #include <stddef.h>

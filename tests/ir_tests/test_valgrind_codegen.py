@@ -22,10 +22,10 @@ from qemu_run import ASAN_ENABLED
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 
 pytestmark = [
-    pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc"),
+    pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc"),
     pytest.mark.skipif(shutil.which("valgrind") is None, reason="needs valgrind"),
     pytest.mark.skipif(ASAN_ENABLED, reason="valgrind cannot run an ASan-built tcc"),
 ]

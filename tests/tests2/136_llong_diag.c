@@ -1,7 +1,7 @@
 /* Diagnostic test for long long arithmetic on ARM.
  * Prints intermediate values to pinpoint where 64-bit handling breaks.
  * Compile with: tcc 136_llong_diag.c -o diag
- * Also cross-compile with: armv8m-tcc 136_llong_diag.c -o diag_cross
+ * Also cross-compile with: armv8m-yasc 136_llong_diag.c -o diag_cross
  */
 #include <stdio.h>
 

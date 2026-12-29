@@ -1646,7 +1646,7 @@ typedef struct BufferedFile
   unsigned char yasc;      /* this file is yasc (see TCCState.yasc) */
   unsigned char sys;       /* found on a system include path (or next to such a header) */
   unsigned char pp_sys;    /* tcc -E: the sys of the last line marker written (flag 3) */
-  unsigned char yasc_dir;  /* found through -iyasc (1), its #pragma yasc written by tcc -E (2) */
+  unsigned char yasc_dir;  /* found through -iyasc (1), its #pragma yasc written by yasc -E (2) */
   unsigned char bom_checked; /* 1 once initial UTF-8 BOM check ran at offset 0 */
   unsigned char unget[8];  /* what is put back before buffer[0]: next to it */
   unsigned char buffer[1]; /* extra size for CH_EOB char */

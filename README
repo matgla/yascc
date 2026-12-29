@@ -82,7 +82,7 @@ Project Structure
 
 All compiler code lives under `source/`, one directory per module. Each module
 owns its headers, carries its own `Makefile` and builds to its own static
-library; the top-level `Makefile` links them into `armv8m-tcc`. The repo root
+library; the top-level `Makefile` links them into `armv8m-yasc`. The repo root
 holds only build inputs, generated headers and project metadata.
 
 ```
@@ -159,7 +159,7 @@ Frequently used `./configure` options:
 
 | Flag | Description |
 |------|-------------|
-| `--enable-cross` | Build the ARMv8-M cross compiler (`armv8m-tcc`) |
+| `--enable-cross` | Build the ARMv8-M cross compiler (`armv8m-yasc`) |
 | `--enable-O0` … `--enable-O3`, `--enable-Os`, `--enable-Og` | Optimization level TCC itself is built with (`-O2` default) |
 | `--enable-asan` | Build TinyCC with AddressSanitizer (off by default) |
 | `--enable-ubsan`, `--enable-lsan` | Additional sanitizers |
@@ -357,13 +357,13 @@ Debugging
 
 ```bash
 # Show IR output
-./armv8m-tcc -dump-ir -c test.c
+./armv8m-yasc -dump-ir -c test.c
 
 # Dump IR after each named optimizer pass (comma-separated, or 'all')
-./armv8m-tcc -dump-ir-passes=all -O2 -c test.c
+./armv8m-yasc -dump-ir-passes=all -O2 -c test.c
 
 # Verbose: version banner plus every file read and written
-./armv8m-tcc -vv -c test.c
+./armv8m-yasc -vv -c test.c
 ```
 
 Both dump options need a compiler built with `CONFIG_TCC_DEBUG`, which is the

@@ -9,12 +9,12 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[3]
-TCC = os.getenv("TEST_CC") or str(ROOT / "armv8m-tcc")
+TCC = os.getenv("TEST_CC") or str(ROOT / "armv8m-yasc")
 if not os.path.exists(TCC):
-    TCC = str(ROOT / "bin" / "armv8m-tcc")
+    TCC = str(ROOT / "bin" / "armv8m-yasc")
 
 
-@pytest.mark.skipif(not Path(TCC).exists(), reason="needs armv8m-tcc")
+@pytest.mark.skipif(not Path(TCC).exists(), reason="needs armv8m-yasc")
 def test_previous_section_is_cleared_between_translation_units(tmp_path):
     switches_section = tmp_path / "switches_section.c"
     uses_previous = tmp_path / "uses_previous.c"

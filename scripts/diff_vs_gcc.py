@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Track 3 -- differential vs arm-none-eabi-gcc.
 
-Oracle: **gcc** (trusted).  The same C program is compiled by ``armv8m-tcc``
+Oracle: **gcc** (trusted).  The same C program is compiled by ``armv8m-yasc``
 (at each O-level) and by ``arm-none-eabi-gcc -O2``, both run under the SAME QEMU
 ``mps2-an505`` harness (reused from ``tests/fuzz/fuzz_harness.py``).  Any tcc
 level whose (stdout, exit) signature differs from gcc's is a candidate

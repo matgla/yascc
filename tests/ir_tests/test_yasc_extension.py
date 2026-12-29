@@ -16,9 +16,9 @@ import pytest
 from cross_includes import INCLUDE_FLAGS
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-tcc"
+TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 # regular C that yasc refuses: a plain pointer result
 PLAIN = "int *pick(int *p);\nint *pick(int *p) { return p; }\n"

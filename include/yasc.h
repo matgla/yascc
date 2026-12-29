@@ -24,7 +24,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-/* C header of yasc module yasc (yasc.yc), written by tcc -fmodule-header.
+/* C header of yasc module yasc (yasc.yc), written by yasc -fmodule-header.
    Do not edit: it is written again when the module's interface changes. */
 #ifndef YASC_MODULE_YASC_H
 #define YASC_MODULE_YASC_H

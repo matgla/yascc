@@ -321,13 +321,13 @@ fi
 buildos=$(uname)
 cpu_sys=$(uname -m)
 
-# Built on YasOS itself: tcc is the only compiler there, and what it builds is
+# Built on YasOS itself: yasc is the only compiler there, and what it builds is
 # this system's compiler, so `./configure && make` needs no options.  The
 # running compiler says which FPU and FP runtime its replacement should default
 # to, because that depends on the board the rootfs was built for.
 if test "$buildos" = "YasOS"; then
-  test -n "$cc_set" || cc="tcc"
-  hostcc="tcc"
+  test -n "$cc_set" || cc="yasc"
+  hostcc="yasc"
   default cpu armv8m
   default prefix /usr
   default sysroot /
@@ -548,7 +548,7 @@ else
   if test -z "$build_cross"; then
     echo "configure: error: '$cc' failed to compile conftest.c."
   fi
-  if test "${cc%tcc*}" != "$cc"; then
+  if test "${cc%yasc*}" != "$cc" || test "${cc%tcc*}" != "$cc"; then # tcc: its name before 0.7.0
     cc_name="tcc"
   elif test "${cc%clang*}" != "$cc"; then
     cc_name="clang"

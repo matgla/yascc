@@ -12,10 +12,10 @@ from pathlib import Path
 import pytest
 
 HERE = Path(__file__).parent
-TCC = HERE.parents[1] / "armv8m-tcc"
+TCC = HERE.parents[1] / "armv8m-yasc"
 OBJDUMP = shutil.which("arm-none-eabi-objdump")
 
-pytestmark = pytest.mark.skipif(not TCC.exists() or not OBJDUMP, reason="needs armv8m-tcc and objdump")
+pytestmark = pytest.mark.skipif(not TCC.exists() or not OBJDUMP, reason="needs armv8m-yasc and objdump")
 
 
 @pytest.mark.parametrize("abi", ["soft", "softfp"])

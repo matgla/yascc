@@ -80,7 +80,7 @@ def get_opt_levels(env_var: str = "YASOS_TCC_TEST_OPT_LEVELS", *, default: tuple
 OPT_LEVELS = get_opt_levels()
 
 # GCC Torture tests expected to fail
-# These tests are known to fail with armv8m-tcc
+# These tests are known to fail with armv8m-yasc
 # To regenerate this list, run: make test-all and check .pytest_cache/v/cache/lastfailed
 # Entries can be plain stems ("test_name") or directory-prefixed ("ieee/test_name")
 # to disambiguate tests with the same name in different directories.

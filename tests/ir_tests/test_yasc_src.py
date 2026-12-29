@@ -19,11 +19,11 @@ from cross_includes import INCLUDE_FLAGS
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 READELF = shutil.which("arm-none-eabi-readelf")
 OBJDUMP = shutil.which("arm-none-eabi-objdump")
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 COPY = (
     "of type 'struct __yasc_src_fn': a header's names are stored relative to it, so a copy would point nowhere; "

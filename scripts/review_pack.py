@@ -341,8 +341,8 @@ def mode_note(recs):
     except Exception:
         return ""
     if ms == {"x86"} and not all(r["path"].startswith("source/backend/arch/x86_64/") for r in recs):
-        return ("\n## Target of this pack\nOnly x86_64-tcc runs this code (the ARM build never does), so the judge takes it "
-                "in x86_64 mode: your programs are compiled by x86_64-tcc and run on the host.\n")
+        return ("\n## Target of this pack\nOnly x86_64-yasc runs this code (the ARM build never does), so the judge takes it "
+                "in x86_64 mode: your programs are compiled by x86_64-yasc and run on the host.\n")
     if ms == {"diag"}:
         return ("\n## Target of this pack\nNo plain program runs this code: only the diagnostics mode does (`// diag: "
                 "FLAGS` with the check's -W flag, e.g. -Warray-bounds=2, -Wtainted-format, or -Wlifetime with #pragma "

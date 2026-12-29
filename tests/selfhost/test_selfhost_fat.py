@@ -55,7 +55,7 @@ def test_selfhost_fat_roundtrip(
     if native_tcc is None:
         pytest.skip(
             "Native tcc binary not found; run build_rootfs.sh to build "
-            "rootfs/usr/bin/tcc or libs/tinycc/bin/armv8m-tcc.elf."
+            "rootfs/usr/bin/yasc or apps/yascc/bin/armv8m-yasc.elf."
         )
 
     cross_lines, cross_exit = run_cross_reference(

@@ -21,7 +21,7 @@
 #define USING_GLOBALS
 #include "ir.h"
 
-/* Fallback: the bootstrapping armv8m-tcc may not predefine __INT32_MAX__,
+/* Fallback: the bootstrapping armv8m-yasc may not predefine __INT32_MAX__,
    causing <stdint.h>/<limits.h> to omit INT32_MIN.  Provide it here so
    the build can proceed until the fixed compiler is in place. */
 #ifndef INT32_MIN

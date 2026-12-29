@@ -200,7 +200,7 @@ def _check_toolchain(compiler):
     runtime archives.  A bare `run.py` does not, and the two ways it goes wrong
     are both silent enough to look like codegen bugs:
 
-      * build_rootfs.sh leaves the tree-root armv8m-tcc as the *ARM* stage-2
+      * build_rootfs.sh leaves the tree-root armv8m-yasc as the *ARM* stage-2
         binary (the host cross moves to bin/), so make execs an ARM YAFF file
         and reports "Exec format error" 30 lines below the failure it prints;
       * armv8m-libtcc1.a / lib/fp/*.a are only built by `make cross`, and
@@ -216,7 +216,7 @@ def _check_toolchain(compiler):
 
     tcc_root = (CURRENT_DIR / "../..").resolve()
     if IS_X86_64:
-        hint = f"build it with:  cd {tcc_root} && make x86_64-tcc && make -C lib CROSS_TARGET=x86_64"
+        hint = f"build it with:  cd {tcc_root} && make x86_64-yasc && make -C lib CROSS_TARGET=x86_64"
         problem = None
         if not Path(compiler).exists():
             problem = f"compiler not found: {compiler}"
@@ -519,7 +519,7 @@ class ProfileConfig:
 @dataclass
 class CompileConfig:
     """Configuration for compilation."""
-    compiler: Optional[Path] = None  # None = use default armv8m-tcc
+    compiler: Optional[Path] = None  # None = use default armv8m-yasc
     extra_cflags: str = ""
     dump_ir: bool = False  # Pass -dump-ir to the compiler (TinyCC only)
     two_phase: bool = False  # Use two-phase compilation (reduces memory)
@@ -1105,7 +1105,7 @@ def compile_testcase(test_file, machine, compiler=None, cflags=None, config=None
 
 
 def _compile_x86_64(test_file, config, output_dir):
-    """x86_64: x86_64-tcc compiles and links in one step (glibc, its own
+    """x86_64: x86_64-yasc compiles and links in one step (glibc, its own
     linker); the result runs on this host (prepare_test)."""
     elf_file = get_test_output_file(test_file, output_dir, prefix=config.output_prefix, suffix=config.output_suffix)
     cmd = [str(config.compiler)]

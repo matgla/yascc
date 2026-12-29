@@ -17,7 +17,7 @@ UNIT = AI.OC_UNIT
 IDLE = 900   # seconds without an open opencode until the card is given back
 LAST = AI.CHAT + "/opencode.json"   # the last choice
 
-_REPORTS = "the bug report(s) {REPORTS} of this TinyCC (armv8m-tcc) tree"
+_REPORTS = "the bug report(s) {REPORTS} of this TinyCC (armv8m-yasc) tree"
 TASKS = (
     ("free", "free session (no prompt)", ""),
     ("analyse", "analyse the marked reports: root cause and plan",

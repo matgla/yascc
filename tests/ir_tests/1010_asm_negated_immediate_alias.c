@@ -3,7 +3,7 @@
  * An immediate that only the complementary instruction can hold must be encoded
  * with that instruction.  Checked against arm-none-eabi-as -mcpu=cortex-m33,
  * which assembles every group-1 case below as the paired instruction;
- * armv8m-tcc stopped with "instruction cannot be encoded":
+ * armv8m-yasc stopped with "instruction cannot be encoded":
  *
  *   add r0,r1,#-4     -> sub.w  r0,r1,#4        mov r0,#-2            -> mvn.w r0,#1
  *   sub r0,r1,#-4     -> add.w  r0,r1,#4        mov r0,#0xffffff00    -> mvn.w r0,#0xff

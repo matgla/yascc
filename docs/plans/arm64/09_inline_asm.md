@@ -65,4 +65,4 @@ work, written the way `x86_64-asm.c` and `arm-thumb-asm.c` were.
 ## Done when
 
 No aarch64 exclusion is there for inline asm; `lib/` builds its `.S` files
-with `aarch64-tcc`; the encoding test covers every mnemonic.
+with `aarch64-yasc`; the encoding test covers every mnemonic.

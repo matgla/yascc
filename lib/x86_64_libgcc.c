@@ -16,7 +16,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-/* libgcc's bit helpers, for x86_64-tcc, which links no libgcc.
+/* libgcc's bit helpers, for x86_64-yasc, which links no libgcc.
  *
  * __builtin_clz / ctz / popcount / parity call these while the code generator
  * emits no bit instructions (tcc_machine_has_bit_ops), so they are loops --

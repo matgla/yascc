@@ -273,7 +273,7 @@ def test_gcc_compile_ir(test_case, opt_level, tmp_path):
 
     These tests only verify successful compilation (no linking or execution).
     They come from the gcc.c-torture/compile/ directory.
-    Invokes armv8m-tcc -c directly to produce a .o file.
+    Invokes armv8m-yasc -c directly to produce a .o file.
     """
     if test_case.skip_reason:
         pytest.skip(test_case.skip_reason)
@@ -375,7 +375,7 @@ if not GCC_COMPILE_TESTS:
 )
 def test_gcc_compile_ir_reports_known_diagnostics(tmp_path, source_name, extra_args, expected_pattern, output_name):
     """Verify selected failing GCC compile tests report stable diagnostics."""
-    compiler = CURRENT_DIR / "../../armv8m-tcc"
+    compiler = CURRENT_DIR / "../../armv8m-yasc"
     source = GCC_TORTURE_PATH / "compile" / source_name
     output_obj = tmp_path / output_name
 

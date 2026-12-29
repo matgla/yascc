@@ -10261,7 +10261,9 @@ static int predef_march_has_dsp(const char *march)
 
 static void tcc_predefs_base(TCCState *s1, CString *cs, int is_asm, int include_base_file)
 {
-  cstr_printf(cs, "#define __TINYC__ 9%.2s\n", *&TCC_VERSION + 4);
+  /* The TinyCC release this compiler comes from (0.9.28), which programs test
+   * for; YasCC's own version (TCC_VERSION) has nothing to do with it. */
+  cstr_printf(cs, "#define __TINYC__ 928\n");
   putdefs(cs, target_machine_defs);
   putdefs(cs, target_os_defs);
 #if defined TCC_TARGET_ARM_ARCHV8M

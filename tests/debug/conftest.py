@@ -17,15 +17,15 @@ def _find_compiler(compiler_override=None):
         return p
 
     candidates = [
-        TINYCC_DIR / "armv8m-tcc",
-        TINYCC_DIR / "bin" / "armv8m-tcc",
+        TINYCC_DIR / "armv8m-yasc",
+        TINYCC_DIR / "bin" / "armv8m-yasc",
     ]
     for cand in candidates:
         if cand.exists():
             return cand
     raise FileNotFoundError(
-        "No armv8m-tcc cross compiler found. "
-        "Build one with `make cross` in libs/tinycc, or pass --compiler."
+        "No armv8m-yasc cross compiler found. "
+        "Build one with `make cross` in apps/yascc, or pass --compiler."
     )
 
 

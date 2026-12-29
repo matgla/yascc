@@ -2,10 +2,10 @@
  * keep computing (and materializing) the high word.
  *
  * Compile exactly like the kernel C (from the yasos.zig checkout root):
- *   libs/tinycc/bin/armv8m-tcc -O2 -fno-pic -ffunction-sections -fdata-sections \
+ *   apps/yascc/bin/armv8m-yasc -O2 -fno-pic -ffunction-sections -fdata-sections \
  *     -DYASLIBC_REAL_BOOL -mfloat-abi=hard -mfpu=fpv5-sp-d16 -fvisibility=hidden \
  *     -include apps/zig/zig_c_prelude.h -I ~/.zvm/master/lib \
- *     -c libs/tinycc/docs/plans/perf/repro/kernel-u64-zero-high-shift.c -o /tmp/zh.o
+ *     -c apps/yascc/docs/plans/perf/repro/kernel-u64-zero-high-shift.c -o /tmp/zh.o
  *   arm-none-eabi-objdump -d /tmp/zh.o
  * Contrast: arm-none-eabi-gcc -O2 -mcpu=cortex-m33 -mthumb on the plain_* part
  * (compile with -DPLAIN_ONLY to skip zig.h).

@@ -23,7 +23,7 @@ then
   elif [ -f "../include/tccdefs.h" ]
   then
     TCC_SOURCE_PATH=".."
-  elif [ -f "../tinycc/include/tccdefs.h" ]
+  elif [ -f "../../apps/yascc/include/tccdefs.h" ]
   then
     TCC_SOURCE_PATH="../tinycc"
   fi
@@ -47,7 +47,7 @@ then
       exit 1
   fi
 
-  TCC="./tcc -B. -I$TCC_SOURCE_PATH/ -I$TCC_SOURCE_PATH/include -DNO_TRAMPOLINES"
+  TCC="./yasc -B. -I$TCC_SOURCE_PATH/ -I$TCC_SOURCE_PATH/include -DNO_TRAMPOLINES"
 else
   TCC="$CC -O1 -Wno-implicit-int $CFLAGS"
 fi

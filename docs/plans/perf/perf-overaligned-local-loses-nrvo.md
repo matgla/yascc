@@ -22,7 +22,7 @@ A16 f16(int x) { A16 t; t.a[0] = x; t.n = 0; return t; } /* 3.6 KB of frame */
 A8 f8(int x) { A8 t; t.a[0] = x; t.n = 0; return t; }    /* none */
 ```
 
-`armv8m-tcc -ccompat -O2 -c`.
+`armv8m-yasc -ccompat -O2 -c`.
 
 ## Likely fix
 

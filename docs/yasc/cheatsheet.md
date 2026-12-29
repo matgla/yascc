@@ -8,12 +8,12 @@ design and its limits are in `docs/static_analysis_todo.md`.
 | | |
 |---|---|
 | `tcc prog.c` | yasc + `-Wall` + `-Wlifetime`, lifetime mistakes are errors (the safe default) |
-| `tcc -ccompat old.c` | regular C; the yasc words are identifiers |
+| `yasc -ccompat old.c` | regular C; the yasc words are identifiers |
 | `#pragma yasc` | this file is yasc, even under `-ccompat` |
 | `-iyasc DIR` | headers found there are yasc |
 | `#pragma tcc c_begin` / `c_end` | a regular-C section of a yasc file (an `#include` in it stays C) |
-| `tcc -yasc-c-header yasc/x.h -o x.h` | the C header of a yasc header (docs/yasc/c_headers.md) |
-| `tcc -fsyntax-only f.c` | every check, no output |
+| `yasc -yasc-c-header yasc/x.h -o x.h` | the C header of a yasc header (docs/yasc/c_headers.md) |
+| `yasc -fsyntax-only f.c` | every check, no output |
 
 The dialect belongs to a file: an `#include`d header is regular C unless it
 says `#pragma yasc` (or comes from `-iyasc`).
@@ -297,7 +297,7 @@ pointer's `@( )`): the call decides which, and the compiler must know.
   for a null one); that result kept, freed or passed anywhere else is an
   error.  `p` must be a `?` pointer the function borrows.
 
-`tcc -yasc-c-header` writes the plain C (`char *getcwd(char *buf, size_t
+`yasc -yasc-c-header` writes the plain C (`char *getcwd(char *buf, size_t
 size)`), no deallocator.  A function pointer to such a function says the
 same choice in its type (or is `auto`): one that does not is an error, as
 a call through it would take a buffer's borrow for an owned result.
@@ -595,7 +595,7 @@ every call gets a `-Wunimplemented-call` warning naming why, in yasc and in
 regular C alike (`-Wno-unimplemented-call` takes it away; the attribute behind
 it is `yasc_unimplemented`).  `@deprecated("msg")` is sugar for the checked
 `deprecated` attribute — only yasc code is told.  Exported C headers write the
-first as `__yl_unimplemented("why")` from `<sys/_attrs.h>`; `tcc -yasc-c-header`
+first as `__yl_unimplemented("why")` from `<sys/_attrs.h>`; `yasc -yasc-c-header`
 does it for a yasc header.  `@noreturn` is `_Noreturn`: a function that ends
 in a call to it needs no `return` after it.  A yasc header's C form writes it
 `__yl_noreturn`, a module's C header `__attribute__((__noreturn__))`.

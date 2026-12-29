@@ -6,7 +6,7 @@ The CI metrics job records per-commit code size / compile time / perf into
 This script closes the local-dev loop while you are iterating on an
 uncommitted change (e.g. an SSA loop-pass migration on this branch):
 
-  1. build `armv8m-tcc` from the working tree (`make cross`, unless --no-build);
+  1. build `armv8m-yasc` from the working tree (`make cross`, unless --no-build);
   2. measure it locally into a throwaway scratch metrics.db under a synthetic
      `worktree` identity, reusing metrics/record.py verbatim;
   3. fetch the server's baseline metrics.db over HTTP
@@ -116,9 +116,9 @@ def build_cross(jobs: int) -> None:
     rc = subprocess.run(["make", "cross", f"-j{jobs}"], cwd=str(REPO_ROOT)).returncode
     if rc != 0:
         die(f"`make cross` failed (exit {rc}); fix the build or pass --no-build "
-            "if armv8m-tcc is already current")
-    if not (REPO_ROOT / "armv8m-tcc").exists():
-        die("make cross reported success but armv8m-tcc is missing")
+            "if armv8m-yasc is already current")
+    if not (REPO_ROOT / "armv8m-yasc").exists():
+        die("make cross reported success but armv8m-yasc is missing")
 
 
 def run_regression_tests(jobs: int) -> None:
@@ -142,7 +142,7 @@ def run_regression_tests(jobs: int) -> None:
 
 
 def measure_worktree(scratch_db: str, args) -> tuple[sqlite3.Connection, int, str]:
-    """Record the in-place armv8m-tcc into `scratch_db` under the worktree key.
+    """Record the in-place armv8m-yasc into `scratch_db` under the worktree key.
     Returns (open connection, worktree run_id, base commit sha)."""
     base = REC.git_meta("HEAD")
     base_sha = base["commit_sha"]
@@ -192,7 +192,7 @@ def measure_commit_baseline(conn, ref, args) -> tuple[int, str, str, bool]:
     binary differs, which is what we actually want to compare.
 
     Correctness/perf are NOT measured here: record_one runs those against the
-    in-place armv8m-tcc (batch_sweep hardcodes it), which would silently score
+    in-place armv8m-yasc (batch_sweep hardcodes it), which would silently score
     the worktree binary, not this commit's.  QEMU cycles ARE measured when
     --cycles is given -- qemu_cycles.measure takes the compiler path, so it
     scores THIS commit's build.
@@ -767,7 +767,7 @@ def main(argv=None) -> int:
                         "e.g. --opt o2 for a fast production-level-only run; "
                         "default: all three)")
     p.add_argument("--no-build", action="store_true",
-                   help="do not run `make cross` first (armv8m-tcc must be current)")
+                   help="do not run `make cross` first (armv8m-yasc must be current)")
     p.add_argument("--tests", dest="run_tests", action="store_true",
                    help="also run the full `make test` suite first, aborting the "
                         "comparison on any failure. Off by default: the corpus "
@@ -848,8 +848,8 @@ def main(argv=None) -> int:
     if not args.rev_range:
         if not args.no_build:
             build_cross(args.jobs)
-        elif not (REPO_ROOT / "armv8m-tcc").exists():
-            die("--no-build given but armv8m-tcc does not exist; build it first")
+        elif not (REPO_ROOT / "armv8m-yasc").exists():
+            die("--no-build given but armv8m-yasc does not exist; build it first")
         # Run the regression suite before the (slow) measurement: a miscompile
         # makes code-size deltas look "better", so a test failure must abort.
         if args.run_tests:

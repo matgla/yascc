@@ -16,10 +16,10 @@ import pytest
 from cross_includes import INCLUDE_FLAGS
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-tcc"
+TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
 NM = shutil.which("arm-none-eabi-nm")
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 
 def _compile(tmp_path, body, *flags):
@@ -768,7 +768,7 @@ unsigned long big(void) { return 4000000000ul; }
 """
 
 HEADER_TEXT = """\
-/* C header of yasc module net.socket (m.c), written by tcc -fmodule-header.
+/* C header of yasc module net.socket (m.c), written by yasc -fmodule-header.
    Do not edit: it is written again when the module's interface changes. */
 #ifndef YASC_MODULE_NET_SOCKET_H
 #define YASC_MODULE_NET_SOCKET_H

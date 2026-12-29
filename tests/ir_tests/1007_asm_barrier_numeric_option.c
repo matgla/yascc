@@ -1,5 +1,5 @@
 /* Numeric barrier option: `isb 15`, `dsb 15` and `dmb 15` are valid GNU as
- * (the option given as a number), but armv8m-tcc segfaulted while assembling
+ * (the option given as a number), but armv8m-yasc segfaulted while assembling
  * them: the barrier encoders called get_tok_str(tok, NULL) on the numeric
  * token, which reads the value through the NULL CValue.
  * See docs/bugs/asm-barrier-numeric-option-segfault.md.

@@ -654,7 +654,7 @@ def build_tcc_at_rev(rev: str, jobs: int):
         eprint(f"ERROR: make cross failed for {rev}")
         shutil.rmtree(build_dir)
         sys.exit(1)
-    return str(build_dir / "armv8m-tcc"), build_dir
+    return str(build_dir / "armv8m-yasc"), build_dir
 
 
 def run_csv_mode(gcc_opt, dump_dir, suite, jobs, tcc_override=None, tcc_opt="-O2"):

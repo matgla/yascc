@@ -35,7 +35,7 @@ Crucially, in `tinycc`'s architecture today:
       Stage-0 skips: IR lifetime/bounds/taint checks, source/opt, machine, arch backend, obj/linker
                     │
                     ▼  transpiles compiler YasC sources (unsafe) → plain C11
-  [Host gcc / clang] compiles Stage-0 C11 output → Stage-1 `armv8m-tcc` (full compiler)
+  [Host gcc / clang] compiles Stage-0 C11 output → Stage-1 `armv8m-yasc` (full compiler)
                     │
                     ▼  Stage-1 compiles the SAME YasC sources WITH full checks enabled
   [Stage-2 + -fsyntax-only gate]:
@@ -92,6 +92,6 @@ Build Stage 0 (`yasc2c` mode or dedicated host target using `driver` + `tccpp.c`
 ## 5. Verification Gates During Migration
 
 1. **Bootstrap equivalence:** `stage0(yasc_sources) → gcc → stage1` must produce a `stage1` compiler that compiles all YasC sources cleanly with `-Wlifetime` / strict ownership checks enabled (`stage1 → stage2`).
-2. **Fixpoint check:** `stage2` and `stage3` (`armv8m-tcc` compiling itself on host/QEMU) must remain functional and pass `make test-selfhost` / `make test-selfhost-qemu`.
+2. **Fixpoint check:** `stage2` and `stage3` (`armv8m-yasc` compiling itself on host/QEMU) must remain functional and pass `make test-selfhost` / `make test-selfhost-qemu`.
 3. **Safety gate:** zero `-Wlifetime` suppressions outside explicitly audited FFI/arena boundaries (`#pragma tcc c_begin` for raw `tcc_realloc` pools where needed).
 4. **Full regression suite:** `make cross -j16`, `make test-frontend test-asm test-linker`, and `make test-ir -j16`.

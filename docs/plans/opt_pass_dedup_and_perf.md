@@ -22,7 +22,7 @@ which 276 compile.
 ### Optimizer share of compile time
 
 ```bash
-while read f; do ./armv8m-tcc -O$LEVEL -c "$f" -o /dev/null >/dev/null 2>&1; done < corpus.txt
+while read f; do ./armv8m-yasc -O$LEVEL -c "$f" -o /dev/null >/dev/null 2>&1; done < corpus.txt
 ```
 
 | Level | Wall (300 files) |
@@ -38,7 +38,7 @@ while read f; do ./armv8m-tcc -O$LEVEL -c "$f" -o /dev/null >/dev/null 2>&1; don
 ### Where that time goes, and how much of it accomplishes anything
 
 ```bash
-TCC_PASS_TIMING=1 ./armv8m-tcc -vv -O2 -c f.c -o /dev/null   # timing to stdout, traces to stderr
+TCC_PASS_TIMING=1 ./armv8m-yasc -vv -O2 -c f.c -o /dev/null   # timing to stdout, traces to stderr
 ```
 
 `pipeline_trace_pass` (`source/opt/engine/pipeline_run.c:18-24`) prints **only
@@ -647,7 +647,7 @@ against 1.6: it means wiring up the dead caches should be close to free.
 ```bash
 ls tests/gcctestsuite/gcc-testsuite/gcc/testsuite/gcc.c-torture/compile/*.c \
    | head -300 > corpus.txt
-scripts/opt_profile.py --cc ./armv8m-tcc --corpus corpus.txt --levels 0,1,2
+scripts/opt_profile.py --cc ./armv8m-yasc --corpus corpus.txt --levels 0,1,2
 scripts/find_clones.py source/opt --window 10 --top 25
 ```
 

@@ -2,7 +2,7 @@
 
 A guide for C programmers on YasOS to the checks YasOS's tcc runs, how to
 turn them on and off, and what each one prints. Every diagnostic quoted
-here is real output of `armv8m-tcc`. The examples that go with it build and
+here is real output of `armv8m-yasc`. The examples that go with it build and
 run: [`examples/checks/`](../examples/checks/README.md) has the plain-C ones
 and [`examples/yasc/`](../examples/yasc/README.md) the yasc tutorial.
 
@@ -28,9 +28,9 @@ Quick reference:
 
 | To... | write |
 |---|---|
-| compile old C as it is | `tcc -ccompat f.c` |
-| get most of the safe default's checks on C code (section 1) | `tcc -ccompat -Wall -Wextra -Wuninitialized -Wmaybe-uninitialized -Wdangling-pointer -Wnull-dereference -Wformat-security` |
-| check without building | `tcc -fsyntax-only f.c` |
+| compile old C as it is | `yasc -ccompat f.c` |
+| get most of the safe default's checks on C code (section 1) | `yasc -ccompat -Wall -Wextra -Wuninitialized -Wmaybe-uninitialized -Wdangling-pointer -Wnull-dereference -Wformat-security` |
+| check without building | `yasc -fsyntax-only f.c` |
 | turn one warning off / into an error / back into a warning | `-Wno-shadow`, `-Werror=format`, `-Wno-error=vla` |
 | silence a warning for a few lines | `#pragma GCC diagnostic push` / `ignored "-Wx"` / `pop` |
 | keep the process stack small | `-Wframe-larger-than=1024 -Wstack-usage=1024`, `-fcallgraph-info=su` + `scripts/stack_usage.py` |
@@ -60,7 +60,7 @@ int main(int argc, char **argv)
 ```
 
 ```
-$ tcc -c plain.c
+$ yasc -c plain.c
 plain.c:6: error: implicit declaration of function 'count'
 plain.c:3: error: plain pointer in yasc: say owned or view for 'argv'
 plain.c:3: note: the function only borrows 'argv': write '*view'
@@ -70,7 +70,7 @@ plain.c:3: note: the function only borrows 'argv': write '*view'
 checks, and the six unsafe-C errors are warnings again.
 
 ```
-$ tcc -ccompat -c plain.c
+$ yasc -ccompat -c plain.c
 plain.c:6: warning: implicit declaration of function 'count'
 ```
 
@@ -83,7 +83,7 @@ Every check below except `-Wlifetime` works on plain C. Under `-ccompat`
 you name the ones you want. A good everyday set:
 
 ```sh
-tcc -ccompat -Wall -Wextra -Wuninitialized -Wmaybe-uninitialized \
+yasc -ccompat -Wall -Wextra -Wuninitialized -Wmaybe-uninitialized \
     -Wdangling-pointer -Wnull-dereference -Wformat-security -c f.c
 ```
 
@@ -109,7 +109,7 @@ Each check is a `-W<name>` option, written as gcc writes it:
 | `-Wall`, `-Wextra`, `-Wunused` | groups, below |
 
 An option given on the command line keeps what it says, whichever group or
-default would set it otherwise: `tcc -Wno-vla f.c` turns off one of the
+default would set it otherwise: `yasc -Wno-vla f.c` turns off one of the
 safe default's checks and leaves the others on.
 
 **On by default, even with `-ccompat`** (as in gcc): implicit-function-declaration,
@@ -189,7 +189,7 @@ int f(int a, int b)
 The first `if (a = b)` is quiet, the second (line 10) warns again:
 
 ```
-$ tcc -ccompat -Wall -isystem sys -c prag.c
+$ yasc -ccompat -Wall -isystem sys -c prag.c
 prag.c:10: warning: suggest parentheses around assignment used as truth value
 ```
 
@@ -215,7 +215,7 @@ static inline int vendor_twice(int x) { int unused; return x + x; }
 included by `prag.c` above:
 
 ```
-$ tcc -ccompat -Wall -isystem sys -Wsystem-headers -c prag.c
+$ yasc -ccompat -Wall -isystem sys -Wsystem-headers -c prag.c
 prag.c:10: warning: suggest parentheses around assignment used as truth value
 prag.c:12: warning: division by zero
 sys/vendor.h:1: warning: unused variable 'unused'
@@ -252,7 +252,7 @@ void report(const char *user, long n, unsigned u)
 ```
 
 ```
-$ tcc -ccompat -Wall -Wformat-security -Wformat-n -c fmt.c
+$ yasc -ccompat -Wall -Wformat-security -Wformat-n -c fmt.c
 fmt.c:6: warning: format '%d' expects argument of type 'int', but argument 2 has type 'long'
 fmt.c:7: warning: format '%s' expects a matching 'char *' argument
 fmt.c:8: warning: format not a string literal and no format arguments
@@ -285,7 +285,7 @@ int f(int x, int unused_arg)
 ```
 
 ```
-$ tcc -ccompat -Wall -Wextra -c unused.c
+$ yasc -ccompat -Wall -Wextra -c unused.c
 unused.c:8: warning: statement with no effect
 unused.c:6: warning: variable 'set_only' set but not used
 unused.c:5: warning: unused variable 'tmp'
@@ -318,7 +318,7 @@ int f(enum mode m, int c)
 ```
 
 ```
-$ tcc -ccompat -Wall -Wextra -c sw.c
+$ yasc -ccompat -Wall -Wextra -c sw.c
 sw.c:10: warning: this statement may fall through
 sw.c:11: note: here
 sw.c:7: warning: enumeration value 'AUTO' not handled in switch
@@ -351,7 +351,7 @@ int f(int a, int b, int c)
 ```
 
 ```
-$ tcc -ccompat -Wall -Wextra -c paren.c
+$ yasc -ccompat -Wall -Wextra -c paren.c
 paren.c:3: warning: suggest parentheses around assignment used as truth value
 paren.c:5: warning: suggest parentheses around comparison in operand of '&'
 paren.c:7: warning: logical not is only applied to the left hand side of comparison
@@ -370,7 +370,7 @@ Extra parentheses
 Only when asked, since it is noisy:
 
 ```
-$ tcc -ccompat -Wshadow -c sw.c
+$ yasc -ccompat -Wshadow -c sw.c
 sw.c:6: warning: declaration of 'level' shadows a global declaration
 sw.c:2: note: shadowed declaration is here
 ```
@@ -394,9 +394,9 @@ int count(int n, unsigned len, double d)
 ```
 
 ```
-$ tcc -ccompat -Wextra -c conv.c
+$ yasc -ccompat -Wextra -c conv.c
 conv.c:10: warning: comparison of integer expressions of different signedness: 'int' and 'unsigned int'
-$ tcc -ccompat -Wconversion -c conv.c
+$ yasc -ccompat -Wconversion -c conv.c
 conv.c:3: warning: conversion from 'int' to 'unsigned char' may change value
 conv.c:8: warning: conversion from 'double' to 'float' may change value
 conv.c:9: warning: conversion from 'double' to 'int' may change value
@@ -424,7 +424,7 @@ int f(int x, unsigned u)
 ```
 
 ```
-$ tcc -ccompat -Wall -Wextra -c konst.c
+$ yasc -ccompat -Wall -Wextra -c konst.c
 konst.c:3: warning: left shift count >= width of type
 konst.c:4: warning: division by zero
 konst.c:5: warning: unsigned conversion from 'int' to 'char' changes value from '300' to '44'
@@ -471,10 +471,10 @@ int scan(void)
 ```
 
 ```
-$ tcc -ccompat -Wall -c bounds.c
+$ yasc -ccompat -Wall -c bounds.c
 bounds.c:5: warning: array subscript 8 is above array bounds of 'int[8]'
 bounds.c:12: warning: array subscript 8 is above array bounds of 'int[8]'
-$ tcc -ccompat -Warray-bounds=2 -c bounds.c
+$ yasc -ccompat -Warray-bounds=2 -c bounds.c
 ...
 bounds.c:21: warning: array subscript 8 is above array bounds of 'int[8]'
 bounds.c:21: note: the subscript is 8 on a path that reaches it
@@ -510,7 +510,7 @@ int heap(void)
 ```
 
 ```
-$ tcc -ccompat -Warray-bounds=2 -c ptr.c
+$ yasc -ccompat -Warray-bounds=2 -c ptr.c
 ptr.c:5: warning: array subscript 4 is outside array bounds of 'int[4]'
 ptr.c:3: note: 'a' declared here
 ptr.c:5: note: the subscript is 4 on a path that reaches it
@@ -535,7 +535,7 @@ int helper(int x) { return x + old(); }
 ```
 
 ```
-$ tcc -ccompat -Wstrict-prototypes -Wmissing-prototypes -c proto.c
+$ yasc -ccompat -Wstrict-prototypes -Wmissing-prototypes -c proto.c
 proto.c:1: warning: function declaration isn't a prototype
 proto.c:2: warning: function declaration isn't a prototype
 proto.c:2: warning: no previous prototype for 'old_style'
@@ -558,7 +558,7 @@ void *step(void *p) { return p + 1; }
 ```
 
 ```
-$ tcc -ccompat -Wall -Wcast-align -Wcast-qual -Wpointer-arith -c cast.c
+$ yasc -ccompat -Wall -Wcast-align -Wcast-qual -Wpointer-arith -c cast.c
 cast.c:2: warning: taking address of packed member of 'struct hdr' may result in an unaligned pointer value
 cast.c:3: warning: cast increases required alignment of target type
 cast.c:4: warning: cast discards 'const' qualifier from pointer target type
@@ -587,7 +587,7 @@ void f(char *p)
 ```
 
 ```
-$ tcc -ccompat -Wall -c attrs.c
+$ yasc -ccompat -Wall -c attrs.c
 attrs.c:7: warning: ignoring return value of 'must_check', declared with attribute 'nodiscard'
 attrs.c:8: warning: 'old_api' is deprecated: use new_api
 attrs.c:3: note: declared here
@@ -639,7 +639,7 @@ void release(void)
 ```
 
 ```
-$ tcc -ccompat -Wall -Walloc-mul-overflow -c objsz.c
+$ yasc -ccompat -Wall -Walloc-mul-overflow -c objsz.c
 objsz.c:10: warning: 'memcpy' writing 20 bytes into a region of size 16 overflows the destination
 objsz.c:11: warning: 'strcpy' writing 16 bytes into a region of size 8 overflows the destination
 objsz.c:11: note: use strlcpy(r->name, src, 8), which bounds the copy
@@ -676,7 +676,7 @@ void done(void)
 ```
 
 ```
-$ tcc -ccompat -Wall -c dealloc.c
+$ yasc -ccompat -Wall -c dealloc.c
 dealloc.c:9: warning: 'free' called on pointer returned from a mismatched allocation function
 dealloc.c:8: note: returned from 'fopen'
 ```
@@ -790,7 +790,7 @@ void twice(void)
 ```
 
 ```
-$ tcc -c own2.c
+$ yasc -c own2.c
 own2.c:7: warning: a pointer that may be null is passed as argument 1 of 'strcpy', which is not '?'
 own2.c:15: warning: 'p' is freed twice
 own2.c:14: note: 'p' was freed here
@@ -860,7 +860,7 @@ int f(int c)
 ```
 
 ```
-$ tcc -c init.c
+$ yasc -c init.c
 init.c:13: error: 'buf' has no value: yasc does not follow what is stored in an array later: initialize it, or write '= undefined'
 init.c:12: error: the address of 'm' is taken where it may have no value: set it first, pass it to an 'out' parameter, or declare it '= undefined'
 init.c:14: error: 'x' may be used uninitialized: yasc wants a value on every path
@@ -924,7 +924,7 @@ int first(void)
 ```
 
 ```
-$ tcc -ccompat -Wall -Wmaybe-uninitialized -Wdangling-pointer -Wnull-dereference -c flow.c
+$ yasc -ccompat -Wall -Wmaybe-uninitialized -Wdangling-pointer -Wnull-dereference -c flow.c
 flow.c:9: warning: 'x' may be used uninitialized
 flow.c:15: warning: 'address' returns the address of a local variable
 flow.c:21: warning: the address of a local variable is stored in global 'saved', which outlives 'keep'
@@ -997,7 +997,7 @@ void twice(char *p)
 ```
 
 ```
-$ tcc -ccompat -Wall -c uaf.c
+$ yasc -ccompat -Wall -c uaf.c
 uaf.c:6: warning: 'n' is used after it was freed
 uaf.c:12: warning: 'p' is freed twice
 ```
@@ -1030,7 +1030,7 @@ int main(int argc, char **argv)
 ```
 
 ```
-$ tcc -ccompat -Wtainted-format -c taint.c
+$ yasc -ccompat -Wtainted-format -c taint.c
 taint.c:13: warning: the format of 'printf' comes from untrusted input: write printf("%s", ...)
 taint.c:6: warning: the format of 'printf' comes from untrusted input: write printf("%s", ...)
 taint.c:14: note: untrusted input reaches it through the call to 'say' in 'main'
@@ -1057,8 +1057,8 @@ extern struct point origin;         long scale(int v) { return v * 2L; }
 ```
 
 ```
-$ tcc -ccompat -Wcross-tu -c a.c && tcc -ccompat -Wcross-tu -c b.c
-$ tcc -ccompat -Wcross-tu a.o b.o ... -o prog
+$ yasc -ccompat -Wcross-tu -c a.c && yasc -ccompat -Wcross-tu -c b.c
+$ yasc -ccompat -Wcross-tu a.o b.o ... -o prog
 tcc: warning: 'struct point' has different layouts at b.c:1 and at api.h:2 in a.c ('origin' uses it): member 'y' is 'long' at offset 4 in b.c, 'int' at offset 4 in a.c
 tcc: warning: 'scale' declared as 'int (int)' at api.h:1 in a.c, defined as 'long (int)' at b.c:3
 ```
@@ -1074,7 +1074,7 @@ After an error tcc goes on parsing, so a run shows several at once, up to
 and writes no object.
 
 ```
-$ tcc -fmax-errors=1 -c plain.c
+$ yasc -fmax-errors=1 -c plain.c
 plain.c:6: error: implicit declaration of function 'count'
 compilation terminated due to -fmax-errors=1.
 ```
@@ -1121,7 +1121,7 @@ code-scanning tools), on stderr. Each diagnostic carries its option, its
 notes, and any fix-its:
 
 ```
-$ tcc -ccompat -Wall -fdiagnostics-format=json -c fix.c
+$ yasc -ccompat -Wall -fdiagnostics-format=json -c fix.c
 [{"kind": "warning",
   "message": "'sprintf' writing at least 9 bytes into a region of size 8 overflows the destination",
   "option": "-Wformat-overflow",
@@ -1177,7 +1177,7 @@ int g(void)
 ```
 
 ```
-$ tcc -ccompat -Wvla -Walloca -Wframe-larger-than=4096 -Wstack-usage=4096 -c stk.c
+$ yasc -ccompat -Wvla -Walloca -Wframe-larger-than=4096 -Wstack-usage=4096 -c stk.c
 stk.c:5: warning: use of '__builtin_alloca'
 stk.c:6: warning: variable length array 'v' is used
 stk.c:8: warning: stack usage of 'f' might be unbounded
@@ -1247,7 +1247,7 @@ executes `udf #254`. On the board that is a fault; under a debugger
 (`ptrace`) it is a stop at the check.
 
 ```sh
-tcc -fsanitize=undefined prog.c -o prog
+yasc -fsanitize=undefined prog.c -o prog
 ```
 
 **Handler mode** calls `__ubsan_handle_*` (clang's ABI, tinycc's
@@ -1315,7 +1315,7 @@ which searches every region (`70 + 13 * log2(regions)` instructions, the
 region table in the board's PSRAM). On the board, use `-fsanitize=bounds`
 (above) instead: its checks need the size in the type, and cost a compare.
 
-`tcc -b` instruments every pointer arithmetic and dereference against the
+`yasc -b` instruments every pointer arithmetic and dereference against the
 regions of locals, globals and `malloc` blocks, and reports out-of-region
 accesses, use after free and bad frees (`BCHECK: 0x... is outside of the
 region (0x...0x...)`, then exit 255). The runtime (`lib/bcheck-bm.c`)

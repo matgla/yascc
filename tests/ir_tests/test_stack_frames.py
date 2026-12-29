@@ -1,5 +1,5 @@
 """
-Stack frame analysis for the native TCC binary (armv8m-tcc.elf).
+Stack frame analysis for the native TCC binary (armv8m-yasc.elf).
 
 Ensures that individual function stack frames and critical call chains
 stay within budget so that the native compiler does not overflow the
@@ -18,7 +18,7 @@ import subprocess
 from pathlib import Path
 
 CURRENT_DIR = Path(__file__).parent
-TCC_ELF = CURRENT_DIR / "../../bin/armv8m-tcc.elf"
+TCC_ELF = CURRENT_DIR / "../../bin/armv8m-yasc.elf"
 
 # Per-function stack frame budgets (bytes).
 # Each value is the maximum allowed frame size (PUSH registers + SUB SP).

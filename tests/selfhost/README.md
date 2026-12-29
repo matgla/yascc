@@ -4,9 +4,9 @@ This directory implements the self-host coverage layer from
 `docs/plan_whole_tinycc_coverage.md`.  It contains two gates:
 
 1. **Compile-only smoke gate** (`test_selfhost_compile.py`)  
-   Cross-compiles the tinycc source files with `armv8m-tcc`.  This proves the
+   Cross-compiles the tinycc source files with `armv8m-yasc`.  This proves the
    compiler can ingest its own source tree and runs in the standalone
-   `libs/tinycc` checkout without YasOS.
+   `apps/yascc` checkout without YasOS.
 
 2. **FAT-drive round-trip gate** (`test_selfhost_fat.py`)  
    Copies a curated subset of `tests/tests2/` onto the YasOS guest FAT drive,
@@ -17,7 +17,7 @@ This directory implements the self-host coverage layer from
 ## Running
 
 ```bash
-# Compile-only gate (works in libs/tinycc checkout)
+# Compile-only gate (works in apps/yascc checkout)
 make cross
 pytest tests/selfhost -v -m selfhost_compile
 
@@ -35,7 +35,7 @@ root.  It expects:
 
 - `../../scripts/qemu_fatdisk_run.py`
 - `../../zig-out/bin/yasos_kernel`
-- `../../rootfs/usr/bin/tcc` (or `../../libs/tinycc/bin/armv8m-tcc.elf`)
+- `../../rootfs/usr/bin/yasc` (or `../../apps/yascc/bin/armv8m-yasc.elf`)
 
 If any of these are missing, the FAT tests are skipped with an informative
 message.  To build them:

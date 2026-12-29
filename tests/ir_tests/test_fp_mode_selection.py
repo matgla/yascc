@@ -31,12 +31,12 @@ import pytest
 
 CURRENT_DIR = Path(__file__).parent
 TCC_TOP = CURRENT_DIR.parent.parent
-TCC = TCC_TOP / "armv8m-tcc"
+TCC = TCC_TOP / "armv8m-yasc"
 OBJDUMP = shutil.which("arm-none-eabi-objdump")
 
 pytestmark = pytest.mark.skipif(
     OBJDUMP is None or not TCC.exists(),
-    reason="needs armv8m-tcc and arm-none-eabi-objdump",
+    reason="needs armv8m-yasc and arm-none-eabi-objdump",
 )
 
 SOURCE = """

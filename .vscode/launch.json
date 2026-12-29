@@ -8,7 +8,7 @@
             "name": "(gdb) Launch",
             "type": "cppdbg",
             "request": "launch",
-            "program": "${workspaceFolder}/armv8m-tcc",
+            "program": "${workspaceFolder}/armv8m-yasc",
             "args": [
                 "-dump-ir",
                 "-c",

@@ -9,13 +9,13 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[3]
-TCC = os.getenv("TEST_CC") or str(ROOT / "armv8m-tcc")
+TCC = os.getenv("TEST_CC") or str(ROOT / "armv8m-yasc")
 if not os.path.exists(TCC):
-    TCC = str(ROOT / "bin" / "armv8m-tcc")
+    TCC = str(ROOT / "bin" / "armv8m-yasc")
 OBJCOPY = os.getenv("TEST_OBJCOPY") or "arm-none-eabi-objcopy"
 
 
-@pytest.mark.skipif(not Path(TCC).exists(), reason="needs armv8m-tcc")
+@pytest.mark.skipif(not Path(TCC).exists(), reason="needs armv8m-yasc")
 def test_macro_expansion_preserves_string_token_payload(tmp_path):
     if shutil.which(OBJCOPY) is None:
         pytest.skip("needs arm-none-eabi-objcopy")

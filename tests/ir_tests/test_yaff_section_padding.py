@@ -18,9 +18,9 @@ import pytest
 
 CURRENT_DIR = Path(__file__).parent
 TCC_TOP = CURRENT_DIR.parent.parent
-TCC = TCC_TOP / "armv8m-tcc"
+TCC = TCC_TOP / "armv8m-yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 # YaffHeader (source/obj/tccyaff.h) is packed; offsets of the fields read here,
 # all u32 since YAFF_VERSION 3 widened the relocation counts and the offsets.

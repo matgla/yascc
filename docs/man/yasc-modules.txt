@@ -14,18 +14,18 @@ SYNOPSIS
        import NAME *;               ... as plain x
        import NAME: x, y;           ... x, y plainly too
 
-       tcc -c mod.yc                also writes the interface, NAME.ymi
-       tcc -fmodule-interface ...   only the interface (and C header)
-       tcc -fmodule-src=DIR ...     where a missing interface's source is
-       tcc -fno-module-build ...    never build a missing interface
-       tcc -fmodule-deps FILE...    what each file is and imports
-       tcc -fmodule-dir=DIR ...     where interfaces are written and read
-       tcc -fmodule-header=DIR ...  also write a C header of a module
-       tcc -fmodule-header-private=DIR ...
+       yasc -c mod.yc                also writes the interface, NAME.ymi
+       yasc -fmodule-interface ...   only the interface (and C header)
+       yasc -fmodule-src=DIR ...     where a missing interface's source is
+       yasc -fno-module-build ...    never build a missing interface
+       yasc -fmodule-deps FILE...    what each file is and imports
+       yasc -fmodule-dir=DIR ...     where interfaces are written and read
+       yasc -fmodule-header=DIR ...  also write a C header of a module
+       yasc -fmodule-header-private=DIR ...
                                     where an internal header goes
 
 DESCRIPTION
-       yasc is tcc's C dialect, on by default (tcc without -ccompat; or
+       yasc is the compiler's C dialect, on by default (yasc without -ccompat; or
        -std=yasc, or #pragma yasc). #include stays what it is in C: legacy
        text. A yasc file shares its declarations as a module instead:
 
@@ -65,7 +65,7 @@ DESCRIPTION
        (or -std=c..): it is compiled as without it, and the options come
        back for the files after it, so a build that gives every file the
        same flags still checks the yasc ones. -x yc says the same of the
-       files after it (stdin: tcc -x yc -); -x c goes back to C. module, import and export are keywords only where a
+       files after it (stdin: yasc -x yc -); -x c goes back to C. module, import and export are keywords only where a
        file-scope declaration starts, in the main file of a yasc unit; a
        variable or member may still be called import, and headers are never
        affected.
@@ -141,7 +141,7 @@ INTERFACES
        file's module root (its directory, one up per '.' of its own module
        name) or in -fmodule-src=DIR -- and the interface is missing, from
        another compiler or older than that source, the compile builds it
-       first: tcc reads the module up to the end of its export section
+       first: yasc reads the module up to the end of its export section
        (-fmodule-interface), writes the interface, and compiles the
        importer again. An #include <NAME.h> of a module's header that is
        not written yet does the same in yasc (the header would only import
@@ -164,7 +164,7 @@ CYCLES
 BUILD ORDER
        None is needed: compile the files in any order, make -j as wide as
        you like; each compile builds the interfaces it lacks. For make's
-       dependencies, tcc -fmodule-deps FILE prints, without compiling
+       dependencies, yasc -fmodule-deps FILE prints, without compiling
        anything:
 
            module shapes
@@ -178,7 +178,7 @@ BUILD ORDER
        -MD adds every interface a compile read, imports of imports too:
 
            %.mdep: %.c
-               tcc -fmodule-deps $< | awk -v o=$*.o \
+               yasc -fmodule-deps $< | awk -v o=$*.o \
                  '{ i = $$2; gsub(/\./, "/", i); i = i ".ymi" }
                   $$1 == "module" { print i ": " o " ;" }
                   $$1 == "import" { print o ": " i }' > $@
@@ -259,10 +259,10 @@ C CALLERS
 EXAMPLES
        Two modules and a program:
 
-           tcc -c vec.c -o vec.o          # module lib.vec: lib/vec.ymi
-           tcc -c shapes.c -o shapes.o    # imports lib.vec: shapes.ymi
-           tcc -c main.c -o main.o        # imports shapes
-           tcc main.o shapes.o vec.o -o demo
+           yasc -c vec.c -o vec.o          # module lib.vec: lib/vec.ymi
+           yasc -c shapes.c -o shapes.o    # imports lib.vec: shapes.ymi
+           yasc -c main.c -o main.o        # imports shapes
+           yasc main.o shapes.o vec.o -o demo
 
        The tinycc tree has the full example, with a Makefile and a plain C
        caller, in examples/yasc_modules.
@@ -278,4 +278,4 @@ NOTES
        tinycc tree.
 
 SEE ALSO
-       tcc(1), tcc-options(1)
+       yasc(1), yasc-options(1)

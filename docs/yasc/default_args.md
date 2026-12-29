@@ -73,7 +73,7 @@ printf("%s:%u\n", @src().file, @src().line);
 
 ## C headers and other compilers
 
-`tcc -yasc-c-header` and `-fmodule-header=` leave the defaults out: the C
+`yasc -yasc-c-header` and `-fmodule-header=` leave the defaults out: the C
 declaration lists every parameter, and C callers pass them all. `<yasc_src.h>`
 serves both sides:
 

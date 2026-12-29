@@ -19,11 +19,11 @@ import pytest
 
 from cross_includes import INCLUDE_FLAGS, ROOT
 
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 GCC = shutil.which("gcc")
 OBJDUMP = shutil.which("arm-none-eabi-objdump")
 
-pytestmark = pytest.mark.skipif(not TCC.exists() or not OBJDUMP, reason="needs armv8m-tcc and objdump")
+pytestmark = pytest.mark.skipif(not TCC.exists() or not OBJDUMP, reason="needs armv8m-yasc and objdump")
 
 OPTS = ["-O0", "-O1", "-O2", "-Os"]
 

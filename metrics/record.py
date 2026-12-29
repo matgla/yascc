@@ -10,7 +10,7 @@ metrics.db (schema: metrics/schema.sql), keyed by (commit_sha, host):
   4. perf         -- RP2350 hardware cycles          (reuses tests/benchmarks/run_benchmark.py)
 
 Correctness + perf are measured against the tcc binary built IN PLACE at the repo
-root (tests/fuzz/batch_sweep.py hardcodes armv8m-tcc and cannot be redirected), so
+root (tests/fuzz/batch_sweep.py hardcodes armv8m-yasc and cannot be redirected), so
 --rev must match the checked-out tree for those.  Code size + compile time CAN be
 measured against any revision via --backfill (build_tcc_at_rev + TCC_OVERRIDE).
 
@@ -322,12 +322,12 @@ def record_qemu_cycles(conn, run_id, jobs, tcc_override=None, opts=None,
     """Run the QEMU corpus at each opt level, recording per test its functional
     verdict and its cycle count from one compile+link+run.
 
-    Unlike correctness/perf (which hardcode the in-place armv8m-tcc), this takes
+    Unlike correctness/perf (which hardcode the in-place armv8m-yasc), this takes
     the compiler path, so it scores a --backfill/--baseline-commit build too --
     which is what lets compare_worktree diff verdicts between two builds.
     """
     from qemu_corpus import DEFAULT_SHIFT, run_corpus
-    tcc = Path(tcc_override) if tcc_override else (REPO_ROOT / "armv8m-tcc")
+    tcc = Path(tcc_override) if tcc_override else (REPO_ROOT / "armv8m-yasc")
     shift = DEFAULT_SHIFT if shift is None else shift
     for opt, flag in CODESIZE_OPTS:
         if opts is not None and opt not in opts:

@@ -3,7 +3,7 @@
 This module is the single place that knows how to:
 
   * detect whether the QEMU / newlib harness is usable in this environment;
-  * compile a C program with ``armv8m-tcc`` at a given ``-O`` level and run it
+  * compile a C program with ``armv8m-yasc`` at a given ``-O`` level and run it
     under QEMU ``mps2-an505``, capturing stdout + exit code  (reuses the
     ``tests/ir_tests/qemu_run.py`` plumbing -- ``compile_testcase`` /
     ``prepare_test`` / ``build_qemu_command`` -- exactly as ``test_qemu.py``
@@ -41,12 +41,12 @@ from typing import Optional
 
 # --- locate the repo + ir_tests plumbing ----------------------------------
 THIS_DIR = Path(__file__).resolve().parent
-REPO_ROOT = THIS_DIR.parent.parent                  # .../libs/tinycc
+REPO_ROOT = THIS_DIR.parent.parent                  # .../apps/yascc
 IR_TESTS_DIR = REPO_ROOT / "tests" / "ir_tests"
 MACHINE_DIR = IR_TESTS_DIR / "qemu" / "mps2-an505"
 NEWLIB_DIR = MACHINE_DIR / "newlib_build" / "arm-none-eabi" / "newlib"
 LIBGLOSS_DIR = MACHINE_DIR / "newlib_build" / "arm-none-eabi" / "libgloss" / "arm"
-TCC_BIN = REPO_ROOT / "armv8m-tcc"
+TCC_BIN = REPO_ROOT / "armv8m-yasc"
 MACHINE = "mps2-an505"
 
 # Make the ir_tests helpers importable.
@@ -100,7 +100,7 @@ def qemu_available() -> tuple[bool, str]:
     """Return (usable, reason).  ``usable`` is False with a clear reason when the
     QEMU / newlib harness is not prepared, so callers can skip cleanly."""
     if not TCC_BIN.exists():
-        return False, f"armv8m-tcc not built ({TCC_BIN}); run 'make cross'"
+        return False, f"armv8m-yasc not built ({TCC_BIN}); run 'make cross'"
     if shutil.which("qemu-system-arm") is None:
         return False, "qemu-system-arm not on PATH"
     if shutil.which(GCC) is None:
@@ -185,7 +185,7 @@ def _sut_buffer(sut) -> str:
 # ---------------------------------------------------------------------------
 
 def run_with_tcc(source: Path, opt_level: str, out_dir: Path) -> RunResult:
-    """Compile ``source`` with armv8m-tcc at ``opt_level`` and run under QEMU."""
+    """Compile ``source`` with armv8m-yasc at ``opt_level`` and run under QEMU."""
     label = f"tcc{opt_level}"
     out_dir.mkdir(parents=True, exist_ok=True)
     suffix = "_" + opt_level.replace("-", "").replace(" ", "_")

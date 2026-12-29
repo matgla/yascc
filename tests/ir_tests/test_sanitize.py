@@ -21,11 +21,11 @@ from qemu_run import CompileConfig, build_qemu_command, compile_testcase
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 TRAPS = """add add_const sub sub_const mul mul_min neg inc compound inline ladd lsub lmul lmul_min
 div0 mod0 udiv0 divmin ldiv0 shl_big shl_neg shr_big shl_sign shl_negbase null null_store align

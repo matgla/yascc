@@ -24,8 +24,8 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).parent.parent.parent  # libs/tinycc
-TCC = ROOT / "armv8m-tcc"
+ROOT = Path(__file__).parent.parent.parent  # apps/yascc
+TCC = ROOT / "armv8m-yasc"
 CASES = Path(__file__).parent / "asm" / "volatile_trace.c"
 BUILD_DIR = Path(__file__).parent / "build" / "asm"
 BUGS_DIR = ROOT / "docs" / "bugs"

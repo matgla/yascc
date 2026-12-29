@@ -17,7 +17,7 @@ import subprocess
 from pathlib import Path
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-tcc"
+TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
 
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 

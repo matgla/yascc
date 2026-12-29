@@ -1,5 +1,5 @@
 /* GNU as accepts barrier options (`dmb ish`, `dmb st`, `dsb ishst`, ...);
- * armv8m-tcc consumed only the token `sy`/`SY` and hard-wired option 0xf, so
+ * armv8m-yasc consumed only the token `sy`/`SY` and hard-wired option 0xf, so
  * any other option stayed in the token stream and the statement failed with
  * "end of line expected".  See docs/bugs/asm-barrier-option-ish-rejected.md.
  * Case 1 is the report's reproducer; cases 2-6 are the neighbouring forms the

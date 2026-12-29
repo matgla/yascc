@@ -2,7 +2,7 @@
 
 ## Goal
 
-A native `x86_64-tcc` (Linux, SysV ABI, glibc) built from this tree, so yasc and
+A native `x86_64-yasc` (Linux, SysV ABI, glibc) built from this tree, so yasc and
 our C can be compiled and run on the host like with any other compiler -- no
 emulation. The ARM cross and the device `tcc` must not change.
 
@@ -32,15 +32,15 @@ emulation. The ARM cross and the device `tcc` must not change.
 
 ### 1. Spike: LP64 frontend + IR, no backend
 
-Build an `x86_64-tcc` configuration with x86_64 Linux predefines, glibc include
+Build an `x86_64-yasc` configuration with x86_64 Linux predefines, glibc include
 paths and a stub backend; run `-dump-ir` over `tests/ir_tests` and the yasc
 examples. Output: the list of places where 32-bit pointers / pairs are assumed
 (asserts, wrong btypes, wrong offsets). This sizes step 3.
 
-Includes the build plumbing: `x86_64-tcc` next to `armv8m-tcc` in the
+Includes the build plumbing: `x86_64-yasc` next to `armv8m-yasc` in the
 Makefile/configure; the unity groups in `source/unity/` are ARM-only today.
 
-**Done 2026-11-24** (branch `feat/x86_64-target`). `make x86_64-tcc AR=ar
+**Done 2026-11-24** (branch `feat/x86_64-target`). `make x86_64-yasc AR=ar
 UNITY=no` builds it; the code generator is `source/backend/arch/x86_64/`
 (`x86_64-stubs.c`: every code-generation hook aborts with its name,
 `x86_64-neutral.c`: "not done" answers to the ARM-only optimisation hooks).
@@ -95,7 +95,7 @@ Wire the harness first, so the pass count drives the rest and defines done.
 
 **Harness** (`tests/ir_tests/qemu_run.py`, `tests/gcctestsuite/`):
 - a target option (`--target=x86_64`, next to `--compiler`) and a
-  `host-x86_64` runner beside `qemu/mps2-an505`: compile with `x86_64-tcc`, link
+  `host-x86_64` runner beside `qemu/mps2-an505`: compile with `x86_64-yasc`, link
   with the host `cc` until step 5 has a linker, execute directly with a
   timeout, compare stdout + exit code with the same `.expect` files;
 - `make test-x86_64` and `make test-gcc-torture-x86_64`.
@@ -130,7 +130,7 @@ go up (as `scripts/safe_mode_ratchet.py`). Sub-gates: all `-O0` green, then
 80 s at -j32):
 
 - `--target=x86_64` (pytest; exported as `TCC_TEST_TARGET`):
-  `tests/ir_tests/tcc_target.py` picks `x86_64-tcc`, `qemu_run.compile_testcase`
+  `tests/ir_tests/tcc_target.py` picks `x86_64-yasc`, `qemu_run.compile_testcase`
   compiles AND links with it (no gcc), `prepare_test` runs the binary itself
   through the same `SubprocessSUT`, so every test that goes through `run_test`
   -- `test_qemu.py`, the torture execute tests -- runs unchanged.
@@ -269,7 +269,7 @@ go up (as `scripts/safe_mode_ratchet.py`). Sub-gates: all `-O0` green, then
   The ssa bitop fold treated `ffsl`/`__builtin_clrsbl` as 32-bit; `long` is
   PTR_SIZE wide.  35 IR tests whose .expect encodes ILP32 (fuzz checksums over
   `long`, widths) got `<test>.x86_64.expect` from host gcc -- written only
-  where gcc -O0 and -O2 agree, gcc exits 0 and tcc -O0 already matches.
+  where gcc -O0 and -O2 agree, gcc exits 0 and yasc -O0 already matches.
   ILP32-only by design: 431, bug_cmp_narrow_64_deref_pointer_def (pointers
   from `unsigned`), 662 (writes a variable in a code section).
 - Label-difference initializers and overflow compares 2026-11-25, 16117
@@ -521,7 +521,7 @@ go up (as `scripts/safe_mode_ratchet.py`). Sub-gates: all `-O0` green, then
     per-target expect files next to their sources.
   - A worktree needs the mibench and newlib submodules initialized (their
     sources; `git submodule update` from the main checkout works offline).
-- Not yet: the yasc/diagnostic pytest files (114 hard-code `armv8m-tcc`, many
+- Not yet: the yasc/diagnostic pytest files (114 hard-code `armv8m-yasc`, many
   with ARM flags; they test the shared frontend); `.ymi` per target.
 
 ### 3. IR width
@@ -551,7 +551,7 @@ go up (as `scripts/safe_mode_ratchet.py`). Sub-gates: all `-O0` green, then
 Measured with `tests/benchmarks` on the host (each benchmark x1000, best of
 three; geometric mean of tcc time / gcc time, gcc -O2 the reference):
 
-| step | tcc -O2 / gcc -O2 |
+| step | yasc -O2 / gcc -O2 |
 |---|---|
 | every value in its frame slot (allocator had no registers) | 4.95 |
 | the allocator gets the GPRs; ALU ops in the destination register | 3.95 |
@@ -575,7 +575,7 @@ three; geometric mean of tcc time / gcc time, gcc -O2 the reference):
 \* from here: geomean over the 21 benchmarks that run >= 0.05 ms (the sub-0.01 ms
 ones swing 2x on timer resolution), best of three runs, both binaries back to back.
 
-tcc -O2 runs in 0.57x of tcc -O0's time.  memcpy and array_sum now beat gcc
+yasc -O2 runs in 0.57x of yasc -O0's time.  memcpy and array_sum now beat gcc
 (0.38x, 0.42x): `for (; i < n; i++) acc += a[i]` over char/short/int is one
 call to an SSE2 helper (psadbw / pmaddwd / paddd), a loop idiom rather than a
 vectorizer -- other loop shapes stay scalar.  The string builtins go to
@@ -714,7 +714,7 @@ ARM (-0.03% instructions over the QEMU corpus).  Details and limits:
 - First link via the host `cc`; then our own linker with PLT/GOT against
   glibc, then `-run`.
 
-  **Linker done 2026-11-24:** `x86_64-tcc foo.c -o foo` links against glibc
+  **Linker done 2026-11-24:** `x86_64-yasc foo.c -o foo` links against glibc
   itself (crt1/crti/crtn, the `libc.so` ldscript, PLT/GOT, PT_INTERP
   `/lib64/ld-linux-x86-64.so.2`, PIE by default).  `x86_64-link.c` is
   upstream's, restored; `tccelf_layout.c` has an x86_64-only "linux layout"

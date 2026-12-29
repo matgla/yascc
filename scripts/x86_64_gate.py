@@ -2,7 +2,7 @@
 """The x86_64 test gate (docs/plans/x86_64_target.md, step 2).
 
 Runs the IR execution suite and the GCC torture suite natively with
-x86_64-tcc (pytest --target=x86_64) and compares the set of passing tests with
+x86_64-yasc (pytest --target=x86_64) and compares the set of passing tests with
 tests/ir_tests/x86_64_baseline.txt:
 
   * a test in the baseline that no longer passes fails the gate;
@@ -16,8 +16,8 @@ tests/ir_tests/x86_64_baseline.txt:
 
 GCC torture sources: GCC_TORTURE_PATH, or the gcc-testsuite submodule
 (`make download-gcc-tests`); without either the torture suite is skipped and
-the gate says so.  Needs x86_64-tcc and x86_64-libtcc1.a
-(`make x86_64-tcc && make -C lib CROSS_TARGET=x86_64`).
+the gate says so.  Needs x86_64-yasc and x86_64-libtcc1.a
+(`make x86_64-yasc && make -C lib CROSS_TARGET=x86_64`).
 """
 import argparse
 import os
@@ -143,9 +143,9 @@ def main():
     ap.add_argument("pytest_args", nargs="*", help="extra pytest arguments (after --)")
     a = ap.parse_args()
 
-    for need in (TOP / "x86_64-tcc", TOP / "x86_64-libtcc1.a"):
+    for need in (TOP / "x86_64-yasc", TOP / "x86_64-libtcc1.a"):
         if not need.exists():
-            sys.exit(f"missing {need}: make x86_64-tcc && make -C lib CROSS_TARGET=x86_64")
+            sys.exit(f"missing {need}: make x86_64-yasc && make -C lib CROSS_TARGET=x86_64")
     torture = Path(os.environ.get("GCC_TORTURE_PATH",
                                   TOP / "tests/gcctestsuite/gcc-testsuite/gcc/testsuite/gcc.c-torture"))
     if not torture.exists():

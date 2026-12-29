@@ -55,7 +55,7 @@ def build_image(clean: bool) -> Path:
         "-DCMAKE_BUILD_TYPE=Release",
         # The demo is hand-written assembly, so the benchmark library's
         # compiler is irrelevant to it -- but the shared CMakeLists still runs
-        # its selection logic, and GCC is the branch with no armv8m-tcc
+        # its selection logic, and GCC is the branch with no armv8m-yasc
         # prerequisite.
         "-DBENCHMARK_COMPILER=GCC",
         "-DENABLE_MIBENCH=OFF",

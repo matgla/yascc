@@ -54,7 +54,7 @@ static unsigned long le2belong(unsigned long ul)
 
 static int ar_usage(int ret)
 {
-  fprintf(stderr, "usage: tcc -ar [crstvx] lib [files]\n");
+  fprintf(stderr, "usage: yasc -ar [crstvx] lib [files]\n");
   fprintf(stderr, "create library ([abdiopN] not supported).\n");
   return ret;
 }
@@ -134,13 +134,13 @@ ST_FUNC int tcc_tool_ar(TCCState *s1, int argc, char **argv)
   {
     if ((fh = fopen(argv[i_lib], "rb")) == NULL)
     {
-      fprintf(stderr, "tcc: ar: can't open file %s\n", argv[i_lib]);
+      fprintf(stderr, "yasc: ar: can't open file %s\n", argv[i_lib]);
       goto finish;
     }
     if (fread(stmp, 1, 8, fh) != 8 || memcmp(stmp, ARMAG, 8))
     {
     no_ar:
-      fprintf(stderr, "tcc: ar: not an ar archive %s\n", argv[i_lib]);
+      fprintf(stderr, "yasc: ar: not an ar archive %s\n", argv[i_lib]);
       goto finish;
     }
     while (fread(&arhdr, 1, sizeof(arhdr), fh) == sizeof(arhdr))
@@ -160,7 +160,7 @@ ST_FUNC int tcc_tool_ar(TCCState *s1, int argc, char **argv)
       buf = tcc_malloc(fsize + 1);
       if (fread(buf, 1, fsize, fh) != (size_t)fsize)
       {
-        fprintf(stderr, "tcc: ar: truncated archive %s\n", argv[i_lib]);
+        fprintf(stderr, "yasc: ar: truncated archive %s\n", argv[i_lib]);
         tcc_free(buf);
         goto finish;
       }
@@ -175,14 +175,14 @@ ST_FUNC int tcc_tool_ar(TCCState *s1, int argc, char **argv)
         {
           if ((fo = fopen(arhdr.ar_name, "wb")) == NULL)
           {
-            fprintf(stderr, "tcc: ar: can't create file %s\n", arhdr.ar_name);
+            fprintf(stderr, "yasc: ar: can't create file %s\n", arhdr.ar_name);
             tcc_free(buf);
             goto finish;
           }
           got = fwrite(buf, 1, fsize, fo);
           if (fclose(fo) || got != (size_t)fsize)
           {
-            fprintf(stderr, "tcc: ar: can't write file %s\n", arhdr.ar_name);
+            fprintf(stderr, "yasc: ar: can't write file %s\n", arhdr.ar_name);
             remove(arhdr.ar_name);
             tcc_free(buf);
             goto finish;
@@ -196,7 +196,7 @@ ST_FUNC int tcc_tool_ar(TCCState *s1, int argc, char **argv)
     }
     if (ferror(fh))
     {
-      fprintf(stderr, "tcc: ar: can't read file %s\n", argv[i_lib]);
+      fprintf(stderr, "yasc: ar: can't read file %s\n", argv[i_lib]);
       goto finish;
     }
     ret = 0;
@@ -208,7 +208,7 @@ ST_FUNC int tcc_tool_ar(TCCState *s1, int argc, char **argv)
 
   if ((fh = fopen(argv[i_lib], "wb")) == NULL)
   {
-    fprintf(stderr, "tcc: ar: can't create file %s\n", argv[i_lib]);
+    fprintf(stderr, "yasc: ar: can't create file %s\n", argv[i_lib]);
     goto the_end;
   }
   created_file = argv[i_lib];
@@ -216,7 +216,7 @@ ST_FUNC int tcc_tool_ar(TCCState *s1, int argc, char **argv)
   snprintf(tfile, sizeof(tfile), "%s.tmp", argv[i_lib]);
   if ((fo = fopen(tfile, "wb+")) == NULL)
   {
-    fprintf(stderr, "tcc: ar: can't create temporary file %s\n", tfile);
+    fprintf(stderr, "yasc: ar: can't create temporary file %s\n", tfile);
     goto the_end;
   }
 
@@ -237,7 +237,7 @@ ST_FUNC int tcc_tool_ar(TCCState *s1, int argc, char **argv)
     }
     if ((fi = fopen(argv[i_obj], "rb")) == NULL)
     {
-      fprintf(stderr, "tcc: ar: can't open file %s \n", argv[i_obj]);
+      fprintf(stderr, "yasc: ar: can't open file %s \n", argv[i_obj]);
       goto the_end;
     }
     if (verbose)
@@ -246,7 +246,7 @@ ST_FUNC int tcc_tool_ar(TCCState *s1, int argc, char **argv)
     if (fseek(fi, 0, SEEK_END) || (pos = ftell(fi)) < 0 || pos > INT_MAX - 1 || fseek(fi, 0, SEEK_SET))
     {
       fclose(fi);
-      fprintf(stderr, "tcc: ar: can't read file %s\n", argv[i_obj]);
+      fprintf(stderr, "yasc: ar: can't read file %s\n", argv[i_obj]);
       goto the_end;
     }
     fsize = pos;
@@ -255,7 +255,7 @@ ST_FUNC int tcc_tool_ar(TCCState *s1, int argc, char **argv)
     fclose(fi);
     if (got != (size_t)fsize)
     {
-      fprintf(stderr, "tcc: ar: can't read file %s\n", argv[i_obj]);
+      fprintf(stderr, "yasc: ar: can't read file %s\n", argv[i_obj]);
       goto the_end;
     }
     buf[fsize] = 0; // ends any name that starts inside the file
@@ -264,14 +264,14 @@ ST_FUNC int tcc_tool_ar(TCCState *s1, int argc, char **argv)
     ehdr = (ElfW(Ehdr) *)buf;
     if (fsize < (int)sizeof(*ehdr) || ehdr->e_ident[4] != ELFCLASSW)
     {
-      fprintf(stderr, "tcc: ar: Unsupported Elf Class: %s\n", argv[i_obj]);
+      fprintf(stderr, "yasc: ar: Unsupported Elf Class: %s\n", argv[i_obj]);
       goto the_end;
     }
     if (ehdr->e_shstrndx >= ehdr->e_shnum || ehdr->e_shentsize < sizeof(ElfW(Shdr)) ||
         !ar_in_file(fsize, ehdr->e_shoff, (uint64_t)ehdr->e_shnum * ehdr->e_shentsize))
     {
     bad_obj:
-      fprintf(stderr, "tcc: ar: truncated or corrupt object: %s\n", argv[i_obj]);
+      fprintf(stderr, "yasc: ar: truncated or corrupt object: %s\n", argv[i_obj]);
       goto the_end;
     }
 
@@ -365,7 +365,7 @@ ST_FUNC int tcc_tool_ar(TCCState *s1, int argc, char **argv)
   // The stream's error flag has held every member write since the first one.
   if (fflush(fo) || ferror(fo))
   {
-    fprintf(stderr, "tcc: ar: can't write temporary file %s\n", tfile);
+    fprintf(stderr, "yasc: ar: can't write temporary file %s\n", tfile);
     goto the_end;
   }
   {
@@ -400,20 +400,20 @@ ST_FUNC int tcc_tool_ar(TCCState *s1, int argc, char **argv)
   // write objects
   if (fseek(fo, 0, SEEK_END) || (pos = ftell(fo)) < 0 || pos > INT_MAX - 1 || fseek(fo, 0, SEEK_SET))
   {
-    fprintf(stderr, "tcc: ar: can't read temporary file %s\n", tfile);
+    fprintf(stderr, "yasc: ar: can't read temporary file %s\n", tfile);
     goto the_end;
   }
   fsize = pos;
   buf = tcc_malloc(fsize + 1);
   if (fread(buf, 1, fsize, fo) != (size_t)fsize)
   {
-    fprintf(stderr, "tcc: ar: can't read temporary file %s\n", tfile);
+    fprintf(stderr, "yasc: ar: can't read temporary file %s\n", tfile);
     goto the_end;
   }
   fwrite(buf, 1, fsize, fh);
   if (fflush(fh) || ferror(fh))
   {
-    fprintf(stderr, "tcc: ar: can't write file %s\n", argv[i_lib]);
+    fprintf(stderr, "yasc: ar: can't write file %s\n", argv[i_lib]);
     goto the_end;
   }
   ret = 0;
@@ -428,7 +428,7 @@ the_end:
     fclose(fo), remove(tfile);
   if (fh && fclose(fh) && ret == 0)
   {
-    fprintf(stderr, "tcc: ar: can't write file %s\n", argv[i_lib]);
+    fprintf(stderr, "yasc: ar: can't write file %s\n", argv[i_lib]);
     ret = 2;
   }
   if (created_file && ret != 0)

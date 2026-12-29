@@ -38,7 +38,7 @@
  * three on -march=armv7e-m, armv8-m.main and armv8.1-m.main, tcc's default).
  */
 
-/* C header of yasc module arm_acle (arm_acle.yc), written by tcc -fmodule-header.
+/* C header of yasc module arm_acle (arm_acle.yc), written by yasc -fmodule-header.
    Do not edit: it is written again when the module's interface changes. */
 #ifndef YASC_MODULE_ARM_ACLE_H
 #define YASC_MODULE_ARM_ACLE_H

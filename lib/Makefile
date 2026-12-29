@@ -12,9 +12,9 @@ S = $(if $(findstring yes,$(SILENT)),@$(info * $@))
 
 $(info CROSS_TARGET='$(CROSS_TARGET)')
 
-TCC = $(TOP)/$(X)tcc$(EXESUF)
-XTCC ?= $(TOP)/$(X)tcc$(EXESUF)
-FP_CC := $(abspath $(TOP)/$(X)tcc$(EXESUF))
+TCC = $(TOP)/$(X)yasc$(EXESUF)
+XTCC ?= $(TOP)/$(X)yasc$(EXESUF)
+FP_CC := $(abspath $(TOP)/$(X)yasc$(EXESUF))
 XCC = $(XTCC)
 XAR = $(XTCC) -ar
 # -ccompat: the runtime is regular C, not the safe-by-default dialect

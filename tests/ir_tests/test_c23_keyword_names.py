@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-TCC = Path(__file__).parents[2] / "armv8m-tcc"
+TCC = Path(__file__).parents[2] / "armv8m-yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 C23_WORDS = ["alignas", "alignof", "bool", "constexpr", "false", "nullptr", "static_assert", "thread_local", "true"]
 

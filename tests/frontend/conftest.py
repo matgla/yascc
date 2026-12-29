@@ -21,7 +21,7 @@ def pytest_addoption(parser):
             "--compiler",
             action="store",
             default=None,
-            help="Path to the armv8m-tcc cross compiler",
+            help="Path to the armv8m-yasc cross compiler",
         )
     except ValueError:
         pass
@@ -37,15 +37,15 @@ def _find_compiler(compiler_override=None):
 
     tinycc = Path(__file__).parent.parent.parent
     candidates = [
-        tinycc / "armv8m-tcc",
-        tinycc / "bin" / "armv8m-tcc",
+        tinycc / "armv8m-yasc",
+        tinycc / "bin" / "armv8m-yasc",
     ]
     for cand in candidates:
         if cand.exists():
             return cand
     raise FileNotFoundError(
-        "No armv8m-tcc cross compiler found. "
-        "Build one with `make cross` in libs/tinycc, or pass --compiler."
+        "No armv8m-yasc cross compiler found. "
+        "Build one with `make cross` in apps/yascc, or pass --compiler."
     )
 
 

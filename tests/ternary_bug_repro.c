@@ -1,5 +1,5 @@
 /* Minimal reproducer for ternary miscompilation bug.
- * When compiled with armv8m-tcc, the ternary inside the if-body
+ * When compiled with armv8m-yasc, the ternary inside the if-body
  * is constant-folded incorrectly. */
 #include <stdio.h>
 

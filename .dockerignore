@@ -3,7 +3,7 @@
 *.a
 *.so
 *.exe
-armv8m-tcc
+armv8m-yasc
 armv8m-*/
 
 # Generated config files

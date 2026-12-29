@@ -14,7 +14,7 @@ import pytest
 
 TCC_TOP = Path(__file__).parent.parent.parent
 FP_DIR = TCC_TOP / "tests" / "fp"
-TCC = TCC_TOP / "armv8m-tcc"
+TCC = TCC_TOP / "armv8m-yasc"
 
 sys.path.insert(0, str(TCC_TOP / "tests" / "benchmarks"))
 
@@ -43,7 +43,7 @@ def test_the_verdict_counts_flushed_results():
 
 
 @pytest.mark.skipif(not TCC.exists() or shutil.which("arm-none-eabi-objdump") is None,
-                    reason="needs armv8m-tcc and arm-none-eabi-objdump")
+                    reason="needs armv8m-yasc and arm-none-eabi-objdump")
 @pytest.mark.parametrize("mfpu", ["rp2350", "fpv5-sp-d16"])
 def test_library_calls_do_not_pass_as_inline_code(tmp_path, mfpu):
     import run_fp_conformance

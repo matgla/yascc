@@ -784,7 +784,7 @@ static int tcc_yaff_write_local_relocations(TCCState *s1, FILE *f)
                got_offset / 8, target_offset);
 
     /* Pack the (section:2, index:30) word manually rather than via a packed
-       bitfield designated initializer.  The native (self-hosted) armv8m-tcc
+       bitfield designated initializer.  The native (self-hosted) armv8m-yasc
        miscompiles the bitfield insert here: because `index` derives from a
        shift (`got_offset / 8`), the field's positional `<< 2` shift is dropped
        and the stored word becomes `(got_offset >> 3) | section` instead of

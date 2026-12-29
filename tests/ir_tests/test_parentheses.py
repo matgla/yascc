@@ -14,7 +14,7 @@ import pytest
 
 from stmt_check_common import TCC, check_levels, check_option, check_system_header, diags, run
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 P_ASSIGN = "suggest parentheses around assignment used as truth value"
 P_ANY = "suggest parentheses"

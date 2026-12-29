@@ -121,7 +121,7 @@ enum
  * the same type. */
 #define LDOUBLE_ALIGN 16
 #if defined __LDBL_MANT_DIG__ && (__LDBL_MANT_DIG__ != 64 || __SIZEOF_LONG_DOUBLE__ != 16)
-#error "x86_64-tcc folds long double constants in the host's long double: build it where that is x87 80-bit"
+#error "x86_64-yasc folds long double constants in the host's long double: build it where that is x87 80-bit"
 #endif
 
 #define MAX_ALIGN 16

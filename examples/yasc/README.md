@@ -43,7 +43,7 @@ tcc compiles yasc unless you say otherwise:
 
 ```sh
 tcc prog.c -o prog          # yasc, with its checks: the safe default
-tcc -ccompat old.c -o old   # regular C, as before
+yasc -ccompat old.c -o old   # regular C, as before
 ```
 
 Safe mode also turns on `-Wall` and `-Wlifetime` (the ownership checks),
@@ -184,7 +184,7 @@ and the checks agreed before it ran.
 
 `03_mistakes.c` has one mistake per function. In yasc the lifetime
 mistakes are errors: the file does not compile, which is the point of it.
-`tcc -O1 -fmax-errors=0 -c 03_mistakes.c` says (`03_mistakes.diag`):
+`yasc -O1 -fmax-errors=0 -c 03_mistakes.c` says (`03_mistakes.diag`):
 
 ```
 03_mistakes.c:16: error: 's' leaks: it still owns memory at the end of its scope
@@ -267,7 +267,7 @@ The checks follow every path through the function (`if`, loops, `goto`,
 early `return`). Apart from `-Wnull-dereference` they give the same answers
 at every `-O` level, and none of them changes the generated code.
 
-To check a file without building it, `tcc -fsyntax-only prog.c` runs the
+To check a file without building it, `yasc -fsyntax-only prog.c` runs the
 parse and every check and writes nothing.
 
 ## 4. defer
@@ -870,9 +870,9 @@ unsafe(u.s)                        a view read from a union member
 union(k) { T m when(K); ... } u;   a tagged union: m used only where k == K
 ctrl_t v = *r; v.b.f = 1; *r = v;  a volatile bit-field store, written out
 uint32_t f:1 w1c;  x ro;  y wo;     register fields: write 1 to clear, read-only, write-only
-tcc -fsyntax-only f.c             run the checks, build nothing
+yasc -fsyntax-only f.c             run the checks, build nothing
 #pragma yasc         this file is yasc (under -ccompat, or in a header)
-tcc -ccompat         compile regular C
+yasc -ccompat         compile regular C
 ```
 
 More: `docs/checks.md` (every check, how to turn it on and off),

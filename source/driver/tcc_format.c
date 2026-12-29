@@ -1,5 +1,5 @@
 /*
- *  TCC format - lays out C and yasc source (tcc -format)
+ *  TCC format - lays out C and yasc source (yasc -format)
  *
  *  Copyright (c) 2026 Mateusz Stadnik
  *
@@ -2706,13 +2706,13 @@ static int ft_verify(FmtState *st)
       int mode = a->kind == FK_LCOM || a->kind == FK_BCOM ? 1 : a->kind == FK_PP ? 2 : 0;
       if (a->kind != b->kind ||
           !ft_same_text(st->src + a->start, a->len, st->out.data + b->start, b->len, mode)) {
-        fprintf(stderr, "%s:%d: error: tcc -format would change this token: file left as it is (a bug in tcc -format)\n",
+        fprintf(stderr, "%s:%d: error: yasc -format would change this token: file left as it is (a bug in yasc -format)\n",
                 st->file, a->line + 1);
         ret = -1;
       }
     }
   if (ret && n != st->ntoks)
-    fprintf(stderr, "%s: error: tcc -format would change the tokens: file left as it is (a bug in tcc -format)\n",
+    fprintf(stderr, "%s: error: yasc -format would change the tokens: file left as it is (a bug in yasc -format)\n",
             st->file);
   tcc_free(out);
   return ret;
@@ -3034,7 +3034,7 @@ static char *ft_read(FILE *f, int *len)
 static int ft_usage(int code)
 {
   fprintf(code ? stderr : stdout,
-          "usage: tcc -format [-i] [-n] [-assume-filename=PATH] [FILE...]\n"
+          "usage: yasc -format [-i] [-n] [-assume-filename=PATH] [FILE...]\n"
           "  lays out C and yasc source; prints it, or with -i rewrites the files\n"
           "  -i                  rewrite the files (only those that change)\n"
           "  -n                  change nothing: name the files that would change, exit 1 if any\n"
