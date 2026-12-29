@@ -7,7 +7,7 @@
 ## Goal
 
 `ssa:reroll` and `ssa:loop_unroll_partial` (`-funroll-loops` only) work on SSA form, the second on `ssa_edit_copy_block`. With them the last loop pass leaves the flat IR,
-except `ssa:loop_const_sim` ([ssa-early-unroll](ssa-early-unroll.md)).
+except `ssa:loop_const_sim` ([ssa-early-unroll](../plans/opt_single_ssa.md)).
 
 ## Steps
 

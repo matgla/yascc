@@ -149,6 +149,38 @@ and its rules about hidden entries (`tcc_ir_hidden_entry`) go, because the CFG h
 `ssa:early_unroll` on `ssa_edit_copy_block`: up to seven early rounds become one construction. `swap_blocks` and its undo go. `const_sim`, `sra`,
 `dse` and `dead_local_slot_elim`, which run between the levels, must work in SSA first or run once behind the last level.
 
+- **`ssa-early-unroll` (done, `2026-12-29`):** Replaced the up-to-7-round deconstruct/reconstruct early loop in `run_early_ssa_stage` with a single
+  early SSA construction (`CONSTRUCTIONS` in `test_ssa_ratchet.py` lowered to `(2, 2, 2)` for every function at `-O1`/`-O2`/`-Os`). Built
+  `source/opt/ssa/loop/early_unroll.c` (`ssa_opt_early_unroll_ssa`) on `cfg_edit.c` (`ssa_edit_copy_block_chain`, `ssa_edit_redirect`,
+  `ssa_edit_preheader`) handling 1-trip leaving back-edge threading, pure-IV closed-form elimination (constant and guarded symbolic), top-tested,
+  bottom-tested, and frontend `for`-layout (`header -> body -> step -> header`) full unrolling without `swap_blocks`, and mid-exit constant-control
+  loop unrolling with inter-iteration constant stack-slot forwarding (Zig `mem.readInt` / `blake3`). Measured inter-level forwarding/cleanup options
+  across the 5,910-file corpus: (2A) running `sra`/`dse` once behind the last level (`+4 / +12 / +20 B`), (2B) full `SM_EARLY` rerun between levels
+  (`-64 / -509 / -156 B`, `+0.3%` compile instructions), and (2C) a compact `SM_INTERLEVEL` SSA slice (`sccp`, `cprop`, `fold`, `stack_deref_fold`,
+  `slot_const`, `copy_fwd`, `load_cse`, `load_combine`, `branch`, `phi_simplify`, `dce`: `-88 / -1,004 / -716 B` with faster `-O2` compile time),
+  selecting 2C. Ported `ssa:loop_const_sim` to SSA form (`ssa_opt_loop_const_sim_ssa` in `source/opt/ssa/loop/loop_const_sim.c`) and retired its
+  flat middle run (`FLAT_MIDDLE` in `test_ssa_ratchet.py` dropped `ssa:loop_const_sim`). Fixed five latent issues exposed along the way: per-`frame_obj`
+  isolation on variable-offset reads in `dead_stores.c` (`kernel_eql` offset-table elimination), PHI-redefinition invalidation of `SDS_ROOT_PTR`
+  roots in `dead_stores.c` (`532_unreachable_branches` under `TCC_SHUFFLE_BLOCKS=2`), CFG-chain single-pred walking in `ssa:load_combine`
+  (`mem_eql_generic` under shuffled block layout), `dom_children` population inside `tcc_ir_cfg_compute_dominators`, zero-allocation stale-CFG
+  refresh (`ssa_opt_refresh_cfg`) + all-`NOP` fallthrough block redirection in `cfg_edit.c`, and preserving full 32-bit register values across
+  narrow-`btype` `ASSIGN`/`PHI` transfers in `loop_const_sim.c` and `early_unroll.c` (`212_fuzz` under `TCC_SHUFFLE_BLOCKS=7`). Measured against
+  `feat/ssa-mid-dead-stores` (5,910 files / 23,372 compiles):
+  - **Allocated bytes:** `-O0` `+0 B`, `-O1` `-630 B`, `-O2` `-16,183 B` (`-0.063%`), `-Os` `-12,659 B` (`0` status changes, `284` objects smaller
+    vs `119` larger; cumulative across first 8 tasks: `-O1` `-21,046 B`, `-O2` `-40,696 B`, `-Os` `-32,726 B`). Every file growing by `> 100 B` is
+    accounted for: `memcpy-a2/a4/a8.c` (`+128 B` out of ~`48 KB` at `-O1`/`-O2`/`-Os`, 1-trip alignment-check loop peeling across 8 combinations),
+    `204_fuzz_entry_store_loop_overwrite.c-O1` (`+136 B`, constant-simulating a multi-trip checksum loop), `335_fuzz_slfwd_lea_deref_offset.c-O2`
+    (`+176 B`, constant-simulating/unrolling `csmix`), and `199_fuzz_entry_store_forward_order.c-Os` (`+316 B`, early constant-trip loop fold under
+    `-Os` register pressure).
+  - **Executed instructions (QEMU `-O2`, 1,873 IR tests, 297 differing):** `93,490,678 -> 92,180,086` (`-1,310,592` instructions, `-1.402%`;
+    `mibench_dijkstra` `-5.40%` / `-1,164,929`, `122_vla_reuse` `-2.56%`, `508_umaal_fusion` `-1.52%`, `mibench_sha` `-0.33%`,
+    `bug_kernel_eql_slice` `-0.14%`).
+  - **Compile cost (`perf stat instructions:u`, measured alone):** 300 IR tests: `-O0` `+0.00%`, `-O1` `+0.01%`, `-O2` `-0.30%` (`-14.18M`
+    instructions), `-Os` `-0.26%` (`-12.53M` instructions); 120 loop/benchmark IR tests at `-O2`: `-0.74%` (`-32.71M` instructions).
+  - **Correctness:** `test_qemu.py` (`11,054 passed`) and `test_gcc_torture_ir.py` (`11,309 passed`) with `TCC_TEST_FULL=1`, 4-seed
+    `TCC_SHUFFLE_BLOCKS` (`1..4` + `7`), 3,000 O-level differential fuzz seeds (`0` divergent), x86_64 gate (`+2`, `0` regressed), golden IR
+    (`23/23`), all 12 unit suites (`657` in `ssaopt`), frontend, asm, review cards, unity manifest, and selfhost suites all green.
+
 ### Step 6: empty the middle
 
 66 flat passes run between the two constructions (`function_pipeline.c`, `engine/pipeline_table.c`), counted on `2026-12-21`:

@@ -11,7 +11,6 @@ command a screen of all of it.
 
 From [opt_single_ssa.md](../plans/opt_single_ssa.md), in an order they can be done:
 
-- [ssa-early-unroll](ssa-early-unroll.md) (L): unroll without leaving SSA; after ssa-cfg-edit
 - [ssa-licm](ssa-licm.md) (L): move invariants out of loops in SSA; after ssa-rotate
 - [ssa-mid-aggregates](ssa-mid-aggregates.md) (L): aggregates before SSA or in it; after ssa-early-unroll, ssa-mid-memory, ssa-mid-dead-stores
 - [ssa-rotate-rest](ssa-rotate-rest.md) (M): rotate the loops that stay tested at the top; after ssa-rotate
