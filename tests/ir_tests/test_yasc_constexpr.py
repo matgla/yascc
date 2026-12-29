@@ -226,7 +226,7 @@ int f(void) { return M_LIM + PRIV + NEG + ALIAS; }
 """
 
 HEADER = """\
-/* C header of yasc module m (m.yc), written by tcc -fmodule-header.
+/* C header of yasc module m (m.yc), written by yasc -fmodule-header.
    Do not edit: it is written again when the module's interface changes. */
 #ifndef YASC_MODULE_M_H
 #define YASC_MODULE_M_H

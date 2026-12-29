@@ -77,7 +77,7 @@ int rec_count(const char *names, int n);
 EXPECTED = """\
 /* the license */
 
-/* Written by `tcc -yasc-c-header` from yasc/rec.h: edit that file, not this one.
+/* Written by `yasc -yasc-c-header` from yasc/rec.h: edit that file, not this one.
    A yasc unit reads the yasc header itself. */
 #ifdef __YASC__
 #include "yasc/rec.h"

@@ -35,7 +35,7 @@ root.  It expects:
 
 - `../../scripts/qemu_fatdisk_run.py`
 - `../../zig-out/bin/yasos_kernel`
-- `../../rootfs/usr/bin/tcc` (or `../../apps/yascc/bin/armv8m-yasc.elf`)
+- `../../rootfs/usr/bin/yasc` (or `../../apps/yascc/bin/armv8m-yasc.elf`)
 
 If any of these are missing, the FAT tests are skipped with an informative
 message.  To build them:
