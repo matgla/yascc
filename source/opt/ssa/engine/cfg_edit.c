@@ -202,7 +202,13 @@ static int edit_append_raw(TCCIRState *ir, TccIrOp op, IROperand dest, IROperand
   return idx;
 }
 
-static int edit_append_mla(TCCIRState *ir, IROperand dest, IROperand src1, IROperand src2, IROperand accum)
+static int edit_has_slot3(int op)
+{
+  return ir_op_has(op, IROP_A_SLOT3) || op == TCCIR_OP_LOAD_POSTINC || op == TCCIR_OP_STORE_POSTINC;
+}
+
+static int edit_append_slot3(TCCIRState *ir, TccIrOp op, IROperand dest,
+                             IROperand src1, IROperand src2, IROperand slot3)
 {
   int idx = ir->next_instruction_index;
   if (idx + 1 >= ir->compact_instructions_size) {
@@ -214,13 +220,16 @@ static int edit_append_mla(TCCIRState *ir, IROperand dest, IROperand src1, IROpe
   if (ir->iroperand_pool_count + 4 > ir->iroperand_pool_capacity)
     tcc_ir_pool_ensure(ir, 4);
   int base = ir->iroperand_pool_count;
-  tcc_ir_pool_add(ir, dest);
-  tcc_ir_pool_add(ir, src1);
-  tcc_ir_pool_add(ir, src2);
-  tcc_ir_pool_add(ir, accum);
+  if (irop_config[op].has_dest)
+    tcc_ir_pool_add(ir, dest);
+  if (irop_config[op].has_src1)
+    tcc_ir_pool_add(ir, src1);
+  if (irop_config[op].has_src2)
+    tcc_ir_pool_add(ir, src2);
+  tcc_ir_pool_add(ir, slot3);
   IRQuadCompact *q = &ir->compact_instructions[idx];
   memset(q, 0, sizeof(*q));
-  q->op = TCCIR_OP_MLA;
+  q->op = op;
   q->orig_index = tcc_ir_fresh_orig_index(ir);
   q->operand_base = base;
   ir->next_instruction_index = idx + 1;
@@ -523,6 +532,95 @@ int ssa_edit_append(IRSSAOptCtx *ctx, TccIrOp op, IROperand dest, IROperand src1
   return idx;
 }
 
+int ssa_edit_append_slot3(IRSSAOptCtx *ctx, TccIrOp op, IROperand dest,
+                          IROperand src1, IROperand src2, IROperand slot3)
+{
+  IRSSAEdit *e = ctx->edit;
+  int idx = edit_append_slot3(ctx->ir, op, dest, src1, src2, slot3);
+  e->block_end[e->cur_blk] = ctx->ir->next_instruction_index;
+  edit_record_def_use(ctx, idx);
+  return idx;
+}
+
+void ssa_edit_add_phi_edge_copy(IRSSAOptCtx *ctx, int succ_blk, int new_pred,
+                                int orig_pred, const int32_t *map, int map_n)
+{
+  edit_add_phi_edge_copy(ctx, succ_blk, new_pred, orig_pred, map, map_n);
+}
+
+void ssa_edit_drop_phi_pred(IRSSAOptCtx *ctx, int blk, int pred)
+{
+  edit_phi_drop_pred(ctx, blk, pred);
+}
+
+void ssa_edit_clear_block(IRSSAOptCtx *ctx, int b)
+{
+  IRSSAEdit *e = ctx->edit;
+  TCCIRState *ir = ctx->ir;
+  if (!e || b < 0 || b >= e->cur_nb)
+    return;
+
+  IRPhiNode *phi = e->block_phis[b];
+  while (phi) {
+    IRPhiNode *nx = phi->next;
+    for (int k = 0; k < phi->num_operands; k++) {
+      IRSSAVregInfo *uvi = ssa_opt_vinfo(ctx, phi->operands[k].vreg);
+      if (uvi) {
+        for (int u = 0; u < uvi->use_count; u++) {
+          if (uvi->uses[u].kind == SSA_USE_PHI &&
+              uvi->uses[u].idx == b && uvi->uses[u].slot == k) {
+            uvi->uses[u] = uvi->uses[--uvi->use_count];
+            break;
+          }
+        }
+      }
+    }
+    IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, phi->dest_vreg);
+    if (dvi && dvi->def_phi_block == b)
+      dvi->def_phi_block = -1;
+    tcc_free(phi->operands);
+    tcc_free(phi);
+    phi = nx;
+  }
+  e->block_phis[b] = NULL;
+
+  int bs = e->block_start[b], be = e->block_end[b];
+  for (int i = bs; i < be; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op != TCCIR_OP_NOP && edit_is_def_quad(ir, q)) {
+      IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, tcc_ir_op_dest_vreg(ir, q));
+      if (dvi && dvi->def_instr == i) {
+        dvi->def_instr = -1;
+        if (dvi->def_count > 0)
+          dvi->def_count--;
+      }
+    }
+    if (q->op == TCCIR_OP_SWITCH_TABLE) {
+      int tid = (int)tcc_ir_op_src2_imm(ir, q);
+      for (int s = e->n_sw_fixups - 1; s >= 0; s--) {
+        if (e->sw_fixups[s].table_id == tid)
+          e->sw_fixups[s] = e->sw_fixups[--e->n_sw_fixups];
+      }
+    }
+    for (int f = e->n_fixups - 1; f >= 0; f--) {
+      if (e->fixups[f].instr_idx == i)
+        e->fixups[f] = e->fixups[--e->n_fixups];
+    }
+    ssa_opt_nop_instr(ctx, i);
+  }
+
+  if (be > bs) {
+    int last = be - 1;
+    IRQuadCompact *q = &ir->compact_instructions[last];
+    q->op = TCCIR_OP_JUMP;
+    q->orig_index = tcc_ir_fresh_orig_index(ir);
+    if (ir->iroperand_pool_count + 1 > ir->iroperand_pool_capacity)
+      tcc_ir_pool_ensure(ir, 1);
+    q->operand_base = tcc_ir_pool_add(ir, irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
+    edit_set_fixup(e, last, b);
+  }
+}
+
 int ssa_edit_jump(IRSSAOptCtx *ctx, int to)
 {
   int idx = ssa_edit_append(ctx, TCCIR_OP_JUMP,
@@ -573,17 +671,18 @@ int ssa_edit_copy_block_chain_into(IRSSAOptCtx *ctx, int nb,
         continue;
       if (!is_last_blk && q.op == TCCIR_OP_JUMP)
         continue;
+      const int has_slot3 = edit_has_slot3(q.op);
       IROperand dest  = irop_config[q.op].has_dest ? tcc_ir_op_get_dest(ir, &q) : IROP_NONE;
       IROperand src1  = irop_config[q.op].has_src1 ? tcc_ir_op_get_src1(ir, &q) : IROP_NONE;
       IROperand src2  = irop_config[q.op].has_src2 ? tcc_ir_op_get_src2(ir, &q) : IROP_NONE;
-      IROperand accum = q.op == TCCIR_OP_MLA ? tcc_ir_op_get_accum(ir, &q) : IROP_NONE;
+      IROperand slot3 = has_slot3 ? ir->iroperand_pool[q.operand_base + 3] : IROP_NONE;
 
       if (irop_config[q.op].has_src1)
         src1 = edit_map_operand(src1, map, map_n);
       if (irop_config[q.op].has_src2)
         src2 = edit_map_operand(src2, map, map_n);
-      if (q.op == TCCIR_OP_MLA)
-        accum = edit_map_operand(accum, map, map_n);
+      if (has_slot3 && tcc_ir_op_has_value_slot3(q.op))
+        slot3 = edit_map_operand(slot3, map, map_n);
 
       if (q.op == TCCIR_OP_STORE || q.op == TCCIR_OP_STORE_INDEXED ||
           q.op == TCCIR_OP_STORE_POSTINC) {
@@ -660,10 +759,8 @@ int ssa_edit_copy_block_chain_into(IRSSAOptCtx *ctx, int nb,
       }
 
       int nidx;
-      if (q.op == TCCIR_OP_MLA) {
-        nidx = edit_append_mla(ir, dest, src1, src2, accum);
-        e->block_end[e->cur_blk] = ir->next_instruction_index;
-        edit_record_def_use(ctx, nidx);
+      if (has_slot3) {
+        nidx = ssa_edit_append_slot3(ctx, q.op, dest, src1, src2, slot3);
       } else {
         nidx = ssa_edit_append(ctx, q.op, dest, src1, src2);
       }
@@ -1328,11 +1425,11 @@ void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n)
             tcc_ir_op_set_src2(ir, q, op);
           }
         }
-        if (q->op == TCCIR_OP_MLA) {
-          IROperand op = tcc_ir_op_get_accum(ir, q);
+        if (tcc_ir_op_has_value_slot3(q->op)) {
+          IROperand op = ir->iroperand_pool[q->operand_base + 3];
           if (irop_get_vreg(op) == defs[0]) {
             irop_set_vreg(&op, rv);
-            tcc_ir_op_set_accum(ir, q, op);
+            ir->iroperand_pool[q->operand_base + 3] = op;
           }
         }
         if (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED ||
@@ -1446,8 +1543,8 @@ int ssa_edit_check(IRSSAOptCtx *ctx)
       if (!check_def_dominates_use(cfg, ssa_opt_vinfo(ctx, vr), i))
         faults++;
     }
-    if (q->op == TCCIR_OP_MLA) {
-      int32_t vr = irop_get_vreg(tcc_ir_op_get_accum(ir, q));
+    if (tcc_ir_op_has_value_slot3(q->op)) {
+      int32_t vr = irop_get_vreg(ir->iroperand_pool[q->operand_base + 3]);
       if (!check_def_dominates_use(cfg, ssa_opt_vinfo(ctx, vr), i))
         faults++;
     }

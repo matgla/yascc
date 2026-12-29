@@ -155,6 +155,8 @@ void ssa_edit_begin(IRSSAOptCtx *ctx);
 int  ssa_edit_new_block(IRSSAOptCtx *ctx, int after);
 #ifdef PREG_SPILLED
 int  ssa_edit_append(IRSSAOptCtx *ctx, TccIrOp op, IROperand dest, IROperand src1, IROperand src2);
+int  ssa_edit_append_slot3(IRSSAOptCtx *ctx, TccIrOp op, IROperand dest,
+                           IROperand src1, IROperand src2, IROperand slot3);
 #endif
 int32_t ssa_edit_alloc_temp(IRSSAOptCtx *ctx, int32_t like_vreg);
 int  ssa_edit_jump(IRSSAOptCtx *ctx, int to);
@@ -164,6 +166,10 @@ int  ssa_edit_copy_block_chain(IRSSAOptCtx *ctx, const int *blocks, int nblocks,
 int  ssa_edit_copy_block_chain_into(IRSSAOptCtx *ctx, int dst_blk,
                                     const int *blocks, int nblocks,
                                     int32_t *map, int map_n);
+void ssa_edit_add_phi_edge_copy(IRSSAOptCtx *ctx, int succ_blk, int new_pred,
+                                int orig_pred, const int32_t *map, int map_n);
+void ssa_edit_drop_phi_pred(IRSSAOptCtx *ctx, int blk, int pred);
+void ssa_edit_clear_block(IRSSAOptCtx *ctx, int b);
 int  ssa_edit_invert_branch(IRSSAOptCtx *ctx, int b);
 int  ssa_edit_redirect(IRSSAOptCtx *ctx, int from, int old_to, int new_to);
 int  ssa_edit_split_edge(IRSSAOptCtx *ctx, int from, int to);
@@ -265,6 +271,7 @@ int ssa_opt_loop_unroll_midexit(struct TCCIRState *ir);
 /* One step of all of these between two rounds of early SSA (ssa:early_unroll):
  * the innermost loops of a nest go first, the next round folds the copies. */
 int ssa_opt_early_unroll(struct TCCIRState *ir);
+int ssa_opt_early_unroll_ssa(IRSSAOptCtx *ctx);
 /* Partial unrolling of counted loops with a runtime trip count (ssa:loop_unroll_partial). */
 int ssa_opt_loop_unroll_partial(struct TCCIRState *ir);
 /* Combine OR-chains of consecutive zero-extended byte loads into one halfword/word load. */

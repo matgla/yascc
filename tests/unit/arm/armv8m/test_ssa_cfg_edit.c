@@ -674,3 +674,63 @@ UT_TEST(test_cfg_edit_unreachable_predecessor)
   free_ctx(ctx, ir);
   return 0;
 }
+
+
+/* ========================================================================
+ * Test: copy_block preserves 4th pool slot (IROP_A_SLOT3, e.g. LOAD_INDEXED)
+ * ======================================================================== */
+
+UT_TEST(test_cfg_edit_copy_block_slot3)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 6;
+
+  /* B0: t0 = P0; t1 = 2; t2 = LOAD_INDEXED(t0, t1, scale=2);
+   *     t3 = t2 + 1; RETURN t3 */
+  add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(0), utb_param(0, I32), IROP_NONE);
+  add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(1), mk_imm(2), IROP_NONE);
+  {
+    int idx = ir->next_instruction_index;
+    if (ir->iroperand_pool_count + 4 > ir->iroperand_pool_capacity)
+      tcc_ir_pool_ensure(ir, 4);
+    int base = ir->iroperand_pool_count;
+    tcc_ir_pool_add(ir, mk_tmp(2));
+    tcc_ir_pool_add(ir, mk_tmp(0));
+    tcc_ir_pool_add(ir, mk_tmp(1));
+    tcc_ir_pool_add(ir, mk_imm(2)); /* scale = 2 */
+    IRQuadCompact *q = &ir->compact_instructions[idx];
+    memset(q, 0, sizeof(*q));
+    q->op = TCCIR_OP_LOAD_INDEXED;
+    q->orig_index = tcc_ir_fresh_orig_index(ir);
+    q->operand_base = base;
+    ir->next_instruction_index = idx + 1;
+  }
+  add_raw(ir, TCCIR_OP_ADD, mk_tmp(3), mk_tmp(2), mk_imm(1));
+  add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, mk_tmp(3), IROP_NONE);
+
+  IRCFG *cfg = NULL;
+  IRSSAState *ssa = NULL;
+  IRSSAOptCtx *ctx = make_ctx(ir, &cfg, &ssa);
+
+  ssa_edit_begin(ctx);
+  int32_t map[16];
+  for (int i = 0; i < 16; i++)
+    map[i] = -1;
+  int cb = ssa_edit_copy_block(ctx, 0, 0, map, 16);
+  ssa_edit_commit(ctx);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+
+  int found_copy_scale2 = 0;
+  for (int i = ctx->cfg->blocks[cb].start_idx; i < ctx->cfg->blocks[cb].end_idx; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_LOAD_INDEXED) {
+      IROperand sc = ir->iroperand_pool[q->operand_base + 3];
+      if (irop_is_immediate(sc) && irop_get_imm32(sc) == 2)
+        found_copy_scale2 = 1;
+    }
+  }
+  UT_ASSERT_EQ(found_copy_scale2, 1);
+
+  free_ctx(ctx, ir);
+  return 0;
+}

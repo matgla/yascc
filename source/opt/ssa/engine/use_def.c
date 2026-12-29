@@ -91,8 +91,8 @@ void ssa_opt_scan_instr_uses(IRSSAOptCtx *ctx, int i, IRQuadCompact *q)
   if (irop_config[q->op].has_src2) {
     ssa_opt_record_use(ctx, tcc_ir_op_src2_vreg(ir, q), i);
   }
-  if (q->op == TCCIR_OP_MLA) {
-    IROperand a = tcc_ir_op_get_accum(ir, q);
+  if (tcc_ir_op_has_value_slot3(q->op)) {
+    IROperand a = ir->iroperand_pool[q->operand_base + 3];
     ssa_opt_record_use(ctx, irop_get_vreg(a), i);
   }
   if (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED ||

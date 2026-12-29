@@ -412,7 +412,7 @@ int ssa_opt_dce(IRSSAOptCtx *ctx)
 
   changes += dce_temp_worklist(ctx);
   changes += dce_unreachable(ctx);
-  if (TCC_OPT(tcc_state, optimize) >= 1) {
+  if (tcc_state && TCC_OPT(tcc_state, optimize) >= 1) {
     changes += dce_dead_pre_inf(ctx);
     changes += dce_vla_passes(ctx);
     int inner;

@@ -26,7 +26,7 @@ FUNCS = {
                     " for (int i = 0; i < 4; i++) s = s * 3 + u[i]; return s; }",
 }
 LEVELS = ("-O1", "-O2", "-Os")
-CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "unroll1": (2, 3, 2), "unroll2": (2, 4, 2), "unroll3": (2, 5, 2), "unroll_slots": (2, 3, 3)}
+CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "unroll1": (2, 2, 2), "unroll2": (2, 2, 2), "unroll3": (2, 2, 2), "unroll_slots": (2, 2, 2)}
 
 # passes on flat IR between the first SSA form and the last, as -dump-ir-passes=all names them (ZZ*: a group's marker)
 FLAT_MIDDLE = set("""

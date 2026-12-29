@@ -6,6 +6,16 @@
 #undef SSA_DTC_MAX_PASSES
 #include "../opt/ssa/loop/decrement_to_zero.c"
 #include "../opt/ssa/loop/early_unroll.c"
+#undef EU_MAX_CHAIN
+#undef EU_MAX_FOLD
+#undef EU_MAX_PHIS
+#undef EU_MAX_SPAN
+#undef EU_MX_MAX_ESC
+#undef EU_MX_MAX_FWD
+#undef EU_MX_MAX_FWD_RD
+#undef EU_MX_MAX_TOTAL
+#undef EU_MX_MAX_TRIP
+#undef EU_MX_MAX_VARS
 #undef USING_GLOBALS
 #include "../opt/ssa/loop/first_iter_exit.c"
 #undef FIE_EXIT_TEST_LOOKAHEAD

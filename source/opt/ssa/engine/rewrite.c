@@ -46,8 +46,8 @@ void ssa_opt_nop_instr(IRSSAOptCtx *ctx, int idx)
     if (vi)
       ssa_opt_remove_use_instr(vi, idx);
   }
-  if (q->op == TCCIR_OP_MLA) {
-    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, tcc_ir_op_accum_vreg(ir, q));
+  if (tcc_ir_op_has_value_slot3(q->op)) {
+    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, irop_get_vreg(ir->iroperand_pool[q->operand_base + 3]));
     if (vi)
       ssa_opt_remove_use_instr(vi, idx);
   }
@@ -81,11 +81,11 @@ static void ssa_opt_rewrite_operand(IRSSAOptCtx *ctx, int instr_idx,
       tcc_ir_op_set_src2(ir, q, s);
     }
   }
-  if (q->op == TCCIR_OP_MLA) {
-    IROperand a = tcc_ir_op_get_accum(ir, q);
+  if (tcc_ir_op_has_value_slot3(q->op)) {
+    IROperand a = ir->iroperand_pool[q->operand_base + 3];
     if (irop_get_vreg(a) == old_vr) {
       irop_set_vreg(&a, new_vr);
-      tcc_ir_op_set_accum(ir, q, a);
+      ir->iroperand_pool[q->operand_base + 3] = a;
     }
   }
   if (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED ||
