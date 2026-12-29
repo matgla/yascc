@@ -40,7 +40,7 @@ So never rely on the default for anything that must not touch an FPU. Say it:
 
 ## 3. What a flag combination produces
 
-Measured with `armv8m-tcc -ccompat -O1 -c` on `double f(double a, double b){return a*b+1.0;}` and
+Measured with `armv8m-yasc -ccompat -O1 -c` on `double f(double a, double b){return a*b+1.0;}` and
 `float g(float a, float b){return a*b;}`:
 
 | Flags | `float` op | `double` op | FP runtime linked (`tccelf_get_fp_lib_name`) |
@@ -85,7 +85,7 @@ newlib reads arguments from the wrong registers. `readelf -A obj.o`: `Tag_ABI_VF
 ## 5. Checklist when an FP bug depends on the mode
 
 1. Which of the four flags does the report name? Reproduce with exactly those; the default differs per build (section 2).
-2. `armv8m-tcc -ccompat -O1 -c x.c -o x.o && arm-none-eabi-objdump -dr x.o` shows what was emitted inline and what
+2. `armv8m-yasc -ccompat -O1 -c x.c -o x.o && arm-none-eabi-objdump -dr x.o` shows what was emitted inline and what
    is a call (`R_ARM_THM_CALL __aeabi_*`).
 3. `readelf -A x.o` shows the ABI the object claims.
 4. Check the code under all of `soft`, `softfp` and `hard`; a fix that only holds for the default mode is a regression

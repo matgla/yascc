@@ -3,7 +3,7 @@
 ## Build & Test
 
 ```bash
-make cross -j$(nproc)                       # build armv8m-tcc (rebuild after EVERY edit)
+make cross -j$(nproc)                       # build armv8m-yasc (rebuild after EVERY edit)
 make test -j16                              # IR test suite (primary gate)
 python3 scripts/diff_olevels.py --seeds 0-5000 --require-qemu   # fuzz self-consistency
 ```
@@ -113,13 +113,13 @@ make CFLAGS+='-DCONFIG_TCC_DEBUG'   # enables -dump-ir flag
 At runtime:
 
 ```bash
-./armv8m-tcc -dump-ir -c test.c     # dump IR
-./armv8m-tcc -vv -c test.c          # verbose output
+./armv8m-yasc -dump-ir -c test.c     # dump IR
+./armv8m-yasc -vv -c test.c          # verbose output
 ```
 
 ## Debugging an Optimizer Miscompilation
 
-When a fuzz seed diverges between O-levels (`tcc -O0` correct, `-O1`/`-O2` wrong):
+When a fuzz seed diverges between O-levels (`yasc -O0` correct, `-O1`/`-O2` wrong):
 
 1. `scripts/bisect_opt.py --seed N --high=-O1` — QEMU-confirms the culprit
    knob(s) and flags the exact IR line where a memory read is misfolded to a

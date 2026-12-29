@@ -1,6 +1,6 @@
 /* Chapter 1 -- the bugs of 01_find_the_bugs.c, fixed (README.md).
  *
- *   tcc -ccompat -Wall -Wextra -Wuninitialized -Wmaybe-uninitialized \
+ *   yasc -ccompat -Wall -Wextra -Wuninitialized -Wmaybe-uninitialized \
  *       -Wdangling-pointer -Wnull-dereference -Wformat-security -Werror \
  *       01_fixed.c -o fixed
  *

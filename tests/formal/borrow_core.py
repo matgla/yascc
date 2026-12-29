@@ -26,7 +26,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-TCC = str(Path(__file__).resolve().parents[2] / 'armv8m-tcc')
+TCC = str(Path(__file__).resolve().parents[2] / 'armv8m-yasc')
 # the libc contracts, not the compiler's system libc (tests/ir_tests/yasc_libc/stdlib.h)
 LIBC = ('-isystem', str(Path(__file__).resolve().parents[1] / 'ir_tests' / 'yasc_libc'))
 CHUNK = 30  # programs per file: below 8 KB, one read of the lexer (71e915d47e)

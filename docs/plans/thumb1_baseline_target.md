@@ -13,7 +13,7 @@ With a t32-less profile (`-march=armv8-m.base`, `-mcpu=cortex-m23`, `-march=armv
 so the compile stops with `thop_emit: '<op>': no variant matched ... missing features: t32` and
 `compiler_error: received invalid opcode: 0x0`. Further, the armv8-m.base profile lacks `.div`, although ARMv8-M
 Baseline has SDIV/UDIV (arm-none-eabi-gcc emits `sdiv` for it). The judge cannot pass `-march`/`-mcpu`, so this was
-found and checked with direct armv8m-tcc runs only.
+found and checked with direct armv8m-yasc runs only.
 
 ## Reproducer
 ```c
@@ -23,9 +23,9 @@ int s(int a,int b){return a<<b;}
 int g(int a){return a*3;}
 int d(int a,int b){return a/b;}
 ```
-`armv8m-tcc -ccompat -O<n> -mcpu=cortex-m23 -mthumb -mfloat-abi=soft -c` (one function per file):
+`armv8m-yasc -ccompat -O<n> -mcpu=cortex-m23 -mthumb -mfloat-abi=soft -c` (one function per file):
 
-| function | arm-none-eabi-gcc -march=armv8-m.base / armv6-m | tcc -O0 | tcc -O1 / -O2 |
+| function | arm-none-eabi-gcc -march=armv8-m.base / armv6-m | yasc -O0 | yasc -O1 / -O2 |
 |---|---|---|---|
 | `a * b` | `muls` | `'mul': no variant matched (T1: missing features: t32)` | ok (`muls r0, r1`) |
 | `a & b` | `ands` | `'and': no variant matched (T2: missing features: t32)` | ok |

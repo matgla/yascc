@@ -14,7 +14,7 @@ of the armv8m cross compiler, compiles the suite's corpus through it at
                         to the transform paths that never ran
 
 The instrumented compiler is built OUT OF TREE (an rsync copy under
-<out>/build), so the working tree's armv8m-tcc and objects are never touched and
+<out>/build), so the working tree's armv8m-yasc and objects are never touched and
 a `make test` running alongside is unaffected.  Only the four directories above
 are instrumented (built -O0 so line and branch records map 1:1 onto source); the
 frontend, linker and driver are the normal -O2 build -- a whole-tree --coverage
@@ -112,11 +112,11 @@ def drop_instrumented(build: Path, objroot: Path, dirs=INSTRUMENTED, prefixes=UN
 
 
 def host_config(build: Path) -> None:
-    """2026-12-06: build_rootfs.sh leaves the tree configured for the NATIVE compiler (CC=armv8m-tcc, TCC_IS_NATIVE);
+    """2026-12-06: build_rootfs.sh leaves the tree configured for the NATIVE compiler (CC=armv8m-yasc, TCC_IS_NATIVE);
     rsync copies that config.mak, and the coverage build then fails.  Configure BUILD as the host cross build_rootfs.sh
     makes (same options), so the instrumented compiler is an x86-64 cross whatever the tree was built for last."""
     cm = (build / "config.mak").read_text() if (build / "config.mak").is_file() else ""
-    if cm and "TCC_IS_NATIVE" not in cm and not re.search(r"^CC=armv8m-tcc", cm, re.M):
+    if cm and "TCC_IS_NATIVE" not in cm and not re.search(r"^CC=armv8m-yasc", cm, re.M):
         return
     root = TOP.parent.parent   # yasos.zig
     rootfs = root / "rootfs"
@@ -133,7 +133,7 @@ def build_instrumented(build: Path, jobs: int, dirs=INSTRUMENTED, prefixes=UNITY
     """rsync the tree to BUILD, build normally, then rebuild the instrumented
     directories (DIRS, and the unity TUs named PREFIXES*) with --coverage -O0
     and relink.  Returns the compiler path.  TARGET: another compiler than
-    armv8m-tcc (x86_64 for the review judge's x86_64 mode); CFLAGS go to both builds."""
+    armv8m-yasc (x86_64 for the review judge's x86_64 mode); CFLAGS go to both builds."""
     X = f"{target}-" if target else globals()["X"]
     build.mkdir(parents=True, exist_ok=True)
     print(f"==> syncing sources to {build}")
@@ -141,7 +141,7 @@ def build_instrumented(build: Path, jobs: int, dirs=INSTRUMENTED, prefixes=UNITY
          "--exclude=/tests/", "--exclude=/.venv/", "--exclude=/.git",
          "--exclude=/coverage-*/", "--exclude=/build*/",
          "--exclude=*.o", "--exclude=*.a", "--exclude=*.gcda", "--exclude=*.gcno",
-         "--exclude=/armv8m-tcc", "--exclude=/lib/fp/build/",
+         "--exclude=/armv8m-yasc", "--exclude=/lib/fp/build/",
          f"{TOP}/", f"{build}/"], cwd=TOP)
     # rsync keeps the excluded objects, so the last instrumented build is still
     # there: drop it first, or the baseline links --coverage objects without

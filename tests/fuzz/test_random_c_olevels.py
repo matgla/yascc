@@ -2,7 +2,7 @@
 
 Generates N seeded UB-free random C programs (``gen_c.py``) and asserts that
 each one's observable output (stdout + exit code) is identical when compiled by
-``armv8m-tcc`` at ``-O0``, ``-O1`` and ``-O2`` and run under QEMU
+``armv8m-yasc`` at ``-O0``, ``-O1`` and ``-O2`` and run under QEMU
 ``mps2-an505``.  A divergence means an optimization changed behaviour -> a
 candidate miscompile, with the O-level pinned.
 

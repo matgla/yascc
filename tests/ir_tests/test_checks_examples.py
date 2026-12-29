@@ -27,12 +27,12 @@ from qemu_run import CompileConfig, build_qemu_command, compile_testcase
 
 CURRENT_DIR = Path(__file__).parent
 TOP = CURRENT_DIR.parent.parent
-TCC = TOP / "armv8m-tcc"
+TCC = TOP / "armv8m-yasc"
 EXAMPLES = TOP / "examples" / "checks"
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O2"]
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 # the options 01_find_the_bugs.c's header gives
 BUG_FLAGS = ["-ccompat", "-Wall", "-Wextra", "-Wuninitialized", "-Wmaybe-uninitialized", "-Wdangling-pointer", "-Wnull-dereference",

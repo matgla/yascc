@@ -4,7 +4,7 @@
  * word for them.  Its attributes are believed: counter_new returns an owned
  * pointer that counter_free takes back, so forgetting counter_free would be a
  * leak warning.  Handing the owned pointer to the other C functions says
- * whether they borrow it (borrow(c)) or keep it (move(c)).  Build: tcc -ccompat -c counter.c && tcc 06_c_library.c counter.o */
+ * whether they borrow it (borrow(c)) or keep it (move(c)).  Build: yasc -ccompat -c counter.c && tcc 06_c_library.c counter.o */
 #pragma yasc
 #include <stdio.h>
 #include "counter.h"

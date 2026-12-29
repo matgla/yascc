@@ -1,5 +1,5 @@
 """
-tests2 C Compliance Test Suite for armv8m-tcc.
+tests2 C Compliance Test Suite for armv8m-yasc.
 
 This test suite runs the tests2 C compliance tests.
 

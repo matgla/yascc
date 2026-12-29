@@ -13,9 +13,9 @@ import pytest
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 ATTRS = """\
 #pragma once

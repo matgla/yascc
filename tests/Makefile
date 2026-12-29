@@ -78,9 +78,9 @@ endif
 RUN_TCC = -run $(TOPSRC)/source/driver/tcc.c $(TCCFLAGS)
 DISAS = objdump -d
 ifdef CONFIG_OSX
-DUMPTCC = (set -x; $(TOP)/tcc -vv; otool -L $(TOP)/tcc; exit 1)
+DUMPTCC = (set -x; $(TOP)/yasc -vv; otool -L $(TOP)/yasc; exit 1)
 else
-DUMPTCC = (set -x; $(TOP)/tcc -vv; ldd $(TOP)/tcc; exit 1)
+DUMPTCC = (set -x; $(TOP)/yasc -vv; ldd $(TOP)/yasc; exit 1)
 endif
 
 all test :
@@ -196,9 +196,9 @@ endif
 
 memtest:
 	@echo ------------ $@ ------------
-	$(CC) $(CFLAGS) -DMEM_DEBUG=2 $(TOPSRC)/source/driver/tcc.c $(LIBS) -o memtest-tcc$(EXESUF)
-	./memtest-tcc$(EXESUF) $(TCCFLAGS) $(TOPSRC)/source/driver/tcc.c $(LIBS)
-	./memtest-tcc$(EXESUF) $(TCCFLAGS) -run $(TOPSRC)/source/driver/tcc.c $(TCCFLAGS) -w $(TOPSRC)/tests/tcctest.c
+	$(CC) $(CFLAGS) -DMEM_DEBUG=2 $(TOPSRC)/source/driver/tcc.c $(LIBS) -o memtest-yasc$(EXESUF)
+	./memtest-yasc$(EXESUF) $(TCCFLAGS) $(TOPSRC)/source/driver/tcc.c $(LIBS)
+	./memtest-yasc$(EXESUF) $(TCCFLAGS) -run $(TOPSRC)/source/driver/tcc.c $(TCCFLAGS) -w $(TOPSRC)/tests/tcctest.c
 	@echo OK
 
 # memory and bound check auto test
@@ -369,7 +369,7 @@ cache: tcc_g
 # clean
 clean:
 	rm -f *~ *.o *.a *.bin *.i *.ref *.out *.out? *.out?b *.cc *.gcc
-	rm -f *-cc *-gcc *-tcc *.exe hello libtcc_test vla_test tcctest[1234]
+	rm -f *-cc *-gcc *-yasc *.exe hello libtcc_test vla_test tcctest[1234]
 	rm -f asm-c-connect asm-c-connect-sep
 	rm -f ex? tcc_g weaktest.*.txt *.def *.pdb *.obj libtcc_test_mt
 	@$(MAKE) -C tests2 $@

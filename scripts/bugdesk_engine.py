@@ -41,7 +41,7 @@ def ssh(*argv, timeout=60):
 
 
 def host_script(*args, **kw):
-    scripts = CFG.get("llm", "scripts", "repos/yasos.zig/libs/tinycc/scripts")
+    scripts = CFG.get("llm", "scripts", "repos/yasos.zig/apps/yascc/scripts")
     return ssh(CFG.get("llm", "python", "python3"), scripts + "/bugdesk_engine.py", *args, **kw)
 
 

@@ -17,7 +17,7 @@ from pathlib import Path
 SOURCES_DIR = Path(__file__).resolve().parent
 SCRIPT_DIR = SOURCES_DIR.parent
 TCC_DIR = SCRIPT_DIR.parent
-DEFAULT_TCC = TCC_DIR / "armv8m-tcc"
+DEFAULT_TCC = TCC_DIR / "armv8m-yasc"
 CACHE_FILE = SCRIPT_DIR / ".disasm_cache.json"
 PENDING_CACHE_FILE = SCRIPT_DIR / ".disasm_cache.pending.json"
 BASELINE_DIR = TCC_DIR / "metrics" / "baselines"

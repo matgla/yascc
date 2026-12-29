@@ -1,7 +1,7 @@
 """
-GCC Torture Test Suite for armv8m-tcc.
+GCC Torture Test Suite for armv8m-yasc.
 
-This test suite runs the GCC c-torture tests against armv8m-tcc.
+This test suite runs the GCC c-torture tests against armv8m-yasc.
 Tests are auto-discovered from GCC_TORTURE_PATH.
 
 Run with:
@@ -64,9 +64,9 @@ def _compile_test(test_case: GCCTestCase, opt_level: str, tmp_path: Path) -> tup
         return result.success, output
     else:
         # Direct compiler invocation for compile-only tests and as a fallback.
-        compiler = Path(__file__).parent.parent.parent / "armv8m-tcc"
+        compiler = Path(__file__).parent.parent.parent / "armv8m-yasc"
         if not compiler.exists():
-            compiler = Path(__file__).parent.parent.parent / "bin" / "armv8m-tcc"
+            compiler = Path(__file__).parent.parent.parent / "bin" / "armv8m-yasc"
         cmd = [
             str(compiler),
             "-ccompat",

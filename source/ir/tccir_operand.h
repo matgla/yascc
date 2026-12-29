@@ -404,7 +404,7 @@ int irop_compare_svalue(const struct TCCIRState *ir, const struct SValue *sv, IR
 /* Inlined unless tcc builds the ARM device compiler (the host cross: -6..-7% on
  * body-heavy -O0 compiles).  On the board it is not worth it: -2.2% compile time on
  * the board model against 265 KB more .text, 14% of the device compiler, with more
- * of the time fetching code.  A tcc built by x86_64-tcc inlines them like gcc's. */
+ * of the time fetching code.  A tcc built by x86_64-yasc inlines them like gcc's. */
 #if !defined(__TINYC__) || !defined(__arm__)
 #define TCC_IROP_INLINE_ACCESSORS 1
 #endif

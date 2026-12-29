@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """review_merge_cards.py BYLINE DIR...: append DIR/card.md (a review pack's card, after Opus re-judged it) to
-docs/review/cards/<path>.md of the shared tree (TCC_REVIEW_ROOT, default ~/repos/yasos.zig/libs/tinycc); <path> is
+docs/review/cards/<path>.md of the shared tree (TCC_REVIEW_ROOT, default ~/repos/yasos.zig/apps/yascc); <path> is
 the source file named on the first line of DIR/code.md.  Every `- by:` line of the card becomes BYLINE (e.g.
 "GLM-5.4, 2026-12-06").  A function that already has a section there stops the merge (assert): a card is written
 once; a re-review replaces the old section by hand.  The process around it: docs/review/cloud.md."""

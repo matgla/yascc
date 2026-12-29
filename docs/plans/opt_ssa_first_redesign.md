@@ -6,11 +6,11 @@
 
 ## 1. Current State & Measured Anatomy (`deliver/readonly` @ `aeb2e1ffc3`)
 
-Measured across `source/opt/` right after merging `exp/opt-ssa-first` and `fix/base-fallthrough` onto `deliver/readonly` (`armv8m-tcc` `.text = 5,011,538 B`, `.data = 2,396 B` with `ENABLE_GC_SECTIONS=yes`):
+Measured across `source/opt/` right after merging `exp/opt-ssa-first` and `fix/base-fallthrough` onto `deliver/readonly` (`armv8m-yasc` `.text = 5,011,538 B`, `.data = 2,396 B` with `ENABLE_GC_SECTIONS=yes`):
 
 | Component | Total Files (`.c` / `.h`) | LOC | Notes |
 |---|---:|---:|---|
-| **`source/opt/` total** | **293 (`223` / `70`)** | **133,344** | **`libopt.a` `.text = 1,905,347 B` (~38.0% of `armv8m-tcc` `.text`)** |
+| **`source/opt/` total** | **293 (`223` / `70`)** | **133,344** | **`libopt.a` `.text = 1,905,347 B` (~38.0% of `armv8m-yasc` `.text`)** |
 | `opt/flat/` | 147 (`132` / `15`) | 78,029 | **58.5% of optimizer LOC** |
 | — `flat/memory/` | 35 (`35` / `0`) | 28,561 | `sl_forward.c`, `sra.c`, `sret_nrvo.c`, `entry_store_prop.c`, `dead_local_slot.c`, `dse.c` |
 | — `flat/loop/` | 20 (`20` / `0`) | 18,592 | `licm.c`, `vectorize.c`, `const_sim.c`, `iv_strength_reduction.c`, `iv_analysis.c` |
@@ -33,7 +33,7 @@ Measured across `source/opt/` right after merging `exp/opt-ssa-first` and `fix/b
 
 ## 2. Remaining Structural Bottlenecks
 
-Several Phase 0/1 quick wins are now landed (`ssa_fallback_passes` removed via mode masks in [driver.c](file:///home/mateusz/repos/yasos.zig/libs/tinycc/source/opt/ssa/engine/driver.c), `ssa/string/` folded into [const_string_fold.c](file:///home/mateusz/repos/yasos.zig/libs/tinycc/source/opt/ssa/string/const_string_fold.c), `ssa:early` enabled on cycles in [function_pipeline.c](file:///home/mateusz/repos/yasos.zig/libs/tinycc/source/opt/function_pipeline.c), and several redundant flat passes retired). Four structural sources of bloat remain:
+Several Phase 0/1 quick wins are now landed (`ssa_fallback_passes` removed via mode masks in [driver.c](file:///home/mateusz/repos/yasos.zig/apps/yascc/source/opt/ssa/engine/driver.c), `ssa/string/` folded into [const_string_fold.c](file:///home/mateusz/repos/yasos.zig/apps/yascc/source/opt/ssa/string/const_string_fold.c), `ssa:early` enabled on cycles in [function_pipeline.c](file:///home/mateusz/repos/yasos.zig/apps/yascc/source/opt/function_pipeline.c), and several redundant flat passes retired). Four structural sources of bloat remain:
 
 1. **Two full SSA build/deconstruct round-trips per function:**
    - **Stage A (`function_pipeline.c`):** Runs `run_early_ssa_stage` (`ssa:early`), immediately calls `ssa_deconstruct`, and only **after** deconstructing runs flat `sret_nrvo`, `sra`, `propagation_group`, `entry_store_group`, `memory_group`, `fusion`, and `late_cleanup`.
@@ -80,7 +80,7 @@ Frontend IR
 
 ### Pillar 3 — Keep One Pass Table & Post-RA Cleanup
 
-- `ssa_fallback_passes` is already deleted and unified into mode-masked `ssa_main_passes` in [driver.c](file:///home/mateusz/repos/yasos.zig/libs/tinycc/source/opt/ssa/engine/driver.c); next, trim redundant `ra_late_cleanup_group` vs `late_cleanup_group` overlaps once out-of-SSA runs only once.
+- `ssa_fallback_passes` is already deleted and unified into mode-masked `ssa_main_passes` in [driver.c](file:///home/mateusz/repos/yasos.zig/apps/yascc/source/opt/ssa/engine/driver.c); next, trim redundant `ra_late_cleanup_group` vs `late_cleanup_group` overlaps once out-of-SSA runs only once.
 
 ### Pillar 4 — Isolate Target-Specific Passes Behind `OptTargetHooks`
 
@@ -93,9 +93,9 @@ Frontend IR
 
 | Phase | Concrete Scope & Status | Impact & Gate |
 |---|---|---|
-| **Phase 0: Quick Wins (mostly DONE)** | - **[DONE]** Unify `ssa_fallback_passes` onto `ssa_main_passes` (`SM_MAIN`/`SM_FB`/`SM_EARLY`/`SM_BOTH`).<br>- **[DONE]** Consolidate `ssa/string/` (11 files → 1 `.c` [const_string_fold.c](file:///home/mateusz/repos/yasos.zig/libs/tinycc/source/opt/ssa/string/const_string_fold.c), 705 LOC).<br>- **[DONE]** Enable `run_early_ssa_stage` on cycles and fix `licm_field_ptr` (`header_idx == 0`) / SCCP barrel-shift / `-O2` unroll caps.<br>- **[DONE]** Move x86_64-only `vectorize.c`, `sum_idiom.c` and `vloop.h` into `source/backend/arch/x86_64/` (`x86_64-vectorize.c`, `x86_64-sum-idiom.c`, `x86_64-vloop.h`); `opt.h` declares them only under `TCC_TARGET_X86_64` and `function_pipeline.c` calls them behind that guard (x86 objects byte-identical at `-O1`/`-O2`, ARM instruction counts unchanged). | Cleaner `driver.c`; `-O1` `-0.86%`, `-O2` `-0.76%` instructions; full suite green. |
+| **Phase 0: Quick Wins (mostly DONE)** | - **[DONE]** Unify `ssa_fallback_passes` onto `ssa_main_passes` (`SM_MAIN`/`SM_FB`/`SM_EARLY`/`SM_BOTH`).<br>- **[DONE]** Consolidate `ssa/string/` (11 files → 1 `.c` [const_string_fold.c](file:///home/mateusz/repos/yasos.zig/apps/yascc/source/opt/ssa/string/const_string_fold.c), 705 LOC).<br>- **[DONE]** Enable `run_early_ssa_stage` on cycles and fix `licm_field_ptr` (`header_idx == 0`) / SCCP barrel-shift / `-O2` unroll caps.<br>- **[DONE]** Move x86_64-only `vectorize.c`, `sum_idiom.c` and `vloop.h` into `source/backend/arch/x86_64/` (`x86_64-vectorize.c`, `x86_64-sum-idiom.c`, `x86_64-vloop.h`); `opt.h` declares them only under `TCC_TARGET_X86_64` and `function_pipeline.c` calls them behind that guard (x86 objects byte-identical at `-O1`/`-O2`, ARM instruction counts unchanged). | Cleaner `driver.c`; `-O1` `-0.86%`, `-O2` `-0.76%` instructions; full suite green. |
 | **Phase 1: Merge `DCE` & Dead-Store Cleanups (in progress)** | - **[DONE]** Consolidated `ssa/dce/` (14 → 8 files) and retired `sdiv_pow2`, `self_copy_elim`, `decrement_to_zero`, `cmp_expr_fold`, `inline_param_copy`.<br>- **[TODO]** Merge overlapping `flat/dce/` (16 files) and `flat/memory/dead_*` into one dead-slot/dead-store pass. | Shrinks `libopt.a` `.text` and compile time at `-O1`/`-O2` with bit-identical output on refactoring steps. |
-| **Phase 2: Frame Prep Before Early SSA & Persistent Loop SSA** | 1. Run `sret_nrvo` + `sra` **before** `run_early_ssa_stage` so struct/array aggregates scalarize once before SSA instead of being split across PHI copies (`311_fuzz_mla_fusion_agg_alias`).<br>2. Move loop passes (`licm`, `loop_rotate`, `loop_unroll`, `iv_strength_reduction`, `const_sim`) onto persistent SSA/CFG; drop the mid-pipeline `ssa_deconstruct` and the two `propagation_group` re-runs in [regalloc_entry.c](file:///home/mateusz/repos/yasos.zig/libs/tinycc/source/ir/regalloc_entry.c). | Removes duplicate CFG/dom/SSA rebuilds and closes remaining `-O2` per-function outliers (`206_*`, `230_*`, `263_*`, `401_*`). |
+| **Phase 2: Frame Prep Before Early SSA & Persistent Loop SSA** | 1. Run `sret_nrvo` + `sra` **before** `run_early_ssa_stage` so struct/array aggregates scalarize once before SSA instead of being split across PHI copies (`311_fuzz_mla_fusion_agg_alias`).<br>2. Move loop passes (`licm`, `loop_rotate`, `loop_unroll`, `iv_strength_reduction`, `const_sim`) onto persistent SSA/CFG; drop the mid-pipeline `ssa_deconstruct` and the two `propagation_group` re-runs in [regalloc_entry.c](file:///home/mateusz/repos/yasos.zig/apps/yascc/source/ir/regalloc_entry.c). | Removes duplicate CFG/dom/SSA rebuilds and closes remaining `-O2` per-function outliers (`206_*`, `230_*`, `263_*`, `401_*`). |
 | **Phase 3: Retire Overlapping Flat Scalar & Forwarding Passes** | 1. Fold remaining `known_bits` (`277_*`), `value_tracking`, and `entry_store_prop` gaps into `ssa:vrp` / `ssa:fold` / `ssa:load_cse`.<br>2. Retire redundant `flat/scalar/` propagation passes (`const_var_prop`, `const_prop_tmp`, `var_tmp_fwd`, `redundant_var_assign`, `value_tracking`) and converge `entry_store_prop` / `ptr_local_fwd` / `sl_forward` into `sra` + SSA `MemOpt`. | Largest LOC cut (`~40–60k` LOC reduction) and faster compilation on device & host. |
 | **Phase 4: Unified `InstCombine` / `GVN` / `CFGCleanup` & Metrics** | 1. Merge `ssa/scalar/` + generic `flat/fusion/` into worklist `InstCombine` and dominator `GVN`.<br>2. Fix `scripts/regression_disasm.py` (`--ccompat` handling across `tests/ir_tests/*.c`) for continuous full-suite tracking. | Final target: ~12–15 cohesive modules in `source/opt/`. |
 
@@ -112,7 +112,7 @@ Frontend IR
    - Replaced duplicated pass walkers with macro DSL patterns across `flat/` and `ssa/`, shrinking `source/opt/` to **293 files (`223` `.c`, `70` `.h`), `133,344` LOC**, `libopt.a` `.text = 1,905,347 B`.
    - Retired `ssa_fallback_passes`, `ssa/string/` micro-files (11 → 3), `sdiv_pow2`, `self_copy_elim`, `decrement_to_zero`, `cmp_expr_fold`, and `inline_param_copy`.
 2. **Cyclic `ssa:early` landed and verified green:**
-   - Enabled `run_early_ssa_stage` on loops ([function_pipeline.c](file:///home/mateusz/repos/yasos.zig/libs/tinycc/source/opt/function_pipeline.c)), added SCCP barrel-shift evaluation + empty-B0 fallthrough + `max_iterations = 7` ([sccp.c](file:///home/mateusz/repos/yasos.zig/libs/tinycc/source/opt/ssa/scalar/sccp.c), [driver.c](file:///home/mateusz/repos/yasos.zig/libs/tinycc/source/opt/ssa/engine/driver.c)), capped non-table-load unrolling (`UNROLL_MAX_RESIDUAL_INSNS = 48` in [loop_unroll.c](file:///home/mateusz/repos/yasos.zig/libs/tinycc/source/opt/flat/loop/loop_unroll.c)), and fixed `ssa:licm_field_ptr` for `header_idx == 0` ([licm.c](file:///home/mateusz/repos/yasos.zig/libs/tinycc/source/opt/flat/loop/licm.c)).
+   - Enabled `run_early_ssa_stage` on loops ([function_pipeline.c](file:///home/mateusz/repos/yasos.zig/apps/yascc/source/opt/function_pipeline.c)), added SCCP barrel-shift evaluation + empty-B0 fallthrough + `max_iterations = 7` ([sccp.c](file:///home/mateusz/repos/yasos.zig/apps/yascc/source/opt/ssa/scalar/sccp.c), [driver.c](file:///home/mateusz/repos/yasos.zig/apps/yascc/source/opt/ssa/engine/driver.c)), capped non-table-load unrolling (`UNROLL_MAX_RESIDUAL_INSNS = 48` in [loop_unroll.c](file:///home/mateusz/repos/yasos.zig/apps/yascc/source/opt/flat/loop/loop_unroll.c)), and fixed `ssa:licm_field_ptr` for `header_idx == 0` ([licm.c](file:///home/mateusz/repos/yasos.zig/apps/yascc/source/opt/flat/loop/licm.c)).
    - Merged `fix/base-fallthrough` and `exp/opt-ssa-first` onto `deliver/readonly`:
      - `make test-ir`: **20,159 passed, 193 skipped, 2 xfailed, 0 failed**.
      - `run-ssaopt`: **597 tests, 1,863 asserts, 0 failed**.
@@ -160,7 +160,7 @@ Against the code before this phase (5,016 files of `tests/ir_tests` and gcc.c-to
 | files better / worse | - | 180 / 93 | 181 / 97 | 178 / 109 |
 | compile cost (instructions, every 6th file) | `-0.01%` | `-0.45%` | `-0.29%` | `-0.30%` |
 
-The host `armv8m-tcc` `.text` shrinks by 35,776 B.
+The host `armv8m-yasc` `.text` shrinks by 35,776 B.
 
 What was tried and not kept: `symref_prop` + `global_init` inside the early SSA loop (`-3.8 KB` at `-O1`, against `-6.5 KB` right after it); a second
 SSA round after the prep (about `-2 KB` more for `+7%` compile cost).
@@ -193,7 +193,7 @@ Against the code before this step (5,445 files of `tests/ir_tests` and gcc.c-tor
 | compile cost (instructions, every 6th file) | `+0.53%` | `+0.54%` | `+0.51%` |
 
 `-O0` reads `+0.17%` in the same run although none of this runs there; it is spread over preprocessor functions nobody touched, so about that
-much of each column is probably the host compiler's inlining. `slot_const` itself is about `0.2%` at `-O2`. The host `armv8m-tcc` `.text`
+much of each column is probably the host compiler's inlining. `slot_const` itself is about `0.2%` at `-O2`. The host `armv8m-yasc` `.text`
 shrinks by 21,872 B.
 
 **Known losses:** `190_fuzz_mach_mod` and `206_fuzz_disp_fusion` (constants reach the early SSA stage later), `924_long_double_x87`,

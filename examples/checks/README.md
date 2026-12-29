@@ -18,7 +18,7 @@ prints, each `.expect` exactly what the program prints on QEMU.
 
 ## Building
 
-On YasOS (or with the cross compiler, `make TCC=armv8m-tcc`):
+On YasOS (or with the cross compiler, `make TCC=armv8m-yasc`):
 
 ```sh
 make            # build the programs
@@ -30,7 +30,7 @@ make run        # run them; ub traps on purpose, so it runs last
 ## 1. Find the bugs
 
 ```sh
-tcc -ccompat -Wall -Wextra -Wuninitialized -Wmaybe-uninitialized \
+yasc -ccompat -Wall -Wextra -Wuninitialized -Wmaybe-uninitialized \
     -Wdangling-pointer -Wnull-dereference -Wformat-security -c 01_find_the_bugs.c
 ```
 
@@ -69,7 +69,7 @@ A YasOS process stack is 4 to 8 KB. `02_stack_budget.c` has
 `run_bounded()`, which does the same work in a known amount of stack.
 
 ```sh
-tcc -ccompat -O2 -Wframe-larger-than=1024 -Wstack-usage=1024 -Wvla \
+yasc -ccompat -O2 -Wframe-larger-than=1024 -Wstack-usage=1024 -Wvla \
     -fstack-usage -fcallgraph-info=su -c 02_stack_budget.c
 ```
 
@@ -114,7 +114,7 @@ a signed overflow, a division by zero, a shift by 33 and an index past the
 end. Without a sanitizer it prints wrong numbers and carries on.
 
 ```sh
-tcc -ccompat -fsanitize=undefined 03_sanitizers.c -o ub
+yasc -ccompat -fsanitize=undefined 03_sanitizers.c -o ub
 ```
 
 This is trap mode, the default: each check is a test plus `udf #254` in the
@@ -122,7 +122,7 @@ code, with no runtime library. The program stops at step 1. On the board
 that is a fault; under a debugger (`ptrace`) it is a stop at the check.
 
 ```sh
-tcc -ccompat -fsanitize=undefined -fsanitize-recover=undefined 03_sanitizers.c -o ub_report
+yasc -ccompat -fsanitize=undefined -fsanitize-recover=undefined 03_sanitizers.c -o ub_report
 ```
 
 This is handler mode: a failed check calls `__ubsan_handle_*` (libtcc1's), which

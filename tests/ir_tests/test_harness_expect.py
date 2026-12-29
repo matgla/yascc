@@ -1,7 +1,7 @@
 """The expectation filter of test_qemu.py keeps program output that happens to occur inside the build log."""
 from test_qemu import _strip_compiler_output
 
-LOG = ["/x/armv8m-tcc -ccompat -mcpu=cortex-m33 -O1 -c f.c -o f.o",
+LOG = ["/x/armv8m-yasc -ccompat -mcpu=cortex-m33 -O1 -c f.c -o f.o",
        "GC: removing unused section '.rodata..33' (36 bytes)",
        "f.c:19: warning: implicit declaration of function 'g'",
        "Build complete: /tmp/f_O1.elf"]

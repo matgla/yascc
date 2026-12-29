@@ -26,15 +26,15 @@
 #include <sys/perf.h>
 #endif
 
-static const char help[] = "Tiny C Compiler " TCC_VERSION " - Copyright (C) 2001-2006 Fabrice Bellard\n"
-                           "Usage: tcc [options...] [-o outfile] [-c] infile(s)...\n"
-                           "       tcc [options...] -run infile (or --) [arguments...]\n"
+static const char help[] = "YasCC " TCC_VERSION " - Copyright (C) 2001-2006 Fabrice Bellard\n"
+                           "Usage: yasc [options...] [-o outfile] [-c] infile(s)...\n"
+                           "       yasc [options...] -run infile (or --) [arguments...]\n"
                            "General options:\n"
                            "  -c           compile only - generate an object file\n"
                            "  -o outfile   set output filename\n"
                            "  -run         run compiled source\n"
-                           "  -fflag       set or reset (with 'no-' prefix) 'flag' (see tcc -hh)\n"
-                           "  -Wwarning    set or reset (with 'no-' prefix) 'warning' (see tcc -hh)\n"
+                           "  -fflag       set or reset (with 'no-' prefix) 'flag' (see yasc -hh)\n"
+                           "  -Wwarning    set or reset (with 'no-' prefix) 'warning' (see yasc -hh)\n"
                            "  -w           disable all warnings\n"
                            "  -v --version show version\n"
                            "  -vv          show search paths or loaded files\n"
@@ -54,7 +54,7 @@ static const char help[] = "Tiny C Compiler " TCC_VERSION " - Copyright (C) 2001
                            "  -shared      generate a shared library/dll\n"
                            "  -rdynamic    export all global symbols to dynamic linker\n"
                            "  -soname      set name for shared library to be used at runtime\n"
-                           "  -Wl,-opt[=val]  set linker option (see tcc -hh)\n"
+                           "  -Wl,-opt[=val]  set linker option (see yasc -hh)\n"
                            "Debugger options:\n"
                            "  -g           generate stab runtime debug info\n"
                            "  -gdwarf[-x]  generate dwarf runtime debug info\n"
@@ -74,7 +74,7 @@ static const char help[] = "Tiny C Compiler " TCC_VERSION " - Copyright (C) 2001
                            "  -x[c|a|b|n]  specify type of the next infile (C,ASM,BIN,NONE)\n"
                            "  -nostdinc    do not use standard system include paths\n"
                            "  -nostdlib    do not link with standard crt and libraries\n"
-                           "  -Bdir        set tcc's private include/library dir\n"
+                           "  -Bdir        set yasc's private include/library dir\n"
                            "  -M[M]D       generate make dependency file [ignore system files]\n"
                            "  -M[M]        as above but no other output\n"
                            "  -MF file     specify dependency file name\n"
@@ -94,15 +94,15 @@ static const char help[] = "Tiny C Compiler " TCC_VERSION " - Copyright (C) 2001
                            "(kernels): absolute data, no GOT, r9 allocatable\n"
 #endif
                            "Tools:\n"
-                           "  create library  : tcc -ar [crstvx] lib [files]\n"
-                           "  C header of yasc: tcc -yasc-c-header yasc/x.h [-o x.h]\n"
-                           "  lay out source  : tcc -format [-i] [-n] [files] (docs/tcc_format.md)\n"
+                           "  create library  : yasc -ar [crstvx] lib [files]\n"
+                           "  C header of yasc: yasc -yasc-c-header yasc/x.h [-o x.h]\n"
+                           "  lay out source  : yasc -format [-i] [-n] [files] (docs/tcc_format.md)\n"
 #ifdef TCC_TARGET_PE
-                           "  create def file : tcc -impdef lib.dll [-v] [-o lib.def]\n"
+                           "  create def file : yasc -impdef lib.dll [-v] [-o lib.def]\n"
 #endif
     ;
 
-static const char help2[] = "Tiny C Compiler " TCC_VERSION " - More Options\n"
+static const char help2[] = "YasCC " TCC_VERSION " - More Options\n"
                             "Special options:\n"
                             "  -P -P1                        with -E: no/alternative #line output\n"
                             "  -dD -dM                       with -E: output #define directives\n"
@@ -191,7 +191,7 @@ static const char help2[] = "Tiny C Compiler " TCC_VERSION " - More Options\n"
                             "  -subsystem=[console/windows]  set PE subsystem\n"
                             "  -oformat=[pe-* binary]        set executable output format\n"
                             "Predefined macros:\n"
-                            "  tcc -E -dM - < nul\n"
+                            "  yasc -E -dM - < nul\n"
 #else
                             "  -rpath=                       set dynamic library search path\n"
                             "  -enable-new-dtags             set DT_RUNPATH instead of DT_RPATH\n"
@@ -204,11 +204,11 @@ static const char help2[] = "Tiny C Compiler " TCC_VERSION " - More Options\n"
                             "  -oformat=[elf32/64-* binary]  set executable output format\n"
                             "  -init= -fini= -Map= -as-needed -O   (ignored)\n"
                             "Predefined macros:\n"
-                            "  tcc -E -dM - < /dev/null\n"
+                            "  yasc -E -dM - < /dev/null\n"
 #endif
                             "See also the manual for more details.\n";
 
-static const char version[] = "tcc version " TCC_VERSION
+static const char version[] = "yasc version " TCC_VERSION
 #ifdef TCC_GITHASH
                               " " TCC_GITHASH
 #endif

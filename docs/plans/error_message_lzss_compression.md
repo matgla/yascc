@@ -4,9 +4,9 @@
 
 ---
 
-## 1. Corpus Census (`armv8m-tcc` Source Tree & Binary)
+## 1. Corpus Census (`armv8m-yasc` Source Tree & Binary)
 
-Measured across `source/` (excluding `source/backend/arch/x86_64`) and the compiled `armv8m-tcc` binary (`.rodata = 306,176 B` with `--gc-sections` enabled):
+Measured across `source/` (excluding `source/backend/arch/x86_64`) and the compiled `armv8m-yasc` binary (`.rodata = 306,176 B` with `--gc-sections` enabled):
 
 | Metric | Measured Value |
 |---|---:|
@@ -14,7 +14,7 @@ Measured across `source/` (excluding `source/backend/arch/x86_64`) and the compi
 | Call sites with string-literal `fmt` | `1,583` (`98.2%`) |
 | Call sites with non-literal / dynamic `fmt` | `29` (`1.8%`) |
 | Unique literal `fmt` strings (NUL-terminated) | `1,360` (`70,980 B`) |
-| Literal+NUL strings found verbatim in `armv8m-tcc` `.rodata` | `1,328` (`69,793 B`, i.e. **22.8% of `.rodata`**) |
+| Literal+NUL strings found verbatim in `armv8m-yasc` `.rodata` | `1,328` (`69,793 B`, i.e. **22.8% of `.rodata`**) |
 | Messages with leading line-number prefix `"%i:"` | `145` (`9,487 B` raw) |
 | Messages containing non-ASCII bytes (`>= 0x80`) | `3` unique strings (`—` / `…` in `arm-thumb-alu.c`, `arm-thumb-mem.c`, `thumb.c`) |
 

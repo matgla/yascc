@@ -41,7 +41,7 @@ else
 fi
 
 # High-value culprit knobs (curated from prior root causes — covers most).  Add
-# more -fno-* flags here for a wider net; see `armv8m-tcc -fno-help`-style list
+# more -fno-* flags here for a wider net; see `armv8m-yasc -fno-help`-style list
 # in libtcc.c (dce/cse/const-prop/.../loop-unroll/reroll-blocks).  Loop rotation
 # is now the SSA pass ssa:loop_rotate — disable it with the pass-name knob
 # below (ENV:TCC_DISABLE_PASS=ssa:loop_rotate), not a -f flag.

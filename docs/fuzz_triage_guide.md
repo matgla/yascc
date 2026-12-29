@@ -6,8 +6,8 @@ differential fuzzer finds, using the same workflow that cleared seeds 0–299.
 ## TL;DR — the 45-minute cadence you asked for
 
 ```bash
-cd libs/tinycc
-make cross -j$(nproc)                       # ensure armv8m-tcc is current
+cd apps/yascc
+make cross -j$(nproc)                       # ensure armv8m-yasc is current
 
 # ── ~15 min: sweep + triage a wide range ───────────────────────────────
 tests/fuzz/triage_olevels.sh 0 4999 24      # LO HI JOBS  -> fuzz_triage_0_4999.md
@@ -74,7 +74,7 @@ A/B compares a binary against itself.
 
 ## Prerequisites
 
-- `make cross` built `armv8m-tcc` (rebuild after any compiler change).
+- `make cross` built `armv8m-yasc` (rebuild after any compiler change).
 - `gcc` with 32-bit multilib (`gcc -m32`) — the ground-truth oracle.
 - `qemu-system-arm`, `arm-none-eabi-gcc`.
 - The mps2 newlib is built on first IR-test run; if missing:
@@ -91,7 +91,7 @@ A/B compares a binary against itself.
 - **Ground truth = `gcc -m32 -funsigned-char`.** ARM's ABI is *unsigned* `char`
   + *32-bit* `long`; plain `gcc`/`gcc -m32` (signed char) mis-judges any program
   that uses `char`, which made O0 look wrong last time. Always pass both flags.
-- **tcc -O0 is (so far) always correct** — so an optimizer is to blame whenever
+- **yasc -O0 is (so far) always correct** — so an optimizer is to blame whenever
   O1/O2/Os diverge from O0. A row classed `O0-WRONG` instead points at the front
   end / libc / O0 codegen (rare; investigate separately).
 
@@ -120,7 +120,7 @@ perl -pe 's/(cs = csmix\([^;]*\);)/$1 trace(__LINE__,cs);/g' /tmp/s$S.c > /tmp/t
 perl -0pi -e 's/(#include <stdio.h>)/$1\nstatic void trace(int l,unsigned v){printf("L%d=%08x\\n",l,v);}/' /tmp/t.c
 gcc -m32 -funsigned-char -O0 -w /tmp/t.c -o /tmp/g && /tmp/g > /tmp/ref.txt
 # ...run /tmp/t.c through the mps2 makefile at $LVL, diff vs /tmp/ref.txt -> first divergent line
-# 3. dump IR around it (debug build):  ./armv8m-tcc -dump-ir-passes=all $LVL -c /tmp/s$S.c -o x.o 2>/dev/null
+# 3. dump IR around it (debug build):  ./armv8m-yasc -dump-ir-passes=all $LVL -c /tmp/s$S.c -o x.o 2>/dev/null
 # 4. edit the implicated pass, then:
 make cross -j$(nproc)
 bash tests/fuzz/runseed.sh /tmp/s$S.c $LVL        # == ref ?  (also re-check O0/O1/O2/Os)
@@ -150,7 +150,7 @@ multidef-temp class). **Remove these gates before committing.**
 ## Regression gate (run before committing any fix)
 
 ```bash
-cd libs/tinycc
+cd apps/yascc
 FUZZ_OLEVEL_SEEDS=0-299 python3 -m pytest tests/fuzz/test_random_c_olevels.py -n 16 -q   # must stay 300/300
 cd tests/ir_tests
 python3 -m pytest test_qemu.py test_codegen_asm.py \

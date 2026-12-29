@@ -15,10 +15,10 @@ from pathlib import Path
 import pytest
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-tcc"
+TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
 OBJDUMP = shutil.which("arm-none-eabi-objdump")
 
-pytestmark = pytest.mark.skipif(OBJDUMP is None or not TCC.exists(), reason="needs armv8m-tcc and arm-none-eabi-objdump")
+pytestmark = pytest.mark.skipif(OBJDUMP is None or not TCC.exists(), reason="needs armv8m-yasc and arm-none-eabi-objdump")
 
 BODY = """
 static unsigned long len2(unsigned long n) { unsigned long i = n; while (i > 0 && (i & 3)) i--; return i; }

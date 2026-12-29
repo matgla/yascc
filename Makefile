@@ -23,7 +23,7 @@ endif
 # to make programs for the machine doing the building.  configure sets it.
 HOSTCC ?= gcc
 
-# On YasOS the target is built by this make, not by the second one the %-tcc
+# On YasOS the target is built by this make, not by the second one the %-yasc
 # rule below starts: both stayed resident through the link, and on the board
 # that link ran out of memory where one started on its own did not.
 ifeq ($(BUILDOS),YasOS)
@@ -155,12 +155,12 @@ endif
 TCCFLAGS-unx = -B$(TOP) -I$(TOPSRC)/include -I$(TOPSRC) -I$(TOP)
 TCCFLAGS-win = -B$(TOPSRC)/win32 -I$(TOPSRC)/include -I$(TOPSRC) -I$(TOP) -L$(TOP)
 TCCFLAGS = $(TCCFLAGS$(CFG))
-TCC_LOCAL = $(TOP)/tcc$(EXESUF)
+TCC_LOCAL = $(TOP)/yasc$(EXESUF)
 TCC = $(TCC_LOCAL) $(TCCFLAGS)
 
-# run tests with the installed tcc instead
+# run tests with the installed yasc instead
 ifdef TESTINSTALL
-  TCC_LOCAL = $(bindir)/tcc
+  TCC_LOCAL = $(bindir)/yasc
   TCCFLAGS-unx = -I$(TOP)
   TCCFLAGS-win = -B$(bindir) -I$(TOP)
   -LTCC = $(libdir)/$(LIBTCC) $(LINK_LIBTCC)
@@ -177,7 +177,7 @@ DEF-arm-eabi       = -DTCC_TARGET_ARM -DTCC_ARM_VFP -DTCC_ARM_EABI
 DEF-arm-eabihf     = $(DEF-arm-eabi) -DTCC_ARM_HARDFLOAT
 DEF-armv8m         = $(DEF-arm-eabihf) -DTCC_TARGET_ARM_THUMB -DTCC_TARGET_ARM_ARCHV8M
 # x86_64 Linux (SysV ABI, glibc) -- docs/plans/x86_64_target.md.  Built with
-# `make x86_64-tcc` next to the armv8m cross; the host paths are set here
+# `make x86_64-yasc` next to the armv8m cross; the host paths are set here
 # because config.h (configure) holds the YasOS rootfs paths of the cross.
 DEF-x86_64         = -DTCC_TARGET_X86_64 -DCONFIG_SYSROOT="\"\""
 # glibc has no freestanding headers (stdbool.h, ...): the host gcc's come last.
@@ -201,7 +201,7 @@ ifeq ($(INCLUDED),no)
 # --------------------------------------------------------------------------
 # running top Makefile
 
-PROGS = tcc$(EXESUF)
+PROGS = yasc$(EXESUF)
 TCCLIBS = $(LIBTCCDEF) $(LIBTCC) $(LIBTCC1)
 TCCDOCS = tcc.1 tcc-doc.html tcc-doc.info
 
@@ -239,7 +239,7 @@ endif
 endif
 
 
-PROGS_CROSS = $(foreach X,$(TCC_X),$X-tcc$(EXESUF))
+PROGS_CROSS = $(foreach X,$(TCC_X),$X-yasc$(EXESUF))
 LIBTCC1_CROSS = $(foreach X,$(LIBTCC1_X),$X-libtcc1.a)
 AUTO_PCH_COMMON_HEADERS = stdio.h stdlib.h string.h
 AUTO_PCH_STAMPS = $(foreach X,$(TCC_X),$(TOP)/pch/.$X-auto-pch.stamp)
@@ -252,7 +252,7 @@ $(info $(LIBTCC1_CROSS))
 cross: $(LIBTCC1_CROSS) $(PROGS_CROSS) $(FP_LIBS_CROSS)
 
 # build specific cross compiler & lib
-cross-%: %-tcc$(EXESUF) %-libtcc1.a ;
+cross-%: %-yasc$(EXESUF) %-libtcc1.a ;
 
 # tcc's headers are yasc modules: include/X.yc writes include/X.h, which is
 # committed (`make headers` after editing one; docs/yasc/modules.md).  The
@@ -295,7 +295,7 @@ fp-libs: $(FP_LIBS_CROSS)
 %-fp-libs: $(FP_LIBS_STAMP_DIR)/.%-fp-libs.stamp
 
 # Compiler checksum file (tracks when compiler binary actually changes)
-$(FP_LIBS_STAMP_DIR)/.%-tcc.checksum: %-tcc$(EXESUF)
+$(FP_LIBS_STAMP_DIR)/.%-yasc.checksum: %-yasc$(EXESUF)
 	@mkdir -p $(FP_LIBS_STAMP_DIR)
 	@if [ -n "$(CHECKSUM_CMD)" ]; then \
 		$(CHECKSUM_CMD) $< | awk '{print $$1}' > $@.tmp && \
@@ -308,12 +308,12 @@ $(FP_LIBS_STAMP_DIR)/.%-tcc.checksum: %-tcc$(EXESUF)
 		touch $@; \
 	fi
 
-$(FP_LIBS_STAMP_DIR)/.%-fp-libs.stamp: $(FP_LIBS_STAMP_DIR)/.%-tcc.checksum $(FP_LIBS_SRC_DEPS) %-libtcc1.a
+$(FP_LIBS_STAMP_DIR)/.%-fp-libs.stamp: $(FP_LIBS_STAMP_DIR)/.%-yasc.checksum $(FP_LIBS_SRC_DEPS) %-libtcc1.a
 	@mkdir -p $(FP_LIBS_STAMP_DIR)
 	@# Check if checksum changed - if so, clean and rebuild fplibs
 	@if [ -f $(FP_LIBS_STAMP_DIR)/.$*-fp-libs.checksum.saved ]; then \
-		if ! cmp -s $(FP_LIBS_STAMP_DIR)/.$*-fp-libs.checksum.saved $(FP_LIBS_STAMP_DIR)/.$*-tcc.checksum; then \
-			echo "Compiler $*-tcc changed - cleaning and rebuilding fplibs"; \
+		if ! cmp -s $(FP_LIBS_STAMP_DIR)/.$*-fp-libs.checksum.saved $(FP_LIBS_STAMP_DIR)/.$*-yasc.checksum; then \
+			echo "Compiler $*-yasc changed - cleaning and rebuilding fplibs"; \
 			$(MAKE) --no-print-directory -C lib clean-fp-libs CROSS_TARGET=$*; \
 		fi; \
 	fi
@@ -322,13 +322,13 @@ $(FP_LIBS_STAMP_DIR)/.%-fp-libs.stamp: $(FP_LIBS_STAMP_DIR)/.%-tcc.checksum $(FP
 	@# Also build shared FP libraries for YasOS dynamic linking
 	@$(SAN_ENV) $(MAKE) --no-print-directory -C lib CROSS_TARGET=$* fp-libs-shared || true
 	@# Save the checksum that was used for this build
-	@cp $(abspath $(FP_LIBS_STAMP_DIR)/.$*-tcc.checksum) $(abspath $(FP_LIBS_STAMP_DIR)/.$*-fp-libs.checksum.saved)
+	@cp $(abspath $(FP_LIBS_STAMP_DIR)/.$*-yasc.checksum) $(abspath $(FP_LIBS_STAMP_DIR)/.$*-fp-libs.checksum.saved)
 
-$(TOP)/pch/.%-auto-pch.stamp: %-tcc$(EXESUF)
+$(TOP)/pch/.%-auto-pch.stamp: %-yasc$(EXESUF)
 	@mkdir -p "$(TOP)/pch/$*"
 	@dir="$(abspath $(TOP)/pch/$*)"; \
 	index="$$dir/auto.index"; \
-	tool="./$*-tcc$(EXESUF) -B$(TOP)"; \
+	tool="./$*-yasc$(EXESUF) -B$(TOP)"; \
 	rm -f "$$index"; \
 	for hdr in $(AUTO_PCH_COMMON_HEADERS); do rm -f "$$dir/$$hdr.pch" "$$dir/$$hdr.opt.pch"; done; \
 	includes="$$($$tool -print-search-dirs 2>/dev/null | awk 'BEGIN { in_include = 0 } /^include:$$/ { in_include = 1; next } /^[^ ]/ { if (in_include) exit } in_include { sub(/^  /, ""); if ($$0 != "-") print }' || true)"; \
@@ -388,7 +388,7 @@ DEFINES += $(DEF-$(or $(findstring win,$T),unx))
 
 ifneq ($(X),)
 $(if $(DEF-$T),,$(error error: unknown target: '$T'))
-# A cross named like the host (x86_64-tcc on an x86_64 PC) keeps its DEF-.
+# A cross named like the host (x86_64-yasc on an x86_64 PC) keeps its DEF-.
 ifneq ($T,$(NATIVE_TARGET))
 DEF-$(NATIVE_TARGET) =
 endif
@@ -543,7 +543,7 @@ ARCH_LIB = $($T_ARCH_LIB)
 # and 67 KB of .text without a word of warning.  --whole-archive reproduces exactly what listing the objects
 # individually used to do.  Both GNU ld and tcc's own linker implement it
 # (libtcc.c "?whole-archive" -> AFF_WHOLE_ARCHIVE), which matters because the
-# YasOS self-host bootstrap relinks this with armv8m-tcc itself.
+# YasOS self-host bootstrap relinks this with armv8m-yasc itself.
 #
 # ARCH_LIB stays outside the group: it is a real library, already linked a la
 # carte before this split, and it bundles orphaned members (arm-thumb-scratch.c)
@@ -562,9 +562,9 @@ TCC_LIBS = $(MODULE_LIBS) $(ARCH_LIB)
 TCC_FILES = $(DRIVER_MAIN_OBJ) $(TCC_LIBS)
 # The two tables below depend on the target's -D flags, so every target (cross
 # armv8m, cross x86_64, the native stages) gets its own copy in $(GEN_DIR).
-# They used to sit in the top directory, shared: building x86_64-tcc rewrote
+# They used to sit in the top directory, shared: building x86_64-yasc rewrote
 # them, and since every object depends on the top-level headers (CORE_HDR's
-# $(wildcard *.h), UNITY_HDRS) the next armv8m-tcc build recompiled the whole
+# $(wildcard *.h), UNITY_HDRS) the next armv8m-yasc build recompiled the whole
 # compiler, and the x86_64 one after it again -- on every `make test`.
 GEN_DIR = $(T)-gen
 $(X)source/frontend/tccpp.o : $(TCCDEFS_H) $(GEN_DIR)/tccdefs_table_.h $(GEN_DIR)/tcckw_index_.h
@@ -597,13 +597,13 @@ $(GEN_DIR)/tcckw_index_.h : gen_kw_index.c FORCE
 # (-mcpu, -fpie) that a host binary must not be built with.
 #
 # Deliberately NOT part of $(TCCDEFS_H): that list is also a prerequisite of the
-# outer `%-tcc` rule, which runs before $T is set, so DEFINES would carry no
+# outer `%-yasc` rule, which runs before $T is set, so DEFINES would carry no
 # -DTCC_TARGET_* and tcc.h would select i386.  Hanging it off tccpp.o keeps it
 # in the per-target sub-make.  The helper is named per target for the same
 # parallel-make reason c2str is (see above).
 #
 # $(HOSTCC), not $(CC), for the same reason as the c2str rule: this is a HOST
-# tool, and in the native/self-host stage $(CC) is armv8m-tcc, which would build
+# tool, and in the native/self-host stage $(CC) is armv8m-yasc, which would build
 # it for the target.  On YasOS the two are the same machine and HOSTCC is tcc.
 #
 # Regenerated on every build and replaced only when it changed, like
@@ -706,20 +706,20 @@ $(DRIVER_MAIN_OBJ) : source/driver/tcctools.c source/driver/yasc_cheader.c sourc
 $(DRIVER_MAIN_OBJ) : DEFINES += $(DEF_GITHASH)
 
 # Host Tiny C Compiler
-# tcc$(EXESUF): tcc.o $(LIBTCC)
+# yasc$(EXESUF): tcc.o $(LIBTCC)
 # 	$S$(CC) -o $@ $^ $(addsuffix ,$(LIBS) $(LDFLAGS) $(LINK_LIBTCC))
 
 # Cross Tiny C Compilers
 # (the TCCDEFS_H dependency is only necessary for parallel makes,
-# ala 'make -j x86_64-tcc i386-tcc tcc', which would create multiple
+# ala 'make -j x86_64-yasc i386-yasc yasc', which would create multiple
 # c2str.exe and tccdefs_.h files in parallel, leading to access errors.
 # This forces it to be made only once.  Make normally tracks multiple paths
 # to the same goals and only remakes it once, but that doesn't work over
 # sub-makes like in this target)
-%-tcc$(EXESUF): $(TCCDEFS_H) FORCE
+%-yasc$(EXESUF): $(TCCDEFS_H) FORCE
 	@$(MAKE) --no-print-directory $@ CROSS_TARGET=$*
 
-$(CROSS_TARGET)-tcc$(EXESUF): $(TCC_FILES)
+$(CROSS_TARGET)-yasc$(EXESUF): $(TCC_FILES)
 	$S$(CC) -o $@ $(DRIVER_MAIN_OBJ) $(LINK_MODULE_LIBS) $(ARCH_LIB) $(LDFLAGS) $(LIBS)
 
 # libtcc as a shared library, for programs that compile through the library
@@ -733,7 +733,7 @@ $(CROSS_TARGET)-libtcc$(DLLSUF): $(TCC_LIBS)
 	$S$(CC) -shared -o $@ $(LINK_MODULE_LIBS) $(ARCH_LIB) $(LDFLAGS) $(LIBS)
 
 # Cross libtcc1.a
-%-libtcc1.a : %-tcc$(EXESUF) FORCE
+%-libtcc1.a : %-yasc$(EXESUF) FORCE
 	@$(MAKE) -C lib CROSS_TARGET=$*
 
 .PRECIOUS: %-libtcc1.a
@@ -770,7 +770,7 @@ INSTALLBIN = install -m755 $(STRIP_$(CONFIG_strip))
 STRIP_yes = -s
 
 LIBTCC1_W = $(filter %-win32-libtcc1.a %-wince-libtcc1.a,$(LIBTCC1_CROSS))
-# only the configured crosses: `make test` leaves a host x86_64-tcc here, which must not reach the rootfs
+# only the configured crosses: `make test` leaves a host x86_64-yasc here, which must not reach the rootfs
 LIBTCC1_U = $(filter-out $(LIBTCC1_W),$(wildcard $(LIBTCC1_CROSS)))
 IB = $(if $1,$(IM) mkdir -p $2 && $(INSTALLBIN) $1 $2)
 IBw = $(call IB,$(wildcard $1),$2)
@@ -880,7 +880,7 @@ PYTEST_VERBOSE :=
 endif
 
 # Cross compiler used by pytest test suites.
-CROSS_COMPILER = $(CURDIR)/armv8m-tcc
+CROSS_COMPILER = $(CURDIR)/armv8m-yasc
 
 # If set to 1, wrap compiler invocations with valgrind to detect memory errors.
 # Usage: make test VALGRIND=1
@@ -1017,7 +1017,7 @@ test-asm: cross test-venv
 	@echo "------------ assembler tests (pytest) ------------"
 	@set -e; \
 	cd $(ASMTESTS_DIR) && \
-		TEST_CC="$(CURDIR)/armv8m-tcc"; \
+		TEST_CC="$(CURDIR)/armv8m-yasc"; \
 		TEST_COMPARE_CC="arm-none-eabi-gcc"; \
 		TEST_OBJDUMP="arm-none-eabi-objdump"; \
 		TEST_OBJCOPY="arm-none-eabi-objcopy"; \
@@ -1041,7 +1041,7 @@ WARN_CHECK_SRCS = \
 	tests/tests2/07_function.c
 
 .PHONY: warn-check
-warn-check: armv8m-tcc$(EXESUF) patch-newlib
+warn-check: armv8m-yasc$(EXESUF) patch-newlib
 	@echo "------------ warn-check: libtcc1.a build ------------"
 	@rm -f armv8m-libtcc1.a
 	@log=$$($(MAKE) --no-print-directory armv8m-libtcc1.a 2>&1) ; \
@@ -1055,7 +1055,7 @@ warn-check: armv8m-tcc$(EXESUF) patch-newlib
 	@fail=0 ; \
 	wc_inc="-nostdinc -I$(IRTESTS_DIR)/libc_includes -I$(IRTESTS_DIR)/libc_imports -I$(IRTESTS_DIR)/libc_includes/newlib -Iinclude" ; \
 	for f in $(WARN_CHECK_SRCS); do \
-		out=$$(./armv8m-tcc$(EXESUF) -ccompat $$wc_inc -c "$$f" -o /dev/null 2>&1) ; \
+		out=$$(./armv8m-yasc$(EXESUF) -ccompat $$wc_inc -c "$$f" -o /dev/null 2>&1) ; \
 		if echo "$$out" | grep -qE 'warning:|error:'; then \
 			echo "FAIL: $$f:" ; \
 			echo "$$out" | grep -E 'warning:|error:' ; \
@@ -1071,7 +1071,7 @@ warn-check: armv8m-tcc$(EXESUF) patch-newlib
 # worked. The fixture's helper is deliberately sized between the two limits so
 # an ignored flag shows up as different code, not just a different size.
 .PHONY: optflag-check
-optflag-check: armv8m-tcc$(EXESUF)
+optflag-check: armv8m-yasc$(EXESUF)
 	@echo "------------ optflag-check: -finline-limit vs -O argument order ------------"
 	@# blend calls out so it is no small straight-line leaf: those inline at any limit.
 	@d=$$(mktemp -d) ; \
@@ -1088,9 +1088,9 @@ optflag-check: armv8m-tcc$(EXESUF)
 		'int sink2(int x) { return blend(x * 2, x, x - 7); }' \
 		'int sink3(int x) { return blend(x, 11, x ^ 3); }' \
 		> "$$d/ilim.c" ; \
-	./armv8m-tcc$(EXESUF) -c "$$d/ilim.c" -O2 -o "$$d/plain.o" || exit 1 ; \
-	./armv8m-tcc$(EXESUF) -c "$$d/ilim.c" -O2 -finline-limit=20 -o "$$d/after.o" || exit 1 ; \
-	./armv8m-tcc$(EXESUF) -c "$$d/ilim.c" -finline-limit=20 -O2 -o "$$d/before.o" || exit 1 ; \
+	./armv8m-yasc$(EXESUF) -c "$$d/ilim.c" -O2 -o "$$d/plain.o" || exit 1 ; \
+	./armv8m-yasc$(EXESUF) -c "$$d/ilim.c" -O2 -finline-limit=20 -o "$$d/after.o" || exit 1 ; \
+	./armv8m-yasc$(EXESUF) -c "$$d/ilim.c" -finline-limit=20 -O2 -o "$$d/before.o" || exit 1 ; \
 	if ! cmp -s "$$d/after.o" "$$d/before.o"; then \
 		echo "FAIL: -finline-limit=20 -O2 differs from -O2 -finline-limit=20 (argument order changes meaning)" ; \
 		exit 1 ; \
@@ -1174,7 +1174,7 @@ test-fp: cross test-venv test-prepare
 
 # run IR tests via pytest (preferred)
 # x86_64 gate (docs/plans/x86_64_target.md, step 2): the IR programs and the
-# GCC torture suite compiled, linked and run natively by x86_64-tcc, compared
+# GCC torture suite compiled, linked and run natively by x86_64-yasc, compared
 # with tests/ir_tests/x86_64_baseline.txt (a test that passed must keep
 # passing).  `make test-x86_64-update` records new passes.  Extra arguments:
 # X86_64_GATE_ARGS="-- -k hello".  Torture sources: download-gcc-tests or
@@ -1182,10 +1182,10 @@ test-fp: cross test-venv test-prepare
 # run natively); TEST_X86_64=0 leaves it out, as on any other host.
 TEST_X86_64 ?= $(if $(filter Linux-x86_64,$(shell uname -s)-$(shell uname -m)),1,0)
 X86_64_GATE = $(if $(filter 1,$(USE_VENV)),"$(VENV_PY)",$(PYTHON)) scripts/x86_64_gate.py -j $(X86_64_J)
-# x86_64-tcc is built in the recipes, after `cross`: the two compilers share
+# x86_64-yasc is built in the recipes, after `cross`: the two compilers share
 # generated headers (tcckw_index_.h, tccdefs_table_.h) and must not build at once.
 .PHONY: test-x86_64 test-x86_64-update x86_64-runtime
-x86_64-runtime: x86_64-tcc
+x86_64-runtime: x86_64-yasc
 	@$(MAKE) --no-print-directory -C lib CROSS_TARGET=x86_64
 test-x86_64: cross test-venv download-gcc-tests
 	@+$(MAKE) --no-print-directory x86_64-runtime
@@ -1219,8 +1219,8 @@ test-ir: cross test-venv test-prepare download-gcc-tests
 HOST_SUITES = test-aeabi-host ut test-frontend test-linker test-debug test-runtime test-selfhost
 QUICK_CHECKS = test-asm optflag-check opt-dsl-check
 MAIN_SUITES = test-ir $(if $(filter 1,$(TEST_X86_64)),test-x86_64) $(QUICK_CHECKS) $(HOST_SUITES)
-TEST_PREREQS = cross test-venv test-prepare download-gcc-tests patch-newlib armv8m-tcc$(EXESUF) \
-	$(if $(filter 1,$(TEST_X86_64)),x86_64-runtime x86_64-tcc)
+TEST_PREREQS = cross test-venv test-prepare download-gcc-tests patch-newlib armv8m-yasc$(EXESUF) \
+	$(if $(filter 1,$(TEST_X86_64)),x86_64-runtime x86_64-yasc)
 RUN_SUITES = $(PYTHON) $(TOP)/scripts/run_suites.py --make "$(MAKE)" $(addprefix --assume-built ,$(TEST_PREREQS))
 # test-ir and the x86_64 gate side by side: half the threads each.  One xdist
 # worker per thread for both was 64 workers on 32 threads, each collecting the
@@ -1320,7 +1320,7 @@ coverage-tccgen:
 
 # Line/branch coverage map of the optimizer and back end (source/opt, ir,
 # backend, machine): an out-of-tree instrumented cross (coverage-opt/build, so
-# this tree's armv8m-tcc is untouched) compiles ir_tests, tests2 and gcc torture
+# this tree's armv8m-yasc is untouched) compiles ir_tests, tests2 and gcc torture
 # at -O0/-O1/-O2/-Os.  Output: coverage-opt/index.html, coverage-opt/opt.info and
 # coverage-opt/ranking.txt (per-directory totals, functions by uncovered lines,
 # never-taken bail-out guards vs never-run transform paths).  Requires lcov,
@@ -1334,7 +1334,7 @@ test-install: $(TCCDEFS_H)
 	@$(MAKE) -C tests TESTINSTALL=yes #_all
 
 clean:
-	@rm -f tcc *-tcc tcc_p tcc_c
+	@rm -f yasc *-yasc tcc_p tcc_c
 	@rm -f tags ETAGS *.o *.a *.so* *.out *.log lib*.def *.exe *.dll
 	@rm -rf *-ir/ *-arch/ *-source/ *-gen/
 	@rm -f a.out *.dylib *_.h *.pod *.tcov
@@ -1500,7 +1500,7 @@ help:
 	@echo "make tcov-test / tcov-tests2... / tcov-testspp..."
 	@echo "   run tests as above with code coverage. After test(s) see tcc_c$(EXESUF).tcov"
 	@echo "make test-install"
-	@echo "   run tests with the installed tcc"
+	@echo "   run tests with the installed yasc"
 	@echo "Other supported make targets:"
 	@echo "   install install-strip uninstall doc [dist]clean tags ETAGS tar help"
 	@echo "   build_container"

@@ -268,7 +268,7 @@ def run_corpus(tcc: Path, opt: str, suite_filter: str, jobs: int,
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--tcc", default=str(REPO_ROOT / "armv8m-tcc"))
+    p.add_argument("--tcc", default=str(REPO_ROOT / "armv8m-yasc"))
     p.add_argument("--opt", default="-O2")
     p.add_argument("--suite", default="all")
     p.add_argument("--shift", type=int, default=DEFAULT_SHIFT)

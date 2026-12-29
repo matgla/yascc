@@ -90,10 +90,10 @@ arguments.
 Here are some examples to understand the logic:
 
 @table @code
-@item @samp{tcc -run a.c}
+@item @samp{yasc -run a.c}
 Compile @file{a.c} and execute it directly
 
-@item @samp{tcc -run a.c arg1}
+@item @samp{yasc -run a.c arg1}
 Compile a.c and execute it directly. arg1 is given as first argument to
 the @code{main()} of a.c.
 
@@ -105,24 +105,24 @@ Because multiple C files are specified, @option{--} are necessary to clearly
 separate the program arguments from the TCC options.
 @end ignore
 
-@item @samp{tcc -o myprog a.c b.c}
+@item @samp{yasc -o myprog a.c b.c}
 Compile @file{a.c} and @file{b.c}, link them and generate the executable @file{myprog}.
 
-@item @samp{tcc -o myprog a.o b.o}
+@item @samp{yasc -o myprog a.o b.o}
 link @file{a.o} and @file{b.o} together and generate the executable @file{myprog}.
 
-@item @samp{tcc -c a.c}
+@item @samp{yasc -c a.c}
 Compile @file{a.c} and generate object file @file{a.o}.
 
-@item @samp{tcc -c asmfile.S}
+@item @samp{yasc -c asmfile.S}
 Preprocess with C preprocess and assemble @file{asmfile.S} and generate
 object file @file{asmfile.o}.
 
-@item @samp{tcc -c asmfile.s}
+@item @samp{yasc -c asmfile.s}
 Assemble (but not preprocess) @file{asmfile.s} and generate object file
 @file{asmfile.o}.
 
-@item @samp{tcc -r -o ab.o a.c b.c}
+@item @samp{yasc -r -o ab.o a.c b.c}
 Compile @file{a.c} and @file{b.c}, link them together and generate the object file @file{ab.o}.
 
 @end table
@@ -130,10 +130,10 @@ Compile @file{a.c} and @file{b.c}, link them together and generate the object fi
 Scripting:
 
 TCC can be invoked from @emph{scripts}, just as shell scripts. You just
-need to add @code{#!/usr/local/bin/tcc -run} at the start of your C source:
+need to add @code{#!/usr/local/bin/yasc -run} at the start of your C source:
 
 @example
-#!/usr/local/bin/tcc -run
+#!/usr/local/bin/yasc -run
 #include <stdio.h>
 
 int main()
@@ -147,7 +147,7 @@ TCC can read C source code from @emph{standard input} when @option{-} is used in
 place of @option{infile}. Example:
 
 @example
-echo 'main()@{puts("hello");@}' | tcc -run -
+echo 'main()@{puts("hello");@}' | yasc -run -
 @end example
 @c man end
 
@@ -173,7 +173,7 @@ tcc "-run -L/usr/X11R6/lib -lX11" ex4.c
 @end example
 In a script, it gives the following header:
 @example
-#!/usr/local/bin/tcc -run -L/usr/X11R6/lib -lX11
+#!/usr/local/bin/yasc -run -L/usr/X11R6/lib -lX11
 @end example
 
 @item -v
@@ -819,7 +819,7 @@ In the yasc dialect (the default without @option{-ccompat}, or
 @option{-std=yasc}, or @code{#pragma yasc}, or a @file{.yc} file) a file can be a module.
 A @file{.yc} file is yasc even under @option{-ccompat} or @option{-std=c..}: it is
 compiled as without them, and the options come back for the files after it.
-@option{-x yc} says the same of the files after it (@code{tcc -x yc -} for stdin),
+@option{-x yc} says the same of the files after it (@code{yasc -x yc -} for stdin),
 @option{-x c} goes back to C. A module:
 
 @example

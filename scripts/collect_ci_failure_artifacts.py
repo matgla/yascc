@@ -5,7 +5,7 @@ an artifact (see .github/workflows/ci.yml). It captures:
 
   * make-test.log  -- the full (untruncated) build+test console output
   * junit.xml      -- the structured pass/fail report
-  * armv8m-tcc, armv8m-libtcc1.a, config.mak -- the exact cross compiler +
+  * armv8m-yasc, armv8m-libtcc1.a, config.mak -- the exact cross compiler +
     runtime that produced the failure, so it can be reproduced locally
   * failed-test-dirs/ -- ONLY the per-test work dirs (.elf/.o/...) of the tests
     that actually failed. pytest keeps every test's tmp dir, which for the
@@ -35,7 +35,7 @@ BASETEMP_ROOT = Path(os.environ.get("PYTEST_BASETEMP_ROOT", "/tmp/pytest-of-root
 # 200 MB cap on collected tmp dirs
 MAX_TESTDIR_BYTES = int(os.environ.get("MAX_TESTDIR_BYTES", 209715200))
 
-BUILD_ARTIFACTS = ["armv8m-tcc", "armv8m-tcc.exe", "armv8m-libtcc1.a", "config.mak"]
+BUILD_ARTIFACTS = ["armv8m-yasc", "armv8m-yasc.exe", "armv8m-libtcc1.a", "config.mak"]
 
 
 def dir_size(path: Path) -> int:

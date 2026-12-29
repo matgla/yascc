@@ -1,6 +1,6 @@
 """Phase D: codegen size-lever tests via objdump pattern/count assertions.
 
-Each test cross-compiles a tiny C case with the existing libs/tinycc/armv8m-tcc
+Each test cross-compiles a tiny C case with the existing apps/yascc/armv8m-yasc
 (cflags mirror the QEMU Makefile's compile step: -nostdlib, -mcpu=cortex-m33,
 -mthumb, -mfloat-abi=soft, -ffunction-sections, -c), then inspects the
 resulting object file with arm-none-eabi-objdump.  The assertions count
@@ -20,8 +20,8 @@ import pytest
 
 from cross_includes import INCLUDE_FLAGS
 
-ROOT = Path(__file__).parent.parent.parent  # libs/tinycc
-TCC = ROOT / "armv8m-tcc"
+ROOT = Path(__file__).parent.parent.parent  # apps/yascc
+TCC = ROOT / "armv8m-yasc"
 ASM_DIR = Path(__file__).parent / "asm"
 BUILD_DIR = Path(__file__).parent / "build" / "asm"
 
@@ -75,7 +75,7 @@ def _compile(name, extra_cflags=(), src_dir=None):
         "-mthumb",
         "-mfloat-abi=soft",
         "-ffunction-sections",
-        # Mirror the QEMU Makefile's compile step: the armv8m-tcc at the tree
+        # Mirror the QEMU Makefile's compile step: the armv8m-yasc at the tree
         # root may be a YasOS-flavour cross, and without these the fixtures
         # come out R9/SB-relative -- bare metal never initializes R9, and
         # arm-none-eabi-objdump cannot even disassemble the relocations

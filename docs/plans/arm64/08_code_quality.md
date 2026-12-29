@@ -4,7 +4,7 @@
 
 ## Goal
 
-`aarch64-tcc -O2` against gcc -O2 on the rig Pi, measured the way the x86_64
+`aarch64-yasc -O2` against gcc -O2 on the rig Pi, measured the way the x86_64
 table was ([x86_64 code quality](../x86_64_target.md#code-quality-2026-11-26)):
 `tests/benchmarks`, each benchmark x1000, best of three, geometric mean of tcc
 time / gcc time over the benchmarks that run >= 0.05 ms, both binaries back to

@@ -8,9 +8,9 @@ import pytest
 
 from cross_includes import INCLUDE_FLAGS
 
-TCC = Path(__file__).parent.parent.parent / "armv8m-tcc"
+TCC = Path(__file__).parent.parent.parent / "armv8m-yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 
 def _cc(tmp_path, name, text):

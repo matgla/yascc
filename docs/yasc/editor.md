@@ -10,7 +10,7 @@ finds nothing, in every function that speaks yasc.
 tcc reads yasc, so tcc answers the question instead (`source/frontend/gen/decl/decl_dump.c`):
 
 ```
-tcc -fsyntax-only -fdump-decls f.yc      # one line per declared name, on stdout
+yasc -fsyntax-only -fdump-decls f.yc      # one line per declared name, on stdout
 ```
 
 Each line is `path:line:col:KIND:name`:

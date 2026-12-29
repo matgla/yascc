@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Delta-reduce a divergent C program to a smaller repro (Phase BH helper).
 
-Given a ``.c`` file that produces different output under armv8m-tcc at two
+Given a ``.c`` file that produces different output under armv8m-yasc at two
 different optimization levels (the "interestingness" property), greedily delete
 top-level functions and individual statement lines while the divergence persists,
 yielding a smaller program with the same bug.  Reuses the QEMU harness

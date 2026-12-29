@@ -13,9 +13,9 @@ import pytest
 
 from cross_includes import INCLUDE_FLAGS, ROOT
 
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 SOURCE = """module sp;
 #pragma yasc c_header begin

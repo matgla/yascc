@@ -593,7 +593,7 @@ UT_TEST(test_main_verbose_version_prints_version)
   main_stub_parse_args_ret = 3; /* OPT_V */
   main_stub_allocated_state_verbose = 1;
   UT_ASSERT_EQ(capture_stdout(&cap, call_tcc_ut_main, &args), 0);
-  UT_ASSERT(strstr(cap.data, "tcc version") != NULL);
+  UT_ASSERT(strstr(cap.data, "yasc version") != NULL);
   UT_ASSERT_EQ(main_stub_last_return, 0);
   free_captured_stdout(&cap);
   main_stub_allocated_state_verbose = 0;

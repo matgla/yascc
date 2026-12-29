@@ -19,9 +19,9 @@ import pytest
 
 CURRENT_DIR = Path(__file__).parent
 REPO = CURRENT_DIR.parent.parent
-TCC = REPO / "armv8m-tcc"
+TCC = REPO / "armv8m-yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 C_H = """\
 #define DECL(t, n) t n

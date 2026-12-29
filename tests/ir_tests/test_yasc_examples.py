@@ -17,10 +17,10 @@ import pytest
 
 CURRENT_DIR = Path(__file__).parent
 TOP = CURRENT_DIR.parent.parent
-TCC = TOP / "armv8m-tcc"
+TCC = TOP / "armv8m-yasc"
 EXAMPLES = TOP / "examples" / "yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 
 def _mistakes(tmp_path, opt):

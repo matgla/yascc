@@ -185,7 +185,7 @@ def run_native_via_fat(
 ):
     """Run a tests2 case compiled by the native tcc inside YasOS via FAT drive.
 
-    The native compiler is invoked on the guest as ``/usr/bin/tcc`` if it has
+    The native compiler is invoked on the guest as ``/usr/bin/yasc`` if it has
     been installed into the rootfs; otherwise the provided ``native_tcc`` path
     is copied onto the FAT image and run from ``/mnt/TCC``.
 
@@ -203,10 +203,10 @@ def run_native_via_fat(
     # system python.  Pick a python interpreter that can import serial.
     fat_python = _find_python_with_serial()
 
-    # Decide whether to use the installed /usr/bin/tcc or a FAT-mounted binary.
-    installed_tcc = yasos_root / "rootfs" / "usr" / "bin" / "tcc"
+    # Decide whether to use the installed /usr/bin/yasc or a FAT-mounted binary.
+    installed_tcc = yasos_root / "rootfs" / "usr" / "bin" / "yasc"
     if installed_tcc.is_file():
-        tcc_cmd = "/usr/bin/tcc"
+        tcc_cmd = "/usr/bin/yasc"
     else:
         tcc_cmd = "/mnt/TCC"
 

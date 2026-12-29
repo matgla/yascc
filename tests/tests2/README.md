@@ -1,6 +1,6 @@
 # tests2 C Compliance Test Suite
 
-This directory contains C compliance tests for armv8m-tcc.
+This directory contains C compliance tests for armv8m-yasc.
 
 ## Overview
 
@@ -99,7 +99,7 @@ python tests/run_tests.py --tests2 -n auto
 
 - Python 3.8+
 - pytest (`pip install pytest pytest-xdist`)
-- armv8m-tcc compiler (built)
+- armv8m-yasc compiler (built)
 - QEMU ARM (`qemu-system-arm`)
 
 ## Adding New Tests

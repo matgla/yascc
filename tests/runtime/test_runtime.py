@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).parent.parent.parent  # libs/tinycc
+ROOT = Path(__file__).parent.parent.parent  # apps/yascc
 RUNTIME_DIR = Path(__file__).parent
 BUILD_DIR = RUNTIME_DIR / "build"
 

@@ -8,7 +8,7 @@ union over all paths (docs/plans/formal_checks.md, part 3).
 Fails on a program with an error that is accepted, a clean one that is rejected, or a missing/extra
 (kind, place) other than the leaks of a program already reported for a use after move or free.
 
-  python3 tests/formal/lifetime_core.py [--shape S] [--every N] [-O2 ...]     (10 s a shape, needs ./armv8m-tcc)
+  python3 tests/formal/lifetime_core.py [--shape S] [--every N] [-O2 ...]     (10 s a shape, needs ./armv8m-yasc)
 
 Shapes (what a and b are): local; member (two members of a struct), array (two elements), nested (members of
 two structs in a struct), far (a local and a member).  calls: locals, and free and use go through small
@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-TCC = str(Path(__file__).resolve().parents[2] / 'armv8m-tcc')
+TCC = str(Path(__file__).resolve().parents[2] / 'armv8m-yasc')
 # the libc contracts, not the compiler's system libc (tests/ir_tests/yasc_libc/stdlib.h)
 LIBC = ('-isystem', str(Path(__file__).resolve().parents[1] / 'ir_tests' / 'yasc_libc'))
 CHUNK = 40  # programs per file: below 8 KB, one read of the lexer (71e915d47e)

@@ -9,12 +9,12 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[3]
-TCC = os.getenv("TEST_CC") or str(ROOT / "armv8m-tcc")
+TCC = os.getenv("TEST_CC") or str(ROOT / "armv8m-yasc")
 if not os.path.exists(TCC):
-    TCC = str(ROOT / "bin" / "armv8m-tcc")
+    TCC = str(ROOT / "bin" / "armv8m-yasc")
 
 
-@pytest.mark.skipif(not Path(TCC).exists(), reason="needs armv8m-tcc")
+@pytest.mark.skipif(not Path(TCC).exists(), reason="needs armv8m-yasc")
 def test_inline_asm_macro_is_cleared_between_translation_units(tmp_path):
     defines_macro = tmp_path / "defines_macro.c"
     uses_unknown_opcode = tmp_path / "uses_unknown_opcode.c"

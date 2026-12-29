@@ -46,7 +46,7 @@ from sources.fuzz_common import FUZZ_DIR, REPO_ROOT, H, generate_program
 IR_TESTS_DIR = H.IR_TESTS_DIR
 TCC = H.TCC_BIN
 
-# Include flags mirrored from tests/fuzz/runseed.sh so a direct armv8m-tcc
+# Include flags mirrored from tests/fuzz/runseed.sh so a direct armv8m-yasc
 # invocation compiles the same program the Makefile-driven path does.
 INC_FLAGS = [
     f"-I{IR_TESTS_DIR / 'libc_includes'}",

@@ -14,7 +14,7 @@ disassembly, reduced reproducers through the current cross)
 - Kernel C: `.zig-cache/o/a92895f5d98b120da02d78e7ec8a01eb/kernel.c` (10-11
   22:24). Recompiling it reproduces the ELF bodies:
   ```
-  libs/tinycc/bin/armv8m-tcc -O2 -fno-pic -ffunction-sections -fdata-sections \
+  apps/yascc/bin/armv8m-yasc -O2 -fno-pic -ffunction-sections -fdata-sections \
     -DYASLIBC_REAL_BOOL -mfloat-abi=hard -mfpu=fpv5-sp-d16 -fvisibility=hidden \
     -minline-atomics -include apps/zig/zig_c_prelude.h -I ~/.zvm/master/lib -c kernel.c
   ```

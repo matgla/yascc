@@ -12,7 +12,7 @@ from pathlib import Path
 from collections import defaultdict, Counter
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent
-COMPILER = PROJECT_ROOT / "armv8m-tcc"
+COMPILER = PROJECT_ROOT / "armv8m-yasc"
 
 sys.path.insert(0, str(PROJECT_ROOT / "tests" / "gcctestsuite"))
 from conftest import discover_gcc_compile_tests, should_skip_gcc_test

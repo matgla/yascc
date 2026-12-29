@@ -1,6 +1,6 @@
 /* Chapter 3 -- what the checks catch (README.md).  This file is MEANT to warn:
  *
- *   tcc -O1 -c 03_mistakes.c    (safe by default: the checks are on; -O1 for
+ *   yasc -O1 -c 03_mistakes.c    (safe by default: the checks are on; -O1 for
  *                               the last one, which the optimizer finds)
  *
  * Each function below has one mistake; 03_mistakes.diag lists what tcc says

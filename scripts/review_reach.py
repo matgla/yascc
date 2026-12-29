@@ -62,7 +62,7 @@ def build(log=print):
     rp.ensure_hard_libs(tcc); rp.ensure_hard_libs(tcc, "")
 
     # the judge's build (rp.COV_BUILD: its flags and tcc's own link step) per level, 2026-12-08: a bare -c left the
-    # linker unmeasured; and the x86_64 mode's build, so a shared function only x86_64-tcc runs is in reach there
+    # linker unmeasured; and the x86_64 mode's build, so a shared function only x86_64-yasc runs is in reach there
     def one(i_f):
         i, f = i_f; k = i % JOBS; g, gx, gd = base / ("g%d" % k), base / ("gx%d" % k), base / ("gd%d" % k)
         gm = {m: base / ("m%s%d" % (m, k)) for m in MODES}
@@ -141,7 +141,7 @@ def data(log=print, rebuild=False):
     if not _D or rebuild:
         try: d = json.load(open(OUT))
         except (OSError, ValueError): d = None
-        tcc = WORK / "cov" / "armv8m-tcc"
+        tcc = WORK / "cov" / "armv8m-yasc"
         if rebuild or not d or "reached_tir" not in d or not tcc.exists() or d["tcc"] < tcc.stat().st_mtime: d = build(log)
         _D.clear(); _D.update(d, files_set=set(d["files"]), reached_set=set(d["reached"]),
                               reached_x86_set=set(d["reached_x86"]), reached_diag_set=set(d["reached_diag"]),
@@ -167,7 +167,7 @@ def unreachable(path, func, log=print):
 
 
 def mode(path, func):
-    """the judge mode that reaches the function: "x86" (x86_64-tcc on the host), "diag" (only with the checks' -W flags:
+    """the judge mode that reaches the function: "x86" (x86_64-yasc on the host), "diag" (only with the checks' -W flags:
     a `// diag:` program), "flags" / "hard" / "format" / "tir" (only with that program option), "" (the plain one) or
     None (out of reach)"""
     if path.startswith("source/backend/arch/x86_64/"): return "x86"

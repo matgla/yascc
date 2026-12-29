@@ -3849,7 +3849,7 @@ YASOS_ONLY_TEST_FILES = {"bug_thread_local_static.c"}
 
 @functools.lru_cache(maxsize=None)
 def _targets_yasos():
-    proc = subprocess.run([str(Path(__file__).parents[2] / "armv8m-tcc"), "-dM", "-E", "-"], input="", capture_output=True, text=True)
+    proc = subprocess.run([str(Path(__file__).parents[2] / "armv8m-yasc"), "-dM", "-E", "-"], input="", capture_output=True, text=True)
     return "__YasOS__" in proc.stdout
 
 
@@ -3861,7 +3861,7 @@ def test_qemu_execution(test_file, expected_exit_code, timeout, opt_level, tmp_p
     if (ASAN_ENABLED or VALGRIND_ENABLED) and primary in SLOW_UNDER_INSTRUMENTATION:
         pytest.skip("Skipped under ASan/valgrind (too slow)")
     if primary in YASOS_ONLY_TEST_FILES and not _targets_yasos():
-        pytest.skip("needs a YasOS armv8m-tcc (TARGETOS_YasOS)")
+        pytest.skip("needs a YasOS armv8m-yasc (TARGETOS_YasOS)")
 
     defines = TEST_FILE_DEFINES.get(primary)
     if primary in TEST_FILE_CFLAGS:
@@ -4207,11 +4207,11 @@ BARE_METAL_FLAGS = ("-fno-pic", "-mno-sb-relative-got", *INCLUDE_FLAGS)
 def _module_tcc():
     """The compiler and target flags that build module objects: the target's
     own (a .ymi records the ABI it was built for, so the ARM cross's one is
-    refused by x86_64-tcc), with BARE_METAL_FLAGS' includes either way."""
+    refused by x86_64-yasc), with BARE_METAL_FLAGS' includes either way."""
     if TEST_TARGET == "x86_64":
         from tcc_target import TARGET_COMPILER, X86_64_FLAGS
         return str(TARGET_COMPILER), [*X86_64_FLAGS, *INCLUDE_FLAGS]
-    return (str(CURRENT_DIR.parent.parent / "armv8m-tcc"),
+    return (str(CURRENT_DIR.parent.parent / "armv8m-yasc"),
             ["-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft", "-nostdlib", "-fvisibility=hidden",
              *BARE_METAL_FLAGS])
 

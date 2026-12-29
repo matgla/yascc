@@ -21,10 +21,10 @@ from cross_includes import INCLUDE_FLAGS
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 SCRIPT = ROOT / "scripts" / "stack_usage.py"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 

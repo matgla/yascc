@@ -11,7 +11,7 @@
  * -DSINGLE_DEF_COPIES: the same chain spelled with one fresh local per hop
  * (single-def copies) -- ptr_local_fwd resolves it, no stack traffic.
  *
- * libs/tinycc/bin/armv8m-tcc -O2 -fno-pic -c kernel-validate-reused-copy-local-roundtrip.c
+ * apps/yascc/bin/armv8m-yasc -O2 -fno-pic -c kernel-validate-reused-copy-local-roundtrip.c
  */
 #include <stdint.h>
 #include <string.h>

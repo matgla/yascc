@@ -18,11 +18,11 @@ from test_fortify import _libc_dir
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 MACHINE = "mps2-an505"
 BASE_FLAGS = ["-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft", "-fno-pic", "-mno-sb-relative-got"]
 
-pytestmark = [pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc"),
+pytestmark = [pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc"),
               pytest.mark.skipif(_libc_dir() is None, reason="no yasos libc (libs/libc or YASOS_LIBC_DIR)")]
 
 

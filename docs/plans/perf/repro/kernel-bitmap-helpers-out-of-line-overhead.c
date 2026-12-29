@@ -3,10 +3,10 @@
  * 2026-10-12 20:45 kernel_compare battery (only `static` dropped).  The unused
  * frame, the zig_ctz_u32 zero guard and the `mov;uxtb` on the clz result are
  * fixed; still shown: the ?usize returned through memory.  From the yasos.zig root:
- *   libs/tinycc/bin/armv8m-tcc -O2 -fno-pic -ffunction-sections -fdata-sections \
+ *   apps/yascc/bin/armv8m-yasc -O2 -fno-pic -ffunction-sections -fdata-sections \
  *     -DYASLIBC_REAL_BOOL -mfloat-abi=hard -mfpu=fpv5-sp-d16 -fvisibility=hidden \
  *     -include apps/zig/zig_c_prelude.h -I ~/.zvm/master/lib \
- *     -c libs/tinycc/docs/plans/perf/repro/kernel-bitmap-helpers-out-of-line-overhead.c -o nb.o
+ *     -c apps/yascc/docs/plans/perf/repro/kernel-bitmap-helpers-out-of-line-overhead.c -o nb.o
  */
 #define ZIG_TARGET_MAX_INT_ALIGNMENT 8
 #include "zig.h"

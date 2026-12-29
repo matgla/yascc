@@ -8,7 +8,7 @@
 #
 # Every file here is regular C, so every command says -ccompat.
 
-TCC ?= tcc
+TCC ?= yasc
 CFLAGS ?= -O2
 PYTHON ?= python3
 STACK_USAGE ?= ../../scripts/stack_usage.py

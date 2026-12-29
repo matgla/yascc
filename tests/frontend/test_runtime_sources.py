@@ -14,6 +14,6 @@ SOURCES += sorted(p for p in (ROOT / "lib" / "fp" / "soft").glob("*.c") if not p
 
 @pytest.mark.parametrize("source", SOURCES, ids=lambda p: p.stem)
 def test_runtime_source_needs_no_system_header(tmp_path, source):
-    cmd = [str(ROOT / "armv8m-tcc"), "-ccompat", "-nostdinc", f"-I{ROOT}/include", f"-I{ROOT}/lib/fp", f"-I{ROOT}/lib/fp/soft"]
+    cmd = [str(ROOT / "armv8m-yasc"), "-ccompat", "-nostdinc", f"-I{ROOT}/include", f"-I{ROOT}/lib/fp", f"-I{ROOT}/lib/fp/soft"]
     result = subprocess.run([*cmd, "-c", str(source), "-o", str(tmp_path / "x.o")], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

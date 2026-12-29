@@ -7260,7 +7260,7 @@ static void yasc_header_write_kind(TCCState *s1, int kind)
     tcc_free(said);
     cstr_free(&own_notice);
   }
-  cstr_printf(&cs, "/* %sC header of yasc module %s (%s), written by tcc -fmodule-header.\n"
+  cstr_printf(&cs, "/* %sC header of yasc module %s (%s), written by yasc -fmodule-header.\n"
                    "   Do not edit: it is written again when the module's interface changes. */\n",
               kind == YASC_HDR_PRIVATE ? "Internal " : "", s1->yasc_module,
               yasc_module_src ? tcc_basename(yasc_module_src) : "?");

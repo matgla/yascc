@@ -1,6 +1,6 @@
 """Frontend coverage tests for the ARMv8-M TinyCC fork.
 
-Three test modes live under libs/tinycc/tests/frontend/:
+Three test modes live under apps/yascc/tests/frontend/:
 
 * pp/          - preprocessor/lexer golden-output tests
 * types/       - type-system / semantic-analysis golden-IR tests
@@ -9,7 +9,7 @@ Three test modes live under libs/tinycc/tests/frontend/:
 Usage:
     pytest tests/frontend/
     pytest tests/frontend/ --update          # regenerate .expect / .stderr files
-    pytest tests/frontend/ --compiler /path/to/armv8m-tcc
+    pytest tests/frontend/ --compiler /path/to/armv8m-yasc
     pytest tests/frontend/ -k pp             # only preprocessor tests
 """
 
@@ -24,8 +24,8 @@ FRONTEND_DIR = Path(__file__).parent
 TINYCC_DIR = FRONTEND_DIR / "../.."
 
 DEBUG_COMPILER_CANDIDATES = [
-    TINYCC_DIR / "bin" / "armv8m-tcc.debug",
-    TINYCC_DIR / "armv8m-tcc.debug",
+    TINYCC_DIR / "bin" / "armv8m-yasc.debug",
+    TINYCC_DIR / "armv8m-yasc.debug",
 ]
 
 
@@ -33,7 +33,7 @@ def _find_debug_compiler(frontend_compiler):
     """Return a compiler that supports -dump-ir.
 
     If ``frontend_compiler`` already supports -dump-ir it is returned unchanged.
-    Otherwise the nearby armv8m-tcc.debug binary is tried.
+    Otherwise the nearby armv8m-yasc.debug binary is tried.
     """
     probe = subprocess.run(
         [str(frontend_compiler), "-ccompat", "-dump-ir", "-c", "-x", "c", "-", "-o", "/dev/null"],
@@ -59,12 +59,12 @@ def _find_debug_compiler(frontend_compiler):
 
     raise RuntimeError(
         f"Compiler {frontend_compiler} does not support -dump-ir "
-        "and no armv8m-tcc.debug binary was found."
+        "and no armv8m-yasc.debug binary was found."
     )
 
 
 def _strip_builtin_preamble(output):
-    """Remove the armv8m-tcc builtin declaration preamble from preprocessor output.
+    """Remove the armv8m-yasc builtin declaration preamble from preprocessor output.
 
     The cross compiler prepends declarations such as
     ``typedef char*__builtin_va_list;`` and ``void __tcc_va_start(...);``.
@@ -172,7 +172,7 @@ def debug_compiler(frontend_compiler):
     # The types/ mode needs a compiler built with CONFIG_TCC_DEBUG so that
     # -dump-ir actually emits IR. A plain `make cross` build does not enable
     # it, so skip (rather than error) when no -dump-ir-capable compiler or
-    # nearby armv8m-tcc.debug binary is available.
+    # nearby armv8m-yasc.debug binary is available.
     try:
         return _find_debug_compiler(frontend_compiler)
     except RuntimeError as exc:
@@ -305,7 +305,7 @@ def test_diagnostics(
     if flags_file.exists():
         cflags += flags_file.read_text().split()
     if name in YASOS_ONLY_DIAGNOSTICS and not _targets_yasos(frontend_compiler):
-        pytest.skip("needs a YasOS armv8m-tcc (TARGETOS_YasOS)")
+        pytest.skip("needs a YasOS armv8m-yasc (TARGETOS_YasOS)")
     result, cmd = _run_compiler(frontend_compiler, cflags, c_file, tmp_path)
 
     if result.returncode == 0:

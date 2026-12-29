@@ -136,7 +136,7 @@ int remove(const char *path) { ... }
 - **No bodies in it**, except an inline function's (that body is the interface)
   and a struct's methods (decl/method.c). A function definition there is "an
   exported function's body in the export section".
-- **The interface is complete at its end.** `tcc -fmodule-interface FILE` reads the
+- **The interface is complete at its end.** `yasc -fmodule-interface FILE` reads the
   module only that far, writes the `.ymi` (and the `-fmodule-header=` header) and
   stops: no object, no function bodies parsed -- milliseconds even for libc's
   `stdio`. Its bytes are those of the whole compile's interface
@@ -447,7 +447,7 @@ definition becomes its prototype, an inline definition keeps its body as
   ABI (the id differs), another format version, another module's file under that
   name, or a damaged file: an error saying which, with "rebuild module 'a.b'".
 - Build order is no longer needed (interfaces are built on demand, above); for
-  exact make dependencies, `tcc -fmodule-deps FILE...`
+  exact make dependencies, `yasc -fmodule-deps FILE...`
   prints what each file is and imports, without compiling or importing anything (no
   interface needs to exist yet): a `module NAME` line, an `import NAME` line per
   import the file itself asks for, and a `header-import NAME` line per import some
@@ -517,7 +517,7 @@ in geom rebuilds geom.o only, a changed signature rebuilds its importers
   a yasc macro (its body or an argument) is regular C. A `*` is in the dialect
   it was written in: `PTR(char) p` with a regular-C `PTR` is an unchecked
   pointer, though `p` is yasc again; `PTR(char) view p` qualifies it.
-- `tcc -E` keeps the dialects for the compile of its output: the line markers'
+- `yasc -E` keeps the dialects for the compile of its output: the line markers'
   flags 1/2 say where a header starts (regular C) and returns (the dialect of
   the file it returns to), and an `-iyasc` header gets its `#pragma yasc`. A
   regular-C macro's expansion in yasc code is written between
@@ -1138,7 +1138,7 @@ Tests: `tests/ir_tests/test_yasc_compiler_modules.py`,
 4. **Done.** `-fmodule-deps` (`yasc_module_scan`): runs as `-E` (no object, output to
    `-o` or stdout) but reads the file as a compile would (no `#pragma` passthrough)
    and prints the module/import lines. `-fmodule-dir=` came with step 2, `-MD` with
-   step 3. Both options are in `tcc -hh`.
+   step 3. Both options are in `yasc -hh`.
 5. **Done.** `-fmodule-header=DIR`: the C header is built next to the interface, one
    export at a time (`yasc_cheader` in `yasc_export_finish`), and written by
    `yasc_header_write`. Run test: `test_qemu.py::test_yasc_modules_c_caller` (a plain

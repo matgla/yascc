@@ -3,10 +3,10 @@
 Two checks that run inside the compiler after every IR pass, switched on by environment variables. They are compiled in
 with `CONFIG_debugenv` (the default) and cost nothing when off. The interpreter names the pass that broke a function; no
 bisecting. They go on after register allocation.
-Both are for the ARM cross (32-bit pointers); x86_64-tcc runs the verifier only.
+Both are for the ARM cross (32-bit pointers); x86_64-yasc runs the verifier only.
 
 ```
-TCC_IR_VERIFY=1 TCC_IR_EXEC=100 ./armv8m-tcc -ccompat -O2 -c t.c -o x.o
+TCC_IR_VERIFY=1 TCC_IR_EXEC=100 ./armv8m-yasc -ccompat -O2 -c t.c -o x.o
 scripts/ir_check.py -O 1,2,s -n 30 tests/ir_tests        # a corpus, in parallel; exit code 1 on findings
 ```
 
@@ -133,8 +133,8 @@ tables. What else differs is what the C unit knows that the file does not say, s
 nothing writes.
 
 ```
-TCC_IR_SAVE=s ./armv8m-tcc -ccompat -O2 -c t.c -o t.o            # s/f.c
-TCC_IR_EXEC=50 ./armv8m-tcc -ccompat -O2 -c s/f.c -o f.o          # irexec: s/f.c:f: after ssa:...
+TCC_IR_SAVE=s ./armv8m-yasc -ccompat -O2 -c t.c -o t.o            # s/f.c
+TCC_IR_EXEC=50 ./armv8m-yasc -ccompat -O2 -c s/f.c -o f.o          # irexec: s/f.c:f: after ssa:...
 ```
 
 A hand-written body needs only instructions; the loader works out what the frontend would have said (which vregs are

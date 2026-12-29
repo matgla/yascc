@@ -1,10 +1,10 @@
 /* kernel-romfs-load-name-scan-and-reader-tail: reduced from kernel.c
  * fs_romfs_file_header_FileHeader_load__16417 (Zig C backend shape).
  *
- *   libs/tinycc/bin/armv8m-tcc -O2 -fno-pic -ffunction-sections -fdata-sections \
+ *   apps/yascc/bin/armv8m-yasc -O2 -fno-pic -ffunction-sections -fdata-sections \
  *     -DYASLIBC_REAL_BOOL -mfloat-abi=hard -mfpu=fpv5-sp-d16 -fvisibility=hidden \
  *     -include apps/zig/zig_c_prelude.h -I ~/.zvm/master/lib \
- *     -c libs/tinycc/docs/plans/perf/repro/kernel-romfs-load-name-scan-and-reader-tail.c -o /tmp/r.o
+ *     -c apps/yascc/docs/plans/perf/repro/kernel-romfs-load-name-scan-and-reader-tail.c -o /tmp/r.o
  *
  * reader_tail(): the `self._reader = FileReader.init_at(self._device_file, off, data_offset)`
  *   tail on its own -- 8 loads of the 32-byte IFile held across the u64 field stores, the

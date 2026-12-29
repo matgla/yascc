@@ -18,7 +18,7 @@ gets the plain function's -Wstringop-overflow / -Wformat-overflow /
 The QEMU runs link newlib: fortify_libc.h has the wrappers and fortify_rt.c
 the runtime (as yasos libc had them, before tcc checked the calls itself --
 test_compiler_fortify.py).  With a yasos tree around (libs/libc next to
-libs/tinycc, or YASOS_LIBC_DIR), its headers are checked too: no macros,
+apps/yascc, or YASOS_LIBC_DIR), its headers are checked too: no macros,
 _FORTIFY_SOURCE under -ccompat turns on tcc's own checks.
 """
 
@@ -33,12 +33,12 @@ from qemu_run import CompileConfig, build_qemu_command, compile_testcase
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 MSG = "*** buffer overflow detected ***: terminated"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 # the target's headers as system headers (cross_includes.py): newlib's
 # static helpers are no -Wunused-function of the test's

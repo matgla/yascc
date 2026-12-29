@@ -872,7 +872,7 @@ void ra_resolve_phis(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
        * Surface it loudly instead. */
       if (target_count + fallthrough_count < copies_per_block[b])
         fprintf(stderr,
-                "tcc: internal warning: %d phi cop%s dropped at block %d "
+                "yasc: internal warning: %d phi cop%s dropped at block %d "
                 "(JUMPIF target %d -> block %d, fallthrough block %d) — "
                 "CFG/phi desync, expect wrong code\n",
                 copies_per_block[b] - target_count - fallthrough_count,

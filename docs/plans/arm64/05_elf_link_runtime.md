@@ -4,7 +4,7 @@
 
 ## Goal
 
-`aarch64-tcc foo.c -o foo` links against glibc itself, the binary runs on the
+`aarch64-yasc foo.c -o foo` links against glibc itself, the binary runs on the
 rig Pi (16 KB pages) and under qemu; `-run` works on the Pi; `-shared` builds
 a library glibc's loader accepts.  Until this step the gate links with the
 sysroot's gcc (or `ld.bfd` from `binutils-aarch64-linux-gnu`) -- step 3 can
@@ -76,7 +76,7 @@ executable stack.
       `.o` (the gcc-linked gate keeps working through this step).
 - [ ] Static non-PIE executable of hello world with our linker, run under
       qemu, then on the Pi.
-- [ ] PIE, PLT/GOT against glibc; the whole gate linked by `aarch64-tcc`.
+- [ ] PIE, PLT/GOT against glibc; the whole gate linked by `aarch64-yasc`.
 - [ ] 64 KB segment alignment; a rig test that a gate binary runs on the
       16 KB-page kernel; `readelf -l` check in a unit test.
 - [ ] TLS local-exec / initial-exec; `_Thread_local` tests pass.
@@ -90,5 +90,5 @@ executable stack.
 
 ## Done when
 
-The aarch64 gate links everything with `aarch64-tcc` (no gcc in the loop),
+The aarch64 gate links everything with `aarch64-yasc` (no gcc in the loop),
 on qemu and on the Pi; `-run`, TLS and `-shared` have tests in the gate.

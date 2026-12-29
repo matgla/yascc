@@ -29,7 +29,7 @@ extern const char *funcname; /* the function being compiled (tcc.h) */
 
 __attribute__((noreturn)) static void x86_64_unimplemented(const char *name)
 {
-  fprintf(stderr, "x86_64-tcc: backend hook not implemented: %s (in %s)\n", name, funcname ? funcname : "?");
+  fprintf(stderr, "x86_64-yasc: backend hook not implemented: %s (in %s)\n", name, funcname ? funcname : "?");
   abort();
 }
 

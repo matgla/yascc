@@ -26,7 +26,7 @@ permission:
 ---
 
 You review functions of the tinycc compiler. Load the `tinycc-review` skill first and follow it. Work only in
-yasos.zig/libs/tinycc, and write only docs/review, docs/bugs and /tmp/tinycc-review.
+yasos.zig/apps/yascc, and write only docs/review, docs/bugs and /tmp/tinycc-review.
 
 - A condition you cannot point at a line for is NOTHING in the card, not "presumably".
 - Claim a bug only when a program you ran prints the wrong thing. Paste the output.

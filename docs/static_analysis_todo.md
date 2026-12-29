@@ -56,7 +56,7 @@ Rules for every item:
   test_header_spells_in_as_const).  Test: test_yasc_readonly.py.
 - [x] The dialect is per file: the main file under `-std=yasc`, a file from
   its `#pragma yasc` on, headers under `-iyasc DIR` / `YASC_INCLUDE_PATH`.
-  A regular-C macro's expansion in yasc code stays regular C (`tcc -E` marks
+  A regular-C macro's expansion in yasc code stays regular C (`yasc -E` marks
   it with `#pragma tcc c_begin` / `c_end`).  Tests: test_yasc_include_path.py,
   test_yasc_c_macros.py.
 - [x] A pointer declared in regular C is `unchecked` from yasc code
@@ -65,7 +65,7 @@ Rules for every item:
   `malloc(dealloc, n)`, `nonnull`, `returns_nonnull`).  The "Next" section
   below replaces the silent conversion with `unsafe`.
 - [x] `#pragma tcc|GCC|clang diagnostic push / pop / ignored / warning /
-  error`, `#pragma GCC system_header`, gcc's line markers in `tcc -E`.
+  error`, `#pragma GCC system_header`, gcc's line markers in `yasc -E`.
 - [x] `-fsyntax-only`; `-Wignored-attributes` (left unchecked: `access`).
 - [x] Error recovery (`frontend/gen/core/recover.c`, test_max_errors.py): the
   parse goes on after an error up to `-fmax-errors=N` (8; 0 = no limit), same

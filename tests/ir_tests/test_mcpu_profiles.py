@@ -14,7 +14,7 @@ import pytest
 
 from test_at_min_max import TCC, _compile, _errors, _insns
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 FLAGS = ("-O1", "-fno-pic", "-mno-sb-relative-got", "-fno-module-local-calls")
 

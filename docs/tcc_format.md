@@ -1,6 +1,6 @@
-# tcc -format: laying out C and yasc source
+# yasc -format: laying out C and yasc source
 
-`tcc -format` lays out C and yasc source the way clang-format's LLVM style
+`yasc -format` lays out C and yasc source the way clang-format's LLVM style
 does, for the words clang-format does not know: the yasc pointer words
 (`* owned`, `* borrows(s) maybe`), slices (`[]const char`, `[:0]char`,
 `s[0:n:0]`), `cast<int(T)>(x)`, `catch |e| { }`, error sets, `@min`, methods
@@ -8,10 +8,10 @@ and tagged unions. It is part of tcc, so it runs wherever tcc runs, the board
 included.
 
 ```
-tcc -format f.c                 # f.c laid out, on stdout
-tcc -format -i a.c b.h          # rewrite the files (only those that change)
-tcc -format -n *.c              # change nothing: name the files that would change, exit 1 if any
-tcc -format -assume-filename=src/f.c < f.c   # stdin; the path finds its .tcc-format
+yasc -format f.c                 # f.c laid out, on stdout
+yasc -format -i a.c b.h          # rewrite the files (only those that change)
+yasc -format -n *.c              # change nothing: name the files that would change, exit 1 if any
+yasc -format -assume-filename=src/f.c < f.c   # stdin; the path finds its .tcc-format
 ```
 
 With no file (or `-`) it reads stdin and writes stdout. When it cannot format
@@ -77,10 +77,10 @@ goes on.
 
 ## Nothing but layout
 
-What `tcc -format` writes is lexed again and compared with the input: the
+What `yasc -format` writes is lexed again and compared with the input: the
 same tokens in the same order (comments compared without their blanks,
 directives without trailing ones). If they differ, the file is left as it was
-and the error says so (that would be a bug in tcc -format). So formatting
+and the error says so (that would be a bug in yasc -format). So formatting
 cannot change what a file means.
 
 Words like `out`, `in`, `view` and `maybe` are yasc keywords only where one
@@ -113,10 +113,10 @@ name. An ignored file goes to stdout unchanged and `-i`/`-n` skip it.
 ## Format on save
 
 VS Code: the yasc extension (`tools/vscode-yasc` in the YasOS tree) formats
-`.c`/`.h` files with `tcc -format` (Format Document, and on save with
+`.c`/`.h` files with `yasc -format` (Format Document, and on save with
 `"editor.formatOnSave": true`). It runs `yasc.tccPath -format
 -assume-filename=<file>`, so the file's `.tcc-format` applies.
 
 Any other editor: pipe the buffer through
-`tcc -format -assume-filename=<path>`; the exit status is 0 when the output
+`yasc -format -assume-filename=<path>`; the exit status is 0 when the output
 is the formatted text, 1 when it is the input unchanged.

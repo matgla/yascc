@@ -4,7 +4,7 @@
 # preprocessor invocations.
 
 TOP = ../..
-TCC = $(TOP)/bin/armv8m-tcc
+TCC = $(TOP)/bin/armv8m-yasc
 PYTHON = python3
 
 .PHONY: all test update pp types diagnostics clean

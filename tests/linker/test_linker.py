@@ -1,6 +1,6 @@
 """Phase 5: object, linker, and debug-info coverage tests.
 
-Each test cross-compiles a tiny C case with libs/tinycc/armv8m-tcc and then
+Each test cross-compiles a tiny C case with apps/yascc/armv8m-yasc and then
 inspects the resulting object or executable with arm-none-eabi-readelf and
 arm-none-eabi-objdump.  The assertions are characterizations of the current
 linker/ELF output; if the format changes the tests should be flipped to lock
@@ -16,8 +16,8 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).parent.parent.parent  # libs/tinycc
-TCC = ROOT / "armv8m-tcc"
+ROOT = Path(__file__).parent.parent.parent  # apps/yascc
+TCC = ROOT / "armv8m-yasc"
 LINKER_DIR = Path(__file__).parent
 BUILD_DIR = LINKER_DIR / "build"
 

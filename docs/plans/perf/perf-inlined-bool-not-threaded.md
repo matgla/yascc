@@ -9,7 +9,7 @@ already knows where it goes. gcc branches straight to the target.
 
 ## Reproducer
 
-[`repro/perf-inlined-bool-not-threaded.c`](repro/perf-inlined-bool-not-threaded.c), `armv8m-tcc -ccompat -O2 -c`:
+[`repro/perf-inlined-bool-not-threaded.c`](repro/perf-inlined-bool-not-threaded.c), `armv8m-yasc -ccompat -O2 -c`:
 
 ```c
 static inline _Bool ident(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }

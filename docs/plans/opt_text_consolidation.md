@@ -8,7 +8,7 @@ the cloned SSA driver — without changing pass order or emitted code.
 
 ---
 
-## Measurements (2026-08-07, native-stage ARM objects → bin/armv8m-tcc.elf)
+## Measurements (2026-08-07, native-stage ARM objects → bin/armv8m-yasc.elf)
 
 Device `.text` = 1,437,000 B. The optimizer (`source/opt/`, 209 TUs) is
 **~738 KB ≈ 49%** of it:
@@ -267,7 +267,7 @@ Non-negotiables:
   incompatible configures exist); green = 13,927/0.
 - Full QEMU smoke: `./scripts/run_qemu_smoke.sh --rebuild-rootfs`; canonical
   13,364 passed / 216 skipped / 0 failed. Device ir_tests where the ladder says so.
-- Size: `arm-none-eabi-size -A bin/armv8m-tcc.elf`, identical build command for
+- Size: `arm-none-eabi-size -A bin/armv8m-yasc.elf`, identical build command for
   baseline and candidate; record per-commit deltas. The `yasos_smoke.yml` size-gate
   budget literal stays (total delta is well under the 100 KB ratchet threshold).
 - Any header/struct edit under `source/opt` or `ir/` ⇒ `rm -rf armv8m-source`

@@ -727,7 +727,7 @@ static void tir_emit_struct(TirWriter *w, int i)
     fprintf(w->out, "};\n");
   if (pack)
     fprintf(w->out, "#pragma pack()\n");
-  /* s->c is a tcc_size_t: long long on a 64-bit target (x86_64-tcc) */
+  /* s->c is a tcc_size_t: long long on a 64-bit target (x86_64-yasc) */
   fprintf(w->out, "_Static_assert(sizeof(%s) == %lld, \"tir: %s has another layout\");\n", (char *)tb.data,
           (long long)s->c, (char *)tb.data);
   cstr_free(&tb);

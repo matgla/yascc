@@ -1,6 +1,6 @@
 /* Chapter 1 -- find the bugs (README.md).  This file is MEANT to warn:
  *
- *   tcc -ccompat -Wall -Wextra -Wuninitialized -Wmaybe-uninitialized \
+ *   yasc -ccompat -Wall -Wextra -Wuninitialized -Wmaybe-uninitialized \
  *       -Wdangling-pointer -Wnull-dereference -Wformat-security -c 01_find_the_bugs.c
  *
  * It is plain C (-ccompat): the checks below need no yasc.  Each function

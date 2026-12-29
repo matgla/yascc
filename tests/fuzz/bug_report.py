@@ -43,7 +43,7 @@ import sys
 from pathlib import Path
 
 THIS_DIR = Path(__file__).resolve().parent
-ROOT = THIS_DIR.parent.parent                  # libs/tinycc
+ROOT = THIS_DIR.parent.parent                  # apps/yascc
 
 # Class -> (title phrase, severity).  A "/CRASH" suffix on the class (the seed
 # hard-faults or locks up at the divergent level) is handled separately.

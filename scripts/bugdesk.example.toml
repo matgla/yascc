@@ -1,7 +1,7 @@
 # Bug desk settings.  Copy to ~/.config/bugdesk/config.toml and edit.  These are the values of the 7900 XTX + B50 PC.
 
 [paths]
-# tree = "~/repos/yasos.zig/libs/tinycc"   # default: the tree the scripts are in
+# tree = "~/repos/yasos.zig/apps/yascc"   # default: the tree the scripts are in
 # cache = "~/.cache/tinycc-review"
 # bench_work = "~/bench-work/tinycc-agent"
 # worktrees = "~/repos"
@@ -101,6 +101,6 @@ body = { temperature = 0.7, top_p = 0.8, top_k = 20, chat_template_kwargs = { en
 # needs these scripts, bench and llmutils.  ssh to it must work without a password.
 # [llm]
 # host = "user@pc"
-# scripts = "repos/yasos.zig/libs/tinycc/scripts"   # on the host, relative to its home
+# scripts = "repos/yasos.zig/apps/yascc/scripts"   # on the host, relative to its home
 # python = "python3"
 # hold_hours = 6      # the host frees the card by itself after this

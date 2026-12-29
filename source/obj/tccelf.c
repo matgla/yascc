@@ -609,14 +609,14 @@ ST_FUNC void section_materialize(TCCState *s1, Section *sec)
     fd = open(c->source_path, O_RDONLY | O_BINARY);
     if (fd < 0)
     {
-      fprintf(stderr, "tcc: cannot reopen '%s' for lazy loading\n", c->source_path);
+      fprintf(stderr, "yasc: cannot reopen '%s' for lazy loading\n", c->source_path);
       continue;
     }
     lseek(fd, c->file_offset, SEEK_SET);
 
     if (full_read(fd, sec->data + c->dest_offset, c->size) != c->size)
     {
-      fprintf(stderr, "tcc: short read from '%s'\n", c->source_path);
+      fprintf(stderr, "yasc: short read from '%s'\n", c->source_path);
     }
     else
     {
@@ -822,7 +822,7 @@ int section_write_streaming(TCCState *s1, Section *sec, FILE *f)
     fd = open(c->source_path, O_RDONLY | O_BINARY);
     if (fd < 0)
     {
-      fprintf(stderr, "tcc: cannot reopen '%s' for lazy loading\n", c->source_path);
+      fprintf(stderr, "yasc: cannot reopen '%s' for lazy loading\n", c->source_path);
       continue;
     }
     lseek(fd, c->file_offset, SEEK_SET);
@@ -836,7 +836,7 @@ int section_write_streaming(TCCState *s1, Section *sec, FILE *f)
       n = to_read < sizeof(buffer) ? to_read : sizeof(buffer);
       if (read(fd, buffer, n) != n)
       {
-        fprintf(stderr, "tcc: short read from '%s'\n", c->source_path);
+        fprintf(stderr, "yasc: short read from '%s'\n", c->source_path);
         break;
       }
 
