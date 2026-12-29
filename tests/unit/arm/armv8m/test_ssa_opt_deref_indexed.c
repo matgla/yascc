@@ -45,9 +45,7 @@ UT_TEST(test_ssa_deref_indexed_multi_imm_load_store_consumer)
   ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/8);
   utb_pools_init(c.ir);
   c.ir->compact_instructions_size = UTB_MAX_INSTR;
-  c.ir->temporary_variables_live_intervals_size = 64;
-  c.ir->temporary_variables_live_intervals =
-      (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 64);
+  tcc_ir_temp_intervals_resize(c.ir, 64);
 
   ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(0, I32), utb_imm(1000, I32));
   ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(1, I32), utb_temp(0, I32), utb_imm(4, I32));

@@ -322,13 +322,15 @@ static int defer_split_text(TCCState *s1, const Section *s, const ElfW(Shdr) * s
  * of each function and its relocations, a third of the heap at that point.
  * Freed one by one they leave holes of a few KB that .text, the largest block of a
  * link, cannot use, and it goes on top of them; freed as one they are the hole
- * .text goes in.  Sized from the objects' section headers, plus a margin for
- * archive members, which are not known yet: anything that does not fit is
- * allocated as usual, so a wrong estimate costs only some of the gain. */
+ * that goes in: .text, or, when that is in a file, its relocations, for which the
+ * block is made large enough (within reason: --gc-sections may drop most).  Sized
+ * from the objects' section headers, plus a margin for archive members, which are
+ * not known yet: anything that does not fit is allocated as usual, so a wrong
+ * estimate costs only some of the gain. */
 #define LINK_ARENA_MIN (128 * 1024)
 ST_FUNC void tcc_link_arena_prepare(TCCState *s1)
 {
-  unsigned long total = 0;
+  unsigned long total = 0, text_rels = 0;
   int n;
 
   if (s1->output_type != TCC_OUTPUT_EXE && s1->output_type != TCC_OUTPUT_DLL)
@@ -353,6 +355,8 @@ ST_FUNC void tcc_link_arena_prepare(TCCState *s1)
           if (shdr[i].sh_type == SHT_RELX && !(shdr[i].sh_info < ehdr.e_shnum &&
                                                  (shdr[shdr[i].sh_info].sh_flags & SHF_EXECINSTR)))
             total += sizeof(Section) + 40 + ((shdr[i].sh_size + 7) & ~7ul);
+          else if (shdr[i].sh_type == SHT_RELX)
+            text_rels += shdr[i].sh_size;
           else if (shdr[i].sh_type == SHT_PROGBITS && (shdr[i].sh_flags & SHF_EXECINSTR))
             total += sizeof(Section) + 40;
         }
@@ -361,6 +365,9 @@ ST_FUNC void tcc_link_arena_prepare(TCCState *s1)
     close(fd);
   }
   total += total / 8;
+  text_rels += text_rels / 8; /* the archives' */
+  if (text_rels > total)
+    total = text_rels < total + total / 2 ? text_rels : total + total / 2;
   if (total < LINK_ARENA_MIN)
     return;
   s1->link_arena = tcc_malloc(total);

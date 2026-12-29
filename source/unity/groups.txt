@@ -60,5 +60,11 @@ opt_flat_loop_iv: opt/flat/loop/iv_*.c opt/flat/loop/licm.c
 ir_frame: ir/frame.c ir/frame_dfe.c ir/cross_jump.c
 ir_check: ir/irexec.c ir/irverify.c ir/tir.c
 
+# source/ir: the source-level static checks.  lifetime.c alone is larger than
+# the rest of the directory's group, and in the self-host build the device
+# holds the compiler twice (the running one and its input).
+ir_lifetime: ir/lifetime.c
+ir_static_check: ir/bounds.c ir/taint.c
+
 # source/opt/ssa/scalar: the propagation engines apart from the folds.
 opt_ssa_scalar_prop: opt/ssa/scalar/sccp.c opt/ssa/scalar/cprop.c

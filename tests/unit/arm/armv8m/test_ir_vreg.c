@@ -32,9 +32,7 @@ static void ut_init_intervals(IRLiveInterval **arr, int *size, int *next)
 static TCCIRState *ut_vreg_new(void)
 {
   TCCIRState *ir = (TCCIRState *)tcc_mallocz(sizeof(*ir));
-  ut_init_intervals(&ir->temporary_variables_live_intervals,
-                    &ir->temporary_variables_live_intervals_size,
-                    &ir->next_temporary_variable);
+  tcc_ir_temp_intervals_resize(ir, UT_INTERVAL_INIT_SIZE);
   ut_init_intervals(&ir->variables_live_intervals,
                     &ir->variables_live_intervals_size,
                     &ir->next_local_variable);
@@ -46,13 +44,39 @@ static TCCIRState *ut_vreg_new(void)
 
 static void ut_vreg_free(TCCIRState *ir)
 {
-  tcc_free(ir->temporary_variables_live_intervals);
+  tcc_ir_temp_intervals_resize(ir, 0);
   tcc_free(ir->variables_live_intervals);
   tcc_free(ir->parameters_live_intervals);
   tcc_free(ir);
 }
 
 /* ------------------------------------------------------------------ tests */
+
+/* The temps' intervals are in chunks: adding temps moves none of them, and the
+ * largest block a big function asks for is the chunk table. */
+UT_TEST(test_vreg_temp_intervals_stay_put)
+{
+  TCCIRState *ir = ut_vreg_new();
+  IRLiveInterval *first = tcc_ir_vreg_live_interval(ir, tcc_ir_vreg_alloc_temp(ir));
+  first->start = 7;
+  for (int i = 1; i < 5000; i++)
+    tcc_ir_vreg_live_interval(ir, tcc_ir_vreg_alloc_temp(ir))->end = i;
+  UT_ASSERT(tcc_ir_temp_interval(ir, 0) == first);
+  UT_ASSERT_EQ((int)first->start, 7);
+  for (int i = 1; i < 5000; i++)
+    UT_ASSERT_EQ((int)tcc_ir_temp_interval(ir, i)->end, i);
+  UT_ASSERT_EQ(tcc_ir_temp_interval(ir, 4999)->incoming_reg0, -1);
+
+  /* trimmed after renaming, grown again: the new ones are the default */
+  tcc_ir_temp_intervals_resize(ir, 40);
+  UT_ASSERT_EQ(ir->temporary_variables_live_intervals_size, 64);
+  tcc_ir_temp_intervals_resize(ir, 100);
+  UT_ASSERT_EQ((int)tcc_ir_temp_interval(ir, 63)->end, 63);
+  UT_ASSERT_EQ((int)tcc_ir_temp_interval(ir, 64)->end, 0);
+  UT_ASSERT_EQ((int)tcc_ir_temp_interval(ir, 64)->start, (int)INTERVAL_NOT_STARTED);
+  ut_vreg_free(ir);
+  return 0;
+}
 
 UT_TEST(test_vreg_alloc_temp_sequential)
 {

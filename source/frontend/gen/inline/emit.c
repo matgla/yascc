@@ -395,7 +395,7 @@ void gen_late_reopt_functions(TCCState *s)
     tccpp_setfile_replay(fn->filename);
     pp_pack_enter(s, fn->pack, saved_pack);
     OptSnap saved_snap;
-    opt_snap_enter(s, &fn->opts, &saved_snap);
+    opt_snap_enter(s, fn->opts, &saved_snap);
     const int saved_anchor = tcc_diag_anchor_enter(s, fn->anchor);
     begin_macro_kept(compile_ts);
     next();
@@ -545,7 +545,7 @@ static void emit_inline_functions(TCCState *s, int owed_only)
         tccpp_setfile_replay(fn->filename);
         pp_pack_enter(s, fn->pack, saved_pack);
         OptSnap saved_snap;
-        opt_snap_enter(s, &fn->opts, &saved_snap);
+        opt_snap_enter(s, fn->opts, &saved_snap);
         const int saved_anchor = tcc_diag_anchor_enter(s, fn->anchor);
         begin_macro_kept(fn->func_str);
         next();
@@ -616,6 +616,12 @@ void free_inline_functions(TCCState *s)
   tcc_free(s->guard_head_by_tok);
   s->guard_head_by_tok = NULL;
   s->guard_head_by_tok_size = 0;
+  inline_fn_index_free(s);
+}
+
+/* The next inline_fn_lookup indexes the list again. */
+void inline_fn_index_free(TCCState *s)
+{
   tcc_free(s->inline_fn_by_tok);
   s->inline_fn_by_tok = NULL;
   s->inline_fn_by_tok_size = 0;
@@ -948,6 +954,7 @@ void free_deferred_functions(TCCState *s)
     tcc_free(s->deferred_data[i]->pack);
   }
   dynarray_reset(&s->deferred_data, &s->nb_deferred_data);
+  dynarray_reset(&s->deferred_attrs, &s->nb_deferred_attrs);
   for (int i = 0; i < nb_deferred_scratch; i++)
     tcc_free(deferred_scratch[i]);
   tcc_free(deferred_scratch);
@@ -1309,6 +1316,8 @@ static int gc_node_at(const GcNode *nodes, const int *sec_first, const int *sec_
   return -1;
 }
 
+/* .text has been read back whole and every Sym is still live, so the tables here
+ * are at the unit's memory peak: each is as long as what it holds. */
 void gc_unreferenced_statics(TCCState *s)
 {
   if (!TCC_OPT(s, opt_drop_unused_statics) || s->test_coverage || !symtab_section || !symtab_section->data)
@@ -1321,28 +1330,34 @@ void gc_unreferenced_statics(TCCState *s)
    * an allocated section.  An object loaded before it (`tcc lib.o main.c`)
    * has statics too, called through relocations still in the file or through
    * branches resolved with none: they are not this TU's to drop. */
-  GcNode *nodes = tcc_malloc(sizeof(GcNode) * (nsyms ? nsyms : 1));
+  GcNode *nodes = NULL;
   int nn = 0;
-  for (int i = s->tu_first_sym > 1 ? s->tu_first_sym : 1; i < nsyms; i++)
+  for (int pass = 0; pass < 2; pass++)
   {
-    ElfW(Sym) *e = &syms[i];
-    int type = ELFW(ST_TYPE)(e->st_info);
-    if (ELFW(ST_BIND)(e->st_info) != STB_LOCAL || (type != STT_FUNC && type != STT_OBJECT) || !e->st_size)
-      continue;
-    if (e->st_shndx == SHN_UNDEF || e->st_shndx >= nsec || !s->sections[e->st_shndx] ||
-        !(s->sections[e->st_shndx]->sh_flags & SHF_ALLOC))
-      continue;
-    addr_t start = sym_section_addr(s, e);
-    nodes[nn].sec = e->st_shndx;
-    nodes[nn].start = start;
-    nodes[nn].end = start + e->st_size;
-    nn++;
+    if (pass && nn)
+      nodes = tcc_malloc(sizeof(GcNode) * nn);
+    nn = 0;
+    for (int i = s->tu_first_sym > 1 ? s->tu_first_sym : 1; i < nsyms; i++)
+    {
+      ElfW(Sym) *e = &syms[i];
+      int type = ELFW(ST_TYPE)(e->st_info);
+      if (ELFW(ST_BIND)(e->st_info) != STB_LOCAL || (type != STT_FUNC && type != STT_OBJECT) || !e->st_size)
+        continue;
+      if (e->st_shndx == SHN_UNDEF || e->st_shndx >= nsec || !s->sections[e->st_shndx] ||
+          !(s->sections[e->st_shndx]->sh_flags & SHF_ALLOC))
+        continue;
+      if (pass)
+      {
+        addr_t start = sym_section_addr(s, e);
+        nodes[nn].sec = e->st_shndx;
+        nodes[nn].start = start;
+        nodes[nn].end = start + e->st_size;
+      }
+      nn++;
+    }
   }
   if (!nn)
-  {
-    tcc_free(nodes);
     return;
-  }
   tcc_qsort(nodes, nn, sizeof *nodes, gc_node_cmp);
   /* Merge overlapping ranges (ICF aliases, a symbol inside another). */
   int m = 0;
@@ -1363,59 +1378,15 @@ void gc_unreferenced_statics(TCCState *s)
 
   uint8_t *live = tcc_mallocz(nn), *pinned = tcc_mallocz(nsec);
   int *edge_count = tcc_mallocz(sizeof(int) * (nn + 1));
-  /* A relocation: from the node containing its offset (or a root, -1) to
-   * the node containing its target (or nothing, -1). */
-  int nrel_total = 0;
   for (int sh = 1; sh < nsec; sh++)
   {
     Section *sec = s->sections[sh];
-    if (sec && (sec->sh_flags & SHF_ALLOC) && sec->reloc)
-      nrel_total += sec->reloc->data_offset / sizeof(ElfW_Rel);
     /* An object's bytes merged into one of this TU's sections by name stay in
      * the file at their offsets (defer_split_text): an erase would move the
      * TU's code over them. */
     if (sec && sec->deferred_head)
       pinned[sh] = 1;
   }
-  int *rel_from = tcc_malloc(sizeof(int) * (nrel_total ? nrel_total : 1));
-  int *rel_to = tcc_malloc(sizeof(int) * (nrel_total ? nrel_total : 1));
-  int nr = 0;
-  for (int sh = 1; sh < nsec; sh++)
-  {
-    Section *sec = s->sections[sh];
-    if (!sec || !(sec->sh_flags & SHF_ALLOC) || !sec->reloc)
-      continue;
-    ElfW_Rel *rel = (ElfW_Rel *)sec->reloc->data, *rel_end = (ElfW_Rel *)(sec->reloc->data + sec->reloc->data_offset);
-    for (; rel < rel_end; rel++)
-    {
-      int t = ELFW(R_SYM)(rel->r_info);
-      if (t <= 0 || t >= nsyms)
-        continue;
-      ElfW(Sym) *e = &syms[t];
-      if (e->st_shndx == SHN_UNDEF || e->st_shndx >= nsec)
-        continue;
-      if (ELFW(ST_TYPE)(e->st_info) == STT_SECTION)
-      {
-        pinned[e->st_shndx] = 1;
-        continue;
-      }
-      int to = gc_node_at(nodes, sec_first, sec_count, e->st_shndx, sym_section_addr(s, e));
-      if (to < 0)
-        continue;
-      int from = gc_node_at(nodes, sec_first, sec_count, sh, rel->r_offset);
-      rel_from[nr] = from;
-      rel_to[nr] = to;
-      nr++;
-      if (from >= 0)
-        edge_count[from]++;
-    }
-  }
-  /* Edges by source node (CSR). */
-  int *edge_start = tcc_mallocz(sizeof(int) * (nn + 1));
-  for (int i = 0; i < nn; i++)
-    edge_start[i + 1] = edge_start[i] + edge_count[i];
-  int *edges = tcc_malloc(sizeof(int) * (edge_start[nn] ? edge_start[nn] : 1));
-  memset(edge_count, 0, sizeof(int) * (nn + 1));
   int *work = tcc_malloc(sizeof(int) * nn), nw = 0;
 #define GC_MARK(n)                                                                                                     \
   do                                                                                                                   \
@@ -1424,17 +1395,54 @@ void gc_unreferenced_statics(TCCState *s)
     if (gc_n_ >= 0 && !live[gc_n_])                                                                                    \
       live[gc_n_] = 1, work[nw++] = gc_n_;                                                                             \
   } while (0)
+  /* A relocation is an edge from the node containing its offset to the node
+   * containing its target; outside every node, its offset makes the target a
+   * root.  Pass 0 counts the edges, pass 1 files them by source node (CSR). */
+  int *edge_start = tcc_mallocz(sizeof(int) * (nn + 1)), *edges = NULL;
+  for (int pass = 0; pass < 2; pass++)
+  {
+    for (int sh = 1; sh < nsec; sh++)
+    {
+      Section *sec = s->sections[sh];
+      if (!sec || !(sec->sh_flags & SHF_ALLOC) || !sec->reloc)
+        continue;
+      ElfW_Rel *rel = (ElfW_Rel *)sec->reloc->data, *rel_end = (ElfW_Rel *)(sec->reloc->data + sec->reloc->data_offset);
+      for (; rel < rel_end; rel++)
+      {
+        int t = ELFW(R_SYM)(rel->r_info);
+        if (t <= 0 || t >= nsyms)
+          continue;
+        ElfW(Sym) *e = &syms[t];
+        if (e->st_shndx == SHN_UNDEF || e->st_shndx >= nsec)
+          continue;
+        if (ELFW(ST_TYPE)(e->st_info) == STT_SECTION)
+        {
+          pinned[e->st_shndx] = 1;
+          continue;
+        }
+        int to = gc_node_at(nodes, sec_first, sec_count, e->st_shndx, sym_section_addr(s, e));
+        if (to < 0)
+          continue;
+        int from = gc_node_at(nodes, sec_first, sec_count, sh, rel->r_offset);
+        if (from < 0)
+          GC_MARK(to);
+        else if (pass)
+          edges[edge_start[from] + edge_count[from]] = to;
+        if (from >= 0)
+          edge_count[from]++;
+      }
+    }
+    if (pass)
+      break;
+    for (int i = 0; i < nn; i++)
+      edge_start[i + 1] = edge_start[i] + edge_count[i];
+    edges = tcc_malloc(sizeof(int) * (edge_start[nn] ? edge_start[nn] : 1));
+    memset(edge_count, 0, sizeof(int) * (nn + 1));
+  }
   for (int k = 0; k < s->nb_gc_keep; k++)
     for (int i = 0; i < nn; i++)
       if (nodes[i].sec == s->gc_keep[k].sec && nodes[i].start < s->gc_keep[k].hi && nodes[i].end > s->gc_keep[k].lo)
         GC_MARK(i);
-  for (int r = 0; r < nr; r++)
-  {
-    if (rel_from[r] < 0)
-      GC_MARK(rel_to[r]);
-    else
-      edges[edge_start[rel_from[r]] + edge_count[rel_from[r]]++] = rel_to[r];
-  }
   /* Roots: pinned sections, global and weak symbols, used statics. */
   for (int i = 0; i < nn; i++)
     if (pinned[nodes[i].sec])
@@ -1461,6 +1469,13 @@ void gc_unreferenced_statics(TCCState *s)
       GC_MARK(edges[k]);
   }
 #undef GC_MARK
+  tcc_free(work);
+  tcc_free(edges);
+  tcc_free(edge_start);
+  tcc_free(edge_count);
+  tcc_free(pinned);
+  tcc_free(sec_count);
+  tcc_free(sec_first);
 
   /* Erase the dead nodes, highest address first so the lower ones stay put.
    * Their symbols go first: erase_section_range leaves symbols inside the
@@ -1498,6 +1513,9 @@ void gc_unreferenced_statics(TCCState *s)
     syms = (ElfW(Sym) *)symtab_section->data;
   }
 
+  tcc_free(live);
+  tcc_free(nodes);
+
   /* Undefined globals nothing refers to any more.  One an object loaded before
    * this TU named is that object's: its relocations may still be in the file. */
   int *refs_after = tcc_mallocz(sizeof(int) * nsyms);
@@ -1515,17 +1533,6 @@ void gc_unreferenced_statics(TCCState *s)
       syms[i].st_info = ELFW(ST_INFO)(STB_WEAK, ELFW(ST_TYPE)(syms[i].st_info));
   tcc_free(refs_after);
 
-  tcc_free(work);
-  tcc_free(edges);
-  tcc_free(edge_start);
-  tcc_free(rel_to);
-  tcc_free(rel_from);
-  tcc_free(edge_count);
-  tcc_free(pinned);
-  tcc_free(live);
-  tcc_free(sec_count);
-  tcc_free(sec_first);
-  tcc_free(nodes);
 }
 
 /* The flow checks of a static function nothing generated on its own: at -O1+
@@ -1580,7 +1587,7 @@ void check_uncompiled_inline_functions(TCCState *s)
     tccpp_setfile_replay(fn->filename);
     pp_pack_enter(s, fn->pack, saved_pack);
     OptSnap saved_snap;
-    opt_snap_enter(s, &fn->opts, &saved_snap);
+    opt_snap_enter(s, fn->opts, &saved_snap);
     const int saved_anchor = tcc_diag_anchor_enter(s, fn->anchor);
     begin_macro_kept(body);
     next();

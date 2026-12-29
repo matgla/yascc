@@ -124,8 +124,7 @@ static void utb_ls_spill(TCCIRState *ir, int32_t vr)
  * out-of-bounds TEMP position). */
 static void utb_alloc_temp_intervals(TCCIRState *ir, int count)
 {
-  ir->temporary_variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * count);
-  ir->temporary_variables_live_intervals_size = count;
+  tcc_ir_temp_intervals_resize(ir, count);
 }
 
 /* A SYMREF callee operand whose token is `tok` (utb_set_tok_str maps `tok` to

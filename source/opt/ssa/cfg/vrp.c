@@ -29,6 +29,7 @@
 #include "opt_ssa_domwalk.h"
 #include "opt_range.h"
 #include "opt/ssa/vrp.h"
+#include "memory/chunk_map.h"
 #include "memory/small_sequence.h"
 #include "memory/vector.h"
 #include <limits.h>
@@ -53,14 +54,16 @@ typedef struct { int slot; SVRange prev; } SVUndo;
 /* A 64-bit value's unsigned interval (see the 64-bit ranges section). */
 typedef struct { uint64_t lo, hi; uint8_t valid; } SVU64;
 typedef struct { int slot; SVU64 prev; } SVUndo64;
+typedef struct { SVU64 base, cur; } SV64Pair;
 /* A phi operand's range on its edge: the value at the end of the pred, under the facts in
  * scope there and the edge's own condition (sv_record_phi_edges). */
 typedef struct { int32_t lo, hi; uint64_t ulo, uhi; uint8_t v32, v64; } SVPhiEdge;
 
 /* Inline-first per-function scratch (heap only past the inline cap).  Caps measured over
- * gcc.c-torture/execute (28,407 calls): 64 slots keeps 97.9% of range maps off the heap
- * (the 26/28-slot mode is 73% of calls), and 32 flags covers 100% of params, 99.8% of vars. */
-TCC_SMALL_SEQUENCE_DEFINE(SVRangeSeq, SVRange, 64)
+ * gcc.c-torture/execute (28,407 calls): one chunk (64 slots) keeps 97.9% of range maps off the
+ * heap (the 26/28-slot mode is 73% of calls), and 32 flags covers 100% of params, 99.8% of vars. */
+TCC_CHUNK_MAP_DEFINE(SVRangeMap, SVRange)
+TCC_CHUNK_MAP_DEFINE(SV64Map, SV64Pair)
 TCC_SMALL_SEQUENCE_DEFINE(SVFlagSeq, uint8_t, 32)
 TCC_VECTOR_DEFINE(SVUndoVec, SVUndo)
 TCC_VECTOR_DEFINE(SVUndo64Vec, SVUndo64)
@@ -75,7 +78,7 @@ TCC_VECTOR_DEFINE(SVUndo64Vec, SVUndo64)
 typedef struct
 {
   IRSSAOptCtx *ctx;
-  SVRange *ranges;      /* [cap]; TEMP [0,temp_cap), stable PARAM [temp_cap,+param_cap), stable VAR [+var_cap) */
+  SVRangeMap ranges;    /* [cap]; TEMP [0,temp_cap), stable PARAM [temp_cap,+param_cap), stable VAR [+var_cap) */
   int cap;
   int temp_cap;         /* TEMP-region size = vinfo_cap; PARAM then VAR slots follow it */
   uint8_t *param_stable; /* [param_cap]: PARAM p never written + address never taken */
@@ -91,8 +94,11 @@ typedef struct
   int stored;           /* > 0: the value being proved is one a VAR's write stored (sv_write_is_current) */
   int anchor[SV_CHAIN_DEPTH + 1]; /* [depth]: where sv_prove_below's value at that depth is defined: a block's */
   int anchor_at[SV_CHAIN_DEPTH + 1]; /* number, and the instruction (-1: a phi) */
-  SVU64 *base64;        /* [cap] or NULL: def-intrinsic 64-bit ranges, sound everywhere */
-  SVU64 *cur64;         /* [cap] or NULL: scoped 64-bit refinements (undo via log64) */
+  int *idx64;           /* [cap] or NULL: a slot's record in r64, -1 while nothing is known of it.  Few
+                           values are 64-bit: two ranges for each slot were 0.6 MB in a Zig kernel */
+  int r64_count;        /* records in r64 */
+  SV64Map r64;          /* .base: def-intrinsic 64-bit ranges, sound everywhere; .cur: scoped
+                           refinements (undo via log64) */
   SVUndo64Vec *log64;   /* their undo trail; a main-log entry with slot SV_LOG64 marks one */
   int *phi_off;         /* [cap] or NULL: a phi dest slot's first record in phi_edge, -1 none */
   SVPhiEdge *phi_edge;  /* one record per phi operand */
@@ -199,6 +205,11 @@ static int sv_range_verdict2(int64_t alo, int64_t ahi, int64_t blo, int64_t bhi,
 
 /* --------------------------------------------------------------- scoped range map */
 
+static inline const SVRange *sv_range(const SVState *s, int slot) { return SVRangeMap_get(&s->ranges, slot); }
+
+/* SLOT's 64-bit record; it has one (idx64). */
+static inline SV64Pair *sv_r64(SVState *s, int slot) { return SV64Map_mut(&s->r64, s->idx64[slot]); }
+
 static int sv_slot(SVState *s, int32_t vr)
 {
   if (vr < 0)
@@ -261,10 +272,10 @@ static int sv_operand_range(SVState *s, IROperand op, int64_t *lo, int64_t *hi)
     return 1;
   }
   int sl = sv_operand_slot(s, op);
-  if (sl < 0 || !s->ranges[sl].valid)
+  if (sl < 0 || !sv_range(s, sl)->valid)
     return 0;
-  *lo = s->ranges[sl].lo;
-  *hi = s->ranges[sl].hi;
+  *lo = sv_range(s, sl)->lo;
+  *hi = sv_range(s, sl)->hi;
   return 1;
 }
 
@@ -414,10 +425,10 @@ static int sv_classify_operand(SVState *s, int32_t vr, int *is_const, int64_t *c
 static int sv_resolve_range(SVState *s, int32_t vr, int64_t *lo, int64_t *hi)
 {
   int sl = sv_slot(s, vr);
-  if (sl >= 0 && s->ranges[sl].valid)
+  if (sl >= 0 && sv_range(s, sl)->valid)
   {
-    *lo = s->ranges[sl].lo;
-    *hi = s->ranges[sl].hi;
+    *lo = sv_range(s, sl)->lo;
+    *hi = sv_range(s, sl)->hi;
     return 1;
   }
   int is_const = 0, slot = -1;
@@ -429,10 +440,10 @@ static int sv_resolve_range(SVState *s, int32_t vr, int64_t *lo, int64_t *hi)
     *lo = *hi = c;
     return 1;
   }
-  if (slot >= 0 && s->ranges[slot].valid)
+  if (slot >= 0 && sv_range(s, slot)->valid)
   {
-    *lo = s->ranges[slot].lo;
-    *hi = s->ranges[slot].hi;
+    *lo = sv_range(s, slot)->lo;
+    *hi = sv_range(s, slot)->hi;
     return 1;
   }
   return 0;
@@ -477,8 +488,8 @@ static void sv_backprop_phi_eq(SVState *s, IRPhiNode *phi, int64_t K)
   }
   if (uniq_slot < 0)
     return;
-  if (s->ranges[uniq_slot].valid &&
-      (K < s->ranges[uniq_slot].lo || K > s->ranges[uniq_slot].hi))
+  if (sv_range(s, uniq_slot)->valid &&
+      (K < sv_range(s, uniq_slot)->lo || K > sv_range(s, uniq_slot)->hi))
     return;   /* contradicts an in-scope range: leave it, DCE handles dead edge */
   sv_set(s, uniq_slot, K, K);
 }
@@ -489,36 +500,39 @@ static void sv_set(SVState *s, int slot, int64_t lo, int64_t hi)
 {
   if (lo < (int64_t)INT32_MIN || hi > (int64_t)INT32_MAX)
     return;
-  SVUndo entry = { slot, s->ranges[slot] };
+  SVRange *r = SVRangeMap_mut(&s->ranges, slot);
+  SVUndo entry = { slot, *r };
   SVUndoVec_push_back(s->log, entry);
-  s->ranges[slot].valid = 1;
-  s->ranges[slot].lo = (int32_t)lo;
-  s->ranges[slot].hi = (int32_t)hi;
+  r->valid = 1;
+  r->lo = (int32_t)lo;
+  r->hi = (int32_t)hi;
 }
 
 static void sv_set_sign64(SVState *s, int slot, int sign)
 {
-  SVUndo entry = { slot, s->ranges[slot] };
+  SVRange *r = SVRangeMap_mut(&s->ranges, slot);
+  SVUndo entry = { slot, *r };
   SVUndoVec_push_back(s->log, entry);
-  s->ranges[slot].sign64 = (int8_t)sign;
+  r->sign64 = (int8_t)sign;
 }
 
 static void sv_set_nonzero(SVState *s, int slot)
 {
-  if (s->ranges[slot].nz)
+  SVRange *r = SVRangeMap_mut(&s->ranges, slot);
+  if (r->nz)
     return;
-  SVUndo entry = { slot, s->ranges[slot] };
+  SVUndo entry = { slot, *r };
   SVUndoVec_push_back(s->log, entry);
-  s->ranges[slot].nz = 1;
+  r->nz = 1;
 }
 
 /* Meet a new fact with any range already in scope; an empty meet marks a dead path — skip. */
 static void sv_set_intersect(SVState *s, int slot, int64_t lo, int64_t hi)
 {
-  if (s->ranges[slot].valid)
+  if (sv_range(s, slot)->valid)
   {
-    if (s->ranges[slot].lo > lo) lo = s->ranges[slot].lo;
-    if (s->ranges[slot].hi < hi) hi = s->ranges[slot].hi;
+    if (sv_range(s, slot)->lo > lo) lo = sv_range(s, slot)->lo;
+    if (sv_range(s, slot)->hi < hi) hi = sv_range(s, slot)->hi;
     if (lo > hi)
       return;
   }
@@ -538,10 +552,10 @@ static void sv_reset(void *state, int wm)
     {
       SVUndo64 e64 = { 0, { 0 } };
       SVUndo64Vec_pop_back(s->log64, &e64);
-      s->cur64[e64.slot] = e64.prev;
+      sv_r64(s, e64.slot)->cur = e64.prev;
       continue;
     }
-    s->ranges[entry.slot] = entry.prev;
+    *SVRangeMap_mut(&s->ranges, entry.slot) = entry.prev;
   }
 }
 
@@ -579,12 +593,12 @@ static int sv_same_operand(IROperand x, IROperand y);
 /* ------------------------------------------------------------------ 64-bit ranges */
 
 /* A 64-bit value's unsigned interval.  Two tiers:
- *   base64[slot]  the range of the value itself: what its def computes from its operands'
+ *   base          the range of the value itself: what its def computes from its operands'
  *                 ranges, a non-loop phi's hull, plus whatever the walk learns at the def
  *                 (a def's value is fixed, so a range proven where it executes holds at
  *                 every use).  Computed once before the walk, tightened during it.
- *   cur64[slot]   a refinement in dominator scope: an edge `x <u c` on the way here.
- * Lookups prefer cur64, which is always within base64.  An unknown value has no range
+ *   cur           a refinement in dominator scope: an edge `x <u c` on the way here.
+ * Lookups prefer cur, which is always within base.  An unknown value has no range
  * (valid == 0); only the intervals below are ever stored, so nothing here wraps. */
 
 #define SV64_MAX UINT64_MAX
@@ -603,9 +617,9 @@ static int sv64_slot(SVState *s, int32_t vr)
 /* The tighter of the two tiers (the base may tighten after a scoped range was set). */
 static int sv64_get(SVState *s, int slot, uint64_t *lo, uint64_t *hi)
 {
-  if (slot < 0 || !s->base64)
+  if (slot < 0 || !s->idx64 || s->idx64[slot] < 0)
     return 0;
-  const SVU64 *c = &s->cur64[slot], *b = &s->base64[slot];
+  const SVU64 *c = &sv_r64(s, slot)->cur, *b = &sv_r64(s, slot)->base;
   if (!c->valid && !b->valid)
     return 0;
   *lo = !c->valid ? b->lo : !b->valid ? c->lo : c->lo > b->lo ? c->lo : b->lo;
@@ -988,9 +1002,18 @@ static int sv64_eval(SVState *s, int idx, uint64_t *rlo, uint64_t *rhi)
   return 1;
 }
 
-/* Meet [lo,hi] into r; 1 when r narrowed (an empty meet is a dead path: left alone). */
-static int sv64_meet(SVU64 *r, uint64_t lo, uint64_t hi)
+/* SLOT's record, made on first use. */
+static SV64Pair *sv64_rec(SVState *s, int slot)
 {
+  if (s->idx64[slot] < 0)
+    s->idx64[slot] = s->r64_count++;
+  return sv_r64(s, slot);
+}
+
+/* Meet [lo,hi] into slot's base; 1 when it narrowed (an empty meet is a dead path: left alone). */
+static int sv64_meet(SVState *s, int slot, uint64_t lo, uint64_t hi)
+{
+  SVU64 *r = &sv64_rec(s, slot)->base;
   if (r->valid)
   {
     if (r->lo > lo)
@@ -1019,13 +1042,14 @@ static void sv64_refine(SVState *s, int slot, uint64_t lo, uint64_t hi)
     if (lo > hi || (lo == olo && hi == ohi))
       return;
   }
-  SVUndo64 e64 = { slot, s->cur64[slot] };
+  SVU64 *cur = &sv64_rec(s, slot)->cur;
+  SVUndo64 e64 = { slot, *cur };
   SVUndo64Vec_push_back(s->log64, e64);
   SVUndo marker = { SV_LOG64, { 0 } };
   SVUndoVec_push_back(s->log, marker);
-  s->cur64[slot].valid = 1;
-  s->cur64[slot].lo = lo;
-  s->cur64[slot].hi = hi;
+  cur->valid = 1;
+  cur->lo = lo;
+  cur->hi = hi;
 }
 
 /* dest of a 64-bit value def, its slot, or -1. */
@@ -1086,8 +1110,10 @@ static void sv64_base_pass(SVState *s)
   }
   if (!any)
     return;
-  s->base64 = tcc_mallocz((size_t)s->cap * 2 * sizeof(SVU64));
-  s->cur64 = s->base64 + s->cap;
+  s->idx64 = tcc_malloc((size_t)s->cap * sizeof(int));
+  SV64Map_init(&s->r64, s->cap, NULL);
+  for (int i = 0; i < s->cap; i++)
+    s->idx64[i] = -1;
   for (int round = 0; round < 8; round++)
   {
     int changed = 0;
@@ -1100,7 +1126,7 @@ static void sv64_base_pass(SVState *s)
           uint64_t lo, hi;
           int ds = sv64_slot(s, p->dest_vreg);
           if (ds >= 0 && sv64_phi_hull(s, p, &lo, &hi))
-            changed |= sv64_meet(&s->base64[ds], lo, hi);
+            changed |= sv64_meet(s, ds, lo, hi);
         }
       for (int i = bb->start_idx; i < bb->end_idx; i++)
       {
@@ -1110,7 +1136,7 @@ static void sv64_base_pass(SVState *s)
         int ds = sv64_dest_slot(s, q);
         uint64_t lo, hi;
         if (ds >= 0 && sv64_eval(s, i, &lo, &hi))
-          changed |= sv64_meet(&s->base64[ds], lo, hi);
+          changed |= sv64_meet(s, ds, lo, hi);
       }
     }
     if (!changed)
@@ -1122,26 +1148,26 @@ static void sv64_base_pass(SVState *s)
  * holds here holds at every use: the result tightens the base tier too. */
 static void sv64_seed_def(SVState *s, int idx)
 {
-  if (!s->base64)
+  if (!s->idx64)
     return;
   IRQuadCompact *q = &s->ctx->ir->compact_instructions[idx];
   int ds = sv64_dest_slot(s, q);
   uint64_t lo, hi;
   if (ds < 0 || !sv64_eval(s, idx, &lo, &hi))
     return;
-  sv64_meet(&s->base64[ds], lo, hi);
+  sv64_meet(s, ds, lo, hi);
 }
 
 static void sv64_seed_phis(SVState *s, int block)
 {
-  if (!s->base64 || !s->ctx->ssa || !s->ctx->ssa->block_phis)
+  if (!s->idx64 || !s->ctx->ssa || !s->ctx->ssa->block_phis)
     return;
   for (IRPhiNode *p = s->ctx->ssa->block_phis[block]; p; p = p->next)
   {
     uint64_t lo, hi;
     int ds = sv64_slot(s, p->dest_vreg);
-    if (ds >= 0 && !s->cur64[ds].valid && sv64_phi_hull(s, p, &lo, &hi))
-      sv64_meet(&s->base64[ds], lo, hi);
+    if (ds >= 0 && (s->idx64[ds] < 0 || !sv_r64(s, ds)->cur.valid) && sv64_phi_hull(s, p, &lo, &hi))
+      sv64_meet(s, ds, lo, hi);
   }
 }
 
@@ -1203,7 +1229,7 @@ static int sv64_cmp_verdict(SVState *s, int cmp_idx, int tok, SVCmp *cmp, int32_
 {
   IROperand a, b;
   int is_test;
-  if (!s->base64 || !sv64_cmp_sides(s, cmp_idx, &a, &b, &is_test))
+  if (!s->idx64 || !sv64_cmp_sides(s, cmp_idx, &a, &b, &is_test))
     return -2;
   uint64_t alo, ahi, blo, bhi;
   if (is_test)
@@ -1225,7 +1251,7 @@ static void sv64_enter_cmp(SVState *s, int cmp_idx, int eff_tok)
 {
   IROperand a, b;
   int is_test;
-  if (!s->base64 || !sv64_cmp_sides(s, cmp_idx, &a, &b, &is_test))
+  if (!s->idx64 || !sv64_cmp_sides(s, cmp_idx, &a, &b, &is_test))
     return;
   uint64_t alo = 0, ahi = SV64_MAX, blo = 0, bhi = SV64_MAX;
   int sa = sv64_operand_slot(s, a);
@@ -1286,7 +1312,7 @@ static void sv64_enter_cmp(SVState *s, int cmp_idx, int eff_tok)
  * so x <=u ~k; x & k != 0 needs one of k's bits, so x >=u k's lowest. */
 static void sv64_enter_and_test(SVState *s, int xslot, uint64_t k, int eff_tok)
 {
-  if (!s->base64 || xslot < 0 || k == 0)
+  if (!s->idx64 || xslot < 0 || k == 0)
     return;
   if (eff_tok == VRP_TOK_EQ)
     sv64_refine(s, xslot, 0, ~k);
@@ -1986,8 +2012,8 @@ static void sv_seed_assign(SVState *s, int dslot, IROperand src1)
     return;
   }
   int sslot = sv_operand_slot(s, src1);
-  if (sslot >= 0 && s->ranges[sslot].valid)
-    sv_set(s, dslot, s->ranges[sslot].lo, s->ranges[sslot].hi);
+  if (sslot >= 0 && sv_range(s, sslot)->valid)
+    sv_set(s, dslot, sv_range(s, sslot)->lo, sv_range(s, sslot)->hi);
 }
 
 /* A narrow memory read zero/sign-extends, so the loaded width bounds dest by itself. */
@@ -2129,14 +2155,14 @@ static void sv_seed_bitop(SVState *s, IRQuadCompact *q, int dslot, int op,
   if (!irop_is_immediate(src2) || !sv_read_const32(ir, src2, &k))
     return;
   int sslot = sv_operand_slot(s, src1);
-  int have_src = (sslot >= 0 && s->ranges[sslot].valid);
+  int have_src = (sslot >= 0 && sv_range(s, sslot)->valid);
   if (op == TCCIR_OP_AND)
   {
     if (k < 0)
       return;
     int64_t hi = k;   /* for non-negative x, x&k <= min(x,k) */
-    if (have_src && s->ranges[sslot].lo >= 0 && s->ranges[sslot].hi < hi)
-      hi = s->ranges[sslot].hi;
+    if (have_src && sv_range(s, sslot)->lo >= 0 && sv_range(s, sslot)->hi < hi)
+      hi = sv_range(s, sslot)->hi;
     sv_set(s, dslot, 0, hi);
     return;
   }
@@ -2151,13 +2177,13 @@ static void sv_seed_bitop(SVState *s, IRQuadCompact *q, int dslot, int op,
     int64_t lo = 0, hi;
     if (k >= 1 && is32)
       hi = (int64_t)(uint32_t)(0xFFFFFFFFu >> k);
-    else if (have_src && s->ranges[sslot].lo >= 0)
-      hi = s->ranges[sslot].hi >> k;
+    else if (have_src && sv_range(s, sslot)->lo >= 0)
+      hi = sv_range(s, sslot)->hi >> k;
     else
       return;
-    if (have_src && s->ranges[sslot].lo >= 0)   /* intersect with the (tighter) source-derived range */
+    if (have_src && sv_range(s, sslot)->lo >= 0)   /* intersect with the (tighter) source-derived range */
     {
-      int64_t slo = s->ranges[sslot].lo >> k, shi = s->ranges[sslot].hi >> k;
+      int64_t slo = sv_range(s, sslot)->lo >> k, shi = sv_range(s, sslot)->hi >> k;
       if (slo > lo) lo = slo;
       if (shi < hi) hi = shi;
     }
@@ -2168,7 +2194,7 @@ static void sv_seed_bitop(SVState *s, IRQuadCompact *q, int dslot, int op,
 
   if (!have_src)
     return;
-  int64_t xlo = s->ranges[sslot].lo, xhi = s->ranges[sslot].hi;
+  int64_t xlo = sv_range(s, sslot)->lo, xhi = sv_range(s, sslot)->hi;
   if (op == TCCIR_OP_SHL)
   {
     int64_t lo = xlo * (1LL << k), hi = xhi * (1LL << k);
@@ -2233,7 +2259,7 @@ static int sv_try_fold_mask_identity(IRSSAOptCtx *ctx, SVState *s, int idx)
      * x < 0 keeps x | INT64_MIN. */
     int sl = sv_operand_slot(s, src1);
     uint64_t uk = (uint64_t)irop_get_imm64_ex(ir, src2), sign = (uint64_t)1 << 63;
-    int known = sl >= 0 ? s->ranges[sl].sign64 : 0;
+    int known = sl >= 0 ? sv_range(s, sl)->sign64 : 0;
     if (op == TCCIR_OP_AND ? !(known > 0 && (uk | sign) == ~(uint64_t)0)
                            : !(known < 0 && uk == sign))
       return 0;
@@ -2346,8 +2372,8 @@ static void sv_seed_def(SVState *s, IRQuadCompact *q)
   {
     /* A non-negative int32 range is the same set of values zero-extended. */
     int sslot = sv_operand_slot(s, src1);
-    if (sslot >= 0 && s->ranges[sslot].valid && s->ranges[sslot].lo >= 0)
-      sv_set(s, dslot, s->ranges[sslot].lo, s->ranges[sslot].hi);
+    if (sslot >= 0 && sv_range(s, sslot)->valid && sv_range(s, sslot)->lo >= 0)
+      sv_set(s, dslot, sv_range(s, sslot)->lo, sv_range(s, sslot)->hi);
   }
   if (op == TCCIR_OP_ADD || op == TCCIR_OP_SAR || op == TCCIR_OP_DIV)
     sv_seed_midpoint(s, dslot, irop_get_vreg(dest));
@@ -2429,11 +2455,11 @@ static int sv_try_fold_singleton(IRSSAOptCtx *ctx, SVState *s, int idx)
   }
   IROperand dest = tcc_ir_op_get_dest(ir, q);
   int dslot = sv_slot(s, irop_get_vreg(dest));
-  if (dslot < 0 || dslot >= s->temp_cap || !s->ranges[dslot].valid || s->ranges[dslot].lo != s->ranges[dslot].hi)
+  if (dslot < 0 || dslot >= s->temp_cap || !sv_range(s, dslot)->valid || sv_range(s, dslot)->lo != sv_range(s, dslot)->hi)
     return 0;
   if (!sv_plain_int32_def(ir, q))
     return 0;
-  sv_rewrite_to_copy(ctx, idx, irop_make_imm32(-1, s->ranges[dslot].lo, IROP_BTYPE_INT32));
+  sv_rewrite_to_copy(ctx, idx, irop_make_imm32(-1, sv_range(s, dslot)->lo, IROP_BTYPE_INT32));
   return 1;
 }
 
@@ -2526,7 +2552,7 @@ static int sv_try_fold_sext64(IRSSAOptCtx *ctx, SVState *s, int idx)
   if (!yi || yi->def_instr < 0 || ir->compact_instructions[yi->def_instr].op != TCCIR_OP_ZEXT)
     return 0;
   int ys = sv_slot(s, irop_get_vreg(y));
-  if (ys < 0 || !s->ranges[ys].valid || s->ranges[ys].lo < 0)
+  if (ys < 0 || !sv_range(s, ys)->valid || sv_range(s, ys)->lo < 0)
     return 0;
   sv_rewrite_to_copy(ctx, idx, y);
   return 1;
@@ -2651,7 +2677,7 @@ static int sv_cmp_verdict(SVState *s, int cmp_idx, int tok, SVCmp *cmp, int32_t 
       else if (cmp->c == INT32_MAX && (tok == VRP_TOK_GT || tok == VRP_TOK_LE))
         verdict = tok == VRP_TOK_LE;
     }
-    if (verdict < 0 && cmp->slot >= 0 && s->ranges[cmp->slot].nz && cmp->c_ok && cmp->c == 0 &&
+    if (verdict < 0 && cmp->slot >= 0 && sv_range(s, cmp->slot)->nz && cmp->c_ok && cmp->c == 0 &&
         cmp->x.btype == IROP_BTYPE_INT32)
     {
       if (tok == VRP_TOK_EQ || tok == VRP_TOK_ULE)
@@ -2659,11 +2685,11 @@ static int sv_cmp_verdict(SVState *s, int cmp_idx, int tok, SVCmp *cmp, int32_t 
       else if (tok == VRP_TOK_NE || tok == VRP_TOK_UGT)
         verdict = 1;
     }
-    if (verdict < 0 && cmp->slot >= 0 && s->ranges[cmp->slot].valid && cmp->c_ok)
-      verdict = sv_range_verdict(s->ranges[cmp->slot].lo, s->ranges[cmp->slot].hi, cmp->c, tok);
-    if (verdict < 0 && cmp->slot >= 0 && s->ranges[cmp->slot].valid && !cmp->c_ok &&
+    if (verdict < 0 && cmp->slot >= 0 && sv_range(s, cmp->slot)->valid && cmp->c_ok)
+      verdict = sv_range_verdict(sv_range(s, cmp->slot)->lo, sv_range(s, cmp->slot)->hi, cmp->c, tok);
+    if (verdict < 0 && cmp->slot >= 0 && sv_range(s, cmp->slot)->valid && !cmp->c_ok &&
         cmp->x.btype == IROP_BTYPE_INT64 && cmp->c_op.btype == IROP_BTYPE_INT64 && !irop_is_sym(cmp->c_op))
-      verdict = sv_range_verdict64(s->ranges[cmp->slot].lo, s->ranges[cmp->slot].hi,
+      verdict = sv_range_verdict64(sv_range(s, cmp->slot)->lo, sv_range(s, cmp->slot)->hi,
                                    irop_get_imm64_ex(ir, cmp->c_op), tok);
     /* A phi whose operands all exclude c decides `x == c` even when the interval hull cannot. */
     if (verdict < 0 && cmp->c_ok && (tok == VRP_TOK_EQ || tok == VRP_TOK_NE))
@@ -2964,10 +2990,10 @@ static void sv_enter_and_test(SVState *s, int cmp_idx, int eff_tok)
       return;
   }
   int64_t xlo = INT32_MIN, xhi = INT32_MAX;
-  if (s->ranges[xslot].valid)
+  if (sv_range(s, xslot)->valid)
   {
-    xlo = s->ranges[xslot].lo;
-    xhi = s->ranges[xslot].hi;
+    xlo = sv_range(s, xslot)->lo;
+    xhi = sv_range(s, xslot)->hi;
   }
   uint32_t uk = (uint32_t)k;
   int m = 31;
@@ -3090,9 +3116,9 @@ static void sv_apply_edge(SVState *s, int pred, int block)
          (eff_tok == VRP_TOK_UGE && cmp.c != 0)))
       sv_set_nonzero(s, cmp.slot);
     /* No representable interval: still trim an in-scope range at its boundary. */
-    if (cmp.slot < 0 || !s->ranges[cmp.slot].valid)
+    if (cmp.slot < 0 || !sv_range(s, cmp.slot)->valid)
       return;
-    int64_t rlo = s->ranges[cmp.slot].lo, rhi = s->ranges[cmp.slot].hi;
+    int64_t rlo = sv_range(s, cmp.slot)->lo, rhi = sv_range(s, cmp.slot)->hi;
     if (eff_tok == VRP_TOK_NE && rlo < rhi)
     {
       if (cmp.c == rlo)
@@ -3112,10 +3138,10 @@ static void sv_apply_edge(SVState *s, int pred, int block)
   if (cmp.slot >= 0)
   {
     int64_t rlo = lo, rhi = hi;
-    if (s->ranges[cmp.slot].valid)   /* intersect with the range already in scope */
+    if (sv_range(s, cmp.slot)->valid)   /* intersect with the range already in scope */
     {
-      if (s->ranges[cmp.slot].lo > rlo) rlo = s->ranges[cmp.slot].lo;
-      if (s->ranges[cmp.slot].hi < rhi) rhi = s->ranges[cmp.slot].hi;
+      if (sv_range(s, cmp.slot)->lo > rlo) rlo = sv_range(s, cmp.slot)->lo;
+      if (sv_range(s, cmp.slot)->hi < rhi) rhi = sv_range(s, cmp.slot)->hi;
     }
     if (rlo <= rhi)
       sv_set(s, cmp.slot, rlo, rhi);
@@ -3530,7 +3556,7 @@ static void sv_seed_phis(SVState *s, int block)
   for (IRPhiNode *p = s->ctx->ssa->block_phis[block]; p; p = p->next)
   {
     int dslot = sv_slot(s, p->dest_vreg);
-    if (dslot < 0 || s->ranges[dslot].valid || p->num_operands <= 0)
+    if (dslot < 0 || sv_range(s, dslot)->valid || p->num_operands <= 0)
       continue;
     if (sv_phi_is_loop_phi(s, p, p->dest_vreg))
       sv_seed_loop_phi(s, block, p, dslot);
@@ -3895,7 +3921,7 @@ static int sv_nonzero(SVState *s, IROperand v, int depth)
     if (sv_operand_range(s, v, &lo, &hi) && (lo > 0 || hi < 0))
       return 1;
     int slot = sv_operand_slot(s, v);
-    if (slot >= 0 && s->ranges[slot].nz)
+    if (slot >= 0 && sv_range(s, slot)->nz)
       return 1;
   }
   int32_t vr = irop_get_vreg(v);
@@ -4649,7 +4675,7 @@ int ssa_opt_vrp(IRSSAOptCtx *ctx)
     return 0;
 
   TCCIRState *ir = ctx->ir;
-  small_sequence(SVRangeSeq) ranges_owner = { 0 };
+  SVRange ranges_first[TCC_CHUNK_MAP_CHUNK] = { 0 };
   small_sequence(SVFlagSeq) param_stable_owner = { 0 }, var_stable_owner = { 0 };
   scoped_named_vector(SVUndoVec) log_owner = { 0 };
   scoped_named_vector(SVUndo64Vec) log64_owner = { 0 };
@@ -4666,8 +4692,7 @@ int ssa_opt_vrp(IRSSAOptCtx *ctx)
   s.param_cap = ir->next_parameter > 0 ? ir->next_parameter : 0;
   s.var_cap = ir->next_local_variable > 0 ? ir->next_local_variable : 0;
   s.cap = s.temp_cap + s.param_cap + s.var_cap;
-  SVRangeSeq_init(&ranges_owner, (size_t)s.cap);
-  s.ranges = SVRangeSeq_data(&ranges_owner);
+  SVRangeMap_init(&s.ranges, s.cap, ranges_first);
 
   /* Precomputed so sv_slot's per-lookup test is O(1) instead of an O(n) scan.
    * ONE fused pass over the instructions collects write counts and
@@ -4788,7 +4813,9 @@ int ssa_opt_vrp(IRSSAOptCtx *ctx)
   sv64_base_pass(&s);
   sv_phi_edges_init(&s);
   int changes = opt_ssa_domwalk(ctx, &walk);
-  tcc_free(s.base64);
+  tcc_free(s.idx64);
+  SV64Map_cleanup(&s.r64);
+  SVRangeMap_cleanup(&s.ranges);
   tcc_free(s.phi_off);
   tcc_free(s.phi_edge);
   tcc_free(s.var_writes);

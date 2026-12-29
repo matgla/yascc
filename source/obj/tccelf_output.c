@@ -616,7 +616,7 @@ void gc_sections(TCCState *s1)
       if (s->lazy_rels)
       {
         int n, k;
-        ElfW_Rel *rels = lazy_rels_read(s1, s, &n);
+        ElfW_Rel *rels = lazy_rels_read(s1, s->lazy_rels, s->name, &n);
         for (k = 0; rels && k < n; k++)
         {
           int shndx;
@@ -686,7 +686,7 @@ void gc_sections(TCCState *s1)
           section_release(s->reloc);
           s->reloc->sh_size = 0;
         }
-        lazy_rels_free(s);
+        lazy_rels_free(&s->lazy_rels);
         /* Free deferred chunks for lazy sections to save memory */
         if (s->lazy && s->has_deferred_chunks)
         {
@@ -731,7 +731,7 @@ void gc_sections(TCCState *s1)
         if (sr && sr->lazy_rels)
         {
           int n, k;
-          ElfW_Rel *rels = lazy_rels_read(s1, sr, &n);
+          ElfW_Rel *rels = lazy_rels_read(s1, sr->lazy_rels, sr->name, &n);
           for (k = 0; rels && k < n; k++)
           {
             sym_index = ELFW(R_SYM)(rels[k].r_info);
@@ -850,6 +850,18 @@ static unsigned long split_bytes_in_memory(const Section *s)
   return s->data_allocated < s->data_offset ? s->data_allocated : s->data_offset;
 }
 
+/* Add an input section's relocations to those of the section it is folded into. */
+static void fold_relocations(TCCState *s1, Section *t, const ElfW_Rel *rel, int nb, addr_t base)
+{
+  for (; nb > 0; nb--, rel++)
+#if SHT_RELX == SHT_RELA
+    put_elf_reloca(symtab_section, t, rel->r_offset + base, ELFW(R_TYPE)(rel->r_info), ELFW(R_SYM)(rel->r_info),
+                   rel->r_addend);
+#else
+    put_elf_reloc(symtab_section, t, rel->r_offset + base, ELFW(R_TYPE)(rel->r_info), ELFW(R_SYM)(rel->r_info));
+#endif
+}
+
 static int coalesce_split_sections(TCCState *s1)
 {
   int i, g, nnew, nb_inputs = 0, have_split = 0, nb_grow = 0, fd = -1, ret = 0;
@@ -871,6 +883,9 @@ static int coalesce_split_sections(TCCState *s1)
     unsigned char *data;
     unsigned long data_size; /* of `data`, from offset 0: see split_bytes_in_memory */
     DeferredChunk *chunks;
+    ElfW_Rel *rels; /* nb_rels of them, then lazy_rels */
+    int nb_rels;
+    LazyRels *lazy_rels;
     unsigned long size;
     addr_t base;
   } *inputs, *in;
@@ -922,16 +937,14 @@ static int coalesce_split_sections(TCCState *s1)
         grow[g].rels = section_reloc(symtab_section, t)->data_offset;
       if (s->reloc)
         grow[g].rels += s->reloc->data_offset;
-      grow[g].rels += lazy_rels_count(s) * sizeof(ElfW_Rel);
+      grow[g].rels += lazy_rels_count(s->lazy_rels) * sizeof(ElfW_Rel);
     }
   }
-  for (i = 0; i < nb_grow; i++)
-    if (grow[i].rels)
-      section_reserve_exact(grow[i].target->reloc, grow[i].rels);
 
-  /* Everything but the bytes goes first: places them, moves the relocations and
+  /* Everything but the bytes and the relocations goes first: places them and
    * frees the input Sections, which at -O0 are a quarter of a link's heap, so
-   * that .text, its largest block, is allocated with all of that gone. */
+   * that the largest blocks of a link, .text and its relocations, are allocated
+   * with all of that gone. */
   inputs = tcc_malloc(sizeof(*inputs) * nb_inputs);
   in = inputs;
   /* --hot-text: the listed functions after everything else, as one block. */
@@ -987,50 +1000,34 @@ static int coalesce_split_sections(TCCState *s1)
     if (pass)
       s1->hot_text_end = grow[g].end;
 
-    /* Move the section's relocations into the target's, rebased.  Under REL
-     * the addends live in the copied bytes, so only r_offset changes; under
-     * RELA (x86_64) the addend moves with the entry -- dropping it put every
-     * rip-relative reference of a -ffunction-sections link 4 bytes off.
-     * Symbol indices are global to symtab and stay valid. */
+    /* The section's relocations move into the target's at the end, when the
+     * arena is gone; ones that are in it have to leave it now. */
+    in->rels = NULL;
+    in->nb_rels = 0;
     if (s->reloc)
     {
       Section *sr = s->reloc;
       if (sr->data_offset)
       {
-        int nb = sr->data_offset / sizeof(ElfW_Rel);
-        ElfW_Rel *rel = (ElfW_Rel *)sr->data;
-        int r;
-        for (r = 0; r < nb; r++)
-#if SHT_RELX == SHT_RELA
-          put_elf_reloca(symtab_section, t, rel[r].r_offset + base_of[i], ELFW(R_TYPE)(rel[r].r_info),
-                        ELFW(R_SYM)(rel[r].r_info), rel[r].r_addend);
-#else
-          put_elf_reloc(symtab_section, t, rel[r].r_offset + base_of[i], ELFW(R_TYPE)(rel[r].r_info),
-                        ELFW(R_SYM)(rel[r].r_info));
-#endif
+        in->nb_rels = sr->data_offset / sizeof(ElfW_Rel);
+        if (link_arena_owns(s1, sr->data))
+        {
+          in->rels = tcc_malloc(sr->data_offset);
+          memcpy(in->rels, sr->data, sr->data_offset);
+        }
+        else
+        {
+          in->rels = (ElfW_Rel *)sr->data;
+          sr->data = NULL;
+        }
       }
       s1->sections[sr->sh_num] = NULL;
       free_section(sr);
       if (!link_arena_owns(s1, sr))
         tcc_free(sr);
     }
-    if (s->lazy_rels)
-    {
-      int nb, r;
-      ElfW_Rel *rel = lazy_rels_read(s1, s, &nb);
-      if (!rel)
-        ret = -1;
-      for (r = 0; rel && r < nb; r++)
-#if SHT_RELX == SHT_RELA
-        put_elf_reloca(symtab_section, t, rel[r].r_offset + base_of[i], ELFW(R_TYPE)(rel[r].r_info),
-                      ELFW(R_SYM)(rel[r].r_info), rel[r].r_addend);
-#else
-        put_elf_reloc(symtab_section, t, rel[r].r_offset + base_of[i], ELFW(R_TYPE)(rel[r].r_info),
-                      ELFW(R_SYM)(rel[r].r_info));
-#endif
-      tcc_free(rel);
-      lazy_rels_free(s);
-    }
+    in->lazy_rels = s->lazy_rels;
+    s->lazy_rels = NULL;
 
     in->target = t;
     in->base = base_of[i];
@@ -1122,6 +1119,30 @@ static int coalesce_split_sections(TCCState *s1)
   }
 
   dynarray_reset(&hot_names, &nb_hot_names);
+  /* The relocations, rebased, in the place the arena had.  Under REL the addends
+   * live in the copied bytes, so only r_offset changes; under RELA (x86_64) the
+   * addend moves with the entry -- dropping it put every rip-relative reference
+   * of a -ffunction-sections link 4 bytes off.  Symbol indices are global to
+   * symtab and stay valid. */
+  for (i = 0; i < nb_grow; i++)
+    if (grow[i].rels)
+      section_reserve_exact(grow[i].target->reloc, grow[i].rels);
+  for (i = 0, in = inputs; i < nb_inputs; i++, in++)
+  {
+    fold_relocations(s1, in->target, in->rels, in->nb_rels, in->base);
+    tcc_free(in->rels);
+    if (in->lazy_rels)
+    {
+      int nb;
+      ElfW_Rel *rel = lazy_rels_read(s1, in->lazy_rels, in->target->name, &nb);
+      if (rel)
+        fold_relocations(s1, in->target, rel, nb, in->base);
+      else
+        ret = -1;
+      tcc_free(rel);
+      lazy_rels_free(&in->lazy_rels);
+    }
+  }
   /* Every relocation left on disk has been read for the last time. */
   dynarray_reset(&s1->reloc_remaps, &s1->nb_reloc_remaps);
 #ifdef TCC_TARGET_ARM

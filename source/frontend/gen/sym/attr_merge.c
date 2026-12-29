@@ -123,13 +123,16 @@ Sym *patch_own_functype;
  * of 'f' was here" at the earlier place).  Keyed by token, as a file-scope
  * name is one symbol (typesig.c keeps places the same way), and kept apart
  * from sym_facts: this is reached for every global, most of which say
- * nothing else, and a SymLocalFacts is a hundred bytes. */
+ * nothing else, and a SymLocalFacts is a hundred bytes.  Eight bytes, for the
+ * ten thousand names of a Zig kernel; a place past the fields is not kept. */
 typedef struct DeclPlace
 {
-  int v;            /* 0: a free slot */
-  const char *file; /* interned (tcc_diag_file) */
-  int line;
+  int v;              /* 0: a free slot */
+  unsigned file : 11; /* in tcc_state->interned_files */
+  unsigned line : 21; /* 0: none */
 } DeclPlace;
+#define DP_MAX_FILE ((1u << 11) - 1)
+#define DP_MAX_LINE ((1 << 21) - 1)
 
 static DeclPlace *dp_locs;
 static int dp_n, dp_cap; /* dp_cap a power of 2 */
@@ -153,7 +156,7 @@ static DeclPlace *dp_loc(int v, int add)
     {
       if (!add)
         return NULL;
-      if (2 * (dp_n + 1) > dp_cap)
+      if (4 * (dp_n + 1) > 3 * dp_cap)
       {
         DeclPlace *old = dp_locs;
         int i, n = dp_cap;
@@ -188,6 +191,7 @@ void decl_place_here(int v)
   BufferedFile *f = file;
   DeclPlace *l;
   int line;
+  int nf;
   const char *fn;
   while (f && f->filename[0] == ':' && f->prev)
     f = f->prev;
@@ -195,14 +199,18 @@ void decl_place_here(int v)
     return;
   line = f->line_num - ((tok_flags & TOK_FLAG_BOL) && !macro_ptr);
   fn = tcc_diag_file(NULL);
-  if (line <= 0 || !fn)
+  if (line <= 0 || line > DP_MAX_LINE || !fn)
+    return;
+  for (nf = 0; nf < tcc_state->nb_interned_files && tcc_state->interned_files[nf] != fn; nf++)
+    ;
+  if (nf == tcc_state->nb_interned_files || nf > (int)DP_MAX_FILE)
     return;
   l = dp_loc(v, 1);
-  if (l->line == line && l->file == fn)
+  if (l->line == line && l->file == nf)
     return; /* the same declaration, met again: keep what we captured */
   if (l->line > 0)
-    dp_prev_v = v, dp_prev_line = l->line, dp_prev_file = l->file;
-  l->file = fn;
+    dp_prev_v = v, dp_prev_line = l->line, dp_prev_file = tcc_state->interned_files[l->file];
+  l->file = nf;
   l->line = line;
 }
 

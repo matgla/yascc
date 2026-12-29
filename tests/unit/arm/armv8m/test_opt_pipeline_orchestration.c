@@ -602,8 +602,7 @@ UT_TEST(test_run_pipeline_runs_real_dce_pass)
 UT_TEST(test_run_gens_forwards_table_and_count)
 {
   TCCIRState *ir = utb_pool_new();
-  ir->temporary_variables_live_intervals_size = 16;
-  ir->temporary_variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 16);
+  tcc_ir_temp_intervals_resize(ir, 16);
   ir->next_temporary_variable = 4;
 
   /* Minimal branch_fold_cmp shape: CMP #3,#3 + JUMPIF EQ -- both operands
@@ -651,8 +650,7 @@ UT_TEST(test_run_gens_empty_table_is_noop)
 UT_TEST(test_gens_branch_ex_folds_constant_cmp_via_dedicated_adapter)
 {
   TCCIRState *ir = utb_pool_new();
-  ir->temporary_variables_live_intervals_size = 16;
-  ir->temporary_variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 16);
+  tcc_ir_temp_intervals_resize(ir, 16);
   ir->next_temporary_variable = 4;
 
   int cmp = utb_emit(ir, TCCIR_OP_CMP, UTB_NONE, utb_imm(5, I32), utb_imm(9, I32));
@@ -685,8 +683,7 @@ UT_TEST(test_gens_call_result_ex_dead_result_demotes_to_funccallvoid)
   static Sym callee;
   TCCIRState *ir = utb_new();
   utb_pools_init(ir);
-  ir->temporary_variables_live_intervals_size = 16;
-  ir->temporary_variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 16);
+  tcc_ir_temp_intervals_resize(ir, 16);
   ir->next_temporary_variable = 1;
 
   int call = utb_emit(ir, TCCIR_OP_FUNCCALLVAL, utb_temp(0, I32), utb_callee_ref(ir, &callee),
@@ -713,8 +710,7 @@ UT_TEST(test_gens_call_result_ex_used_result_kept_funccallval)
   static Sym callee;
   TCCIRState *ir = utb_new();
   utb_pools_init(ir);
-  ir->temporary_variables_live_intervals_size = 16;
-  ir->temporary_variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 16);
+  tcc_ir_temp_intervals_resize(ir, 16);
   ir->next_temporary_variable = 1;
 
   int call = utb_emit(ir, TCCIR_OP_FUNCCALLVAL, utb_temp(0, I32), utb_callee_ref(ir, &callee),
@@ -853,8 +849,7 @@ UT_TEST(test_gens_call_result_ex_param_dest_kept)
   static Sym callee;
   TCCIRState *ir = utb_new();
   utb_pools_init(ir);
-  ir->temporary_variables_live_intervals_size = 16;
-  ir->temporary_variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 16);
+  tcc_ir_temp_intervals_resize(ir, 16);
   ir->next_temporary_variable = 1;
 
   int call = utb_emit(ir, TCCIR_OP_FUNCCALLVAL, utb_param(0, I32), utb_callee_ref(ir, &callee),

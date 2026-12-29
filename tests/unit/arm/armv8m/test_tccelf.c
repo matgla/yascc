@@ -502,7 +502,7 @@ UT_TEST(test_get_sym_attr_blocks_are_zeroed_and_entries_stay_put)
   struct sym_attr *far = get_sym_attr(tcc_state, 5000, 1);
   UT_ASSERT(far != NULL);
   UT_ASSERT_EQ(far->got_offset, 0);
-  UT_ASSERT_EQ(tcc_state->nb_sym_attr_chunks, 5);
+  UT_ASSERT_EQ(tcc_state->nb_sym_attr_chunks, 5000 / 32 + 1);
   UT_ASSERT(tcc_state->sym_attr_chunks[1] == NULL);
   UT_ASSERT(get_sym_attr(tcc_state, 0, 0) == attr0);
   UT_ASSERT_EQ(attr0->got_offset, 0xdeadbeef);
@@ -511,7 +511,7 @@ UT_TEST(test_get_sym_attr_blocks_are_zeroed_and_entries_stay_put)
   UT_ASSERT(get_sym_attr(tcc_state, 1500, 0) == attr0);
   UT_ASSERT(tcc_state->sym_attr_chunks[1] == NULL);
   UT_ASSERT(get_sym_attr(tcc_state, 90000, 0) == attr0);
-  UT_ASSERT_EQ(tcc_state->nb_sym_attr_chunks, 5);
+  UT_ASSERT_EQ(tcc_state->nb_sym_attr_chunks, 5000 / 32 + 1);
 
   tccelf_delete(tcc_state);
   return 0;

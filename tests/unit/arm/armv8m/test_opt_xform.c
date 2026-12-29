@@ -42,9 +42,7 @@ int tcc_ir_opt_narrow_store_value_btype(TCCIRState *ir);
  * a flag afterward via utb_vli(). */
 static void utb_alloc_all_intervals(TCCIRState *ir, int size)
 {
-  ir->temporary_variables_live_intervals =
-      (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * size);
-  ir->temporary_variables_live_intervals_size = size;
+  tcc_ir_temp_intervals_resize(ir, size);
   ir->next_temporary_variable = 0;
 
   ir->variables_live_intervals =

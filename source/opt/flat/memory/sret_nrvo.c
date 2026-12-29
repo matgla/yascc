@@ -688,7 +688,8 @@ static void nrvo_uses(TCCIRState *ir, const NrvoRange *r, int nr, NrvoUses *u)
    * overlapping non-word write falls back to the ordinary escape rule. */
   typedef struct { int off, lo, hi; } ParamWord;
   scoped_vector(ParamWord) words = {0};
-  scoped_vector(uint64_t) mem_out = {0}, mem_state = {0};
+  /* (only for u->params, whose taints are the parameters' 32 bits) */
+  scoped_vector(uint32_t) mem_out = {0}, mem_state = {0};
   IRCFG *mem_cfg = NULL;
   if (u->params && !ir->frame_relaid) {
     for (int i = 0; i < n; i++) {
@@ -795,7 +796,7 @@ static void nrvo_uses(TCCIRState *ir, const NrvoRange *r, int nr, NrvoUses *u)
     {
       int mb = mem_cfg ? mem_cfg->instr_to_block[i] : -1;
       if (mb >= 0 && i == mem_cfg->blocks[mb].start_idx) {
-        memset(mem_state.data, 0, words.size * sizeof(uint64_t));
+        memset(mem_state.data, 0, words.size * sizeof(uint32_t));
         IRBasicBlock *bb = &mem_cfg->blocks[mb];
         for (int p = 0; p < bb->num_preds; p++)
           for (size_t w = 0; w < words.size; w++)
@@ -957,7 +958,7 @@ static void nrvo_uses(TCCIRState *ir, const NrvoRange *r, int nr, NrvoUses *u)
       else if (nrvo_derives(op))
       {
         if (mem_def >= 0)
-          mem_state.data[mem_def] = val;
+          mem_state.data[mem_def] = (uint32_t)val;
         else if (store_mem)
           eh |= val;
         else if (def >= 0)
@@ -980,7 +981,7 @@ static void nrvo_uses(TCCIRState *ir, const NrvoRange *r, int nr, NrvoUses *u)
       }
       if (mb >= 0 && i == mem_cfg->blocks[mb].end_idx - 1)
         for (size_t w = 0; w < words.size; w++) {
-          uint64_t *out = &mem_out.data[mb * words.size + w];
+          uint32_t *out = &mem_out.data[mb * words.size + w];
           if (*out != mem_state.data[w]) {
             *out = mem_state.data[w];
             changed = 1;

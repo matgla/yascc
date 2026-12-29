@@ -318,7 +318,7 @@ static void recover_restore(TCCRecover *r)
   unary_addr_operand = 0;
   indir_keep_lvalue = 0;
   yasc_returning = yasc_argument = yasc_argument_c = 0;
-  fe_arg_index = 0, fe_arg_callee = NULL;
+  fe_arg_func = fe_arg_param = fe_arg_callee = NULL;
   if (s1->unsafe_depth)
   {
     BufferedFile *uf;

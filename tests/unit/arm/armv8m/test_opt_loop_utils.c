@@ -64,18 +64,8 @@ static IRLoop utb_loop(int header, int start, int end, int preheader)
  * TEMP the test is using to simulate a pre-existing pointer vreg. */
 static void utb_init_temp_intervals(TCCIRState *ir, int reserved)
 {
-  ir->temporary_variables_live_intervals_size = UTB_INTERVAL_INIT_SIZE;
   ir->next_temporary_variable = reserved;
-  ir->temporary_variables_live_intervals =
-      (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * UTB_INTERVAL_INIT_SIZE);
-  for (int i = 0; i < UTB_INTERVAL_INIT_SIZE; ++i)
-  {
-    ir->temporary_variables_live_intervals[i].start = INTERVAL_NOT_STARTED;
-    ir->temporary_variables_live_intervals[i].incoming_reg0 = -1;
-    ir->temporary_variables_live_intervals[i].incoming_reg1 = -1;
-    ir->temporary_variables_live_intervals[i].allocation.r0 = PREG_NONE;
-    ir->temporary_variables_live_intervals[i].allocation.r1 = PREG_NONE;
-  }
+  tcc_ir_temp_intervals_resize(ir, UTB_INTERVAL_INIT_SIZE);
 }
 
 /* ============================================ signed_to_unsigned_cond */

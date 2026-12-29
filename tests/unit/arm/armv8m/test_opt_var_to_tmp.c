@@ -48,9 +48,7 @@ static void utb_alloc_var_intervals(TCCIRState *ir, int count)
  * non-empty temporary-variables interval table. */
 static void utb_alloc_temp_intervals(TCCIRState *ir, int count)
 {
-  ir->temporary_variables_live_intervals =
-      (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * count);
-  ir->temporary_variables_live_intervals_size = count;
+  tcc_ir_temp_intervals_resize(ir, count);
 }
 
 /* ========================================================= positive cases */

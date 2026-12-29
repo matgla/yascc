@@ -436,6 +436,28 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
                            int max_vreg_pos, int has_call, const RaAliveInfo *alive);
 void ra_write_results(TCCIRState *ir, SSAInterval *intervals, int count);
 
+/* Per-block liveness bits of one vreg do not depend on another's, so a pass can
+ * compute its matrices for a strip of the vregs at a time: they then cost this
+ * many uint64 words (256 KiB) however large the function is, not blocks x vregs
+ * (1.3 MB for the largest function of lifetime.c, at the peak of a compile that
+ * has 8 MB on the device). */
+#define RA_LIVE_STRIP_WORDS (1 << 15)
+
+/* Words per row of a strip when NMAT matrices of NB rows are live at once; a
+ * full row takes NW. */
+static inline int ra_live_strip(int nmat, int nb, int nw)
+{
+  const int w = RA_LIVE_STRIP_WORDS / nmat / nb;
+  return w < 1 || nw < 1 ? 1 : w > nw ? nw : w;
+}
+
+/* A vreg's bit in the strip of NK dense numbers from K0, -1 outside it (or when
+ * it has no dense number: DENSE < 0). */
+static inline int ra_live_strip_bit(int dense, int k0, int nk)
+{
+  return dense >= k0 && dense - k0 < nk ? dense - k0 : -1;
+}
+
 /* Defined in regalloc_phi.c. */
 extern int ra_phi_resolve_pre_ra_mode;
 int ra_phi_stats_has_participant(RAPhiStats *stats, int32_t vreg);
