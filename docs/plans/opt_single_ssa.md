@@ -199,6 +199,30 @@ later passes expose aggregates; it is retried here, when those passes run in SSA
   - **Compile cost (`perf stat instructions:u`, 300 IR tests):** `-O0` `-0.20%`, `-O1` `+0.32%`, `-O2` `+0.32%`, `-Os` `+0.31%`.
   - **Correctness:** 3,000 O-level differential fuzz seeds (`0` divergent), 4-seed `TCC_SHUFFLE_BLOCKS`, x86_64 gate (`+2` new passes, `0`
     regressed), golden IR (`23/23`), all 12 unit suites (`622` tests in `ssaopt`), frontend, asm, and selfhost suites all green.
+- **`ssa-mid-target` (done, `2026-12-29`):** Moved `run_post_pipeline_passes`, `run_opt_pipeline`, `byte_store_merge`, `inplace_arith`,
+  `global_base_share`, `memmove_to_indexed_stores`, and `run_post_ra_optimizations` behind `tcc_ir_opt_run_ssa_pipeline` via
+  `tcc_ir_opt_run_post_ssa_passes(ir)` (preserving `-O0` `pack64_implicit` + `select` in `run_o0_post_pipeline_passes`, pre-existing
+  `ssa:addr_reassoc` barrel-shift annotations, and `tcc_ir_known_ext` refresh before register allocation), removing all `ZZ2_*`,
+  `compact_nops_pre_*`, and target-fusion pass markers from the flat middle. Taught `ssa:fold` unfused `(hi << k) | lo` (`k >= 32`) 64-bit
+  half-pair rules; taught `tcc_ir_opt_stack_addr_simplify_ex` single-def constant-stack-offset chains and pre-`sra` explicit `LOAD` splitting;
+  taught `ssa:stack_deref_fold`, `ssa:deref_indexed` (`GlobalSym` / `Addr[StackLoc]` bases with register indices), `arm_addreg_indexed`,
+  `arm_mla_fusion`, `iv_analysis` / `iv_strength_reduction` (`SHL + ADD`), `licm` (`LOAD`, counting `VAR`, 3-operand invariant `MLA`),
+  `ssa:decrement_to_carry` (two-quad pre-`inplace_arith` form), `dead_init_via_call` (`T*DEREF*`), and `ub_only_body_elide` (coalesced
+  `phi_pinned` TEMP cycles) the unfused forms; and fixed three `TCC_SHUFFLE_BLOCKS` / diamond bugs exposed by the 4-seed shuffle (`func_has_label_addr`
+  guard in `block_layout.c`/`ssa.c`, single-entry jump-following in `ssa:branch` FP/flag compare chains, and NOP-prefixed `else_start` target
+  checks in `if_convert.c`). Measured against `feat/ssa-mid-memory` (5,910 files / 23,372 compiles):
+  - **Allocated bytes:** `-O0` `+0 B`, `-O1` `-3,635 B`, `-O2` `-5,801 B`, `-Os` `-4,583 B` (`0` status changes, `1,740` objects smaller vs
+    `1,280` larger; max growth `+236 B` on `683_post_ra_frame_reads.c` where eliminating `memcpy` in `swap` keeps two 120 B `.rodata` arrays
+    referenced directly, `+200/+188/+166/+160 B` on `bug_packed_copy_unaligned.c-O2` / `structret.c` / `memset-chk.c-Os` /
+    `bug_dead_sret_call_loop_carried.c-Os` from helpers shrinking below the post-opt auto-inline threshold, and `+152 B` on
+    `182_init_copy_global_fwd_alu.c-Os` / `1124_complex_mul_pending_compare_scalar.c-O2/-Os` from explicit `LOAD` splitting on complex / 64-bit
+    packed-bitfield `StackLoc` reads).
+  - **Executed instructions (QEMU `-O2`, 1,873 IR tests, 816 differing):** `197,046,530 -> 196,867,358` (`-179,172` instructions, `-0.091%`;
+    `mibench_crc32` `-12.12%`, `mibench_rijndael` `-2.73%`, `964_unroll_pointer_walk` `-2.70%`, `loop_shapes_s11..s16` ~`-2.4%`,
+    `mibench_dijkstra` `-0.25%`).
+  - **Compile cost (`perf stat instructions:u`, 300 IR tests):** `-O0` `-0.06%`, `-O1` `+1.13%`, `-O2` `+1.39%`, `-Os` `+1.40%`.
+  - **Correctness:** 3,000 O-level differential fuzz seeds (`0` divergent), 4-seed `TCC_SHUFFLE_BLOCKS` (`1..4` + `7`), x86_64 gate, golden IR
+    (`23/23`), all 12 unit suites, frontend, asm, and selfhost suites all green.
 
 ### Step 7: drop the second construction
 

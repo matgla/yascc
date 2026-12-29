@@ -12,7 +12,6 @@ command a screen of all of it.
 From [opt_single_ssa.md](../plans/opt_single_ssa.md), in an order they can be done:
 
 - [ssa-mid-propagation](ssa-mid-propagation.md) (L): the propagation group into SSA
-- [ssa-mid-target](ssa-mid-target.md) (M): target fusions behind SSA
 - [ssa-early-unroll](ssa-early-unroll.md) (L): unroll without leaving SSA; after ssa-cfg-edit
 - [ssa-mid-dead-stores](ssa-mid-dead-stores.md) (L): one dead-store pass, in SSA; after ssa-mid-memory
 - [ssa-licm](ssa-licm.md) (L): move invariants out of loops in SSA; after ssa-rotate

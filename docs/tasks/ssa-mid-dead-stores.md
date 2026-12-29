@@ -13,7 +13,7 @@ Nineteen entries delete stores nobody reads, each for one shape (`run_dead_store
 1. Switch each pass off with `scripts/pass_ablation.py`. One that costs nothing is deleted, not ported.
 2. One backward walk over the blocks for locals, globals and pointers, on what `ssa/dce/` and `ssa:ptr_store_dse` have.
 3. Special cases stay special only if the ablation says so: `dead_static_store` (needs the whole file), the VLA passes, `dead_pre_inf`.
-4. `byte_store_merge`, `inplace_arith`, `global_base_share` are target shapes: [ssa-mid-target](ssa-mid-target.md).
+4. `byte_store_merge`, `inplace_arith`, `global_base_share` are target shapes: `ssa-mid-target`.
 
 ## Done when
 
