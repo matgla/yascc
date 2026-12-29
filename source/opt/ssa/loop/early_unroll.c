@@ -470,6 +470,17 @@ static int eu_thread_leaving_back_edges(IRSSAOptCtx *ctx)
     if (to_blk < 0 || to_blk >= nb || member[to_blk] ||
         eu_block_reads_flags(ir, &cfg->blocks[to_blk]))
       continue;
+    /* Only thread when `to_blk` sits immediately behind the latch `l` (matching
+     * bottom-latch layout); an unrotated `for` step before the body stays intact
+     * so `ssa:rotate` moves the step behind the body first. */
+    {
+      int next_i = cfg->blocks[l].end_idx;
+      int to_start = cfg->blocks[to_blk].start_idx;
+      while (next_i < to_start && ir->compact_instructions[next_i].op == TCCIR_OP_NOP)
+        next_i++;
+      if (to_start < cfg->blocks[l].end_idx || next_i != to_start)
+        continue;
+    }
 
     int32_t old_phis[EU_MAX_PHIS], latch_vals[EU_MAX_PHIS], le_copies[EU_MAX_PHIS];
     int phi_btypes[EU_MAX_PHIS];
@@ -2115,7 +2126,7 @@ static int mx_forward_narrow_var_stores_ssa(IRSSAOptCtx *ctx, const uint8_t *mem
 
 /* Simulate (emit == 0) or emit into `u_blk` (emit == 1) a mid-exit natural loop
  * whose branches are 100% decided by entry constants. */
-static int mx_run_trace_ssa(IRSSAOptCtx *ctx, int h, int entry_pred,
+static int mx_run_trace_ssa(IRSSAOptCtx *ctx, int h, int seed_pred, int phi_entry_pred,
                             const uint8_t *member, const EuMxEsc *esc,
                             int emit, int32_t *cur_map, int map_n,
                             int *out_trips, int *out_exec_insns,
@@ -2126,9 +2137,9 @@ static int mx_run_trace_ssa(IRSSAOptCtx *ctx, int h, int entry_pred,
   EuMxState st;
   memset(&st, 0, sizeof(st));
   st.esc = esc;
-  mx_seed_entry_vars(ctx, entry_pred, esc, &st);
+  mx_seed_entry_vars(ctx, seed_pred, esc, &st);
 
-  int cur_blk = h, prev_blk = entry_pred;
+  int cur_blk = h, prev_blk = phi_entry_pred;
   int trips = 1, steps = 0, exec_insns = 0;
 
   while (steps < 4096) {
@@ -2366,13 +2377,24 @@ static int eu_try_midexit_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
   if (!li->is_leaf || li->noutside != 1 || li->single_outside < 0 ||
       li->real_insns > EU_MAX_SPAN)
     return 0;
-  if (tcc_state && TCC_OPT(tcc_state, optimize_size))
+  int for_layout = (li->latch < 0);
+  for (int b = 0; b < cfg->num_blocks && !for_layout; b++) {
+    if (!member[b])
+      continue;
+    if (cfg->blocks[b].start_idx < cfg->blocks[h].start_idx ||
+        cfg->blocks[b].start_idx > cfg->blocks[li->latch].start_idx)
+      for_layout = 1;
+  }
+  if (for_layout && tcc_state && TCC_OPT(tcc_state, optimize_size))
     return 0;
   if (!eu_body_may_midexit(ctx, member, li->is_nested))
     return 0;
 
-  /* Verify every instruction in `member[]` is legal to clone. */
+  /* Verify every instruction in `member[]` is legal to clone, and match
+   * MX_MAX_RENAME (24) on the number of distinct TEMPs defined in the body. */
   int has_var_store = 0;
+  int32_t def_temps[24];
+  int ntemps = 0;
   for (int b = 0; b < cfg->num_blocks; b++) {
     if (!member[b])
       continue;
@@ -2395,6 +2417,14 @@ static int eu_try_midexit_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
           IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, dvr);
           if (dvi && ssa_opt_def_total(dvi) != 1)
             return 0;
+          int seen_t = 0;
+          for (int t = 0; t < ntemps; t++)
+            seen_t |= (def_temps[t] == dvr);
+          if (!seen_t) {
+            if (ntemps >= 24)
+              return 0;
+            def_temps[ntemps++] = dvr;
+          }
         }
         if (q->op == TCCIR_OP_STORE && dvr >= 0)
           has_var_store = 1;
@@ -2406,10 +2436,11 @@ static int eu_try_midexit_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
   mx_collect_escaped_ssa(ir, &esc);
 
   int trips = 0, exec_insns = 0, exit_from = -1, exit_blk = -1;
-  if (!mx_run_trace_ssa(ctx, h, li->single_outside, member, &esc, 0, NULL, 0,
+  if (!mx_run_trace_ssa(ctx, h, li->single_outside, li->single_outside, member, &esc, 0, NULL, 0,
                         &trips, &exec_insns, &exit_from, &exit_blk))
     return 0;
-  if (trips < 2 || trips > EU_MX_MAX_TRIP || exec_insns > EU_MX_MAX_TOTAL || exit_blk < 0)
+  int eff_real = li->real_insns - (for_layout && li->real_insns > 2 ? 2 : 0);
+  if (trips < 2 || trips > EU_MX_MAX_TRIP || trips * eff_real > EU_MX_MAX_TOTAL || exit_blk < 0)
     return 0;
 
   if (has_var_store && mx_forward_narrow_var_stores_ssa(ctx, member, &esc) < 0)
@@ -2437,7 +2468,7 @@ static int eu_try_midexit_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
   int after_blk = (li->latch >= 0) ? li->latch : h;
   int u = ssa_edit_new_block(ctx, after_blk);
 
-  if (!mx_run_trace_ssa(ctx, h, ph, member, &esc, 1, cur_map, map_n,
+  if (!mx_run_trace_ssa(ctx, h, li->single_outside, ph, member, &esc, 1, cur_map, map_n,
                         NULL, NULL, NULL, NULL)) {
     ssa_edit_abort(ctx);
     tcc_free(cur_map);

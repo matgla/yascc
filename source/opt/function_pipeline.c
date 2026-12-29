@@ -438,7 +438,7 @@ static void run_early_ssa_stage(TCCIRState *ir)
       did_any_unroll = 1;
       DUMP_IR_AFTER_PASS(ir, "ssa:early_unroll");
       ir->clt_done = 0;
-      tcc_ir_opt_run_ssa_early(ir, cfg, ssa);
+      tcc_ir_opt_run_ssa_early_interlevel(ir, cfg, ssa);
       cfg = ssa->cfg;
     }
   }

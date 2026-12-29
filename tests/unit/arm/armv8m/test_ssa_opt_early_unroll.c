@@ -470,3 +470,157 @@ UT_TEST(test_ssa_early_unroll_thread_leaving_backedge)
   eu_free_ctx(ctx, ir);
   return 0;
 }
+
+/* 7. Mid-exit loop whose outside entry has 2 successors (preheader split ph >= nb). */
+UT_TEST(test_ssa_early_unroll_midexit_split_preheader)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 16;
+
+  /* B0 [0..5]: t0 = 2; t1 = 0; V0 = 0; t2 = P0; CMP t2, #0; JUMPIF != 7 (B2 header)
+   * B1 [6..6]: RETURN t1
+   * B2 [7..12]: i(t3) = phi(B0:t0, B3:t10); acc(t4) = phi(B0:t1, B3:t8);
+   *             t5 = t2 + t3; t6 = *t5; t7 = t4 << 8; t8 = t7 | t6;
+   *             CMP t3, V0; JUMPIF == 15 (B4)
+   * B3 [13..14]: t10 = t3 - 1; JUMP 7
+   * B4 [15..15]: RETURN t8 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(0), eu_imm(2), IROP_NONE);             /* 0 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(1), eu_imm(0), IROP_NONE);             /* 1 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, utb_var(0, I32), eu_imm(0), IROP_NONE);       /* 2 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(2), utb_param(0, I32), IROP_NONE);     /* 3 */
+  eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, eu_tmp(2), eu_imm(0));                /* 4 */
+  eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(7), eu_imm(UT_NE), IROP_NONE);         /* 5 */
+  eu_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, eu_tmp(1), IROP_NONE);        /* 6 (B1) */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(5), eu_tmp(2), eu_tmp(3));                /* 7 (B2) */
+  eu_add_raw(ir, TCCIR_OP_LOAD, eu_tmp(6), eu_tmp_deref(5), IROP_NONE);         /* 8 */
+  eu_add_raw(ir, TCCIR_OP_SHL, eu_tmp(7), eu_tmp(4), eu_imm(8));                /* 9 */
+  eu_add_raw(ir, TCCIR_OP_OR, eu_tmp(8), eu_tmp(7), eu_tmp(6));                 /* 10 */
+  eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, eu_tmp(3), utb_var(0, I32));          /* 11 */
+  eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(15), eu_imm(UT_EQ), IROP_NONE);        /* 12 */
+  eu_add_raw(ir, TCCIR_OP_SUB, eu_tmp(10), eu_tmp(3), eu_imm(1));               /* 13 (B3) */
+  eu_add_raw(ir, TCCIR_OP_JUMP, eu_imm(7), IROP_NONE, IROP_NONE);               /* 14 */
+  eu_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, eu_tmp(8), IROP_NONE);        /* 15 (B4) */
+  ir->compact_instructions[7].is_jump_target = 1;
+  ir->compact_instructions[15].is_jump_target = 1;
+
+  IRSSAState *ssa = NULL;
+  IRCFG *cfg = NULL;
+  IRSSAOptCtx *ctx = eu_make_ctx(ir, &ssa, &cfg);
+  int preds[2] = {cfg->instr_to_block[0], cfg->instr_to_block[14]};
+  int32_t ivs[2] = {eu_tvr(0), eu_tvr(10)};
+  int32_t avs[2] = {eu_tvr(1), eu_tvr(8)};
+  eu_add_phi(ssa, cfg->instr_to_block[7], eu_tvr(3), ivs, preds, 2);
+  eu_add_phi(ssa, cfg->instr_to_block[7], eu_tvr(4), avs, preds, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  UT_ASSERT(ssa_opt_early_unroll_ssa(ctx) > 0);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  UT_ASSERT_EQ(eu_has_reachable_cycle(ctx->cfg), 0);
+  UT_ASSERT_EQ(eu_count_reachable_op(ctx, TCCIR_OP_LOAD), 3);
+
+  eu_free_ctx(ctx, ir);
+  return 0;
+}
+
+static void eu_add_raw4(TCCIRState *ir, TccIrOp op, IROperand d, IROperand s1,
+                        IROperand s2, IROperand s3)
+{
+  eu_add_raw(ir, op, d, s1, s2);
+  tcc_ir_pool_add(ir, s3);
+}
+
+/* 8. Inter-level SSA slot forwarding & dead stack store elimination between unroll rounds:
+ * inner loop writes row[j] via STORE_INDEXED (base=stack(-16), idx=j, scale=2), outer body
+ * reads StackLoc(-16) and StackLoc(-12) (requiring stack_deref_fold in SM_EARLY). */
+UT_TEST(test_ssa_early_unroll_interlevel_slot_fwd)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 20;
+  IROperand row_addr = irop_make_stackoff(-1, -16, 0, 0, I32);
+  IROperand slot0 = irop_make_stackoff(-1, -16, 1, 0, I32);
+  IROperand slot1 = irop_make_stackoff(-1, -12, 1, 0, I32);
+
+  /* B0 [0..2]: t0 = 0; t1 = 0; NOP
+   * B1 [3..4]: i(t2) = phi(B0:t0, B5:t16); s(t3) = phi(B0:t1, B5:t15);
+   *            CMP t2, #2; JUMPIF >= 20 (B6)
+   * B2 [5..6]: t8 = 0; NOP
+   * B3 [7..8]: j(t9) = phi(B2:t8, B4:t13); CMP t9, #2; JUMPIF >= 13 (B5)
+   * B4 [9..12]: t12 = t2 + t9; STORE_INDEXED row_addr, t12, t9, #2;
+   *             t13 = t9 + 1; JUMP 7
+   * B5 [13..19]: t14 = LOAD slot0; t17 = LOAD slot1; t18 = t14 + t17;
+   *              t15 = t3 + t18; t16 = t2 + 1; JUMP 3
+   * B6 [20..20]: RETURN t3 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(0), eu_imm(0), IROP_NONE);             /* 0 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(1), eu_imm(0), IROP_NONE);             /* 1 */
+  eu_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);                /* 2 */
+  eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, eu_tmp(2), eu_imm(2));                /* 3 (B1) */
+  eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(19), eu_imm(UT_GE), IROP_NONE);        /* 4 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(8), eu_imm(0), IROP_NONE);             /* 5 (B2) */
+  eu_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);                /* 6 */
+  eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, eu_tmp(9), eu_imm(2));                /* 7 (B3) */
+  eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(13), eu_imm(UT_GE), IROP_NONE);        /* 8 */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(12), eu_tmp(2), eu_tmp(9));               /* 9 (B4) */
+  eu_add_raw4(ir, TCCIR_OP_STORE_INDEXED, row_addr, eu_tmp(12), eu_tmp(9), eu_imm(2)); /* 10 */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(13), eu_tmp(9), eu_imm(1));               /* 11 */
+  eu_add_raw(ir, TCCIR_OP_JUMP, eu_imm(7), IROP_NONE, IROP_NONE);               /* 12 */
+  eu_add_raw(ir, TCCIR_OP_LOAD, eu_tmp(14), slot0, IROP_NONE);                  /* 13 (B5) */
+  eu_add_raw(ir, TCCIR_OP_LOAD, eu_tmp(17), slot1, IROP_NONE);                  /* 14 */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(18), eu_tmp(14), eu_tmp(17));             /* 15 */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(15), eu_tmp(3), eu_tmp(18));             /* 16 */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(16), eu_tmp(2), eu_imm(1));               /* 17 */
+  eu_add_raw(ir, TCCIR_OP_JUMP, eu_imm(3), IROP_NONE, IROP_NONE);               /* 18 */
+  eu_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, eu_tmp(3), IROP_NONE);        /* 19 (B6) */
+  ir->compact_instructions[3].is_jump_target = 1;
+  ir->compact_instructions[7].is_jump_target = 1;
+  ir->compact_instructions[13].is_jump_target = 1;
+  ir->compact_instructions[19].is_jump_target = 1;
+
+  IRSSAState *ssa = NULL;
+  IRCFG *cfg = NULL;
+  IRSSAOptCtx *ctx = eu_make_ctx(ir, &ssa, &cfg);
+  int out_preds[2] = {cfg->instr_to_block[0], cfg->instr_to_block[13]};
+  int32_t out_i[2] = {eu_tvr(0), eu_tvr(16)};
+  int32_t out_s[2] = {eu_tvr(1), eu_tvr(15)};
+  eu_add_phi(ssa, cfg->instr_to_block[3], eu_tvr(2), out_i, out_preds, 2);
+  eu_add_phi(ssa, cfg->instr_to_block[3], eu_tvr(3), out_s, out_preds, 2);
+
+  int in_preds[2] = {cfg->instr_to_block[5], cfg->instr_to_block[9]};
+  int32_t in_j[2] = {eu_tvr(8), eu_tvr(13)};
+  eu_add_phi(ssa, cfg->instr_to_block[7], eu_tvr(9), in_j, in_preds, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  TCCState st = {0};
+  TCCState *saved_st = tcc_state;
+  st.optimize = 2;
+  st.opt_const_prop = 1;
+  st.opt_store_load_fwd = 1;
+  st.opt_dce = 1;
+  st.opt_dead_store = 1;
+  tcc_state = &st;
+
+  /* Round 1: unroll inner j loop, then fold STORE_INDEXED -> StackLoc, forward to LOADs, and DSE in SSA. */
+  UT_ASSERT(ssa_opt_early_unroll_ssa(ctx) > 0);
+  tcc_ir_opt_run_ssa_early_interlevel(ir, ctx->cfg, ctx->ssa);
+  ctx->cfg = ctx->ssa->cfg;
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  UT_ASSERT_EQ(eu_count_reachable_op(ctx, TCCIR_OP_STORE_INDEXED), 0);
+  UT_ASSERT_EQ(eu_count_reachable_op(ctx, TCCIR_OP_LOAD), 0);
+  UT_ASSERT_EQ(eu_count_reachable_op(ctx, TCCIR_OP_STORE), 0);
+
+  /* Round 2: unroll outer i loop and fold whole function to constant. */
+  UT_ASSERT(ssa_opt_early_unroll_ssa(ctx) > 0);
+  tcc_ir_opt_run_ssa_early_interlevel(ir, ctx->cfg, ctx->ssa);
+  ctx->cfg = ctx->ssa->cfg;
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  tcc_state = saved_st;
+
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  UT_ASSERT_EQ(eu_has_reachable_cycle(ctx->cfg), 0);
+  UT_ASSERT_EQ(eu_count_reachable_op(ctx, TCCIR_OP_LOAD), 0);
+  UT_ASSERT_EQ(eu_count_reachable_op(ctx, TCCIR_OP_STORE), 0);
+
+  eu_free_ctx(ctx, ir);
+  return 0;
+}

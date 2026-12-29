@@ -407,4 +407,7 @@ void tcc_ir_opt_run_ssa_pipeline(struct TCCIRState *ir, struct IRCFG *cfg,
 /* Run only target-independent scalar/CFG/memory SSA passes (early pre-loop tier). */
 void tcc_ir_opt_run_ssa_early(struct TCCIRState *ir, struct IRCFG *cfg,
                               struct IRSSAState *ssa);
+/* Inter-level early SSA tier run after each early_unroll level (adds stack_deref_fold + copy_fwd). */
+void tcc_ir_opt_run_ssa_early_interlevel(struct TCCIRState *ir, struct IRCFG *cfg,
+                                         struct IRSSAState *ssa);
 

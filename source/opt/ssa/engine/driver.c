@@ -244,10 +244,11 @@ typedef struct SsaPass
 } SsaPass;
 
 enum {
-  SM_MAIN  = 1u << 0,
-  SM_FB    = 1u << 1,
-  SM_BOTH  = SM_MAIN | SM_FB,
-  SM_EARLY = 1u << 2
+  SM_MAIN       = 1u << 0,
+  SM_FB         = 1u << 1,
+  SM_BOTH       = SM_MAIN | SM_FB,
+  SM_EARLY      = 1u << 2,
+  SM_INTERLEVEL = 1u << 3
 };
 
 /* The rerun tracker: a pass that changed nothing cannot change anything until
@@ -284,7 +285,7 @@ static int ssa_run_list(IRSSAOptCtx *ctx, SsaRun *r, const SsaPass *list, int n,
 {
   int changes = 0;
   for (int i = 0; i < n; i++)
-    if ((list[i].modes & mode) && (list[i].modes & req) == req)
+    if ((list[i].modes & mode) && (req == 0 || (list[i].modes & req)))
       changes += ssa_run_one(ctx, r, &list[i]);
   return changes;
 }
@@ -366,9 +367,9 @@ static const SsaPass ssa_passes[] = {
    * belongs to the heavy tier alongside unrolling/LICM/IV-strength-red. */
   P(dead_loop, SG_O2, SM_MAIN, "ssa:dead_loop", ssa_opt_dead_loop),
   P(decrement_to_zero, SG_O1, SM_MAIN, "ssa:decrement_to_zero", ssa_opt_decrement_to_zero_ssa),
-  P(stack_deref_fold, SG_O1, SM_BOTH, "ssa:stack_deref_fold", ssa_opt_stack_deref_fold),
+  P(stack_deref_fold, SG_O1, SM_BOTH | SM_INTERLEVEL, "ssa:stack_deref_fold", ssa_opt_stack_deref_fold),
   /* After stack_deref_fold: a field read through `t1 = &t0` is a StackLoc only now. */
-  P(copy_fwd, SG_O1_SLFWD, SM_BOTH, "ssa:copy_fwd", ssa_opt_copy_fwd),
+  P(copy_fwd, SG_O1_SLFWD, SM_BOTH | SM_INTERLEVEL, "ssa:copy_fwd", ssa_opt_copy_fwd),
   P(load_combine, SG_O2, SM_BOTH | SM_EARLY, "ssa:load_combine", ssa_opt_load_combine),
   P(deref_indexed, SG_O1, SM_BOTH, "ssa:deref_indexed", ssa_opt_deref_indexed),
   P(orphan_cmp, SG_ALWAYS, SM_MAIN | SM_EARLY, "ssa:orphan_cmp", ssa_run_orphan_cmp),
@@ -475,7 +476,7 @@ int tcc_ir_ssa_opt_run(IRSSAOptCtx *ctx)
   return total;
 }
 
-void tcc_ir_opt_run_ssa_early(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
+static void ssa_run_early_impl(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa, uint8_t req)
 {
   IRSSAOptCtx ssa_opt_ctx;
   const int has_promotable = (ssa && ssa->is_promotable != NULL);
@@ -489,9 +490,19 @@ void tcc_ir_opt_run_ssa_early(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
   ssa_opt_ctx.is_early = 1;
   do {
     iteration++;
-    changes = ssa_run_list(&ssa_opt_ctx, &r, ssa_passes, SSA_COUNTOF(ssa_passes), mode, SM_EARLY);
+    changes = ssa_run_list(&ssa_opt_ctx, &r, ssa_passes, SSA_COUNTOF(ssa_passes), mode, req);
   } while (changes > 0 && iteration < 3);
   tcc_ir_ssa_opt_free(&ssa_opt_ctx);
+}
+
+void tcc_ir_opt_run_ssa_early(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
+{
+  ssa_run_early_impl(ir, cfg, ssa, SM_EARLY);
+}
+
+void tcc_ir_opt_run_ssa_early_interlevel(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
+{
+  ssa_run_early_impl(ir, cfg, ssa, SM_EARLY | SM_INTERLEVEL);
 }
 
 int tcc_ir_ssa_opt_run_target(IRSSAOptCtx *ctx)
