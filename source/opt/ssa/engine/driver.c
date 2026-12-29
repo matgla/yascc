@@ -179,6 +179,7 @@ enum
   SSA_SLOT_slot_const,
   SSA_SLOT_diamond_store_fwd,
   SSA_SLOT_const_string_fold,
+  SSA_SLOT_mem_inline,
   SSA_SLOT_bitop_const_fold,
   SSA_SLOT_ptr_store_dse,
   SSA_SLOT_ptr_silent_store,
@@ -298,6 +299,26 @@ static int ssa_run_target_gens(IRSSAOptCtx *ctx)
   return ssa_opt_run_gens(ctx, target_gens, target_gen_count);
 }
 
+static int ssa_run_mem_inline(IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  if (!ir || !ctx->ssa)
+    return 0;
+  int next_pos = TCCIR_DECODE_VREG_TYPE(ctx->ssa->next_ssa_vreg) == TCCIR_VREG_TYPE_TEMP
+                     ? TCCIR_DECODE_VREG_POSITION(ctx->ssa->next_ssa_vreg)
+                     : ctx->ssa->next_ssa_vreg;
+  if (ir->next_temporary_variable < next_pos)
+    ir->next_temporary_variable = next_pos;
+  int ch = tcc_ir_opt_mem_inline_cfg(ir, ctx->cfg);
+  if (ch > 0)
+  {
+    if (ir->next_temporary_variable > next_pos)
+      ctx->ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+    tcc_ir_ssa_opt_rebuild(ctx);
+  }
+  return ch;
+}
+
 #define P(slot, gate, modes, nm, f) { SSA_SLOT_##slot, gate, modes, nm, f }
 
 /* Unified SSA optimization schedule: SM_MAIN runs on bodies with promoted
@@ -317,6 +338,7 @@ static const SsaPass ssa_passes[] = {
   P(slot_const, SG_O1_SLFWD, SM_BOTH | SM_EARLY, "ssa:slot_const", ssa_opt_slot_const),
   P(diamond_store_fwd, SG_ALWAYS, SM_BOTH | SM_EARLY, "ssa:diamond_store_fwd", ssa_opt_diamond_store_fwd),
   P(const_string_fold, SG_ALWAYS, SM_BOTH | SM_EARLY, "ssa:const_string_fold", tcc_ir_ssa_opt_const_string_fold),
+  P(mem_inline, SG_O1, SM_BOTH, "ssa:mem_inline", ssa_run_mem_inline),
   P(bitop_const_fold, SG_ALWAYS, SM_BOTH | SM_EARLY, "ssa:bitop_const_fold", tcc_ir_ssa_opt_bitop_const_fold),
   P(ptr_store_dse, SG_ALWAYS, SM_BOTH | SM_EARLY, "ssa:ptr_store_dse", tcc_ir_ssa_opt_ptr_store_dse),
   P(ptr_silent_store, SG_ALWAYS, SM_BOTH | SM_EARLY, "ssa:ptr_silent_store", tcc_ir_ssa_opt_ptr_silent_store),
@@ -324,7 +346,7 @@ static const SsaPass ssa_passes[] = {
   P(fold, SG_ALWAYS, SM_FB | SM_EARLY, "ssa:fold", ssa_opt_fold),
   P(const_prop_tmp, SG_ALWAYS, SM_FB | SM_EARLY, "ssa:const_prop_tmp", ssa_opt_const_prop_tmp),
   P(branch, SG_ALWAYS, SM_BOTH | SM_EARLY, "ssa:branch", ssa_opt_branch),
-  P(switch_fold, SG_ALWAYS, SM_MAIN | SM_EARLY, "ssa:switch_fold", ssa_opt_switch_fold),
+  P(switch_fold, SG_ALWAYS, SM_BOTH | SM_EARLY, "ssa:switch_fold", ssa_opt_switch_fold),
   P(cmp_eq_prop, SG_ALWAYS, SM_MAIN | SM_EARLY, "ssa:cmp_eq_prop", ssa_opt_cmp_eq_prop),
   P(vrp, SG_VRP, SM_BOTH | SM_EARLY, "ssa:vrp", ssa_opt_vrp),
   P(setif_mask_fold, SG_CONST_PROP, SM_BOTH | SM_EARLY, "ssa:setif_mask_fold", ssa_opt_setif_mask_fold),

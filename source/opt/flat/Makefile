@@ -24,7 +24,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/scalar/var_tmp_fwd.c \
 	source/opt/flat/scalar/const_prop_tmp.c \
 	source/opt/flat/scalar/const_var_prop.c \
-	source/opt/flat/scalar/switch_collapse.c \
 	source/opt/flat/scalar/bitfield.c \
 	source/opt/flat/memory/dse.c \
 	source/opt/flat/memory/param_home_fwd.c \

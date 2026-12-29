@@ -1124,6 +1124,69 @@ UT_TEST(test_branch_return_reuse_decline_o1)
   return 0;
 }
 
+/* CMP + SETIF + single-use copy + TEST_ZERO + JUMPIF fuses to CMP + JUMPIF in SSA. */
+UT_TEST(test_branch_setif_window_fuse)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/3, /*temps=*/4);
+  int icmp = ssa_add_instr3(&c, TCCIR_OP_CMP, UTB_NONE, utb_param(0, I32), utb_imm(5, I32));
+  int iset = ssa_add_instr(&c, TCCIR_OP_SETIF, utb_temp(0, I32), utb_imm(TOK_LT, I32));
+  int icpy = ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(1, I32), utb_temp(0, I32));
+  int itz = ssa_add_instr(&c, TCCIR_OP_TEST_ZERO, UTB_NONE, utb_temp(1, I32));
+  int ijmp = ssa_add_instr(&c, TCCIR_OP_JUMPIF, utb_imm(6, I32), utb_imm(TOK_EQ, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(1, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(0, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_branch(c.ctx);
+  UT_ASSERT(changed > 0);
+  UT_ASSERT_EQ(utb_op(c.ir, icmp), TCCIR_OP_CMP);
+  UT_ASSERT_EQ(utb_op(c.ir, iset), TCCIR_OP_NOP);
+  UT_ASSERT_EQ(utb_op(c.ir, icpy), TCCIR_OP_NOP);
+  UT_ASSERT_EQ(utb_op(c.ir, itz), TCCIR_OP_NOP);
+  UT_ASSERT_EQ(utb_op(c.ir, ijmp), TCCIR_OP_JUMPIF);
+  UT_ASSERT_EQ((int)utb_src1(c.ir, ijmp).u.imm32, TOK_GE);
+
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+/* Uniform-endpoint SWITCH_TABLE with a runtime selector collapses in ssa:switch_fold. */
+UT_TEST(test_switch_fold_collapses_uniform_arms)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/6, /*temps=*/2);
+  int targets[3] = { 1, 2, 3 };
+  TCCIRSwitchTable *tables = tcc_mallocz(sizeof(TCCIRSwitchTable));
+  tables[0].min_val = 0;
+  tables[0].max_val = 2;
+  tables[0].default_target = 4;
+  tables[0].targets = tcc_malloc(sizeof(targets));
+  memcpy(tables[0].targets, targets, sizeof(targets));
+  tables[0].num_entries = 3;
+  c.ir->switch_tables = tables;
+  c.ir->num_switch_tables = 1;
+
+  int isw = ssa_add_instr3(&c, TCCIR_OP_SWITCH_TABLE, UTB_NONE, utb_param(0, I32), utb_imm(0, I32));
+  ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(5, I32), UTB_NONE);
+  ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(5, I32), UTB_NONE);
+  ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(5, I32), UTB_NONE);
+  ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(5, I32), UTB_NONE);
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(42, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_switch_fold(c.ctx);
+  UT_ASSERT(changed > 0);
+  UT_ASSERT(utb_op(c.ir, isw) == TCCIR_OP_NOP || utb_op(c.ir, isw) == TCCIR_OP_JUMP);
+
+  ssa_ctx_free(&c);
+  return 0;
+}
+
 /* ========================================================================
  * Suite registration
  * ======================================================================== */

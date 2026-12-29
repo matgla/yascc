@@ -2486,7 +2486,7 @@ static int sv_operand_kb(SVState *s, const IROperand *op, uint32_t *out_kz, uint
   if (sl < 0 || s->ranges[sl].low32_64)
     return 0;
   uint32_t z = s->ranges[sl].kz, o = s->ranges[sl].ko;
-  if (s->ranges[sl].valid)
+  if (bt == IROP_BTYPE_INT32 && s->ranges[sl].valid)
   {
     uint32_t ro, rz;
     if (sv_range_known_bits(s->ranges[sl].lo, s->ranges[sl].hi, &ro, &rz) &&
@@ -3127,8 +3127,7 @@ static int sv_try_fold_mask_identity(IRSSAOptCtx *ctx, SVState *s, int idx)
         !(dest.btype == IROP_BTYPE_INT32 && sv_operand_range(s, src1, &lo, &hi) &&
           sv_range_known_bits(lo, hi, &ones, &zeros)))
       return 0;
-    uint32_t wmask = sv_kb_width_mask(dest.btype);
-    if (op == TCCIR_OP_AND ? ((~uk & ~zeros) & wmask) != 0 : ((uk & ~ones) & wmask) != 0)
+    if (op == TCCIR_OP_AND ? (~uk & ~zeros) != 0 : (uk & ~ones) != 0)
       return 0;
   }
   sv_rewrite_to_copy(ctx, idx, src1);
@@ -5848,7 +5847,8 @@ int ssa_opt_vrp(IRSSAOptCtx *ctx)
   s.sym_budget = 1024;
   s.cur_cmp = -1;
   s.kb_on = !tcc_ir_opt_pass_disabled("known_bits");
-  s.stack_kb_banned = (ir_opt_fn_features(ir) & IR_FN_IJUMP) != 0;
+  s.stack_kb_banned = (ir_opt_fn_features(ir) & IR_FN_IJUMP) != 0 ||
+                      tcc_ir_frame_shared_with_nested(ir);
   s.term = tcc_mallocz(sizeof(SVTerm) * (size_t)cfg->num_blocks);
   s.temp_cap = ctx->vinfo_cap;
   s.param_cap = ir->next_parameter > 0 ? ir->next_parameter : 0;

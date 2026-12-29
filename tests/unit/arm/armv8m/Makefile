@@ -260,7 +260,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/scalar/narrow_store.c \
 	$(TOP)/source/opt/flat/scalar/self_copy.c \
 	$(TOP)/source/opt/flat/scalar/var_tmp_fwd.c \
-	$(TOP)/source/opt/flat/scalar/switch_collapse.c \
 	$(TOP)/source/opt/flat/fusion/indexed_chain.c \
 	$(TOP)/source/opt/flat/fusion/cmp_imm_swap.c \
 	$(TOP)/source/opt/flat/fusion/pair_reorder.c \
@@ -520,7 +519,6 @@ UT_LOCAL_SRCS := \
 	test_opt_dead_vla.c \
 	test_opt_xform.c \
 	test_op_props.c \
-	test_opt_switch_collapse.c \
 	test_opt_switch_to_data.c \
 	test_opt_region_merge_case.c \
 	test_metamorphic.c \
@@ -1494,6 +1492,7 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/memory/deref_indexed.c \
 	$(TOP)/source/opt/ssa/cfg/guard_collapse.c \
 	$(TOP)/source/opt/ssa/cfg/branch.c \
+	$(TOP)/source/opt/ssa/cfg/switch_fold.c \
 	$(TOP)/source/opt/ssa/cfg/cmp_eq.c \
 	$(TOP)/source/opt/ssa/cfg/dup_diamond.c \
 	$(TOP)/source/opt/ssa/cfg/vrp.c \

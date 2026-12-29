@@ -3598,11 +3598,19 @@ static int lcse_copy_source_load_fwd(IRSSAOptCtx *ctx, int *out_inline_rewrites)
       IRPoolSymref *src_ref = irop_get_symref_ex(ir, fields[fi].src_addr);
       uint32_t sym_flags = (src_ref ? src_ref->flags : 0u) | IRPOOL_SYMREF_LVAL;
       uint32_t pool_idx = tcc_ir_pool_add_symref(ir, fields[fi].sym, new_addend, sym_flags);
+      if (irop_get_btype(addr) == IROP_BTYPE_STRUCT && pool_idx > INT16_MAX)
+        continue;
       IROperand newop = fields[fi].src_addr;
       newop.tag = IROP_TAG_SYMREF;
       newop.is_lval = 1;
-      newop.u.pool_idx = pool_idx;
       newop.btype = irop_get_btype(addr);
+      if (newop.btype == IROP_BTYPE_STRUCT)
+      {
+        newop.u.s.ctype_idx = addr.u.s.ctype_idx;
+        newop.u.s.aux_data = (int16_t)pool_idx;
+      }
+      else
+        newop.u.pool_idx = pool_idx;
       newop.is_unsigned = addr.is_unsigned;
       newop.is_complex = addr.is_complex;
       irop_copy_ldouble(&newop, addr);

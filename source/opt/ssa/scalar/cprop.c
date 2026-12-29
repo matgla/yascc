@@ -1034,8 +1034,11 @@ static int ssa_opt_symref_operand_cse_rewrite_one(TCCIRState *ir, IRSSAOptCtx *c
     opnd_io->tag = IROP_TAG_VREG;
     opnd_io->is_lval = 1;
     opnd_io->btype = orig.btype;
+    if (orig.btype == IROP_BTYPE_STRUCT)
+      opnd_io->u.s.ctype_idx = orig.u.s.ctype_idx;
     opnd_io->is_unsigned = orig.is_unsigned;
     opnd_io->is_complex = orig.is_complex;
+    irop_copy_ldouble(opnd_io, orig);
     irop_carry_access_marks(opnd_io, orig);
     irop_set_vreg(opnd_io, pd_vr);
 

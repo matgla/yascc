@@ -226,7 +226,36 @@ static int strcmp_family_eval(const StrFoldCtx *c, int *out_result)
 
 DEFINE_STRFOLD_INT(strcmp, STRBI_STRCMP, strcmp_family_eval(c, &val));
 const StrFoldHandler tcc_strfold_strncmp = {STRBI_STRNCMP, "strncmp", strcmp_can_fold, strcmp_fold};
-const StrFoldHandler tcc_strfold_memcmp = {STRBI_MEMCMP, "memcmp", strcmp_can_fold, strcmp_fold};
+
+static int memcmp1_can_specialize(const StrFoldCtx *c)
+{
+  IROperand arg2;
+  uint64_t n;
+  if (!c->is_valued || tcc_ir_opt_pass_disabled("string_calls"))
+    return 0;
+  return ir_opt_get_call_param_operand(c->ir, c->call_idx, 2, &arg2) &&
+         ir_opt_eval_const_u64(c->ir, arg2, c->call_idx, &n, 0) && n == 1;
+}
+
+static int memcmp_can_fold(const StrFoldCtx *c)
+{
+  return strcmp_can_fold(c) || memcmp1_can_specialize(c);
+}
+
+static int memcmp_fold(StrFoldCtx *c)
+{
+  if (strcmp_fold(c))
+    return 1;
+  if (!memcmp1_can_specialize(c))
+    return 0;
+  ir_opt_nop_call_param(c->ir, c->call_idx, 2);
+  if (!change_callee_sym(c->ir, c->call_idx, "__tcc_memcmp1", VT_INT))
+    return 0;
+  ir_opt_change_call_argc(c->ir, c->call_idx, 2);
+  return 1;
+}
+
+const StrFoldHandler tcc_strfold_memcmp = {STRBI_MEMCMP, "memcmp", memcmp_can_fold, memcmp_fold};
 
 /* ========================================================================
  * memchr

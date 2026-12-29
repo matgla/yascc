@@ -309,8 +309,13 @@ static void canon_loop_header_branches(TCCIRState *ir)
  * the SSA passes do folding that flat passes did afterwards. */
 static void run_ssa_prep_passes(TCCIRState *ir)
 {
-  if (!ir || !tcc_state || TCC_OPT(tcc_state, optimize) < 1 || tcc_ir_opt_pass_disabled("ssa_prep"))
+  if (!ir || !tcc_state || tcc_ir_opt_pass_disabled("ssa_prep"))
     return;
+  if (TCC_OPT(tcc_state, optimize) < 1) {
+    tcc_ir_opt_mem_inline(ir);
+    tcc_ir_opt_compact_nops(ir);
+    return;
+  }
   IROptCtx ctx;
   tcc_ir_opt_ctx_init(&ctx, ir);
   tcc_ir_opt_run_group(&ctx, &ssa_prep_group);
@@ -621,6 +626,7 @@ static void run_early_ssa_post_deconstruct(TCCIRState *ir)
     }
     canon_loop_header_branches(ir);
   }
+  tcc_ir_opt_compact_nops(ir);
 }
 
 static void run_early_ssa_finish_last(TCCIRState *ir, IRCFG **cfgp, IRSSAState **ssap, int *key, int key_n)
@@ -804,26 +810,6 @@ static void run_early_ssa_stage(TCCIRState *ir)
         return;
     }
   }
-}
-
-/* ================================================================== */
-/*  Phase 1: propagation + early CSE                                  */
-/* ================================================================== */
-static void run_propagation_passes(TCCIRState *ir)
-{
-  {
-    IROptCtx prop_ctx;
-    tcc_ir_opt_ctx_init(&prop_ctx, ir);
-    tcc_ir_opt_run_group(&prop_ctx, &propagation_group);
-    tcc_ir_opt_ctx_free(&prop_ctx);
-  }
-  dbg_scan_overlap(ir, "P1-after-prop-group");
-
-  tcc_state->ir_post_float_narrow = 1;
-
-  DUMP_IR_AFTER_PASS(ir, "propagation_group");
-
-  tcc_ir_opt_compact_nops(ir);
 }
 
 /* ================================================================== */
@@ -1344,7 +1330,7 @@ void tcc_ir_opt_run_function_pipeline(TCCIRState *ir, Sym *sym, int func_var,
 
   run_ssa_prep_passes(ir);
   run_early_ssa_stage(ir);
-  run_propagation_passes(ir);
+  tcc_state->ir_post_float_narrow = 1;
   run_dead_store_and_cleanup(ir);
   if (TCC_OPT(tcc_state, optimize) == 0)
     run_o0_post_pipeline_passes(ir);

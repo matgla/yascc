@@ -1070,15 +1070,10 @@ int ssa_opt_slot_const(IRSSAOptCtx *ctx)
   tcc_free(s.barrier);
   tcc_free(s.bad);
   tcc_free(s.w);
-  if (!ir->clt_done && tcc_state && TCC_OPT(tcc_state, opt_const_prop) &&
+  if (!changes && !ir->clt_done && tcc_state && TCC_OPT(tcc_state, opt_const_prop) &&
       !tcc_ir_opt_pass_disabled("const_local_table"))
   {
     ir->clt_done = 1;
-    if (changes > 0)
-    {
-      ssa_opt_rebuild_uses(ctx);
-      changes += ssa_opt_dce_light(ctx);
-    }
     clt_changes = tcc_ir_opt_const_local_table_ssa(ir, ctx->ssa);
     if (clt_changes > 0)
       ssa_opt_rebuild_uses(ctx);

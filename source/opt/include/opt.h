@@ -316,10 +316,11 @@ int tcc_ir_opt_backedge_phi_hoist(struct TCCIRState *ir);
 /* Post-RA: per noreturn callee keep the first guarded call as a shared sink and retarget later guards to it; TCC_NO_ABORT_MERGE disables. */
 int tcc_ir_opt_abort_tail_merge(struct TCCIRState *ir);
 
+struct IRCFG;
 int tcc_ir_opt_mem_inline(struct TCCIRState *ir);
+int tcc_ir_opt_mem_inline_cfg(struct TCCIRState *ir, struct IRCFG *cfg);
 int tcc_ir_opt_escape_copy_call(struct TCCIRState *ir);
 int tcc_ir_opt_switch_to_data(struct TCCIRState *ir);
-int tcc_ir_opt_switch_collapse(struct TCCIRState *ir);
 /* Branches whose one side can only run into __builtin_unreachable fold to the other side. */
 int tcc_ir_opt_unreachable_fold(struct TCCIRState *ir);
 int tcc_ir_opt_uninit_local_ub(struct TCCIRState *ir);

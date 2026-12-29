@@ -1799,6 +1799,8 @@ int tcc_ir_refresh_stale_var_addrtaken(TCCIRState *ir)
     }
     if (dest_read)
       has_live_lea[sp / 8] |= (uint8_t)(1u << (sp % 8));
+    else
+      q->op = TCCIR_OP_NOP;
   }
 
   int cleared = 0;

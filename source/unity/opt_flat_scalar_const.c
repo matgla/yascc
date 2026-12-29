@@ -15,5 +15,3 @@
 #undef USING_GLOBALS
 #include "../opt/flat/scalar/stack_addr_fold.c"
 #undef USING_GLOBALS
-#include "../opt/flat/scalar/switch_collapse.c"
-#undef USING_GLOBALS

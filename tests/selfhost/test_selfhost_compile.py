@@ -369,7 +369,6 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/flat/scalar/self_arith.c",
     "source/opt/flat/scalar/self_copy.c",
     "source/opt/flat/scalar/stack_addr_fold.c",
-    "source/opt/flat/scalar/switch_collapse.c",
     "source/opt/flat/scalar/var_tmp_fwd.c",
     "source/opt/flat/scalar/var_to_tmp.c",
     # source/opt/ra/

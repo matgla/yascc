@@ -218,7 +218,8 @@ static int mi_pieces(int n, int offs[MI_MAX_PIECES], int ws[MI_MAX_PIECES])
 }
 
 /* Recycle call quads where possible; insert bounded local copies or clears after argument evaluation otherwise. */
-static void mi_emit_at(TCCIRState *ir, int slot, int insert, int op, IROperand dest, IROperand src1, IROperand src2)
+static void mi_emit_at(TCCIRState *ir, IRCFG *cfg, int cb, int slot, int insert, int op,
+                       IROperand dest, IROperand src1, IROperand src2)
 {
   IRQuadCompact fresh, *q;
   if (insert)
@@ -235,7 +236,22 @@ static void mi_emit_at(TCCIRState *ir, int slot, int insert, int op, IROperand d
   tcc_ir_iroperand_pool_add(ir, src2);
   tcc_ir_iroperand_pool_add(ir, irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
   if (insert)
+  {
     tcc_ir_insert_instruction_before(ir, slot, q);
+    if (cfg && cb >= 0 && cb < cfg->num_blocks)
+    {
+      int old_end = cfg->blocks[cb].end_idx;
+      cfg->blocks[cb].end_idx = old_end + 1;
+      for (int b = 0; b < cfg->num_blocks; b++)
+      {
+        if (b != cb && cfg->blocks[b].start_idx >= old_end)
+        {
+          cfg->blocks[b].start_idx++;
+          cfg->blocks[b].end_idx++;
+        }
+      }
+    }
+  }
 }
 
 static int mi_result_used(TCCIRState *ir, int ci)
@@ -291,7 +307,7 @@ static int mi_x86_base_ok(IROperand op)
   return irop_get_tag(op) == IROP_TAG_SYMREF;
 }
 
-static int mi_x86_expand_memcpy(TCCIRState *ir, int ci)
+static int mi_x86_expand_memcpy(TCCIRState *ir, IRCFG *cfg, int cb, int ci)
 {
   IROperand dst, src, len;
   if (!ir_opt_get_call_param_operand(ir, ci, 0, &dst) || !ir_opt_get_call_param_operand(ir, ci, 1, &src) ||
@@ -340,7 +356,7 @@ static int mi_x86_expand_memcpy(TCCIRState *ir, int ci)
     IROperand pd = irop_make_vreg(pv, IROP_BTYPE_INT64);
     IROperand ps = *bases[b];
     ps.btype = IROP_BTYPE_INT64;
-    mi_emit_at(ir, at++, 1, TCCIR_OP_LOAD, pd, ps, irop_make_none());
+    mi_emit_at(ir, cfg, cb, at++, 1, TCCIR_OP_LOAD, pd, ps, irop_make_none());
     *bases[b] = pd;
   }
   int tv[2 * MI_X86_COPY_MAX];
@@ -352,24 +368,24 @@ static int mi_x86_expand_memcpy(TCCIRState *ir, int ci)
       tcc_ir_set_llong_type(ir, tv[k]);
     IROperand d = irop_make_vreg(tv[k], bt);
     d.is_unsigned = 1;
-    mi_emit_at(ir, at++, 1, TCCIR_OP_LOAD_INDEXED, d, src, irop_make_imm32(-1, offs[k], IROP_BTYPE_INT32));
+    mi_emit_at(ir, cfg, cb, at++, 1, TCCIR_OP_LOAD_INDEXED, d, src, irop_make_imm32(-1, offs[k], IROP_BTYPE_INT32));
   }
   for (int k = 0; k < np; k++)
   {
     IROperand v = irop_make_vreg(tv[k], ws[k] == 8 ? IROP_BTYPE_INT64 : mi_btype(ws[k]));
     v.is_unsigned = 1;
-    mi_emit_at(ir, at++, 1, TCCIR_OP_STORE_INDEXED, dst, v, irop_make_imm32(-1, offs[k], IROP_BTYPE_INT32));
+    mi_emit_at(ir, cfg, cb, at++, 1, TCCIR_OP_STORE_INDEXED, dst, v, irop_make_imm32(-1, offs[k], IROP_BTYPE_INT32));
   }
   /* `at` is the call now. */
   if (used)
-    mi_emit_at(ir, at, 0, TCCIR_OP_ASSIGN, cd, dst, irop_make_none());
+    mi_emit_at(ir, cfg, cb, at, 0, TCCIR_OP_ASSIGN, cd, dst, irop_make_none());
   else
     ir->compact_instructions[at].op = TCCIR_OP_NOP;
   return 1;
 }
 #endif
 
-static int mi_try_expand(TCCIRState *ir, int ci, int kind, int aligned4)
+static int mi_try_expand(TCCIRState *ir, IRCFG *cfg, int cb, int ci, int kind, int aligned4)
 {
   IROperand dst, p1, p2, src;
   int has1, has2;
@@ -599,14 +615,14 @@ static int mi_try_expand(TCCIRState *ir, int ci, int kind, int aligned4)
             IROperand slot = irop_retype_scalar(src_stk ? src : src_varop, mi_btype(ws[k]));
             slot.is_lval = 1;
             slot.is_unsigned = 1;
-            mi_emit_at(ir, target[pi++], insert, TCCIR_OP_LOAD, d, slot,
+            mi_emit_at(ir, cfg, cb, target[pi++], insert, TCCIR_OP_LOAD, d, slot,
                        irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
           }
           else
           {
             if (!aligned4)
               d.aux |= IROP_AUX_UNDERALIGN;
-            mi_emit_at(ir, target[pi++], insert, TCCIR_OP_LOAD_INDEXED, d, src,
+            mi_emit_at(ir, cfg, cb, target[pi++], insert, TCCIR_OP_LOAD_INDEXED, d, src,
                        irop_make_imm32(-1, offs[k], IROP_BTYPE_INT32));
           }
         }
@@ -619,14 +635,14 @@ static int mi_try_expand(TCCIRState *ir, int ci, int kind, int aligned4)
             IROperand slot = irop_retype_scalar(dst_stk ? dst : dst_varop, mi_btype(ws[k]));
             slot.is_lval = 1;
             slot.is_unsigned = 1;
-            mi_emit_at(ir, target[pi++], insert, TCCIR_OP_STORE, slot, v,
+            mi_emit_at(ir, cfg, cb, target[pi++], insert, TCCIR_OP_STORE, slot, v,
                        irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
           }
           else
           {
             if (!aligned4)
               v.aux |= IROP_AUX_UNDERALIGN;
-            mi_emit_at(ir, target[pi++], insert, TCCIR_OP_STORE_INDEXED, dst, v,
+            mi_emit_at(ir, cfg, cb, target[pi++], insert, TCCIR_OP_STORE_INDEXED, dst, v,
                        irop_make_imm32(-1, offs[k], IROP_BTYPE_INT32));
           }
         }
@@ -645,14 +661,14 @@ static int mi_try_expand(TCCIRState *ir, int ci, int kind, int aligned4)
           IROperand slot = irop_retype_scalar(dst_stk ? dst : dst_varop, mi_btype(ws[k]));
           slot.is_lval = 1;
           slot.is_unsigned = 1;
-          mi_emit_at(ir, target[pi++], insert, TCCIR_OP_STORE, slot, v,
+          mi_emit_at(ir, cfg, cb, target[pi++], insert, TCCIR_OP_STORE, slot, v,
                      irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
         }
         else
         {
           if (!aligned4)
             v.aux |= IROP_AUX_UNDERALIGN;
-          mi_emit_at(ir, target[pi++], insert, TCCIR_OP_STORE_INDEXED, dst, v,
+          mi_emit_at(ir, cfg, cb, target[pi++], insert, TCCIR_OP_STORE_INDEXED, dst, v,
                      irop_make_imm32(-1, offs[k], IROP_BTYPE_INT32));
         }
       }
@@ -663,7 +679,19 @@ static int mi_try_expand(TCCIRState *ir, int ci, int kind, int aligned4)
 
 TCC_DBG_ENV_FLAG(mi_disabled, "TCC_NO_MEM_INLINE")
 
-int tcc_ir_opt_mem_inline(TCCIRState *ir)
+static int mi_block_for_instr(const IRCFG *cfg, int ci)
+{
+  if (!cfg)
+    return -1;
+  /* Scan block bounds directly: prior insertions in the same pass shift
+   * `blocks[b].start_idx/end_idx` live before `instr_to_block` is rebuilt. */
+  for (int b = 0; b < cfg->num_blocks; b++)
+    if (ci >= cfg->blocks[b].start_idx && ci < cfg->blocks[b].end_idx)
+      return b;
+  return -1;
+}
+
+int tcc_ir_opt_mem_inline_cfg(TCCIRState *ir, IRCFG *cfg)
 {
   int changes = 0;
 
@@ -672,6 +700,7 @@ int tcc_ir_opt_mem_inline(TCCIRState *ir)
   if (tcc_state->no_builtin_funcs & NO_BUILTIN_MEMFUNCS)
     return 0;
 
+  int orig_ni = ir->next_instruction_index;
   for (int i = 0; i < ir->next_instruction_index; i++)
   {
     IRQuadCompact *q = &ir->compact_instructions[i];
@@ -686,14 +715,34 @@ int tcc_ir_opt_mem_inline(TCCIRState *ir)
     kind = mi_classify(ir_opt_helper_table_name(callee), &aligned4);
     if (kind == MI_NONE)
       continue;
+    int cb = mi_block_for_instr(cfg, i);
 #ifdef TCC_TARGET_X86_64
-    if (kind == MI_MEMCPY && mi_x86_expand_memcpy(ir, i))
+    if (kind == MI_MEMCPY && mi_x86_expand_memcpy(ir, cfg, cb, i))
     {
       changes++;
       continue;
     }
 #endif
-    changes += mi_try_expand(ir, i, kind, aligned4);
+    changes += mi_try_expand(ir, cfg, cb, i, kind, aligned4);
+  }
+  if (cfg && changes > 0 && ir->next_instruction_index != orig_ni)
+  {
+    int ni = ir->next_instruction_index;
+    tcc_hot_free(cfg->instr_to_block);
+    cfg->instr_to_block = (ni > 0) ? tcc_hot_mallocz(sizeof(ir_block_idx_t) * (size_t)ni) : NULL;
+    cfg->num_instrs = ni;
+    for (int b = 0; b < cfg->num_blocks && cfg->instr_to_block; b++)
+    {
+      int s = cfg->blocks[b].start_idx;
+      int e = cfg->blocks[b].end_idx;
+      for (int k = (s >= 0 ? s : 0); k < e && k < ni; k++)
+        cfg->instr_to_block[k] = (ir_block_idx_t)b;
+    }
   }
   return changes;
+}
+
+int tcc_ir_opt_mem_inline(TCCIRState *ir)
+{
+  return tcc_ir_opt_mem_inline_cfg(ir, NULL);
 }

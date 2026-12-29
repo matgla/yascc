@@ -185,10 +185,10 @@ static int rot_deref_will_fuse(IRSSAOptCtx *ctx, int use_idx, const IRQuadCompac
   if (add_q->op != TCCIR_OP_ADD)
     return 0;
 
-  int is_mem_op = (q->op == TCCIR_OP_LOAD || q->op == TCCIR_OP_STORE);
+  int is_mem_op = (q->op == TCCIR_OP_LOAD || q->op == TCCIR_OP_STORE ||
+                   q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_STORE_INDEXED);
   if (!is_mem_op &&
-      (q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_STORE_INDEXED ||
-       q->op == TCCIR_OP_LOAD_POSTINC || q->op == TCCIR_OP_STORE_POSTINC ||
+      (q->op == TCCIR_OP_LOAD_POSTINC || q->op == TCCIR_OP_STORE_POSTINC ||
        q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF ||
        q->op == TCCIR_OP_FUNCCALLVOID || q->op == TCCIR_OP_FUNCCALLVAL ||
        q->op == TCCIR_OP_RETURNVALUE || q->op == TCCIR_OP_RETURNVOID ||
@@ -219,6 +219,8 @@ static int rot_deref_will_fuse(IRSSAOptCtx *ctx, int use_idx, const IRQuadCompac
     IROperand sh_idx = tcc_ir_op_get_src1(ir, shl_q);
     if (irop_get_tag(sh_amt) != IROP_TAG_IMM32 || sh_amt.is_lval || sh_amt.u.imm32 < 1 || sh_amt.u.imm32 > 3)
       continue;
+    if (rot_lval_is_indirect(sh_idx))
+      return 0;
     if (irop_is_llocal(sh_idx) || (is_mem_op && irop_is_local(sh_idx)))
       continue;
     if (!base_cand.is_lval && !irop_is_llocal(base_cand))
@@ -278,6 +280,24 @@ static int rot_deref_will_fuse(IRSSAOptCtx *ctx, int use_idx, const IRQuadCompac
 static int rot_body_op_blocks(IRSSAOptCtx *ctx, int instr_idx, const IRQuadCompact *q, IROperand op)
 {
   return rot_lval_is_indirect(op) && !rot_deref_will_fuse(ctx, instr_idx, q, op);
+}
+
+/* `mem_inline` lowers `memcpy(ptr, ...)` / `memcpy(..., ptr)` to `#0`-offset
+ * STORE_INDEXED / LOAD_INDEXED; classify its base identically to STORE / LOAD. */
+static int rot_zero_indexed_blocks(IRSSAOptCtx *ctx, int instr_idx, const IRQuadCompact *q)
+{
+  TCCIRState *ir = ctx->ir;
+  if (q->op != TCCIR_OP_LOAD_INDEXED && q->op != TCCIR_OP_STORE_INDEXED)
+    return 0;
+  IROperand idx = tcc_ir_op_get_src2(ir, q);
+  if (idx.is_lval || irop_get_tag(idx) != IROP_TAG_IMM32 || idx.u.imm32 != 0)
+    return 0;
+  IROperand base = (q->op == TCCIR_OP_STORE_INDEXED) ? tcc_ir_op_get_dest(ir, q)
+                                                     : tcc_ir_op_get_src1(ir, q);
+  if (base.is_lval || !irop_has_vreg(base) || irop_is_local(base) || irop_is_llocal(base))
+    return 0;
+  base.is_lval = 1;
+  return rot_body_op_blocks(ctx, instr_idx, q, base);
 }
 
 /* Resolve `op` to a known integer constant on entry to `header` (ignoring
@@ -854,7 +874,8 @@ static int rot_try_one(IRSSAOptCtx *ctx, int header, int latch, uint8_t *in_loop
           (irop_config[q->op].has_src2 && rot_body_op_blocks(ctx, i, q, tcc_ir_op_get_src2(ir, q))) ||
           (q->op == TCCIR_OP_MLA && rot_body_op_blocks(ctx, i, q, tcc_ir_op_get_accum(ir, q))) ||
           ((q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_POSTINC) &&
-           irop_config[q->op].has_dest && rot_body_op_blocks(ctx, i, q, tcc_ir_op_get_dest(ir, q)))) {
+           irop_config[q->op].has_dest && rot_body_op_blocks(ctx, i, q, tcc_ir_op_get_dest(ir, q))) ||
+          rot_zero_indexed_blocks(ctx, i, q)) {
         has_unfused_indirect = 1;
       }
     }

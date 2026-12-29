@@ -2230,6 +2230,516 @@ static OPT_WALK_NOINLINE int ssa_fold_converging_jumpif(IRSSAOptCtx *ctx, int j)
   return 1;
 }
 
+/* ---- SETIF / branch fusion in SSA ---- */
+
+static int ssa_setif_window_cond(TCCIRState *ir, const IRQuadCompact *q)
+{
+  if (q->op == TCCIR_OP_SETIF)
+    return (int)tcc_ir_op_src1_imm(ir, q);
+  if (q->op != TCCIR_OP_SELECT || tcc_ir_barrel_shift_at(ir, q))
+    return -1;
+  IROperand yes = tcc_ir_op_get_src1(ir, q), no = tcc_ir_op_get_src2(ir, q);
+  if (!irop_is_plain_imm(yes) || !irop_is_plain_imm(no))
+    return -1;
+  int64_t y = irop_get_imm64_ex(ir, yes), n = irop_get_imm64_ex(ir, no);
+  int cond = (int)tcc_ir_op_cond_imm(ir, q);
+  if (y == 1 && n == 0)
+    return cond;
+  if (y == 0 && n == 1)
+    return invert_cond_token(cond);
+  return -1;
+}
+
+static int ssa_setif_window_op_ok(TCCIRState *ir, const IRQuadCompact *q)
+{
+  TccIrOp op = q->op;
+  if (op == TCCIR_OP_BLOCK_COPY || op == TCCIR_OP_SWITCH_LOAD)
+    return 0;
+  if (op == TCCIR_OP_ADD || op == TCCIR_OP_SUB) {
+    if (irop_get_btype(tcc_ir_op_get_dest(ir, q)) == IROP_BTYPE_INT64 ||
+        irop_get_btype(tcc_ir_op_get_src1(ir, q)) == IROP_BTYPE_INT64 ||
+        irop_get_btype(tcc_ir_op_get_src2(ir, q)) == IROP_BTYPE_INT64)
+      return 0;
+  }
+  if (ir_op_has(op, IR_HZ_FLAGS_SET) || ir_op_has(op, IR_HZ_FLAGS_READ) ||
+      ir_op_has(op, IR_HZ_BRANCH) || ir_op_has(op, IR_HZ_RETURN) ||
+      ir_op_has(op, IR_HZ_CALL) || ir_op_has(op, IR_HZ_CALL_PARAM) ||
+      ir_op_has(op, IR_HZ_CALL_SEQ) || ir_op_has(op, IR_HZ_ASM) ||
+      ir_op_has(op, IR_HZ_VLA) || ir_op_has(op, IR_HZ_NONLOCAL) ||
+      ir_op_has(op, IR_HZ_CHAIN) || ir_op_has(op, IR_HZ_TRAP) ||
+      ir_op_has(op, IR_HZ_UPDATES_SRC) || ir_op_has(op, IR_HZ_HINT))
+    return 0;
+  return 1;
+}
+
+static int ssa_single_def_single_use_temp(IRSSAOptCtx *ctx, IROperand d, int32_t *out_vr)
+{
+  int32_t vr = irop_get_vreg(d);
+  if (!irop_dest_defines_vreg(d) || vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP ||
+      irop_get_btype(d) == IROP_BTYPE_INT64)
+    return 0;
+  IRLiveInterval *li = tcc_ir_try_get_live_interval(ctx->ir, vr);
+  if (li && (li->addrtaken || li->is_volatile))
+    return 0;
+  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
+  if (!vi || ssa_opt_def_total(vi) != 1 || vi->use_count != 1 || vi->uses[0].kind != SSA_USE_INSTR)
+    return 0;
+  *out_vr = vr;
+  return 1;
+}
+
+static int ssa_next_reads_flags_in_bb(TCCIRState *ir, int after, int end)
+{
+  int k = ir_skip_nops_forward(ir, after + 1, end);
+  if (k >= end)
+    return 0;
+  int op = ir->compact_instructions[k].op;
+  return op == TCCIR_OP_SETIF || op == TCCIR_OP_SELECT || op == TCCIR_OP_JUMPIF;
+}
+
+static int ssa_bool_call_norm(IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  if (!cfg)
+    return 0;
+  int changes = 0;
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    IRBasicBlock *bb = &cfg->blocks[b];
+    for (int ci = bb->start_idx; ci < bb->end_idx; ci++) {
+      IRQuadCompact *cq = &ir->compact_instructions[ci];
+      if (cq->op != TCCIR_OP_FUNCCALLVAL)
+        continue;
+      IROperand cdest = tcc_ir_op_get_dest(ir, cq);
+      int32_t tvr = irop_get_vreg(cdest);
+      if (tvr < 0 || !irop_dest_defines_vreg(cdest) || irop_get_btype(cdest) == IROP_BTYPE_INT64)
+        continue;
+      Sym *callee = irop_get_sym_ex(ir, tcc_ir_op_get_src1(ir, cq));
+      if (!callee || (callee->type.t & VT_BTYPE) != VT_FUNC || !callee->type.ref ||
+          (callee->type.ref->type.t & VT_BTYPE) != VT_BOOL)
+        continue;
+      int i = ir_skip_nops_forward(ir, ci + 1, bb->end_idx);
+      if (i >= bb->end_idx || ir->compact_instructions[i].op != TCCIR_OP_CMP ||
+          tcc_ir_barrel_shift_at(ir, &ir->compact_instructions[i]))
+        continue;
+      IROperand s1 = tcc_ir_op_get_src1(ir, &ir->compact_instructions[i]);
+      IROperand s2 = tcc_ir_op_get_src2(ir, &ir->compact_instructions[i]);
+      if (s1.is_lval || irop_get_vreg(s1) != tvr || irop_get_btype(s1) == IROP_BTYPE_INT64 ||
+          !irop_is_plain_imm(s2) || irop_get_imm64_ex(ir, s2) != 0)
+        continue;
+      int si = ir_skip_nops_forward(ir, i + 1, bb->end_idx);
+      if (si >= bb->end_idx || ir->compact_instructions[si].op != TCCIR_OP_SETIF ||
+          (int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[si]) != TOK_NE ||
+          ssa_next_reads_flags_in_bb(ir, si, bb->end_idx))
+        continue;
+      ir->compact_instructions[si].op = TCCIR_OP_ASSIGN;
+      tcc_ir_set_src1(ir, si, s1);
+      tcc_ir_set_src2_none(ir, si);
+      IRSSAVregInfo *tvi = ssa_opt_vinfo(ctx, tvr);
+      if (tvi)
+        ssa_opt_add_use_instr(tvi, si);
+      ssa_opt_nop_instr(ctx, i);
+      changes++;
+    }
+  }
+  return changes;
+}
+
+static int ssa_setif_xor_invert(IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  if (!cfg)
+    return 0;
+  int changes = 0;
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    IRBasicBlock *bb = &cfg->blocks[b];
+    for (int si = bb->start_idx; si < bb->end_idx; si++) {
+      IRQuadCompact *sq = &ir->compact_instructions[si];
+      if (sq->op != TCCIR_OP_SETIF)
+        continue;
+      int32_t xvr;
+      if (!ssa_single_def_single_use_temp(ctx, tcc_ir_op_get_dest(ir, sq), &xvr))
+        continue;
+      int i = ir_skip_nops_forward(ir, si + 1, bb->end_idx);
+      if (i >= bb->end_idx)
+        continue;
+      IRQuadCompact *xq = &ir->compact_instructions[i];
+      if (xq->op != TCCIR_OP_XOR || tcc_ir_barrel_shift_at(ir, xq))
+        continue;
+      IROperand xd = tcc_ir_op_get_dest(ir, xq);
+      if (!irop_dest_defines_vreg(xd) || irop_get_btype(xd) == IROP_BTYPE_INT64)
+        continue;
+      IROperand s1 = tcc_ir_op_get_src1(ir, xq), s2 = tcc_ir_op_get_src2(ir, xq);
+      if (irop_is_plain_imm(s1) && !irop_is_immediate(s2)) {
+        IROperand tmp = s1;
+        s1 = s2;
+        s2 = tmp;
+      }
+      if (s1.is_lval || irop_get_vreg(s1) != xvr || !irop_is_plain_imm(s2))
+        continue;
+      int64_t mask = irop_get_imm64_ex(ir, s2);
+      if (mask != 0 && mask != 1)
+        continue;
+      IROperand scond = tcc_ir_op_get_src1(ir, sq);
+      int tok = (int)irop_get_imm64_ex(ir, scond);
+      if (mask == 1 && (tok = invert_cond_token(tok)) < 0)
+        continue;
+      IRSSAVregInfo *xvi = ssa_opt_vinfo(ctx, xvr);
+      if (xvi)
+        ssa_opt_remove_use_instr(xvi, i);
+      xq->op = TCCIR_OP_SETIF;
+      tcc_ir_set_dest(ir, i, xd);
+      tcc_ir_set_src1(ir, i, irop_make_imm32(-1, tok, irop_get_btype(scond)));
+      tcc_ir_set_src2_none(ir, i);
+      sq->op = TCCIR_OP_NOP;
+      changes++;
+    }
+  }
+  return changes;
+}
+
+static int ssa_branch_zero_return(IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  if (!cfg || (ir_opt_fn_features(ir) & (IR_FN_IJUMP | IR_FN_SWITCH_TABLE | IR_FN_MAY_BRANCH)))
+    return 0;
+  int n = cfg->num_instrs;
+  int changes = 0;
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    IRBasicBlock *bb = &cfg->blocks[b];
+    int ji = -1;
+    for (int k = bb->end_idx - 1; k >= bb->start_idx; k--)
+      if (ir->compact_instructions[k].op != TCCIR_OP_NOP) {
+        ji = k;
+        break;
+      }
+    if (ji < 0 || ir->compact_instructions[ji].op != TCCIR_OP_JUMPIF)
+      continue;
+    int ti = -1;
+    for (int k = ji - 1; k >= bb->start_idx; k--)
+      if (ir->compact_instructions[k].op != TCCIR_OP_NOP) {
+        ti = k;
+        break;
+      }
+    if (ti < 0)
+      continue;
+    IRQuadCompact *tq = &ir->compact_instructions[ti];
+    if ((tq->op != TCCIR_OP_TEST_ZERO && tq->op != TCCIR_OP_CMP) || tcc_ir_barrel_shift_at(ir, tq))
+      continue;
+    if (tq->op == TCCIR_OP_CMP) {
+      IROperand z = tcc_ir_op_get_src2(ir, tq);
+      if (!irop_is_plain_imm(z) || irop_get_imm64_ex(ir, z) != 0)
+        continue;
+    }
+    IROperand val = tcc_ir_op_get_src1(ir, tq);
+    int bt = irop_get_btype(val);
+    int32_t vr = irop_get_vreg(val);
+    if (!irop_is_vreg_value(val) || vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP ||
+        (bt != IROP_BTYPE_INT32 && bt != IROP_BTYPE_INT16 && bt != IROP_BTYPE_INT8))
+      continue;
+    int si = -1;
+    for (int k = ti - 1; k >= bb->start_idx; k--)
+      if (ir->compact_instructions[k].op != TCCIR_OP_NOP) {
+        si = k;
+        break;
+      }
+    if (si < 0 || ssa_setif_window_cond(ir, &ir->compact_instructions[si]) < 0 ||
+        irop_get_vreg(tcc_ir_op_get_dest(ir, &ir->compact_instructions[si])) != vr)
+      continue;
+    int cond = (int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[ji]);
+    if (cond != TOK_EQ && cond != TOK_NE)
+      continue;
+    int tgt = (int)tcc_ir_op_dest_imm32(ir, &ir->compact_instructions[ji]);
+    int ft = ir_skip_nops_forward(ir, ji + 1, n);
+    int tb = (tgt >= 0 && tgt < n) ? cfg->instr_to_block[tgt] : -1;
+    int fb = (ft >= 0 && ft < n) ? cfg->instr_to_block[ft] : -1;
+    if (tb == fb)
+      continue;
+    int zb = (cond == TOK_EQ) ? tb : fb;
+    if (zb < 0 || zb == b || cfg->blocks[zb].num_preds != 1 || cfg->blocks[zb].preds[0] != b ||
+        (ctx->ssa && ctx->ssa->block_phis && ctx->ssa->block_phis[zb]))
+      continue;
+    int ri = ir_skip_nops_forward(ir, cfg->blocks[zb].start_idx, cfg->blocks[zb].end_idx);
+    if (ri >= cfg->blocks[zb].end_idx || ir->compact_instructions[ri].op != TCCIR_OP_RETURNVALUE)
+      continue;
+    IROperand ret = tcc_ir_op_get_src1(ir, &ir->compact_instructions[ri]);
+    if (!irop_is_vreg_value(ret) || irop_get_vreg(ret) != vr || irop_get_btype(ret) != bt)
+      continue;
+    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
+    if (vi)
+      ssa_opt_remove_use_instr(vi, ri);
+    tcc_ir_set_src1(ir, ri, irop_make_imm32(-1, 0, bt));
+    changes++;
+  }
+  return changes;
+}
+
+static int ssa_setif_window_fuse(IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  if (!cfg)
+    return 0;
+  int changes = 0;
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    IRBasicBlock *bb = &cfg->blocks[b];
+    for (int i = bb->start_idx; i + 1 < bb->end_idx; i++) {
+      if (ir->compact_instructions[i].op != TCCIR_OP_CMP)
+        continue;
+      int si = ir_skip_nops_forward(ir, i + 1, bb->end_idx);
+      if (si >= bb->end_idx)
+        continue;
+      IRQuadCompact *setif_q = &ir->compact_instructions[si];
+      int setif_tok = ssa_setif_window_cond(ir, setif_q);
+      if (setif_tok < 0)
+        continue;
+      int32_t vrs[9];
+      int links[8], nlinks = 0, ti = -1, seen = 0;
+      if (!ssa_single_def_single_use_temp(ctx, tcc_ir_op_get_dest(ir, setif_q), &vrs[0]))
+        continue;
+      int ok = 1;
+      for (int k = si + 1; k < bb->end_idx; k++) {
+        IRQuadCompact *q = &ir->compact_instructions[k];
+        if (q->op == TCCIR_OP_NOP)
+          continue;
+        if (++seen > 32)
+          break;
+        if (q->op == TCCIR_OP_TEST_ZERO || q->op == TCCIR_OP_CMP) {
+          if (tcc_ir_barrel_shift_at(ir, q))
+            break;
+          IROperand s1 = tcc_ir_op_get_src1(ir, q);
+          if (q->op == TCCIR_OP_CMP) {
+            IROperand s2 = tcc_ir_op_get_src2(ir, q);
+            if (!irop_is_plain_imm(s2) || irop_get_imm64_ex(ir, s2) != 0)
+              break;
+          }
+          if (irop_get_vreg(s1) != vrs[nlinks] || s1.is_lval || irop_is_llocal(s1) ||
+              irop_get_btype(s1) == IROP_BTYPE_INT64)
+            break;
+          ti = k;
+          break;
+        }
+        if (q->op == TCCIR_OP_ASSIGN && nlinks < 8) {
+          IROperand s1 = tcc_ir_op_get_src1(ir, q);
+          IROperand d = tcc_ir_op_get_dest(ir, q);
+          int32_t dvr;
+          if (irop_get_vreg(s1) == vrs[nlinks] && !s1.is_lval && !irop_is_llocal(s1) &&
+              irop_get_btype(s1) != IROP_BTYPE_INT64 &&
+              ssa_single_def_single_use_temp(ctx, d, &dvr) && dvr != vrs[nlinks]) {
+            links[nlinks] = k;
+            vrs[++nlinks] = dvr;
+            continue;
+          }
+        }
+        if (!ssa_setif_window_op_ok(ir, q)) {
+          ok = 0;
+          break;
+        }
+      }
+      if (!ok || ti < 0)
+        continue;
+      int ji = ir_skip_nops_forward(ir, ti + 1, bb->end_idx);
+      if (ji >= bb->end_idx || ir->compact_instructions[ji].op != TCCIR_OP_JUMPIF ||
+          ssa_next_reads_flags_in_bb(ir, ji, bb->end_idx))
+        continue;
+      IROperand jsrc1 = tcc_ir_op_get_src1(ir, &ir->compact_instructions[ji]);
+      if (!irop_is_immediate(jsrc1))
+        continue;
+      int jtok = (int)irop_get_imm64_ex(ir, jsrc1);
+      int new_tok = (jtok == TOK_EQ) ? invert_cond_token(setif_tok)
+                  : (jtok == TOK_NE) ? setif_tok : -1;
+      if (new_tok < 0)
+        continue;
+      if ((new_tok == TOK_EQ || new_tok == TOK_NE) &&
+          irop_get_btype(tcc_ir_op_get_src1(ir, &ir->compact_instructions[i])) == IROP_BTYPE_INT64) {
+        int other = 0;
+        for (int k = si + 1; k < ti; k++) {
+          int kop = ir->compact_instructions[k].op;
+          other |= kop != TCCIR_OP_NOP && kop != TCCIR_OP_ASSIGN;
+        }
+        if (other)
+          continue;
+      }
+      tcc_ir_set_src1(ir, ji, irop_make_imm32(-1, new_tok, irop_get_btype(jsrc1)));
+      ssa_opt_nop_instr(ctx, ti);
+      for (int c = nlinks - 1; c >= 0; c--)
+        ssa_opt_nop_instr(ctx, links[c]);
+      ssa_opt_nop_instr(ctx, si);
+      changes++;
+    }
+  }
+  return changes;
+}
+
+static int ssa_remat_annotated(const TCCIRState *ir, const IRQuadCompact *q)
+{
+  if (tcc_ir_opt_pass_disabled("setif_remat_annot_guard"))
+    return 0;
+  return tcc_ir_barrel_shift_at(ir, q) != 0 || tcc_ir_shift64_dead_half_at(ir, q) != 0 ||
+         tcc_ir_zero_half64_at(ir, q) != 0 || tcc_ir_bfi_params_at(ir, q) != 0;
+}
+
+static int ssa_setif_branch_remat(IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  if (!cfg)
+    return 0;
+  int dom_ready = 0;
+  int changes = 0;
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    IRBasicBlock *bb = &cfg->blocks[b];
+    for (int i = bb->start_idx; i + 1 < bb->end_idx; i++) {
+      IRQuadCompact *cq = &ir->compact_instructions[i];
+      if (cq->op != TCCIR_OP_CMP || ssa_remat_annotated(ir, cq))
+        continue;
+      int si = ir_skip_nops_forward(ir, i + 1, bb->end_idx);
+      if (si >= bb->end_idx || ir->compact_instructions[si].op != TCCIR_OP_SETIF ||
+          ssa_next_reads_flags_in_bb(ir, si, bb->end_idx))
+        continue;
+      IROperand sdest = tcc_ir_op_get_dest(ir, &ir->compact_instructions[si]);
+      int32_t sv = irop_get_vreg(sdest);
+      if (sv < 0 || !irop_dest_defines_vreg(sdest) || TCCIR_DECODE_VREG_TYPE(sv) != TCCIR_VREG_TYPE_TEMP ||
+          irop_get_btype(sdest) == IROP_BTYPE_INT64 || tcc_ir_access_is_volatile(ir, sdest))
+        continue;
+      IRSSAVregInfo *svi = ssa_opt_vinfo(ctx, sv);
+      if (!svi || ssa_opt_def_total(svi) != 1 || svi->use_count < 1 || svi->use_count > 8)
+        continue;
+
+      IROperand src1 = tcc_ir_op_get_src1(ir, cq), src2 = tcc_ir_op_get_src2(ir, cq);
+      int nregs = 0;
+      int32_t reg_vr[2] = {-1, -1};
+      int ops_ok = 1;
+      for (int k = 0; k < 2; k++) {
+        IROperand o = k ? src2 : src1;
+        if (irop_is_plain_imm(o))
+          continue;
+        int32_t vr = irop_get_vreg(o);
+        if (vr < 0 || o.is_lval || irop_is_local(o) || irop_is_sym(o) ||
+            TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP) {
+          ops_ok = 0;
+          break;
+        }
+        IRSSAVregInfo *ovi = ssa_opt_vinfo(ctx, vr);
+        if (!ovi || ssa_opt_def_total(ovi) != 1) {
+          ops_ok = 0;
+          break;
+        }
+        reg_vr[nregs++] = vr;
+      }
+      if (!ops_ok || nregs == 0)
+        continue;
+
+      int setif_tok = (int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[si]);
+      int inv_tok = invert_cond_token(setif_tok);
+      int use_idx[8], jmp_idx[8], new_tok[8], nuses = 0;
+      int uses_ok = 1;
+
+      for (int ui = 0; ui < svi->use_count; ui++) {
+        if (svi->uses[ui].kind != SSA_USE_INSTR) {
+          uses_ok = 0;
+          break;
+        }
+        int u = svi->uses[ui].idx;
+        int ub = ssa_block_for_instr(cfg, u);
+        if (ub < 0) {
+          uses_ok = 0;
+          break;
+        }
+        if (ub == b) {
+          if (u <= si) {
+            uses_ok = 0;
+            break;
+          }
+        } else {
+          if (!dom_ready) {
+            tcc_ir_cfg_compute_dominators(cfg);
+            dom_ready = 1;
+          }
+          if (!tcc_ir_cfg_dominates(cfg, b, ub)) {
+            uses_ok = 0;
+            break;
+          }
+        }
+        IRQuadCompact *uq = &ir->compact_instructions[u];
+        if (ssa_remat_annotated(ir, uq)) {
+          uses_ok = 0;
+          break;
+        }
+        if (uq->op == TCCIR_OP_TEST_ZERO) {
+          if (irop_get_vreg(tcc_ir_op_get_src1(ir, uq)) != sv) {
+            uses_ok = 0;
+            break;
+          }
+        } else if (uq->op == TCCIR_OP_CMP) {
+          IROperand a = tcc_ir_op_get_src1(ir, uq), z = tcc_ir_op_get_src2(ir, uq);
+          if (irop_get_vreg(a) != sv || !irop_is_plain_imm(z) || irop_get_imm64_ex(ir, z) != 0) {
+            uses_ok = 0;
+            break;
+          }
+        } else {
+          uses_ok = 0;
+          break;
+        }
+        int uend = cfg->blocks[ub].end_idx;
+        int ji = ir_skip_nops_forward(ir, u + 1, uend);
+        if (ji >= uend || ir->compact_instructions[ji].op != TCCIR_OP_JUMPIF ||
+            ssa_next_reads_flags_in_bb(ir, ji, uend)) {
+          uses_ok = 0;
+          break;
+        }
+        int jt = (int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[ji]);
+        int nt = (jt == TOK_EQ) ? inv_tok : (jt == TOK_NE) ? setif_tok : -1;
+        if (nt < 0) {
+          uses_ok = 0;
+          break;
+        }
+        use_idx[nuses] = u;
+        jmp_idx[nuses] = ji;
+        new_tok[nuses] = nt;
+        nuses++;
+      }
+      if (!uses_ok || nuses == 0)
+        continue;
+
+      int new_base[8];
+      int pool_ok = 1;
+      for (int u = 0; u < nuses; u++) {
+        tcc_ir_pool_ensure(ir, 2);
+        if (ir->iroperand_pool_count + 2 > ir->iroperand_pool_capacity) {
+          pool_ok = 0;
+          break;
+        }
+        new_base[u] = ir->iroperand_pool_count;
+        tcc_ir_pool_add(ir, src1);
+        tcc_ir_pool_add(ir, src2);
+      }
+      if (!pool_ok)
+        continue;
+
+      for (int u = 0; u < nuses; u++) {
+        int ui = use_idx[u];
+        IRQuadCompact *uq = &ir->compact_instructions[ui];
+        IROperand jcond = tcc_ir_op_get_src1(ir, &ir->compact_instructions[jmp_idx[u]]);
+        ssa_opt_remove_use_instr(svi, ui);
+        for (int r = 0; r < nregs; r++) {
+          IRSSAVregInfo *rvi = ssa_opt_vinfo(ctx, reg_vr[r]);
+          if (rvi)
+            ssa_opt_add_use_instr(rvi, ui);
+        }
+        uq->op = TCCIR_OP_CMP;
+        uq->operand_base = new_base[u];
+        tcc_ir_set_src1(ir, jmp_idx[u], irop_make_imm32(-1, new_tok[u], irop_get_btype(jcond)));
+      }
+      ssa_opt_nop_instr(ctx, si);
+      changes++;
+    }
+  }
+  return changes;
+}
+
 /* ---- pass driver ---- */
 
 static int ssa_branch_walk(IRSSAOptCtx *ctx)
@@ -2246,11 +2756,20 @@ static int ssa_branch_walk(IRSSAOptCtx *ctx)
 
 int ssa_opt_branch(IRSSAOptCtx *ctx)
 {
-  int changes = ssa_branch_walk(ctx);
-  changes += ssa_fold_redundant_flag_cmps(ctx);
-  changes += ssa_fold_fp_cmp_chains(ctx);
+  int fold_changes = ssa_branch_walk(ctx);
+  fold_changes += ssa_fold_redundant_flag_cmps(ctx);
+  fold_changes += ssa_fold_fp_cmp_chains(ctx);
+  int fuse_changes = 0;
+  if (!tcc_ir_opt_pass_disabled("setif_fuse") && (!tcc_state || TCC_OPT(tcc_state, opt_const_prop))) {
+    fuse_changes += ssa_bool_call_norm(ctx);
+    fuse_changes += ssa_setif_xor_invert(ctx);
+    fuse_changes += ssa_branch_zero_return(ctx);
+    fuse_changes += ssa_setif_window_fuse(ctx);
+    fuse_changes += ssa_setif_branch_remat(ctx);
+  }
+  int changes = fold_changes + fuse_changes;
   /* Only folding can strand blocks, so only prune when something folded. */
-  if (changes > 0)
+  if (fold_changes > 0)
     changes += ssa_opt_prune_unreachable_phis(ctx);
   return changes;
 }
