@@ -248,6 +248,39 @@ later passes expose aggregates; it is retried here, when those passes run in SSA
     differential fuzz seeds (`0` divergent), x86_64 gate (`+2`, `0` regressed), golden IR (`23/23`), all 12 unit suites (`629` in
     `ssaopt`), frontend, asm and selfhost suites all green.
 
+- **`ssa-mid-dead-stores` (done, `2026-12-29`):** `run_dead_store_and_cleanup` and `late_cleanup_group` are gone; none of `escape_copy_call`,
+  `dead_vla_struct`, `alloca_load_fwd`, `zero_vla`, `slot_const_store_fold`, `dse`, `dead_static_store`, `dead_local_slot`, `dead_lea_store`,
+  `dead_temp_local`, `dead_pre_inf`, `ZZ_dead_init_via_call`, or `ZZ_late_cleanup_1` is dumped between the two SSA forms, and `CONSTRUCTIONS`
+  ratcheted down on `unroll3` at `-O2` (`6 -> 5`). Ablation confirmed every pass in the group paid (`+60` to `+2,900 B`; whole `late_cleanup`
+  `+6,155 / +6,066 / +6,139 B`). Built one unified backward dataflow dead-store pass across CFG blocks (`source/opt/ssa/dce/dead_stores.c`,
+  `dce_unified_dead_stores` + `dce_call_result`, with $O(1)$ hashed/indexed roots and exact elementary byte-interval bitsets) covering anonymous
+  listed and unlisted `StackLoc` frame objects, `TEMP_LOCAL` slots, `VAR` and `PARAM` homes, global symbols/section offsets (including end-of-TU
+  `ir_late_reopt_phase` `tu_no_readers` static globals and block-copy writes), single-def/stable-`PARAM` pointer stores, `BLOCK_COPY`,
+  `memset`/`memcpy`/`memmove`, `pure_via_sret` buffers (refreshing `tcc_ir_analyze_pure_via_sret` on late recompiles), and `FuncWriteSummary`
+  callee must-write kills. Ported order-independent SSA VLA cleanup (`dead_vla_struct`, `alloca_load_fwd`, CFG-aware `zero_vla`) and CFG-aware
+  `dce_dead_pre_inf` (`source/opt/ssa/dce/vla_inf_dce.c`), plus partial constant sub-word store folding (`sc_fold_partial_const_stores` in
+  `ssa:slot_const`); moved `escape_copy_call` behind SSA (keeping it on the `-O0` path for `+0 B` `-O0` parity), kept `global_deref_cse` +
+  `bitfield_unit_narrow` right after `run_early_ssa_stage` so `20040629-1` interprocedural const cascades and main-SSA bitfield GVN both fire,
+  and swept dead address temps via `tcc_ir_dead_def` after pre-SSA `sra` so `param_home_fwd` keeps promoting loop-invariant parameter homes.
+  Deleted 9 flat `.c` files (`flat/memory/{dse,dead_init_via_call,dead_lea_store,dead_local_slot,dead_static_store,dead_temp_local,slot_const_store_fold}.c`,
+  `flat/dce/{dead_vla,zero_vla_elim}.c`) plus their 3 standalone flat unit test files and review cards (~8,565 net LOC removed). Measured against
+  `feat/ssa-mid-propagation` (5,910 files / 23,372 compiles):
+  - **Allocated bytes:** `-O0` `+0 B`, `-O1` `-4,843 B`, `-O2` `-4,814 B`, `-Os` `-4,533 B` (`0` status changes, `706` objects smaller vs `292`
+    larger; cumulative across first 7 tasks: `-O1` `-20,416 B`, `-O2` `-24,513 B`, `-Os` `-20,067 B`). Only 3 files grow by `> 100 B`:
+    `pr86637-2.c` (`+128 B` `-O2`, `+120 B` `-Os`, where `dead_stores.c` preserves non-static global writes `rm`/`qq` entering non-returning
+    infinite loops), `bug_regpair_guard_head_combo.c-O2` (`+112 B`, `-92` QEMU insns), and `335_fuzz_slfwd_lea_deref_offset.c-Os` (`+104 B`,
+    `-6` QEMU insns at `-O2`).
+  - **Executed instructions (QEMU `-O2`, 1,873 IR tests, 204 differing):** `14,465,321 -> 14,482,806` (`+17,485`, `+0.121%`); excluding one
+    extra 8-byte spill in `main()`'s `64 x 64` verification harness of `508_umaal_fusion.c` (`+20,475`, `+1.11%`, all UMAAL helpers
+    byte-identical), net `-2,990` instructions faster across the other 203 differing programs (`641_sret_nrvo_merge` `-1,272`,
+    `976_cmp_imm_adjust` `-899`, `538_const_local_table_zero_fill` `-839`, `977_bfx_of_shift` `-594`, `loop_shapes_s11..s16` `-239..-253` each,
+    `loop_shapes_entry` `-20`).
+  - **Compile cost (`perf stat instructions:u`, 300 IR tests):** `-O0` `-0.35%`, `-O1` `+3.97%`, `-O2` `+3.83%`, `-Os` `+3.79%` (dual-schedule
+    `SM_BOTH` cost until Step 7 drops the second construction).
+  - **Correctness:** `test_qemu.py` (`11,054 passed`) and `test_gcc_torture_ir.py` (`11,309 passed`) with `TCC_TEST_FULL=1`, 4-seed
+    `TCC_SHUFFLE_BLOCKS`, 3,000 O-level differential fuzz seeds (`0` divergent), x86_64 gate (`+2`, `0` regressed), golden IR (`23/23`), all 12
+    unit suites (`643` in `ssaopt`), frontend, asm, review cards, unity manifest, and selfhost suites all green.
+
 ### Step 7: drop the second construction
 
 `run_early_ssa_stage` hands its `cfg` and `ssa` to `tcc_ir_opt_run_ssa_pipeline`; the two schedules (`SM_EARLY`, `SM_MAIN`) become one. The fallback in
