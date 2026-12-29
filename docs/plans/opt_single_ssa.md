@@ -224,6 +224,30 @@ later passes expose aggregates; it is retried here, when those passes run in SSA
   - **Correctness:** 3,000 O-level differential fuzz seeds (`0` divergent), 4-seed `TCC_SHUFFLE_BLOCKS` (`1..4` + `7`), x86_64 gate, golden IR
     (`23/23`), all 12 unit suites, frontend, asm, and selfhost suites all green.
 
+- **`ssa-mid-propagation` (done, `2026-12-29`):** `propagation_group` is gone; none of its twelve names is dumped between the two
+  forms. `global_init`, `symref_prop` and `const_local_table` became `ssa:fold` / `ssa:slot_const` / `ssa:cprop` folds of constant
+  objects; `known_bits` became the known-bits lattice of `ssa:vrp` (32-bit, low-32-of-64, per-block `StackLoc` slots, PHI meet and
+  4-round loop-PHI induction; `fold_zext_imm` in `ssa:fold`); `ptr_local_fwd`, `const_var_prop`, `yf_promote` run in `ssa_prep`, and
+  `tcc_ir_ssa_prepare` refreshes stale `addrtaken` (dropping dead `LEA`s) before every construction. `string_calls` and `mem_inline` run in
+  `ssa_prep` (plus `ssa:mem_inline` in the main schedule, CFG-aware); `switch_collapse` became the uniform-arm collapse of `ssa:switch_fold`
+  (constant PHI inputs compare equal, `SM_FB` too); `setif_fuse` became `ssa:branch` rules; `uninit_ub` moved to the end of `ssa_prep`.
+  `switch_collapse.c` and `known_bits.c` (+ their unit tests and cards) are deleted. Bugs found on the way and fixed: `ssa:vrp` known bits
+  of `_BitInt(8/16)` masks and of frames shared with nested functions; `ssa:rotate` not classifying `#0` `LOAD/STORE_INDEXED` and
+  gathered indices; `STRUCT` `ctype_idx` lost in `cprop`/`load_cse` symref rewrites (x86_64); `ssa:slot_const` running
+  `const_local_table` after a partial rewrite. Executed-instruction regressions it exposed, fixed: `gvn` symbol-address budget
+  ignoring SSA temps past the interval table and hoisting `sym+k` beside a parked `sym` (`940_mem_helpers` spills); `ivsr` making a
+  pointer walk for a scaled access before a mid-loop exit with a register bound (`kernel_eql`, +14%); `ssa:dce` keeping result-less
+  calls to pure helpers (`__aeabi_dadd` in a loop of `338_fuzz`). Measured against `feat/ssa-mid-target` (5,910 files / 23,372 compiles):
+  - **Allocated bytes:** `-O0` `+0 B`, `-O1` `-5,519 B`, `-O2` `-8,390 B`, `-Os` `-5,982 B` (`0` status changes, `598` objects smaller vs
+    `326` larger). Files over `+100 B` are all `-Os` fuzz programs where `ssa_prep` now forwards `&local` stores earlier and the
+    size-tuned register allocator spills one more value (`200_fuzz_nonloop_phi_coalesce` `+316 B` worst; their `-O2` builds shrink).
+  - **Executed instructions (QEMU `-O2`, 1,873 IR tests, 325 differing):** `97,186,505 -> 97,150,447` (`-36,058`, `-0.037%`); largest
+    remaining growth `bug_ll_shift_ptr_clobber` `+486` (`+1.7%`), `940_mem_helpers` `+5,657` (`+0.01%`).
+  - **Compile cost (`perf stat instructions:u`, 300 IR tests):** `-O0` `-0.20%`, `-O1` `+1.22%`, `-O2` `+1.08%`, `-Os` `+1.07%`.
+  - **Correctness:** `test_qemu.py` / `test_gcc_torture_ir.py` with `TCC_TEST_FULL=1`, 4-seed `TCC_SHUFFLE_BLOCKS`, 3,000 O-level
+    differential fuzz seeds (`0` divergent), x86_64 gate (`+2`, `0` regressed), golden IR (`23/23`), all 12 unit suites (`629` in
+    `ssaopt`), frontend, asm and selfhost suites all green.
+
 ### Step 7: drop the second construction
 
 `run_early_ssa_stage` hands its `cfg` and `ssa` to `tcc_ir_opt_run_ssa_pipeline`; the two schedules (`SM_EARLY`, `SM_MAIN`) become one. The fallback in
