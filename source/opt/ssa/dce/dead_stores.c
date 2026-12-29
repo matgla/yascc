@@ -299,6 +299,7 @@ typedef struct SdsRoot
   uint8_t may_ambig;
   uint8_t tu_dead_static;
   uint8_t ptr_is_param;
+  uint8_t has_cand;
   int32_t id;        /* var_pos / param_pos / tl_vr / ptr_root_vr / shndx */
   int32_t idx_vr;    /* SDS_ROOT_PTR: optional runtime index TEMP vreg (-1 for none) */
   int32_t scale;     /* SDS_ROOT_PTR: shift scale for idx_vr */
@@ -343,12 +344,24 @@ typedef struct SdsState
   uint8_t *param_redef;
   uint8_t *param_has_addr;
 
-  /* Fallback slot starts when ir->frame_obj_count == 0 */
-  int32_t *raw_slots;
-  int nraw_slots, raw_slots_cap;
+  /* Bounds for unlisted StackLoc slots (e.g. by-value struct parameter homes) */
+  int64_t unlisted_lo, unlisted_hi;
+  uint8_t has_boundary_addr;
+  uint8_t escape_unlisted_frame;
 
   SdsRoot *roots;
   int nroots, roots_cap;
+  int *root_ht;
+  int ht_cap;
+  int *var_to_root;
+  int *param_to_root;
+  int unlisted_root;
+  int *active_ptr_roots;
+  int nactive_ptr_roots;
+  int *active_global_roots;
+  int nactive_global_roots;
+  int *active_frame_roots;
+  int nactive_frame_roots;
 
   SdsCand *cands;
   int ncands, cands_cap;
@@ -382,70 +395,6 @@ static int sds_op_byte_width(IROperand op)
   return w;
 }
 
-static void sds_raw_slot_note(SdsState *s, int32_t off)
-{
-  for (int i = 0; i < s->nraw_slots; i++)
-    if (s->raw_slots[i] == off)
-      return;
-  if (s->nraw_slots == s->raw_slots_cap) {
-    s->raw_slots_cap = s->raw_slots_cap ? s->raw_slots_cap * 2 : 16;
-    s->raw_slots = tcc_realloc(s->raw_slots, (size_t)s->raw_slots_cap * sizeof(int32_t));
-  }
-  s->raw_slots[s->nraw_slots++] = off;
-}
-
-static void sds_frame_bounds(SdsState *s, int32_t off, int64_t *out_lo, int64_t *out_hi, int *exact_obj)
-{
-  int lo, hi;
-  if (tcc_ir_frame_object_at(s->ir, off, &lo, &hi)) {
-    *out_lo = lo;
-    *out_hi = hi;
-    if (exact_obj) *exact_obj = 1;
-    return;
-  }
-  if (off > INT_MIN && tcc_ir_frame_object_at(s->ir, off - 1, &lo, &hi)) {
-    *out_lo = lo;
-    *out_hi = hi;
-    if (exact_obj) *exact_obj = 1;
-    return;
-  }
-  if (exact_obj) *exact_obj = 0;
-  /* Fallback when frame_objs has no entry (e.g. unit tests): [base, next_higher_slot_or_0). */
-  int32_t base = off;
-  for (int i = 0; i < s->nraw_slots; i++) {
-    if (s->raw_slots[i] <= off && (base == off || s->raw_slots[i] > base)) {
-      if (s->raw_slots[i] <= off)
-        base = base == off ? s->raw_slots[i] : (s->raw_slots[i] > base ? s->raw_slots[i] : base);
-    }
-  }
-  /* Find greatest raw_slot <= off */
-  int have_le = 0;
-  int32_t best_le = off;
-  for (int i = 0; i < s->nraw_slots; i++) {
-    if (s->raw_slots[i] <= off && (!have_le || s->raw_slots[i] > best_le)) {
-      best_le = s->raw_slots[i];
-      have_le = 1;
-    }
-  }
-  if (have_le)
-    base = best_le;
-  int have_gt = 0;
-  int32_t best_gt = 0;
-  for (int i = 0; i < s->nraw_slots; i++) {
-    if (s->raw_slots[i] > base && (!have_gt || s->raw_slots[i] < best_gt)) {
-      best_gt = s->raw_slots[i];
-      have_gt = 1;
-    }
-  }
-  *out_lo = base;
-  if (have_gt)
-    *out_hi = best_gt;
-  else if (base < 0)
-    *out_hi = 0;
-  else
-    *out_hi = (int64_t)base + 64;
-}
-
 static void sds_root_add_pt(SdsRoot *r, int64_t pt)
 {
   for (int i = 0; i < r->npts; i++)
@@ -471,6 +420,47 @@ static void sds_root_note_span(SdsRoot *r, int64_t lo, int64_t hi)
   sds_root_add_pt(r, hi);
 }
 
+static uint32_t sds_hash_root_key(const SdsRoot *p)
+{
+  uint64_t h = (uint64_t)p->kind * 0x9e3779b97f4a7c15ULL;
+  if (p->kind == SDS_ROOT_GLOBAL && !p->has_addr)
+    h ^= (uintptr_t)p->sym * 0xbf58476d1ce4e5b9ULL;
+  else if (p->kind == SDS_ROOT_FRAME && p->sym)
+    h ^= (uintptr_t)p->sym * 0xbf58476d1ce4e5b9ULL;
+  else {
+    h ^= (uint64_t)(uint32_t)p->id * 0xbf58476d1ce4e5b9ULL;
+    h ^= (uint64_t)(uint32_t)p->idx_vr * 0x94d049bb133111ebULL;
+    h ^= (uint64_t)(uint32_t)p->scale * 0x2545f4914f6cdd1dULL;
+    h ^= (uint64_t)p->obj_lo * 0x517cc1b727220a95ULL;
+    h ^= ((uint64_t)p->has_addr << 8) | (uint64_t)p->tu_dead_static;
+  }
+  h ^= h >> 32;
+  return (uint32_t)h;
+}
+
+static int sds_root_key_eq(const SdsRoot *a, const SdsRoot *b)
+{
+  if (a->kind != b->kind)
+    return 0;
+  if (a->kind == SDS_ROOT_TEMPLOCAL)
+    return a->id == b->id;
+  if (a->kind == SDS_ROOT_FRAME) {
+    if (a->sym || b->sym)
+      return a->sym == b->sym;
+    return a->id == b->id && a->obj_lo == b->obj_lo;
+  }
+  if (a->kind == SDS_ROOT_GLOBAL) {
+    if (a->has_addr != b->has_addr)
+      return 0;
+    if (a->has_addr)
+      return a->id == b->id && a->tu_dead_static == b->tu_dead_static;
+    return a->sym == b->sym;
+  }
+  if (a->kind == SDS_ROOT_PTR)
+    return a->id == b->id && a->idx_vr == b->idx_vr && a->scale == b->scale;
+  return 0;
+}
+
 static int sds_add_root(SdsState *s, SdsRoot proto)
 {
   if (s->nroots == s->roots_cap) {
@@ -484,48 +474,115 @@ static int sds_add_root(SdsState *s, SdsRoot proto)
   return idx;
 }
 
+static int sds_find_or_add_hashed_root(SdsState *s, SdsRoot proto)
+{
+  if (s->ht_cap > 0) {
+    uint32_t mask = (uint32_t)s->ht_cap - 1;
+    uint32_t slot = sds_hash_root_key(&proto) & mask;
+    for (;;) {
+      int r = s->root_ht[slot];
+      if (r < 0)
+        break;
+      if (sds_root_key_eq(&s->roots[r], &proto))
+        return r;
+      slot = (slot + 1) & mask;
+    }
+  }
+  int idx = sds_add_root(s, proto);
+  if ((s->nroots + 1) * 2 >= s->ht_cap) {
+    int ncap = s->ht_cap ? s->ht_cap * 2 : 64;
+    while ((s->nroots + 1) * 2 >= ncap)
+      ncap *= 2;
+    tcc_free(s->root_ht);
+    s->root_ht = tcc_malloc((size_t)ncap * sizeof(int));
+    s->ht_cap = ncap;
+    for (int i = 0; i < ncap; i++)
+      s->root_ht[i] = -1;
+    uint32_t mask = (uint32_t)ncap - 1;
+    for (int r = 0; r < s->nroots; r++) {
+      const SdsRoot *rt = &s->roots[r];
+      if (rt->kind == SDS_ROOT_VAR || rt->kind == SDS_ROOT_PARAM ||
+          (rt->kind == SDS_ROOT_FRAME && !rt->sym && rt->id == 1))
+        continue;
+      uint32_t slot = sds_hash_root_key(rt) & mask;
+      while (s->root_ht[slot] >= 0)
+        slot = (slot + 1) & mask;
+      s->root_ht[slot] = r;
+    }
+  } else {
+    uint32_t mask = (uint32_t)s->ht_cap - 1;
+    uint32_t slot = sds_hash_root_key(&s->roots[idx]) & mask;
+    while (s->root_ht[slot] >= 0)
+      slot = (slot + 1) & mask;
+    s->root_ht[slot] = idx;
+  }
+  return idx;
+}
+
 static int sds_get_frame_root(SdsState *s, const Sym *sym, int32_t tl_vr, int32_t off)
 {
   if (!s->allow_frame)
     return -1;
-  if (!sym && tl_vr <= -2 && tl_vr >= -9 && s->ir->frame_obj_count == 0) {
-    for (int i = 0; i < s->nroots; i++)
-      if (s->roots[i].kind == SDS_ROOT_TEMPLOCAL && s->roots[i].id == tl_vr)
-        return i;
+  if (!sym && tl_vr <= -2 && tl_vr >= -9 && s->ir->frame_obj_count == 0 && off == 0) {
     SdsRoot p;
     memset(&p, 0, sizeof(p));
     p.kind = SDS_ROOT_TEMPLOCAL;
     p.id = tl_vr;
     p.obj_lo = -64;
-    p.obj_hi = 64;
-    return sds_add_root(s, p);
+    p.obj_hi = 256;
+    return sds_find_or_add_hashed_root(s, p);
   }
-  int64_t lo = off, hi = (int64_t)off + 8;
-  if (!sym)
-    sds_frame_bounds(s, off, &lo, &hi, NULL);
-  for (int i = 0; i < s->nroots; i++) {
-    if (s->roots[i].kind == SDS_ROOT_FRAME && s->roots[i].sym == sym &&
-        !sym && off >= s->roots[i].obj_lo && off < s->roots[i].obj_hi)
-      return i;
-    if (s->roots[i].kind == SDS_ROOT_FRAME && sym && s->roots[i].sym == sym)
-      return i;
+  if (sym) {
+    SdsRoot p;
+    memset(&p, 0, sizeof(p));
+    p.kind = SDS_ROOT_FRAME;
+    p.sym = sym;
+    p.obj_lo = -256;
+    p.obj_hi = 256;
+    return sds_find_or_add_hashed_root(s, p);
   }
+  if (s->ir->frame_obj_count > 0) {
+    int lo, hi;
+    if (tcc_ir_frame_object_at(s->ir, off, &lo, &hi)) {
+      SdsRoot p;
+      memset(&p, 0, sizeof(p));
+      p.kind = SDS_ROOT_FRAME;
+      p.id = 0;
+      p.obj_lo = lo;
+      p.obj_hi = hi;
+      return sds_find_or_add_hashed_root(s, p);
+    }
+  }
+  /* Unlisted StackLoc (e.g. by-value struct parameter home, or synthetic IR
+   * without frame_objs): one shared root partitioned into exact elementary
+   * byte intervals by sds_root_note_span. */
+  if (s->unlisted_root >= 0)
+    return s->unlisted_root;
   SdsRoot p;
   memset(&p, 0, sizeof(p));
   p.kind = SDS_ROOT_FRAME;
-  p.sym = sym;
-  p.obj_lo = sym ? -256 : lo;
-  p.obj_hi = sym ? 256 : hi;
-  return sds_add_root(s, p);
+  p.id = 1;
+  p.escaped = s->escape_unlisted_frame;
+  p.obj_lo = s->unlisted_lo < off ? s->unlisted_lo : off;
+  p.obj_hi = s->unlisted_hi > (int64_t)off + 8 ? s->unlisted_hi : (int64_t)off + 8;
+  s->unlisted_root = sds_add_root(s, p);
+  return s->unlisted_root;
+}
+
+static int sds_retarget_frame_off(SdsState *s, int r, int64_t off)
+{
+  if (r >= 0 && r < s->nroots && s->roots[r].kind == SDS_ROOT_FRAME &&
+      !s->roots[r].sym && s->ir->frame_obj_count > 0)
+    return sds_get_frame_root(s, NULL, -1, (int32_t)off);
+  return r;
 }
 
 static int sds_get_var_root(SdsState *s, int var_pos)
 {
   if (!s->allow_frame || var_pos < 0 || var_pos >= s->nvar)
     return -1;
-  for (int i = 0; i < s->nroots; i++)
-    if (s->roots[i].kind == SDS_ROOT_VAR && s->roots[i].id == var_pos)
-      return i;
+  if (s->var_to_root[var_pos] >= 0)
+    return s->var_to_root[var_pos];
   IRLiveInterval *li = tcc_ir_get_live_interval(
       s->ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, var_pos));
   int sz = (li && (li->is_llong || li->is_double)) ? 8 : 4;
@@ -535,16 +592,17 @@ static int sds_get_var_root(SdsState *s, int var_pos)
   p.id = var_pos;
   p.obj_lo = 0;
   p.obj_hi = sz;
-  return sds_add_root(s, p);
+  int r = sds_add_root(s, p);
+  s->var_to_root[var_pos] = r;
+  return r;
 }
 
 static int sds_get_param_root(SdsState *s, int param_pos)
 {
   if (!s->allow_frame || s->ir->is_variadic || param_pos < 0 || param_pos >= s->nparam)
     return -1;
-  for (int i = 0; i < s->nroots; i++)
-    if (s->roots[i].kind == SDS_ROOT_PARAM && s->roots[i].id == param_pos)
-      return i;
+  if (s->param_to_root[param_pos] >= 0)
+    return s->param_to_root[param_pos];
   IRLiveInterval *li = param_pos < s->ir->parameters_live_intervals_size
                            ? &s->ir->parameters_live_intervals[param_pos]
                            : NULL;
@@ -555,7 +613,9 @@ static int sds_get_param_root(SdsState *s, int param_pos)
   p.id = param_pos;
   p.obj_lo = 0;
   p.obj_hi = sz;
-  return sds_add_root(s, p);
+  int r = sds_add_root(s, p);
+  s->param_to_root[param_pos] = r;
+  return r;
 }
 
 static void sds_locate_global(TCCIRState *ir, const Sym *sym, int64_t *io_off,
@@ -589,15 +649,6 @@ static int sds_get_global_root(SdsState *s, const Sym *sym, int64_t *io_off)
                      sym->a.tu_no_readers && !(sym->type.t & VT_VOLATILE));
   if (!dead_static)
     sds_locate_global(s->ir, sym, io_off, &shndx, &has_addr);
-  for (int i = 0; i < s->nroots; i++) {
-    if (s->roots[i].kind != SDS_ROOT_GLOBAL)
-      continue;
-    if (has_addr && s->roots[i].has_addr && s->roots[i].id == shndx &&
-        s->roots[i].tu_dead_static == dead_static)
-      return i;
-    if (!has_addr && !s->roots[i].has_addr && s->roots[i].sym == sym)
-      return i;
-  }
   SdsRoot p;
   memset(&p, 0, sizeof(p));
   p.kind = SDS_ROOT_GLOBAL;
@@ -605,15 +656,11 @@ static int sds_get_global_root(SdsState *s, const Sym *sym, int64_t *io_off)
   p.id = shndx;
   p.has_addr = has_addr;
   p.tu_dead_static = (uint8_t)dead_static;
-  return sds_add_root(s, p);
+  return sds_find_or_add_hashed_root(s, p);
 }
 
 static int sds_get_ptr_root(SdsState *s, int32_t root_vr, int32_t idx_vr, int32_t scale)
 {
-  for (int i = 0; i < s->nroots; i++)
-    if (s->roots[i].kind == SDS_ROOT_PTR && s->roots[i].id == root_vr &&
-        s->roots[i].idx_vr == idx_vr && s->roots[i].scale == scale)
-      return i;
   SdsRoot p;
   memset(&p, 0, sizeof(p));
   p.kind = SDS_ROOT_PTR;
@@ -621,7 +668,7 @@ static int sds_get_ptr_root(SdsState *s, int32_t root_vr, int32_t idx_vr, int32_
   p.idx_vr = idx_vr;
   p.scale = scale;
   p.ptr_is_param = (TCCIR_DECODE_VREG_TYPE(root_vr) == TCCIR_VREG_TYPE_PARAM);
-  return sds_add_root(s, p);
+  return sds_find_or_add_hashed_root(s, p);
 }
 
 /* ============================================================================
@@ -673,6 +720,8 @@ static int sds_addr_operand_root(SdsState *s, IROperand op, int64_t *out_off)
     int r = sds_get_global_root(s, sr->sym, &goff);
     if (out_off)
       *out_off = goff;
+    if (r >= 0 && s->roots[r].tu_dead_static)
+      return r;
     return r >= 0 ? SDS_PT_EXT : SDS_PT_AMBIG;
   }
   if (irop_is_local(op) && !op.is_lval && !irop_is_llocal(op)) {
@@ -686,20 +735,35 @@ static int sds_addr_operand_root(SdsState *s, IROperand op, int64_t *out_off)
       } else {
         loff = irop_get_stack_offset(op);
       }
-      if (!lsym && s->ir->frame_obj_count > 0) {
-        int elo, ehi;
-        if (!tcc_ir_frame_addr_extent(ir, (int)loff, &elo, &ehi))
-          return SDS_PT_AMBIG;
-      }
       int r = sds_get_frame_root(s, lsym, vr, (int32_t)loff);
+      if (!lsym && s->ir->frame_obj_count > 0 && loff > INT_MIN) {
+        int blo, bhi;
+        if (tcc_ir_frame_object_at(ir, (int)loff - 1, &blo, &bhi) && bhi == (int)loff) {
+          int sz = tcc_ir_frame_object_size_at(ir, blo);
+          if (!(sz >= 0 && blo + sz < bhi)) {
+            int br = sds_get_frame_root(s, NULL, -1, blo);
+            if (br >= 0)
+              s->roots[br].may_ambig = 1;
+            if (r >= 0 && r != br) {
+              s->roots[r].may_ambig = 1;
+              s->has_boundary_addr = 1;
+            }
+          }
+        }
+      }
       if (out_off)
         *out_off = loff;
       return r >= 0 ? r : SDS_PT_AMBIG;
     }
+    if (vr < 0 && op.is_param) {
+      if (out_off)
+        *out_off = 0;
+      return SDS_PT_EXT;
+    }
     if (vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_VAR) {
       int r = sds_get_var_root(s, TCCIR_DECODE_VREG_POSITION(vr));
       if (out_off)
-        *out_off = irop_get_tag(op) == IROP_TAG_STACKOFF ? irop_get_stack_offset(op) : 0;
+        *out_off = 0;
       return r >= 0 ? r : SDS_PT_AMBIG;
     }
     if (vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_PARAM) {
@@ -718,32 +782,49 @@ static int sds_value_pt(SdsState *s, IROperand op)
   int ar = sds_addr_operand_root(s, op, NULL);
   if (ar != SDS_PT_UNSET)
     return ar;
+  if (irop_is_vreg_value(op)) {
+    int *slot = sds_pt_slot(s, irop_get_vreg(op));
+    return slot ? *slot : SDS_PT_AMBIG;
+  }
   if (op.is_lval)
     return SDS_PT_AMBIG;
   if (irop_is_immediate(op) && !irop_is_sym(op))
     return SDS_PT_UNSET;
-  int32_t vr = irop_get_vreg(op);
-  int *slot = sds_pt_slot(s, vr);
-  return slot ? *slot : SDS_PT_AMBIG;
+  return SDS_PT_AMBIG;
 }
 
 static void sds_escape_root(SdsState *s, int r)
 {
-  if (r < 0 || r >= s->nroots || !sds_is_frame_kind(s->roots[r].kind))
+  if (r < 0 || r >= s->nroots || !sds_is_frame_kind(s->roots[r].kind) || s->roots[r].escaped)
     return;
   s->roots[r].escaped = 1;
-  /* Pointer one past an array without guard byte may reach the object below. */
-  if (s->roots[r].kind == SDS_ROOT_FRAME && !s->roots[r].sym &&
-      s->ir->frame_obj_count > 0 && s->roots[r].obj_lo > INT_MIN) {
-    int blo, bhi;
-    int base = (int)s->roots[r].obj_lo;
-    if (tcc_ir_frame_object_at(s->ir, base - 1, &blo, &bhi) && bhi == base) {
-      int sz = tcc_ir_frame_object_size_at(s->ir, blo);
-      if (!(sz >= 0 && blo + sz < bhi)) {
-        for (int k = 0; k < s->nroots; k++)
-          if (s->roots[k].kind == SDS_ROOT_FRAME && !s->roots[k].sym &&
-              s->roots[k].obj_lo == blo)
-            s->roots[k].escaped = 1;
+  if (s->roots[r].kind == SDS_ROOT_FRAME && !s->roots[r].sym && s->ir->frame_obj_count > 0) {
+    if (s->roots[r].id == 1 && s->has_boundary_addr) {
+      for (int k = 0; k < s->nroots; k++)
+        if (s->roots[k].kind == SDS_ROOT_FRAME && !s->roots[k].sym && s->roots[k].may_ambig)
+          s->roots[k].escaped = 1;
+    } else if (s->roots[r].id == 0) {
+      if (s->roots[r].obj_lo > INT_MIN) {
+        int blo, bhi;
+        int base = (int)s->roots[r].obj_lo;
+        if (tcc_ir_frame_object_at(s->ir, base - 1, &blo, &bhi) && bhi == base) {
+          int sz = tcc_ir_frame_object_size_at(s->ir, blo);
+          if (!(sz >= 0 && blo + sz < bhi)) {
+            int br = sds_get_frame_root(s, NULL, -1, blo);
+            if (br >= 0)
+              s->roots[br].escaped = 1;
+          }
+        }
+      }
+      if (!s->escape_unlisted_frame) {
+        int nlo, nhi;
+        if ((tcc_state && tcc_bounds_checking(tcc_state)) ||
+            (s->roots[r].obj_hi < INT_MAX &&
+             !tcc_ir_frame_object_at(s->ir, (int)s->roots[r].obj_hi, &nlo, &nhi))) {
+          s->escape_unlisted_frame = 1;
+          if (s->unlisted_root >= 0)
+            s->roots[s->unlisted_root].escaped = 1;
+        }
       }
     }
   }
@@ -804,9 +885,9 @@ static int sds_resolve_ptr_exact(SdsState *s, int32_t vr, int *out_root, int64_t
       int64_t foff = 0;
       int fr = sds_addr_operand_root(s, src, &foff);
       if (fr >= 0) {
-        *out_root = fr;
         *out_off = foff + acc;
-        return 1;
+        *out_root = sds_retarget_frame_off(s, fr, *out_off);
+        return *out_root >= 0;
       }
       return 0;
     }
@@ -828,9 +909,9 @@ static int sds_resolve_ptr_exact(SdsState *s, int32_t vr, int *out_root, int64_t
       int64_t foff = 0;
       int fr = sds_addr_operand_root(s, src, &foff);
       if (fr >= 0) {
-        *out_root = fr;
         *out_off = foff + acc;
-        return 1;
+        *out_root = sds_retarget_frame_off(s, fr, *out_off);
+        return *out_root >= 0;
       }
       if (!src.is_lval && !irop_is_local(src) && !irop_is_llocal(src) &&
           irop_get_tag(src) == IROP_TAG_VREG && irop_get_vreg(src) >= 0) {
@@ -848,9 +929,9 @@ static int sds_resolve_ptr_exact(SdsState *s, int32_t vr, int *out_root, int64_t
         int64_t foff = 0;
         int fr = sds_addr_operand_root(s, s1, &foff);
         if (fr >= 0) {
-          *out_root = fr;
           *out_off = foff + acc;
-          return 1;
+          *out_root = sds_retarget_frame_off(s, fr, *out_off);
+          return *out_root >= 0;
         }
         if (irop_is_sym(s1) && !irop_is_local(s1)) {
           IRPoolSymref *sr = irop_get_symref_ex(ir, s1);
@@ -868,6 +949,9 @@ static int sds_resolve_ptr_exact(SdsState *s, int32_t vr, int *out_root, int64_t
         }
       }
     }
+
+    if (dq->op == TCCIR_OP_SELECT)
+      return 0;
 
     /* Any other single-def TEMP (e.g. loaded pointer or call result) is its own pointer root. */
     int *pt = sds_pt_slot(s, vr);
@@ -928,9 +1012,14 @@ static int sds_classify_lval_op(SdsState *s, IROperand op, int width_btype, int 
         return -1;
       *out_root = r;
       if (w <= 0) {
-        int tsz = (width_btype == IROP_BTYPE_STRUCT && op.u.s.ctype_idx > 0)
-                      ? irop_type_size(op)
-                      : 0;
+        int tsz = 0;
+        if (width_btype == IROP_BTYPE_STRUCT) {
+          CType *ct = tcc_ir_pool_get_ctype_ptr(ir, op.u.s.ctype_idx);
+          if (ct) {
+            int al = 0;
+            tsz = type_size(ct, &al);
+          }
+        }
         if (tsz > 0) {
           *out_lo = loff;
           *out_hi = loff + tsz;
@@ -949,9 +1038,8 @@ static int sds_classify_lval_op(SdsState *s, IROperand op, int width_btype, int 
       *out_root = r;
       if (w <= 0)
         return 1;
-      int64_t loff = (irop_get_tag(op) == IROP_TAG_STACKOFF) ? irop_get_stack_offset(op) : 0;
-      *out_lo = loff;
-      *out_hi = loff + w;
+      *out_lo = 0;
+      *out_hi = w;
       return 2;
     }
     if (vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_PARAM) {
@@ -1012,12 +1100,13 @@ static int sds_classify_indexed(SdsState *s, const IRQuadCompact *q, int is_stor
   int64_t foff = 0;
   int fr = sds_addr_operand_root(s, base, &foff);
   if (fr >= 0) {
-    *out_root = fr;
     if (const_idx && w > 0) {
       *out_lo = foff + idx_bytes;
       *out_hi = foff + idx_bytes + w;
-      return 2;
+      *out_root = sds_retarget_frame_off(s, fr, *out_lo);
+      return *out_root >= 0 ? 2 : -1;
     }
+    *out_root = fr;
     return 1;
   }
 
@@ -1191,10 +1280,25 @@ static void sds_gen_classified_read(const SdsState *s, int cls, int r, int64_t l
   }
   const SdsRoot *rt = &s->roots[r];
   if (sds_is_frame_kind(rt->kind)) {
-    if (cls == 2)
+    if (cls == 2) {
       sds_root_set_overlap(rt, lo, hi, live);
-    else
+      if (rt->kind == SDS_ROOT_FRAME && !rt->sym && (lo < rt->obj_lo || hi > rt->obj_hi)) {
+        for (int i = 0; i < s->nactive_frame_roots; i++) {
+          int k = s->active_frame_roots[i];
+          if (k != r)
+            sds_root_set_overlap(&s->roots[k], lo, hi, live);
+        }
+      }
+    } else {
       sds_root_set_all(rt, live);
+      if (rt->kind == SDS_ROOT_FRAME && !rt->sym) {
+        for (int i = 0; i < s->nactive_frame_roots; i++) {
+          int k = s->active_frame_roots[i];
+          if (k != r)
+            sds_root_set_all(&s->roots[k], live);
+        }
+      }
+    }
     if (rt->escaped || rt->may_ambig)
       sds_or_bits(live, s->mask_ptrs_nonparam, s->nwords);
     return;
@@ -1205,10 +1309,9 @@ static void sds_gen_classified_read(const SdsState *s, int cls, int r, int64_t l
     else
       sds_root_set_all(rt, live);
     /* A global with vs without resolved ElfSym address cannot be proven disjoint. */
-    for (int k = 0; k < s->nroots; k++) {
-      if (k == r || s->roots[k].kind != SDS_ROOT_GLOBAL || s->roots[k].tu_dead_static)
-        continue;
-      if (s->roots[k].has_addr != rt->has_addr)
+    for (int i = 0; i < s->nactive_global_roots; i++) {
+      int k = s->active_global_roots[i];
+      if (k != r && s->roots[k].has_addr != rt->has_addr)
         sds_root_set_all(&s->roots[k], live);
     }
     sds_or_bits(live, s->mask_ptrs, s->nwords);
@@ -1220,16 +1323,36 @@ static void sds_gen_classified_read(const SdsState *s, int cls, int r, int64_t l
     else
       sds_root_set_all(rt, live);
     /* Other pointer roots (and runtime-indexed siblings of the same base) may alias. */
-    for (int k = 0; k < s->nroots; k++) {
-      if (k == r || s->roots[k].kind != SDS_ROOT_PTR)
+    for (int i = 0; i < s->nactive_ptr_roots; i++) {
+      int k = s->active_ptr_roots[i];
+      if (k == r)
         continue;
       if (s->roots[k].id == rt->id && s->roots[k].idx_vr == -1 && rt->idx_vr == -1 && cls == 2)
         continue;
       sds_root_set_all(&s->roots[k], live);
     }
     sds_or_bits(live, s->mask_globals, s->nwords);
-    if (!rt->ptr_is_param)
+    if (!rt->ptr_is_param) {
       sds_or_bits(live, s->mask_escaped_frame, s->nwords);
+      sds_or_bits(live, s->mask_ambig_frame, s->nwords);
+    }
+  }
+}
+
+static void sds_note_read_span(SdsState *s, int r, int64_t lo, int64_t hi)
+{
+  if (r < 0 || r >= s->nroots || hi <= lo)
+    return;
+  if (s->roots[r].npts > 0)
+    sds_root_note_span(&s->roots[r], lo, hi);
+  if (s->roots[r].kind == SDS_ROOT_FRAME && !s->roots[r].sym &&
+      (lo < s->roots[r].obj_lo || hi > s->roots[r].obj_hi)) {
+    for (int k = 0; k < s->nroots; k++)
+      if (k != r && s->roots[k].kind == SDS_ROOT_FRAME && !s->roots[k].sym &&
+          s->roots[k].npts > 0 && lo < s->roots[k].obj_hi && hi > s->roots[k].obj_lo)
+        sds_root_note_span(&s->roots[k],
+                           lo > s->roots[k].obj_lo ? lo : s->roots[k].obj_lo,
+                           hi < s->roots[k].obj_hi ? hi : s->roots[k].obj_hi);
   }
 }
 
@@ -1248,6 +1371,7 @@ static void sds_add_cand(SdsState *s, int instr_idx, int root_idx, int64_t lo, i
                            ? s->roots[root_idx].obj_hi
                            : s->roots[root_idx].obj_lo + 4);
   }
+  s->roots[root_idx].has_cand = 1;
   if (s->ncands == s->cands_cap) {
     s->cands_cap = s->cands_cap ? s->cands_cap * 2 : 32;
     s->cands = tcc_realloc(s->cands, (size_t)s->cands_cap * sizeof(SdsCand));
@@ -1324,9 +1448,8 @@ static int sds_transfer_instr(SdsState *s, int i, uint32_t *live, int do_delete)
       int32_t dvr = irop_get_vreg(d);
       if (dvr >= 0 && irop_dest_defines_vreg(d) &&
           TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP) {
-        for (int r = 0; r < s->nroots; r++) {
-          if (s->roots[r].kind != SDS_ROOT_PTR)
-            continue;
+        for (int k = 0; k < s->nactive_ptr_roots; k++) {
+          int r = s->active_ptr_roots[k];
           if (s->roots[r].id == dvr || s->roots[r].idx_vr == dvr)
             sds_root_set_all(&s->roots[r], live);
         }
@@ -1344,15 +1467,13 @@ static int sds_transfer_instr(SdsState *s, int i, uint32_t *live, int do_delete)
         int vp = TCCIR_DECODE_VREG_POSITION(dvr);
         int w = sds_op_byte_width(d);
         if (vt == TCCIR_VREG_TYPE_VAR && vp >= 0 && vp < s->nvar) {
-          for (int r = 0; r < s->nroots; r++)
-            if (s->roots[r].kind == SDS_ROOT_VAR && s->roots[r].id == vp &&
-                w >= (int)s->roots[r].obj_hi)
-              sds_root_clear_covered(&s->roots[r], 0, w, live);
+          int r = s->var_to_root[vp];
+          if (r >= 0 && w >= (int)s->roots[r].obj_hi)
+            sds_root_clear_covered(&s->roots[r], 0, w, live);
         } else if (vt == TCCIR_VREG_TYPE_PARAM && vp >= 0 && vp < s->nparam) {
-          for (int r = 0; r < s->nroots; r++)
-            if (s->roots[r].kind == SDS_ROOT_PARAM && s->roots[r].id == vp &&
-                w >= (int)s->roots[r].obj_hi)
-              sds_root_clear_covered(&s->roots[r], 0, w, live);
+          int r = s->param_to_root[vp];
+          if (r >= 0 && w >= (int)s->roots[r].obj_hi)
+            sds_root_clear_covered(&s->roots[r], 0, w, live);
         }
       }
     }
@@ -1564,7 +1685,9 @@ static int sds_transfer_instr(SdsState *s, int i, uint32_t *live, int do_delete)
       int cls = sds_classify_lval_op(s, op, width_bt, op.is_complex, &r, &lo, &hi);
       int *pt = sds_pt_slot(s, irop_get_vreg(op));
       sds_gen_classified_read(s, cls, r, lo, hi, pt && *pt == SDS_PT_EXT, live);
-      continue;
+      if (irop_is_vreg_value(op) || irop_get_vreg(op) < 0)
+        continue;
+      /* Fall through for pointer dereferences `*V` / `*P` so `V`/`P` itself is marked live! */
     }
 
     /* Plain register read of an address-taken VAR/PARAM reads its home slot! */
@@ -1574,13 +1697,13 @@ static int sds_transfer_instr(SdsState *s, int i, uint32_t *live, int do_delete)
       int vt = TCCIR_DECODE_VREG_TYPE(vr);
       int vp = TCCIR_DECODE_VREG_POSITION(vr);
       if (vt == TCCIR_VREG_TYPE_VAR && vp >= 0 && vp < s->nvar) {
-        for (int r = 0; r < s->nroots; r++)
-          if (s->roots[r].kind == SDS_ROOT_VAR && s->roots[r].id == vp)
-            sds_root_set_all(&s->roots[r], live);
+        int r = s->var_to_root[vp];
+        if (r >= 0)
+          sds_root_set_all(&s->roots[r], live);
       } else if (vt == TCCIR_VREG_TYPE_PARAM && vp >= 0 && vp < s->nparam) {
-        for (int r = 0; r < s->nroots; r++)
-          if (s->roots[r].kind == SDS_ROOT_PARAM && s->roots[r].id == vp)
-            sds_root_set_all(&s->roots[r], live);
+        int r = s->param_to_root[vp];
+        if (r >= 0)
+          sds_root_set_all(&s->roots[r], live);
       }
     }
   }
@@ -1596,13 +1719,13 @@ static int sds_transfer_instr(SdsState *s, int i, uint32_t *live, int do_delete)
       int vt = TCCIR_DECODE_VREG_TYPE(dvr);
       int vp = TCCIR_DECODE_VREG_POSITION(dvr);
       if (vt == TCCIR_VREG_TYPE_VAR && vp >= 0 && vp < s->nvar) {
-        for (int r = 0; r < s->nroots; r++)
-          if (s->roots[r].kind == SDS_ROOT_VAR && s->roots[r].id == vp)
-            sds_root_set_all(&s->roots[r], live);
+        int r = s->var_to_root[vp];
+        if (r >= 0)
+          sds_root_set_all(&s->roots[r], live);
       } else if (vt == TCCIR_VREG_TYPE_PARAM && vp >= 0 && vp < s->nparam) {
-        for (int r = 0; r < s->nroots; r++)
-          if (s->roots[r].kind == SDS_ROOT_PARAM && s->roots[r].id == vp)
-            sds_root_set_all(&s->roots[r], live);
+        int r = s->param_to_root[vp];
+        if (r >= 0)
+          sds_root_set_all(&s->roots[r], live);
       }
     }
   }
@@ -1680,10 +1803,15 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
       ops[nops++] = tcc_ir_op_get_accum(ir, q);
     for (int k = 0; k < nops; k++) {
       IROperand op = ops[k];
-      if (s.allow_frame && ir->frame_obj_count == 0 && irop_is_local(op) &&
-          !irop_is_llocal(op) && !op.is_param && irop_get_vreg(op) == -1 &&
-          irop_get_tag(op) == IROP_TAG_STACKOFF)
-        sds_raw_slot_note(&s, irop_get_stack_offset(op));
+      if (s.allow_frame && irop_is_local(op) &&
+          !irop_is_llocal(op) && !op.is_param && irop_get_vreg(op) < 0 &&
+          irop_get_tag(op) == IROP_TAG_STACKOFF) {
+        int32_t soff = irop_get_stack_offset(op);
+        if ((int64_t)soff - 64 < s.unlisted_lo)
+          s.unlisted_lo = (int64_t)soff - 64;
+        if ((int64_t)soff + 64 > s.unlisted_hi)
+          s.unlisted_hi = (int64_t)soff + 64;
+      }
       int32_t vr = irop_get_vreg(op);
       if (vr < 0)
         continue;
@@ -1721,12 +1849,15 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
   s.pt_tmp = tcc_malloc((size_t)s.ntmp * sizeof(int));
   s.pt_var = tcc_malloc((size_t)s.nvar * sizeof(int));
   s.pt_param = tcc_malloc((size_t)s.nparam * sizeof(int));
+  s.var_to_root = tcc_malloc((size_t)s.nvar * sizeof(int));
+  s.param_to_root = tcc_malloc((size_t)s.nparam * sizeof(int));
+  s.unlisted_root = -1;
   s.param_redef = tcc_mallocz((size_t)s.nparam);
   s.param_has_addr = tcc_mallocz((size_t)s.nparam);
   s.instr_cand = tcc_malloc((size_t)n * sizeof(int));
   for (int i = 0; i < s.ntmp; i++) s.pt_tmp[i] = SDS_PT_UNSET;
-  for (int i = 0; i < s.nvar; i++) s.pt_var[i] = SDS_PT_UNSET;
-  for (int i = 0; i < s.nparam; i++) s.pt_param[i] = SDS_PT_EXT;
+  for (int i = 0; i < s.nvar; i++) { s.pt_var[i] = SDS_PT_UNSET; s.var_to_root[i] = -1; }
+  for (int i = 0; i < s.nparam; i++) { s.pt_param[i] = SDS_PT_EXT; s.param_to_root[i] = -1; }
   for (int i = 0; i < n; i++) s.instr_cand[i] = -1;
 
   /* Scan parameter redefinitions and address-taken parameters. */
@@ -1808,7 +1939,8 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
         if (val < 0 && val != SDS_PT_EXT)
           val = SDS_PT_AMBIG;
       } else if (q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_STORE ||
-                 (q->op == TCCIR_OP_LOAD && !tcc_ir_op_get_src1(ir, q).is_lval)) {
+                 (q->op == TCCIR_OP_LOAD &&
+                  (!tcc_ir_op_get_src1(ir, q).is_lval || irop_is_vreg_value(tcc_ir_op_get_src1(ir, q))))) {
         val = sds_value_pt(&s, tcc_ir_op_get_src1(ir, q));
       } else if (q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB) {
         int p1 = sds_value_pt(&s, tcc_ir_op_get_src1(ir, q));
@@ -1890,7 +2022,7 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
           r = sds_get_param_root(&s, TCCIR_DECODE_VREG_POSITION(svr));
         else
           r = sds_addr_operand_root(&s, op, NULL);
-      } else if (!op.is_lval) {
+      } else if (!op.is_lval || irop_is_vreg_value(op)) {
         r = sds_value_pt(&s, op);
       } else {
         /* op.is_lval: dereference read through pointer does NOT escape the pointer! */
@@ -1908,8 +2040,8 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
       /* Tame propagation into a tracked TEMP or private non-addrtaken VAR */
       int tame = 0;
       if ((q->op == TCCIR_OP_LEA || q->op == TCCIR_OP_ASSIGN ||
-           (q->op == TCCIR_OP_STORE && !tcc_ir_op_dest_is_lval(ir, q)) ||
-           (q->op == TCCIR_OP_LOAD && !op.is_lval) ||
+           (q->op == TCCIR_OP_STORE && irop_dest_defines_vreg(tcc_ir_op_get_dest(ir, q))) ||
+           (q->op == TCCIR_OP_LOAD && (!op.is_lval || irop_is_vreg_value(op))) ||
            q->op == TCCIR_OP_SELECT || q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB) &&
           irop_config[q->op].has_dest) {
         IROperand d = tcc_ir_op_get_dest(ir, q);
@@ -2019,8 +2151,10 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
         /* Only when the updated base register has no uses outside this postinc! */
         int32_t bvr = irop_get_vreg(d);
         int *pt = sds_pt_slot(&s, bvr);
-        if (pt && *pt >= 0 && sds_is_frame_kind(s.roots[*pt].kind) &&
-            !s.roots[*pt].escaped && !sl_temp_has_live_uses(ctx, bvr))
+        if (pt && *pt >= 0 &&
+            ((sds_is_frame_kind(s.roots[*pt].kind) && !s.roots[*pt].escaped) ||
+             (s.roots[*pt].kind == SDS_ROOT_GLOBAL && s.roots[*pt].tu_dead_static)) &&
+            !sl_temp_has_live_uses(ctx, bvr))
           sds_add_cand(&s, i, *pt, 0, 0, SDS_CAND_INSTR, 1, -1);
       }
     }
@@ -2125,11 +2259,36 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
     }
 
     /* Note exact read spans on already-known roots so bit splits cover partial reads. */
+    if (q->op == TCCIR_OP_FUNCCALLVOID || q->op == TCCIR_OP_FUNCCALLVAL) {
+      Sym *callee = tcc_ir_op_src1_sym(ir, q);
+      const char *hname = callee ? ir_opt_helper_table_name(callee) : NULL;
+      IROperand p1, psz;
+      if (hname && ir_opt_is_memcpy_or_memmove_name(hname) &&
+          ir_opt_get_call_param_operand(ir, i, 1, &p1) &&
+          ir_opt_get_call_param_operand(ir, i, 2, &psz) &&
+          irop_get_tag(psz) == IROP_TAG_IMM32) {
+        int sz = (int)irop_get_imm64_ex(ir, psz);
+        int64_t foff = 0;
+        int r = sds_addr_operand_root(&s, p1, &foff);
+        if (r < 0 && irop_get_vreg(p1) >= 0)
+          sds_resolve_ptr_exact(&s, irop_get_vreg(p1), &r, &foff);
+        if (sz > 0 && r >= 0)
+          sds_note_read_span(&s, r, foff, foff + sz);
+      }
+    }
     if (q->op == TCCIR_OP_LOAD_INDEXED) {
       int r = -1;
       int64_t lo = 0, hi = 0;
-      if (sds_classify_indexed(&s, q, 0, &r, &lo, &hi) == 2 && r >= 0 && s.roots[r].npts > 0)
-        sds_root_note_span(&s.roots[r], lo, hi);
+      if (sds_classify_indexed(&s, q, 0, &r, &lo, &hi) == 2)
+        sds_note_read_span(&s, r, lo, hi);
+    } else if (q->op == TCCIR_OP_BLOCK_COPY) {
+      IROperand src = tcc_ir_op_get_src1(ir, q);
+      IROperand sz_op = tcc_ir_op_get_src2(ir, q);
+      int sz = (irop_get_tag(sz_op) == IROP_TAG_IMM32) ? (int)irop_get_imm64_ex(ir, sz_op) : 0;
+      int r = -1;
+      int64_t lo = 0, hi = 0;
+      if (sz > 0 && sds_classify_lval_op(&s, src, IROP_BTYPE_INT8, 0, &r, &lo, &hi) == 2)
+        sds_note_read_span(&s, r, lo, lo + sz);
     }
     IROperand sops[3];
     int nops = dce_collect_src_ops(ir, q, sops);
@@ -2140,9 +2299,8 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
                                                     : irop_get_btype(sops[oi]);
       int r = -1;
       int64_t lo = 0, hi = 0;
-      if (sds_classify_lval_op(&s, sops[oi], wbt, sops[oi].is_complex, &r, &lo, &hi) == 2 &&
-          r >= 0 && s.roots[r].npts > 0)
-        sds_root_note_span(&s.roots[r], lo, hi);
+      if (sds_classify_lval_op(&s, sops[oi], wbt, sops[oi].is_complex, &r, &lo, &hi) == 2)
+        sds_note_read_span(&s, r, lo, hi);
     }
   }
 
@@ -2152,14 +2310,9 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
 
   /* Assign dense bit ranges to roots that have candidate stores (or feed masks). */
   s.nbits = 0;
+  int nact_cand = 0;
   for (int r = 0; r < s.nroots; r++) {
-    int has_cand = 0;
-    for (int c = 0; c < s.ncands; c++)
-      if (s.cands[c].root_idx == r) {
-        has_cand = 1;
-        break;
-      }
-    if (!has_cand) {
+    if (!s.roots[r].has_cand) {
       s.roots[r].bit_base = 0;
       s.roots[r].bit_count = 0;
       continue;
@@ -2174,10 +2327,14 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
     s.roots[r].bit_base = s.nbits;
     s.roots[r].bit_count = bc;
     s.nbits += bc;
+    nact_cand++;
   }
   if (s.nbits == 0)
     goto cleanup;
 
+  s.active_ptr_roots = tcc_malloc((size_t)(nact_cand + 1) * sizeof(int));
+  s.active_global_roots = tcc_malloc((size_t)(nact_cand + 1) * sizeof(int));
+  s.active_frame_roots = tcc_malloc((size_t)(nact_cand + 1) * sizeof(int));
   s.nwords = (s.nbits + 31) / 32;
   for (int r = 0; r < s.nroots; r++) {
     const SdsRoot *rt = &s.roots[r];
@@ -2185,15 +2342,19 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
       continue;
     if (rt->kind == SDS_ROOT_GLOBAL) {
       if (!rt->tu_dead_static) {
+        s.active_global_roots[s.nactive_global_roots++] = r;
         sds_root_set_all(rt, s.mask_globals);
         sds_root_set_all(rt, s.mask_exit);
       }
     } else if (rt->kind == SDS_ROOT_PTR) {
+      s.active_ptr_roots[s.nactive_ptr_roots++] = r;
       sds_root_set_all(rt, s.mask_ptrs);
       if (!rt->ptr_is_param)
         sds_root_set_all(rt, s.mask_ptrs_nonparam);
       sds_root_set_all(rt, s.mask_exit);
     } else if (sds_is_frame_kind(rt->kind)) {
+      if (rt->kind == SDS_ROOT_FRAME && !rt->sym)
+        s.active_frame_roots[s.nactive_frame_roots++] = r;
       if (rt->escaped)
         sds_root_set_all(rt, s.mask_escaped_frame);
       if (rt->may_ambig)
@@ -2312,9 +2473,14 @@ cleanup:
   for (int r = 0; r < s.nroots; r++)
     tcc_free(s.roots[r].pts);
   tcc_free(s.roots);
+  tcc_free(s.root_ht);
+  tcc_free(s.var_to_root);
+  tcc_free(s.param_to_root);
+  tcc_free(s.active_ptr_roots);
+  tcc_free(s.active_global_roots);
+  tcc_free(s.active_frame_roots);
   tcc_free(s.cands);
   tcc_free(s.instr_cand);
-  tcc_free(s.raw_slots);
   tcc_free(s.pt_tmp);
   tcc_free(s.pt_var);
   tcc_free(s.pt_param);

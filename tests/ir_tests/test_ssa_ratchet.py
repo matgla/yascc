@@ -26,13 +26,10 @@ FUNCS = {
                     " for (int i = 0; i < 4; i++) s = s * 3 + u[i]; return s; }",
 }
 LEVELS = ("-O1", "-O2", "-Os")
-CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "unroll1": (2, 3, 2), "unroll2": (2, 4, 2), "unroll3": (2, 6, 2), "unroll_slots": (2, 3, 3)}
+CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "unroll1": (2, 3, 2), "unroll2": (2, 4, 2), "unroll3": (2, 5, 2), "unroll_slots": (2, 3, 3)}
 
 # passes on flat IR between the first SSA form and the last, as -dump-ir-passes=all names them (ZZ*: a group's marker)
 FLAT_MIDDLE = set("""
-ZZ_dead_init_via_call escape_copy_call
-dead_vla_struct alloca_load_fwd zero_vla slot_const_store_fold dse dead_static_store
-dead_local_slot dead_lea_store dead_temp_local dead_pre_inf ZZ_late_cleanup_1
 sret_nrvo
 block_copy_init small_memset_to_store small_global_memset_to_store ssa:mem_init ssa:cfg_cleanup
 ssa:stack_addr_simplify ssa:reroll ssa:licm ssa:licm_global_load ssa:licm_field_ptr

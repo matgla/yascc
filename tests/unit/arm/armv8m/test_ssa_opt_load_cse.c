@@ -1993,5 +1993,46 @@ UT_TEST(test_copy_source_load_fwd_preserves_ldouble_flags)
   return 0;
 }
 
+UT_TEST(test_slot_const_partial_store_fold)
+{
+  setup_tcc_state();
+  tcc_state->opt_redundant_store = 1;
+  ssa_ctx c = ssa_ctx_new(1, 2);
+  int s_word = ssa_add_instr(&c, TCCIR_OP_STORE,
+                             utb_stackoff(-16, 1, 0, 0, I32),
+                             utb_imm(0, I32));
+  int s_b0 = ssa_add_instr(&c, TCCIR_OP_STORE,
+                           utb_stackoff(-16, 1, 0, 0, I8),
+                           utb_imm(2, I8));
+  int s_b1 = ssa_add_instr(&c, TCCIR_OP_STORE,
+                           utb_stackoff(-15, 1, 0, 0, I8),
+                           utb_imm(0x20, I8));
+  int ld = ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(0, I32),
+                         utb_stackoff(-16, 1, 0, 0, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(0, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_slot_const(c.ctx);
+  int op_b0 = utb_op(c.ir, s_b0);
+  int op_b1 = utb_op(c.ir, s_b1);
+  int word_imm = (int)irop_get_imm64_ex(c.ir, utb_src1(c.ir, s_word));
+  int op_ld = utb_op(c.ir, ld);
+  int ld_imm = (int)irop_get_imm64_ex(c.ir, utb_src1(c.ir, ld));
+
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+
+  UT_ASSERT(changed >= 2);
+  UT_ASSERT_EQ(op_b0, TCCIR_OP_NOP);
+  UT_ASSERT_EQ(op_b1, TCCIR_OP_NOP);
+  UT_ASSERT_EQ(word_imm, 0x2002);
+  UT_ASSERT_EQ(op_ld, TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ(ld_imm, 0x2002);
+  return 0;
+}
+
 UT_COVERS("ssa:cmp_loads");
 UT_COVERS("ssa:load_cse");

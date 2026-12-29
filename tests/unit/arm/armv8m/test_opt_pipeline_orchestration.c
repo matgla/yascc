@@ -559,11 +559,6 @@ UT_TEST(test_named_groups_shape)
   UT_ASSERT_EQ(ssa_prep_group.trigger_idx, -1);
   UT_ASSERT(ssa_prep_group.count > 0);
 
-  UT_ASSERT_STREQ(late_cleanup_group.name, "late_cleanup");
-  UT_ASSERT_EQ(late_cleanup_group.max_iterations, 2);
-  UT_ASSERT_EQ(late_cleanup_group.compact_after, 1);
-  UT_ASSERT_EQ(late_cleanup_group.trigger_idx, -1);
-
   return 0;
 }
 

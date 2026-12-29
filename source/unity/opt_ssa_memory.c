@@ -54,6 +54,7 @@
 #include "../opt/ssa/memory/ptr_store_dse.c"
 #undef USING_GLOBALS
 #include "../opt/ssa/memory/slot_const.c"
+#undef SCSF_MAX
 #undef SC_MANY
 #undef SC_MAX_RUN
 #undef SC_MAX_WRITES

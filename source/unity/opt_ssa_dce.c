@@ -28,3 +28,5 @@
 #undef VL_BIT
 #undef VL_CLR
 #undef VL_SET
+#include "../opt/ssa/dce/vla_inf_dce.c"
+#undef USING_GLOBALS

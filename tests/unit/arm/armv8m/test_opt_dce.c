@@ -15,7 +15,6 @@ int tcc_ir_opt_dce(TCCIRState *ir);
 int tcc_ir_opt_useless_function_body(TCCIRState *ir);
 int tcc_ir_opt_noreturn_collapse(TCCIRState *ir);
 int tcc_ir_opt_trap_only_body_suppress(TCCIRState *ir);
-int tcc_ir_opt_zero_vla_elim(TCCIRState *ir);
 int tcc_ir_opt_compact_nops(TCCIRState *ir);
 int tcc_ir_callee_is_noreturn(Sym *callee);
 int tcc_ir_opt_infinite_self_recursion(TCCIRState *ir, Sym *func_sym);
@@ -556,45 +555,6 @@ UT_TEST(test_trap_only_body_suppress)
   UT_ASSERT_EQ(changes, 1);
   UT_ASSERT_EQ(ir->noreturn, 1);
   UT_ASSERT_EQ(ir->leaffunc, 1);
-
-  utb_free(ir);
-  return 0;
-}
-
-/* --------------------------------------------------------- zero vla elim */
-
-UT_TEST(test_zero_vla_elim_immediate_zero)
-{
-  TCCIRState *ir = utb_new();
-  int alloc = emit_vla_alloc(ir, utb_imm(0, I32), utb_imm(4, I32));
-
-  int changes = tcc_ir_opt_zero_vla_elim(ir);
-
-  UT_ASSERT_EQ(changes, 1);
-  UT_ASSERT_EQ(utb_op(ir, alloc), TCCIR_OP_NOP);
-  UT_ASSERT_EQ(utb_assert_wellformed(ir, 16), 0);
-
-  utb_free(ir);
-  return 0;
-}
-
-UT_TEST(test_zero_vla_elim_sp_save_restore_pair)
-{
-  TCCIRState *ir = utb_new();
-  IROperand slot = utb_stackoff(0, 0, 0, 0, I32);
-  int save = emit_vla_sp_save(ir, slot);
-  int restore = emit_vla_sp_restore(ir, slot);
-  utb_emit(ir, TCCIR_OP_RETURNVOID, UTB_NONE, UTB_NONE, UTB_NONE);
-
-  int changes = tcc_ir_opt_zero_vla_elim(ir);
-
-  /* The pass returns a boolean-style 0/1 change indicator, not a per-NOP
-   * count, so a single SAVE/RESTORE pair reports 1 even though both
-   * instructions become NOP. */
-  UT_ASSERT_EQ(changes, 1);
-  UT_ASSERT_EQ(utb_op(ir, save), TCCIR_OP_NOP);
-  UT_ASSERT_EQ(utb_op(ir, restore), TCCIR_OP_NOP);
-  UT_ASSERT_EQ(utb_assert_wellformed(ir, 16), 0);
 
   utb_free(ir);
   return 0;

@@ -255,7 +255,6 @@ UNITY_MEMBERS_opt_flat_dce = \
 	source/opt/flat/dce/compact_nops.c \
 	source/opt/flat/dce/const_return_uninit_elide.c \
 	source/opt/flat/dce/dce.c \
-	source/opt/flat/dce/dead_vla.c \
 	source/opt/flat/dce/infinite_self_recursion.c \
 	source/opt/flat/dce/noreturn_call_epilogue.c \
 	source/opt/flat/dce/noreturn_collapse.c \
@@ -264,8 +263,7 @@ UNITY_MEMBERS_opt_flat_dce = \
 	source/opt/flat/dce/redundant_cmp.c \
 	source/opt/flat/dce/trap_only_body_suppress.c \
 	source/opt/flat/dce/ub_only_body_elide.c \
-	source/opt/flat/dce/uninit_ub.c \
-	source/opt/flat/dce/zero_vla_elim.c
+	source/opt/flat/dce/uninit_ub.c
 UNITY_MEMBERS_opt_flat_fusion = \
 	source/opt/flat/fusion/add_deref_fold.c \
 	source/opt/flat/fusion/and64_narrow.c \
@@ -334,14 +332,7 @@ UNITY_MEMBERS_opt_flat_memory_cse = \
 UNITY_MEMBERS_opt_flat_memory_dse = \
 	source/opt/flat/memory/bitfield_unit_narrow.c \
 	source/opt/flat/memory/byte_store_merge.c \
-	source/opt/flat/memory/dead_init_via_call.c \
-	source/opt/flat/memory/dead_lea_store.c \
-	source/opt/flat/memory/dead_local_slot.c \
-	source/opt/flat/memory/dead_static_store.c \
-	source/opt/flat/memory/dead_temp_local.c \
-	source/opt/flat/memory/dse.c \
 	source/opt/flat/memory/rmw_byte_clear.c \
-	source/opt/flat/memory/slot_const_store_fold.c \
 	source/opt/flat/memory/store_inplace_arith.c
 UNITY_MEMBERS_opt_flat_memory_fwd = \
 	source/opt/flat/memory/param_copy_alias.c \
@@ -391,7 +382,8 @@ UNITY_MEMBERS_opt_ssa_dce = \
 	source/opt/ssa/dce/dead_phi_cycles.c \
 	source/opt/ssa/dce/dead_stores.c \
 	source/opt/ssa/dce/stackloc_stores.c \
-	source/opt/ssa/dce/var_liveness.c
+	source/opt/ssa/dce/var_liveness.c \
+	source/opt/ssa/dce/vla_inf_dce.c
 UNITY_MEMBERS_opt_ssa_engine = \
 	source/opt/ssa/engine/block_layout.c \
 	source/opt/ssa/engine/cfg_edit.c \

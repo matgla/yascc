@@ -25,13 +25,9 @@ FLAT_OPT_SRC = \
 	source/opt/flat/scalar/const_prop_tmp.c \
 	source/opt/flat/scalar/const_var_prop.c \
 	source/opt/flat/scalar/bitfield.c \
-	source/opt/flat/memory/dse.c \
 	source/opt/flat/memory/param_home_fwd.c \
 	source/opt/flat/memory/sret_nrvo.c \
 	source/opt/flat/memory/yf_promote.c \
-	source/opt/flat/memory/dead_local_slot.c \
-	source/opt/flat/memory/dead_temp_local.c \
-	source/opt/flat/memory/dead_static_store.c \
 	source/opt/flat/memory/global_base_share.c \
 	source/opt/flat/memory/byte_store_merge.c \
 	source/opt/flat/memory/mem_inline.c \
@@ -53,7 +49,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/fusion/and64_narrow.c \
 	source/opt/flat/fusion/shl32_or_chain.c \
 	source/opt/flat/scalar/sdiv_pow2.c \
-	source/opt/flat/memory/dead_lea_store.c \
 	source/opt/flat/memory/store_inplace_arith.c \
 	source/opt/flat/cfg/if_convert.c \
 	source/opt/flat/dce/body_essential.c \
@@ -69,7 +64,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/dce/compact_nops.c \
 	source/opt/flat/dce/orphan_cmp_elim.c \
 	source/opt/flat/dce/redundant_cmp.c \
-	source/opt/flat/dce/zero_vla_elim.c \
 	source/opt/flat/loop/loop_ir_mutate.c \
 	source/opt/flat/loop/iv_analysis.c \
 	source/opt/flat/loop/iv_strength_reduction.c \
@@ -82,7 +76,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/loop/const_sim.c \
 	source/opt/flat/loop/reroll.c \
 	source/opt/flat/cfg/switch_to_data.c \
-	source/opt/flat/dce/dead_vla.c \
 	source/opt/flat/cfg/jump_thread.c \
 	source/opt/flat/cfg/bool_diamond_branch.c \
 	source/opt/flat/cfg/jumpif_invert.c \
@@ -110,7 +103,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/ipa/tu_func_summary.c \
 	source/opt/flat/ipa/tu_noreturn.c \
 	source/opt/flat/ipa/tu_dead_statics.c \
-	source/opt/flat/memory/dead_init_via_call.c \
 	source/opt/flat/memory/stack_addr_cse.c \
 	source/opt/flat/memory/block_copy_init.c \
 	source/opt/flat/memory/const_local_table.c \
@@ -120,7 +112,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/memory/ptr_local_fwd.c \
 	source/opt/flat/memory/param_copy_alias.c \
 	source/opt/flat/memory/struct_arg_split.c \
-	source/opt/flat/memory/slot_const_store_fold.c \
 	source/opt/flat/memory/sra.c \
 	source/opt/flat/memory/memmove_to_indexed_stores.c \
 	source/opt/flat/memory/escape_copy_call.c

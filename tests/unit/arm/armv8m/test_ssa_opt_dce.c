@@ -2276,6 +2276,170 @@ UT_TEST(test_dce_volatile_and_asm_goto_guards)
 }
 
 /* ========================================================================
+ * Dead VLA struct + zero-size VLA + paired VLA_SP_SAVE/RESTORE cleanup in SSA.
+ * ======================================================================== */
+
+UT_TEST(test_dce_dead_vla_struct_and_zero_vla)
+{
+  /* 1. Dead VLA struct: alloc + save + derived addr + store -> all NOPed. */
+  {
+    ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/2);
+    int alloc = ssa_add_instr3(&c, TCCIR_OP_VLA_ALLOC, UTB_NONE,
+                               utb_imm(64, I32), utb_imm(4, I32));
+    int save = ssa_add_instr(&c, TCCIR_OP_VLA_SP_SAVE,
+                             utb_anon_sl(16, 0, I32), UTB_NONE);
+    int add = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(0, I32),
+                             utb_anon_sl(16, 1, I32), utb_imm(4, I32));
+    int store = ssa_add_instr(&c, TCCIR_OP_STORE, utb_lval(utb_temp(0, I32)),
+                              utb_imm(0, I32));
+    ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(0, I32));
+
+    ssa_ctx_build_cfg(&c);
+    ssa_ctx_build_ssa_plain(&c);
+    c.ctx = tcc_mallocz(sizeof(*c.ctx));
+    tcc_ir_ssa_opt_init(c.ctx, c.ir, c.ssa, c.cfg);
+
+    int changed = run_dce_with_dse(c.ctx);
+    UT_ASSERT(changed >= 4);
+    UT_ASSERT_EQ(utb_op(c.ir, alloc), TCCIR_OP_NOP);
+    UT_ASSERT_EQ(utb_op(c.ir, save), TCCIR_OP_NOP);
+    UT_ASSERT_EQ(utb_op(c.ir, add), TCCIR_OP_NOP);
+    UT_ASSERT_EQ(utb_op(c.ir, store), TCCIR_OP_NOP);
+    ssa_ctx_free(&c);
+  }
+
+  /* 2. Zero-size VLA + paired outer VLA_SP_SAVE/VLA_SP_RESTORE -> all NOPed. */
+  {
+    ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/1);
+    int outer_save = ssa_add_instr(&c, TCCIR_OP_VLA_SP_SAVE,
+                                   utb_anon_sl(8, 0, I32), UTB_NONE);
+    int zalloc = ssa_add_instr3(&c, TCCIR_OP_VLA_ALLOC, UTB_NONE,
+                                utb_imm(0, I32), utb_imm(4, I32));
+    int outer_rest = ssa_add_instr(&c, TCCIR_OP_VLA_SP_RESTORE, UTB_NONE,
+                                   utb_anon_sl(8, 1, I32));
+    ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(0, I32));
+
+    ssa_ctx_build_cfg(&c);
+    ssa_ctx_build_ssa_plain(&c);
+    c.ctx = tcc_mallocz(sizeof(*c.ctx));
+    tcc_ir_ssa_opt_init(c.ctx, c.ir, c.ssa, c.cfg);
+
+    int changed = run_dce_with_dse(c.ctx);
+    UT_ASSERT(changed >= 2);
+    UT_ASSERT_EQ(utb_op(c.ir, zalloc), TCCIR_OP_NOP);
+    UT_ASSERT_EQ(utb_op(c.ir, outer_save), TCCIR_OP_NOP);
+    UT_ASSERT_EQ(utb_op(c.ir, outer_rest), TCCIR_OP_NOP);
+    ssa_ctx_free(&c);
+  }
+  return 0;
+}
+
+/* ========================================================================
+ * Alloca-load forwarding in SSA: VLA_SP_SAVE -> slot followed by LOAD -> T0
+ * retargets VLA_SP_SAVE dest to T0 and NOPs the LOAD.
+ * ======================================================================== */
+
+UT_TEST(test_dce_alloca_load_fwd)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/2);
+  ssa_add_instr3(&c, TCCIR_OP_VLA_ALLOC, UTB_NONE,
+                 utb_imm(16, I32), utb_imm(4, I32));
+  int save = ssa_add_instr(&c, TCCIR_OP_VLA_SP_SAVE,
+                           utb_anon_sl(8, 0, I32), UTB_NONE);
+  int ld = ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(0, I32),
+                         utb_anon_sl(8, 1, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(0, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  c.ctx = tcc_mallocz(sizeof(*c.ctx));
+  tcc_ir_ssa_opt_init(c.ctx, c.ir, c.ssa, c.cfg);
+
+  int changed = run_dce_with_dse(c.ctx);
+  UT_ASSERT(changed >= 1);
+  UT_ASSERT_EQ(utb_op(c.ir, save), TCCIR_OP_VLA_SP_SAVE);
+  UT_ASSERT_EQ(utb_vreg(utb_dest(c.ir, save)), utb_vreg(utb_temp(0, I32)));
+  UT_ASSERT_EQ(utb_op(c.ir, ld), TCCIR_OP_NOP);
+
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+/* ========================================================================
+ * Dead work preceding an empty infinite loop at -O2 is eliminated, while a
+ * path that can still reach RETURNVALUE preserves it.
+ * ======================================================================== */
+
+UT_TEST(test_dce_dead_pre_inf_loop)
+{
+  /* 1. Positive: dead diamond branching on T0 before empty self-jump sink at
+   *    -O2 (where T0 is used by JUMPIF so plain temp DCE cannot touch it) ->
+   *    all pre-sink instructions NOPed. */
+  {
+    ssa_ctx c = ssa_ctx_new(/*blocks=*/3, /*temps=*/2);
+    int dead_add = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(0, I32),
+                                  utb_temp(1, I32), utb_imm(2, I32));
+    int dead_jif = ssa_add_instr3(&c, TCCIR_OP_JUMPIF, utb_imm(3, I32),
+                                  utb_temp(0, I32), UTB_NONE);
+    int dead_add2 = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(1, I32),
+                                   utb_temp(0, I32), utb_imm(1, I32));
+    int sink = ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(3, I32), UTB_NONE);
+
+    ssa_ctx_build_cfg(&c);
+    ssa_ctx_build_ssa_plain(&c);
+    c.ctx = tcc_mallocz(sizeof(*c.ctx));
+    tcc_ir_ssa_opt_init(c.ctx, c.ir, c.ssa, c.cfg);
+
+    static TCCState st;
+    memset(&st, 0, sizeof(st));
+    st.optimize = 2;
+    st.opt_dce = 1;
+    st.opt_dead_store = 1;
+    tcc_enter_state(&st);
+    int changed = ssa_opt_dce(c.ctx);
+    tcc_exit_state(&st);
+
+    UT_ASSERT(changed >= 2);
+    UT_ASSERT_EQ(utb_op(c.ir, dead_add), TCCIR_OP_NOP);
+    UT_ASSERT_EQ(utb_op(c.ir, dead_jif), TCCIR_OP_NOP);
+    UT_ASSERT_EQ(utb_op(c.ir, dead_add2), TCCIR_OP_NOP);
+    UT_ASSERT_EQ(utb_op(c.ir, sink), TCCIR_OP_JUMP);
+    ssa_ctx_free(&c);
+  }
+
+  /* 2. Negative: fallthrough reaches RETURNVALUE T0 -> ADD survives. */
+  {
+    ssa_ctx c = ssa_ctx_new(/*blocks=*/3, /*temps=*/2);
+    int add = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(0, I32),
+                             utb_temp(1, I32), utb_imm(2, I32));
+    ssa_add_instr3(&c, TCCIR_OP_JUMPIF, utb_imm(3, I32), utb_temp(0, I32),
+                   UTB_NONE);
+    ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(0, I32));
+    int sink = ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(3, I32), UTB_NONE);
+
+    ssa_ctx_build_cfg(&c);
+    ssa_ctx_build_ssa_plain(&c);
+    c.ctx = tcc_mallocz(sizeof(*c.ctx));
+    tcc_ir_ssa_opt_init(c.ctx, c.ir, c.ssa, c.cfg);
+
+    static TCCState st;
+    memset(&st, 0, sizeof(st));
+    st.optimize = 2;
+    st.opt_dce = 1;
+    st.opt_dead_store = 1;
+    tcc_enter_state(&st);
+    int changed = ssa_opt_dce(c.ctx);
+    tcc_exit_state(&st);
+
+    UT_ASSERT_EQ(changed, 0);
+    UT_ASSERT_EQ(utb_op(c.ir, add), TCCIR_OP_ADD);
+    UT_ASSERT_EQ(utb_op(c.ir, sink), TCCIR_OP_JUMP);
+    ssa_ctx_free(&c);
+  }
+  return 0;
+}
+
+/* ========================================================================
  * Suite registration
  * ======================================================================== */
 

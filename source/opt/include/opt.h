@@ -42,24 +42,8 @@ int tcc_ir_opt_useless_function_body(struct TCCIRState *ir);
 /* No RETURN anywhere and no calls/asm/volatile/setjmp/trap -> collapse body to `b .`. */
 int tcc_ir_opt_noreturn_collapse(struct TCCIRState *ir);
 
-/* Collapses infinite loops with no externally-observable side effects to self-jumps. */
-
-/* Stores preceding a side-effect-free infinite loop are unobservable: reroute entry edges to the loop sink. */
-int tcc_ir_opt_dead_before_infinite_loop(struct TCCIRState *ir);
-
 /* Lone-TRAP body: resets dirty_registers/leaffunc/noreturn/need_frame_pointer; caller must reset `loc`. */
 int tcc_ir_opt_trap_only_body_suppress(struct TCCIRState *ir);
-
-/* NOPs VLA_ALLOCs with compile-time 0 size plus their VLA_SP_SAVE/RESTORE pair when SP is untouched between. */
-int tcc_ir_opt_zero_vla_elim(struct TCCIRState *ir);
-
-/* NOPs a VLA whose base pointer only feeds STORE destinations (never loaded, never escaping). */
-int tcc_ir_opt_dead_vla_struct_elim(struct TCCIRState *ir);
-
-/* Retargets VLA_SP_SAVE from a slot to the immediately reloading LOAD's vreg (one `mov vreg, sp`). */
-int tcc_ir_opt_alloca_load_fwd(struct TCCIRState *ir);
-
-/* Companion to dead_vla_struct_elim for the VREG-target VLA_SP_SAVE shape alloca_load_fwd produces. */
 
 /* Unconditional self-call before any return path never returns: collapse body to `b .`. */
 int tcc_ir_opt_infinite_self_recursion(struct TCCIRState *ir, struct Sym *func_sym);
@@ -68,21 +52,9 @@ int tcc_ir_opt_tail_recursion(struct TCCIRState *ir, struct Sym *func_sym);
 /* Sets ir->noreturn = 1 when every RETURN is gone after DCE past a noreturn call, so codegen omits the epilogue. */
 int tcc_ir_opt_noreturn_call_epilogue_suppress(struct TCCIRState *ir);
 
-int tcc_ir_opt_dse(struct TCCIRState *ir);
-
-
-/* Addr-taken VAR writes following the LAST read, which addrvar misses because the VAR looks live overall. */
-
-/* Kills VAR assigns overwritten before the next read. */
-
 int tcc_ir_opt_const_prop_tmp(struct TCCIRState *ir);
 /* Ungated core of the above (no pass-disable check / timing); shared with ssa_opt_const_prop_tmp. */
 int tcc_ir_opt_const_prop_tmp_core(struct TCCIRState *ir);
-
-/* DSE for STOREs through a LEA-temp deref; complements dead_local_slot_elim (direct StackLoc dests only). */
-int tcc_ir_opt_dead_lea_store_elim(struct TCCIRState *ir);
-
-/* Folds read-modify-write chains on non-escaping local aggregates by propagating the slot constant across calls. */
 
 /* Constant-folds string builtin calls such as `strcmp` and `strncmp`. */
 int tcc_ir_opt_const_string_calls(struct TCCIRState *ir);
@@ -190,7 +162,6 @@ int tcc_ir_opt_yf_promote(struct TCCIRState *ir);
 int tcc_ir_opt_param_copy_alias(struct TCCIRState *ir);
 /* Small by-value struct args built from word stores in a slot become one scalar PARAM per word (ra:struct_arg_split). */
 int tcc_ir_opt_struct_arg_split(struct TCCIRState *ir);
-int tcc_ir_opt_slot_const_store_fold(struct TCCIRState *ir);
 int tcc_ir_opt_sra(struct TCCIRState *ir);
 /* Word reads of a by-value struct parameter's frame home become the parameter's vreg. */
 int tcc_ir_opt_param_home_fwd(struct TCCIRState *ir);
@@ -242,16 +213,9 @@ void tcc_ir_tu_analyze_dead_statics(void);
 /* End-of-parse: sets func_late_reopt on token-preserving callers whose callee turned out noreturn. */
 void tcc_ir_tu_propagate_noreturn_to_callers(void);
 
-/* NOPs stores to statics the end-of-TU analysis confirmed have no reachable readers. */
-int tcc_ir_opt_dead_static_store_elim(struct TCCIRState *ir);
-
 /* Merges STORE clusters to same-section globals into one LEA + STORE_INDEXED, dropping per-store literal loads. */
 int tcc_ir_opt_global_base_share(struct TCCIRState *ir);
 
-/* Kills stack-slot stores whose bytes a later CALL's callee write summary fully overwrites. */
-int tcc_ir_opt_dead_init_via_call(struct TCCIRState *ir);
-int tcc_ir_opt_dead_local_slot_elim(struct TCCIRState *ir);
-int tcc_ir_opt_dead_temp_local_elim(struct TCCIRState *ir);
 int tcc_ir_opt_call_chain_rename(struct TCCIRState *ir);
 int tcc_ir_opt_stackoff_addr_cse(struct TCCIRState *ir);
 /* Late variant (run from regalloc, after alias-sensitive passes): park the

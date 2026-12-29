@@ -145,13 +145,9 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/util/ir_insert.c \
 	$(TOP)/source/opt/flat/scalar/const_prop_tmp.c \
 	$(TOP)/source/opt/flat/scalar/const_var_prop.c \
-	$(TOP)/source/opt/flat/memory/dse.c \
 	$(TOP)/source/opt/flat/memory/param_home_fwd.c \
 	$(TOP)/source/opt/flat/memory/sret_nrvo.c \
 	$(TOP)/source/opt/flat/memory/yf_promote.c \
-	$(TOP)/source/opt/flat/memory/dead_local_slot.c \
-	$(TOP)/source/opt/flat/memory/dead_temp_local.c \
-	$(TOP)/source/opt/flat/memory/dead_static_store.c \
 	$(TOP)/source/opt/flat/memory/global_base_share.c \
 	$(TOP)/source/opt/flat/memory/byte_store_merge.c \
 	$(TOP)/source/opt/flat/memory/mem_inline.c \
@@ -169,14 +165,12 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/cfg/bool_diamond_branch.c \
 	$(TOP)/source/opt/flat/cfg/jumpif_invert.c \
 	$(TOP)/source/opt/flat/cfg/switch_head.c \
-	$(TOP)/source/opt/flat/memory/dead_lea_store.c \
 	$(TOP)/source/opt/flat/memory/store_inplace_arith.c \
 	$(TOP)/source/opt/flat/dce/dce.c \
 	$(TOP)/source/opt/flat/dce/compact_nops.c \
 	$(TOP)/source/opt/flat/dce/orphan_cmp_elim.c \
 	$(TOP)/source/opt/flat/dce/redundant_cmp.c \
 	$(TOP)/source/opt/flat/scalar/sdiv_pow2.c \
-	$(TOP)/source/opt/flat/dce/zero_vla_elim.c \
 	$(TOP)/source/opt/flat/dce/body_essential.c \
 	$(TOP)/source/opt/flat/dce/noreturn_collapse.c \
 	$(TOP)/source/opt/flat/dce/trap_only_body_suppress.c \
@@ -215,7 +209,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/ipa/tu_func_summary.c \
 	$(TOP)/source/opt/flat/ipa/tu_noreturn.c \
 	$(TOP)/source/opt/flat/ipa/tu_dead_statics.c \
-	$(TOP)/source/opt/flat/memory/dead_init_via_call.c \
 	$(TOP)/source/opt/flat/memory/stack_addr_cse.c \
 	$(TOP)/source/opt/flat/memory/block_copy_init.c \
 	$(TOP)/source/opt/flat/memory/const_local_table.c \
@@ -227,12 +220,10 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/memory/ptr_local_fwd.c \
 	$(TOP)/source/opt/flat/memory/param_copy_alias.c \
 	$(TOP)/source/opt/flat/memory/struct_arg_split.c \
-	$(TOP)/source/opt/flat/memory/slot_const_store_fold.c \
 	$(TOP)/source/opt/flat/memory/sra.c \
 	$(TOP)/source/opt/flat/memory/deref_operand_cse.c \
 	$(TOP)/source/opt/flat/memory/rmw_byte_clear.c \
 	$(TOP)/source/opt/flat/memory/struct_copy_roundtrip_elim.c \
-	$(TOP)/source/opt/flat/dce/dead_vla.c \
 	$(TOP)/source/opt/engine/ctx.c \
 	$(TOP)/source/opt/engine/run_gens.c \
 	$(TOP)/source/opt/flat/scalar/branch.c \
@@ -362,6 +353,7 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/opt/ssa/dce/dead_overwrite_stores.c \
 	$(TOP)/source/opt/ssa/dce/dead_global_stores.c \
 	$(TOP)/source/opt/ssa/dce/dead_stores.c \
+	$(TOP)/source/opt/ssa/dce/vla_inf_dce.c \
 	$(TOP)/source/opt/ssa/dce/var_liveness.c \
 	$(TOP)/source/opt/ssa/dce/dce.c \
 	$(TOP)/source/opt/ssa/loop/dead_loop.c \
@@ -500,7 +492,6 @@ UT_LOCAL_SRCS := \
 	test_opt_constfold.c \
 	test_opt_licm.c \
 	test_opt_jump_thread.c \
-	test_opt_dead_lea_store.c \
 	test_opt_loop_dead.c \
 	test_opt_loop_const_sim.c \
 	test_opt_pack64.c \
@@ -509,7 +500,6 @@ UT_LOCAL_SRCS := \
 	test_opt_memory.c \
 	test_opt_memory_extra.c \
 	test_opt_dce.c \
-	test_opt_dead_store.c \
 	test_opt_dce_cleanup.c \
 	test_opt_store_fwd.c \
 	test_opt_branch_cascade.c \
@@ -517,7 +507,6 @@ UT_LOCAL_SRCS := \
 	test_opt_fusion.c \
 	test_opt_pipeline_orchestration.c \
 	test_opt_uninit.c \
-	test_opt_dead_vla.c \
 	test_opt_xform.c \
 	test_op_props.c \
 	test_opt_switch_to_data.c \
@@ -1481,6 +1470,7 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/dce/dead_overwrite_stores.c \
 	$(TOP)/source/opt/ssa/dce/dead_global_stores.c \
 	$(TOP)/source/opt/ssa/dce/dead_stores.c \
+	$(TOP)/source/opt/ssa/dce/vla_inf_dce.c \
 	$(TOP)/source/opt/ssa/dce/var_liveness.c \
 	$(TOP)/source/opt/ssa/dce/dce.c \
 	$(TOP)/source/opt/ssa/scalar/fold.c \

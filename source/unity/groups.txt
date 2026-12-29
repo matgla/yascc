@@ -34,10 +34,9 @@ obj_elf: obj/tccelf*.c
 opt_flat_memory_fwd: opt/flat/memory/yf_promote.c
     opt/flat/memory/param_home_fwd.c
     opt/flat/memory/ptr_local_fwd.c opt/flat/memory/param_copy_alias.c
-opt_flat_memory_dse: opt/flat/memory/dse.c opt/flat/memory/dead_*.c
-    opt/flat/memory/byte_store_merge.c
+opt_flat_memory_dse: opt/flat/memory/byte_store_merge.c
     opt/flat/memory/rmw_byte_clear.c opt/flat/memory/store_inplace_arith.c
-    opt/flat/memory/slot_const_store_fold.c opt/flat/memory/bitfield_unit_narrow.c
+    opt/flat/memory/bitfield_unit_narrow.c
 opt_flat_memory_cse: opt/flat/memory/*_cse.c opt/flat/memory/global_base_share.c
 
 # source/opt/flat/scalar

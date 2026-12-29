@@ -413,6 +413,8 @@ int ssa_opt_dce(IRSSAOptCtx *ctx)
   changes += dce_temp_worklist(ctx);
   changes += dce_unreachable(ctx);
   if (TCC_OPT(tcc_state, optimize) >= 1) {
+    changes += dce_dead_pre_inf(ctx);
+    changes += dce_vla_passes(ctx);
     int inner;
     do {
       inner = 0;
@@ -421,7 +423,10 @@ int ssa_opt_dce(IRSSAOptCtx *ctx)
         inner += dce_temp_worklist(ctx);
       changes += inner;
     } while (inner > 0);
-    changes += dce_unified_dead_stores(ctx);
+    int uds = dce_unified_dead_stores(ctx);
+    changes += uds;
+    if (uds > 0)
+      changes += dce_vla_passes(ctx);
     changes += dce_dead_overwrite_stores(ctx);
     if (!tcc_ir_opt_pass_disabled("ssa:dce:global_store"))
       changes += dce_dead_global_stores(ctx);

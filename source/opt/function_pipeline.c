@@ -731,7 +731,7 @@ static int run_early_ssa_step(TCCIRState *ir, int next_kind, int allow_unroll)
 
   int did = EARLY_DID_NONE;
   if (next_kind == EARLY_NEXT_SLOTS_OR_UNROLL && TCC_OPT(tcc_state, opt_dead_store) &&
-      tcc_ir_opt_sra(ir) + tcc_ir_opt_dse(ir) + tcc_ir_opt_dead_local_slot_elim(ir) > 0) {
+      tcc_ir_opt_sra(ir) > 0) {
     did = EARLY_DID_SLOTS;
   } else if (allow_unroll && ssa_opt_early_unroll(ir)) {
     did = EARLY_DID_UNROLL;
@@ -860,91 +860,6 @@ static void run_opt_pipeline(TCCIRState *ir)
 }
 
 /* ================================================================== */
-/*  Phase 3: store/load forwarding + memory-group passes              */
-/* ================================================================== */
-/* ================================================================== */
-/*  Phase 4: dead-store, call-result, late cleanup                    */
-/* ================================================================== */
-static void run_dead_store_and_cleanup(TCCIRState *ir)
-{
-  /* `mem_inline` in `run_propagation_passes` expands `memcpy(&local, ...)` into
-   * `T = Addr[StackLoc] + k; *T = ...`; fold those direct stack-slot derefs
-   * before DSE, dead-local-slot elimination, NRVO and SRA inspect the frame. */
-  if (TCC_OPT(tcc_state, opt_const_prop) && !tcc_ir_opt_pass_disabled("ssa:stack_addr_simplify"))
-  {
-    if (tcc_ir_opt_stack_addr_simplify_ex(ir, 1) > 0 && TCC_OPT(tcc_state, opt_dce))
-      tcc_ir_opt_dce(ir);
-  }
-
-  {
-    IROptCtx cr_ctx;
-    tcc_ir_opt_ctx_init(&cr_ctx, ir);
-    if (TCC_OPT(tcc_state, opt_dead_store))
-      tcc_ir_opt_gens_call_result_ex(&cr_ctx);
-    tcc_ir_opt_ctx_free(&cr_ctx);
-  }
-
-  if (TCC_OPT(tcc_state, opt_dead_store))
-    tcc_ir_opt_dead_init_via_call(ir);
-  DUMP_IR_AFTER_PASS(ir, "ZZ_dead_init_via_call");
-
-  {
-    const IRPassGroup *cleanup_group = &late_cleanup_group;
-    IROptCtx cleanup_ctx;
-    tcc_ir_opt_ctx_init(&cleanup_ctx, ir);
-    tcc_ir_opt_run_group(&cleanup_ctx, cleanup_group);
-    tcc_ir_opt_ctx_free(&cleanup_ctx);
-    DUMP_IR_AFTER_PASS(ir, "ZZ_late_cleanup_1");
-
-    if (TCC_OPT(tcc_state, opt_dead_store)) {
-      for (int iter = 0; iter < 4; iter++) {
-        IROptCtx ctx_cr;
-        tcc_ir_opt_ctx_init(&ctx_cr, ir);
-        int ch = tcc_ir_opt_gens_call_result_ex(&ctx_cr);
-        tcc_ir_opt_ctx_free(&ctx_cr);
-        if (ch == 0)
-          break;
-        IROptCtx ctx_lc;
-        tcc_ir_opt_ctx_init(&ctx_lc, ir);
-        tcc_ir_opt_run_group(&ctx_lc, cleanup_group);
-        tcc_ir_opt_ctx_free(&ctx_lc);
-      }
-    }
-  }
-
-  /* Late, for the reason spelled out below: an early run would hide the reads
-   * from the interprocedural const cascades.  Unlike the address CSE it keeps
-   * one direct SYMREF lvalue read in the IR, so the post-codegen reader
-   * analyses stay sound. */
-  if (TCC_OPT(tcc_state, optimize) >= 1)
-    tcc_ir_opt_global_deref_cse(ir);
-
-  /* Runs on the single-load shape global_deref_cse produces. */
-  if (TCC_OPT(tcc_state, optimize) >= 1 && tcc_ir_opt_bitfield_unit_narrow(ir) > 0)
-    tcc_ir_opt_compact_nops(ir);
-
-  /* NOTE: a "late" symbol-address CSE run (lval loads/stores and symref
-   * indexed bases rebased onto a hoisted address — see
-   * tcc_ir_opt_symaddr_cse_late) is NOT invoked: the TU-level analyses that
-   * run AFTER codegen (purity inference, detect_const_result, write
-   * summaries, tu_no_readers, post-opt auto-inline marking) all pattern-match
-   * SYMREF operand shapes in the final IR.  Hiding accesses behind a vreg
-   * base either blinds interprocedural folds (20040629-1 main 11 -> 2214) or
-   * risks unsound summaries (a static whose reads became vreg-based looks
-   * reader-free to tu_dead_statics).  The remaining duplicate-literal-load
-   * gap belongs at the MACHINE level: extend codegen's single-entry
-   * cached_global_sym reuse cache instead. */
-
-#ifdef CONFIG_TCC_DEBUG
-  if (tcc_state->dump_ir) {
-    printf("=== IR AFTER LOOP ROTATION ===\n");
-    tcc_ir_show(ir);
-    printf("=== END IR AFTER LOOP ROTATION ===\n");
-  }
-#endif
-}
-
-/* ================================================================== */
 /*  Phase 5: post-pipeline (pack64, shl32, deref, stack_addr, select) */
 /* ================================================================== */
 static void run_post_pipeline_passes(TCCIRState *ir)
@@ -1046,6 +961,8 @@ static void run_post_pipeline_passes(TCCIRState *ir)
  * run_post_pipeline_passes): keep them on the -O0 path unchanged. */
 static void run_o0_post_pipeline_passes(TCCIRState *ir)
 {
+  if (!tcc_ir_opt_pass_disabled("escape_copy_call"))
+    tcc_ir_opt_escape_copy_call(ir);
   if (!tcc_ir_opt_pass_disabled("pack64_implicit"))
     tcc_ir_opt_pack64_implicit(ir);
   if (!tcc_ir_opt_pass_disabled("select"))
@@ -1056,6 +973,9 @@ void tcc_ir_opt_run_post_ssa_passes(TCCIRState *ir)
 {
   if (!ir || !tcc_state || TCC_OPT(tcc_state, optimize) < 1)
     return;
+  if (!tcc_ir_opt_pass_disabled("escape_copy_call") &&
+      tcc_ir_opt_escape_copy_call(ir) > 0)
+    DUMP_IR_AFTER_PASS(ir, "escape_copy_call");
   run_opt_pipeline(ir);
   int lc_ch = 0;
   if (TCC_OPT(tcc_state, opt_redundant_store) && !tcc_ir_opt_pass_disabled("byte_store_merge") &&
@@ -1194,7 +1114,9 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
                 opt_pre_ssa_cfg_cleanup(ir));
 
   OPT_FLAT_PASS(ir, ra_ch, "ssa:stack_addr_simplify", TCC_OPT(tcc_state, opt_const_prop),
-                tcc_ir_opt_stack_addr_simplify(ir));
+                tcc_ir_opt_stack_addr_simplify(ir) > 0
+                    ? ((TCC_OPT(tcc_state, opt_dce) ? tcc_ir_dead_def(ir) : 0), 1)
+                    : 0);
 
   OPT_FLAT_PASS(ir, ra_ch, "ssa:reroll", TCC_OPT(tcc_state, opt_reroll),
                 ssa_opt_reroll(ir) ? (tcc_ir_opt_compact_nops(ir), 1) : 0);
@@ -1250,6 +1172,8 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
                     TCC_OPT(tcc_state, optimize) >= 2 && !TCC_OPT(tcc_state, optimize_size),
                 ssa_opt_loop_unroll_partial(ir));
 
+  if (tcc_state && TCC_OPT(tcc_state, opt_dce) && !tcc_ir_opt_pass_disabled("dce"))
+    tcc_ir_opt_dce(ir);
   tcc_ir_opt_compact_nops(ir);
 
   if (tcc_state && TCC_OPT(tcc_state, optimize) > 0)
@@ -1259,6 +1183,8 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
   ir_opt_frame_ptr_free(ir);
   if (tcc_state && TCC_OPT(tcc_state, optimize) > 0 && !tcc_ir_opt_pass_disabled("sra")) {
     tcc_ir_opt_sra(ir);
+    if (TCC_OPT(tcc_state, opt_dce))
+      tcc_ir_dead_def(ir);
     tcc_ir_dump_after_pass(ir, "sra");
   }
   if (tcc_state && TCC_OPT(tcc_state, optimize) > 0 && !tcc_ir_opt_pass_disabled("param_home_fwd")) {
@@ -1331,7 +1257,18 @@ void tcc_ir_opt_run_function_pipeline(TCCIRState *ir, Sym *sym, int func_var,
   run_ssa_prep_passes(ir);
   run_early_ssa_stage(ir);
   tcc_state->ir_post_float_narrow = 1;
-  run_dead_store_and_cleanup(ir);
+  if (TCC_OPT(tcc_state, optimize) >= 1) {
+    tcc_ir_opt_global_deref_cse(ir);
+    if (tcc_ir_opt_bitfield_unit_narrow(ir) > 0)
+      tcc_ir_opt_compact_nops(ir);
+  }
+#ifdef CONFIG_TCC_DEBUG
+  if (tcc_state->dump_ir) {
+    printf("=== IR AFTER LOOP ROTATION ===\n");
+    tcc_ir_show(ir);
+    printf("=== END IR AFTER LOOP ROTATION ===\n");
+  }
+#endif
   if (TCC_OPT(tcc_state, optimize) == 0)
     run_o0_post_pipeline_passes(ir);
 

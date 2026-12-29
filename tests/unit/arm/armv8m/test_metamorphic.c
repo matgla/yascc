@@ -41,7 +41,6 @@ int tcc_ir_opt_const_prop_tmp(TCCIRState *ir);
 int tcc_ir_opt_const_var_prop(TCCIRState *ir);
 int tcc_ir_opt_self_arith_fold(TCCIRState *ir);
 int tcc_ir_opt_jump_threading(TCCIRState *ir);
-int tcc_ir_opt_dead_lea_store_elim(TCCIRState *ir);
 int tcc_ir_opt_licm(TCCIRState *ir);
 
 typedef int (*pass_fn)(TCCIRState *);
@@ -59,7 +58,6 @@ static const PassEntry g_passes[] = {
     {"const_var_prop", tcc_ir_opt_const_var_prop},
     {"self_arith_fold", tcc_ir_opt_self_arith_fold},
     {"jump_threading", tcc_ir_opt_jump_threading},
-    {"dead_lea_store_elim", tcc_ir_opt_dead_lea_store_elim},
     {"licm", tcc_ir_opt_licm},
 };
 #define NUM_PASSES ((int)(sizeof(g_passes) / sizeof(g_passes[0])))
