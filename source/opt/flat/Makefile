@@ -22,7 +22,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/scalar/narrow_store.c \
 	source/opt/flat/scalar/self_copy.c \
 	source/opt/flat/scalar/var_tmp_fwd.c \
-	source/opt/flat/scalar/known_bits.c \
 	source/opt/flat/scalar/const_prop_tmp.c \
 	source/opt/flat/scalar/const_var_prop.c \
 	source/opt/flat/scalar/switch_collapse.c \
@@ -138,7 +137,6 @@ FLAT_OPT_HDRS = \
 	source/opt/flat/include/opt/flat/narrow_store.h \
 	source/opt/flat/include/opt/flat/self_copy.h \
 	source/opt/flat/include/opt/flat/var_tmp_fwd.h \
-	source/opt/flat/include/opt/flat/known_bits.h \
 	source/opt/flat/include/opt/flat/indexed_chain.h \
 	source/opt/flat/include/opt/flat/pair_reorder.h \
 	source/opt/flat/include/opt/flat/disp.h \

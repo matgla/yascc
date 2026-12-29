@@ -23,9 +23,11 @@
 #include "opt.h"
 #include "ssa.h"
 #include "memory/dynamic_bitset.h"
+#include "memory/small_sequence.h"
 #include "memory/vector.h"
 
 TCC_DYNAMIC_BITSET_DEFINE(SSABitset, 256)
+TCC_SMALL_SEQUENCE_DEFINE(SSARefreshBits, uint8_t, 64)
 
 static inline int raw_bitset_test(const uint8_t *bits, int pos)
 {
@@ -1658,6 +1660,177 @@ void tcc_ir_ssa_promote_multidef(TCCIRState *ir)
 
 /* Functions calling setjmp/longjmp keep every local VAR in its stack slot
  * so register values are preserved across non-local returns. */
+/* Clears interval->addrtaken on VARs whose LEAs were all eliminated (or whose
+ * LEA destinations are never read), so promotion sees the current IR state. */
+int tcc_ir_refresh_stale_var_addrtaken(TCCIRState *ir)
+{
+  const int n = ir ? ir->next_instruction_index : 0;
+  if (n == 0 || !ir->variables_live_intervals)
+    return 0;
+
+  int max_var = -1;
+  int max_tmp = -1;
+  for (int i = 0; i < n; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    if (q->op == TCCIR_OP_SET_CHAIN || q->op == TCCIR_OP_INIT_CHAIN_SLOT)
+      return 0;
+    for (int k = 0; k < 3; k++) {
+      IROperand op = tcc_ir_op_get_slot(ir, q, k);
+      int32_t vr = irop_get_vreg(op);
+      if (vr < 0)
+        continue;
+      int t = TCCIR_DECODE_VREG_TYPE(vr);
+      int p = TCCIR_DECODE_VREG_POSITION(vr);
+      if (t == TCCIR_VREG_TYPE_VAR && p > max_var)
+        max_var = p;
+      else if (t == TCCIR_VREG_TYPE_TEMP && p > max_tmp)
+        max_tmp = p;
+    }
+  }
+  if (max_var < 0)
+    return 0;
+
+  small_sequence(SSARefreshBits) var_read_owner = {0}, tmp_read_owner = {0}, var_addr_taken_owner = {0};
+  if (SSARefreshBits_init(&var_read_owner, (size_t)((max_var + 8) / 8)) != 0 ||
+      SSARefreshBits_init(&var_addr_taken_owner, (size_t)((max_var + 8) / 8)) != 0)
+    return 0;
+  uint8_t *var_read = SSARefreshBits_data(&var_read_owner);
+  uint8_t *var_addr_taken = SSARefreshBits_data(&var_addr_taken_owner);
+  uint8_t *tmp_read = NULL;
+  if (max_tmp >= 0) {
+    SSARefreshBits_init(&tmp_read_owner, (size_t)((max_tmp + 8) / 8));
+    tmp_read = SSARefreshBits_data(&tmp_read_owner);
+  }
+
+  for (int i = 0; i < n; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    int lea = (q->op == TCCIR_OP_LEA);
+    if (lea) {
+      int32_t svr = tcc_ir_op_src1_vreg(ir, q);
+      if (svr >= 0 && TCCIR_DECODE_VREG_TYPE(svr) == TCCIR_VREG_TYPE_VAR) {
+        int sp = TCCIR_DECODE_VREG_POSITION(svr);
+        if (sp <= max_var)
+          var_addr_taken[sp / 8] |= (uint8_t)(1u << (sp % 8));
+      }
+    }
+    for (int slot = 0; slot < 3; slot++) {
+      IROperand op;
+      if (slot == 0) {
+        if (!irop_config[q->op].has_dest)
+          continue;
+        op = tcc_ir_op_get_dest(ir, q);
+        if (!op.is_lval &&
+            !(q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED ||
+              q->op == TCCIR_OP_STORE_POSTINC))
+          continue;
+      } else {
+        if (lea && slot == 1)
+          continue;
+        int has = (slot == 1) ? irop_config[q->op].has_src1 : irop_config[q->op].has_src2;
+        if (!has)
+          continue;
+        op = tcc_ir_op_get_src1_or_2(ir, q, slot != 1);
+      }
+      int32_t vr = irop_get_vreg(op);
+      if (vr < 0)
+        continue;
+      int t = TCCIR_DECODE_VREG_TYPE(vr);
+      int p = TCCIR_DECODE_VREG_POSITION(vr);
+      if (t == TCCIR_VREG_TYPE_VAR && p <= max_var)
+        var_read[p / 8] |= (uint8_t)(1u << (p % 8));
+      else if (t == TCCIR_VREG_TYPE_TEMP && tmp_read && p <= max_tmp)
+        tmp_read[p / 8] |= (uint8_t)(1u << (p % 8));
+    }
+  }
+
+  small_sequence(SSARefreshBits) has_live_lea_owner = {0};
+  if (SSARefreshBits_init(&has_live_lea_owner, (size_t)((max_var + 8) / 8)) != 0)
+    return 0;
+  uint8_t *has_live_lea = SSARefreshBits_data(&has_live_lea_owner);
+  for (int i = 0; i < n; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    if (q->op == TCCIR_OP_ASM_INPUT || q->op == TCCIR_OP_ASM_OUTPUT) {
+      IROperand a = tcc_ir_op_get_dest_or_src1(ir, q, q->op == TCCIR_OP_ASM_INPUT);
+      int32_t avr = irop_get_vreg(a);
+      if (avr >= 0 && TCCIR_DECODE_VREG_TYPE(avr) == TCCIR_VREG_TYPE_VAR && a.is_lval &&
+          tcc_ir_access_is_volatile(ir, a) && TCCIR_DECODE_VREG_POSITION(avr) <= max_var)
+        has_live_lea[TCCIR_DECODE_VREG_POSITION(avr) / 8] |= (uint8_t)(1u << (TCCIR_DECODE_VREG_POSITION(avr) % 8));
+      continue;
+    }
+    if (q->op != TCCIR_OP_LEA) {
+      for (int k = 0; k < 4; k++) {
+        if (k == 3 && !ir_op_has(q->op, IROP_A_SLOT3))
+          continue;
+        IROperand o = k == 3 ? ir->iroperand_pool[q->operand_base + 3] : tcc_ir_op_get_slot(ir, q, k);
+        int32_t v = irop_get_vreg(o);
+        if (irop_get_tag(o) != IROP_TAG_STACKOFF || !irop_is_local(o) || o.is_lval || irop_is_llocal(o) ||
+            v < 0 || TCCIR_DECODE_VREG_TYPE(v) != TCCIR_VREG_TYPE_VAR)
+          continue;
+        int p = TCCIR_DECODE_VREG_POSITION(v);
+        if (p <= max_var)
+          has_live_lea[p / 8] |= (uint8_t)(1u << (p % 8));
+      }
+      continue;
+    }
+    int32_t svr = tcc_ir_op_src1_vreg(ir, q);
+    if (svr < 0 || TCCIR_DECODE_VREG_TYPE(svr) != TCCIR_VREG_TYPE_VAR)
+      continue;
+    int sp = TCCIR_DECODE_VREG_POSITION(svr);
+    if (sp > max_var)
+      continue;
+    int dest_read = 1;
+    int32_t dvr = tcc_ir_op_dest_vreg(ir, q);
+    if (dvr >= 0) {
+      int dt = TCCIR_DECODE_VREG_TYPE(dvr);
+      int dp = TCCIR_DECODE_VREG_POSITION(dvr);
+      if (dt == TCCIR_VREG_TYPE_VAR)
+        dest_read = (dp <= max_var)
+                        ? (!!(var_read[dp / 8] & (1u << (dp % 8))) ||
+                           !!(var_addr_taken[dp / 8] & (1u << (dp % 8))))
+                        : 1;
+      else if (dt == TCCIR_VREG_TYPE_TEMP)
+        dest_read = (tmp_read && dp <= max_tmp) ? !!(tmp_read[dp / 8] & (1u << (dp % 8))) : 1;
+    }
+    if (dest_read)
+      has_live_lea[sp / 8] |= (uint8_t)(1u << (sp % 8));
+  }
+
+  int cleared = 0;
+  small_sequence(SSARefreshBits) seen_owner = {0};
+  if (SSARefreshBits_init(&seen_owner, (size_t)((max_var + 8) / 8)) != 0)
+    return 0;
+  uint8_t *seen = SSARefreshBits_data(&seen_owner);
+  for (int i = 0; i < n; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    for (int k = 0; k < 3; k++) {
+      IROperand op = tcc_ir_op_get_slot(ir, q, k);
+      int32_t vr = irop_get_vreg(op);
+      if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_VAR)
+        continue;
+      int p = TCCIR_DECODE_VREG_POSITION(vr);
+      if (p > max_var || (seen[p / 8] & (1u << (p % 8))))
+        continue;
+      seen[p / 8] |= (uint8_t)(1u << (p % 8));
+      if (has_live_lea[p / 8] & (1u << (p % 8)))
+        continue;
+      IRLiveInterval *interval = tcc_ir_try_get_live_interval(ir, vr);
+      if (interval && interval->addrtaken) {
+        interval->addrtaken = 0;
+        cleared++;
+      }
+    }
+  }
+  return cleared;
+}
+
 static void ssa_mark_setjmp_addrtaken(TCCIRState *ir)
 {
   int has_setjmp = 0;
@@ -1759,6 +1932,9 @@ static int ssa_pad_fallthrough_joins(TCCIRState *ir, IRCFG *cfg)
 int tcc_ir_ssa_prepare(TCCIRState *ir, IRCFG **out_cfg, IRSSAState **out_ssa)
 {
   TCCPassTimer ra2_pt;
+  const int o0_direct = tcc_state && TCC_OPT(tcc_state, optimize) == 0 && !ir->inline_asm_count;
+  if (!o0_direct && tcc_state && TCC_OPT(tcc_state, optimize) >= 1)
+    tcc_ir_refresh_stale_var_addrtaken(ir);
   ssa_mark_setjmp_addrtaken(ir);
   tcc_pass_timing_begin(&ra2_pt, "ra2:cfg_ssa");
   IRCFG *cfg = tcc_ir_cfg_build(ir);
@@ -1768,7 +1944,6 @@ int tcc_ir_ssa_prepare(TCCIRState *ir, IRCFG **out_cfg, IRSSAState **out_ssa)
     if (out_ssa) *out_ssa = NULL;
     return 0;
   }
-  const int o0_direct = TCC_OPT(tcc_state, optimize) == 0 && !ir->inline_asm_count;
   int pad_lo = 0, pad_hi = 0;
   if (!o0_direct) {
     int lo = ir->max_orig_index + 1;

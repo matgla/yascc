@@ -67,6 +67,7 @@ typedef struct IRSSAState
 
 IRSSAState *tcc_ir_ssa_construct(struct TCCIRState *ir, IRCFG *cfg);
 void tcc_ir_ssa_rename(struct TCCIRState *ir, IRSSAState *ssa);
+int tcc_ir_refresh_stale_var_addrtaken(struct TCCIRState *ir);
 int tcc_ir_ssa_prepare(struct TCCIRState *ir, IRCFG **out_cfg,
                        IRSSAState **out_ssa);
 void tcc_ir_ssa_deconstruct(struct TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa);

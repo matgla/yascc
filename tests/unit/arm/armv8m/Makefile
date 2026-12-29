@@ -143,7 +143,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/util/xform.c \
 	$(TOP)/source/opt/util/range.c \
 	$(TOP)/source/opt/util/ir_insert.c \
-	$(TOP)/source/opt/flat/scalar/known_bits.c \
 	$(TOP)/source/opt/flat/scalar/const_prop_tmp.c \
 	$(TOP)/source/opt/flat/scalar/const_var_prop.c \
 	$(TOP)/source/opt/flat/memory/dse.c \
@@ -482,7 +481,6 @@ UT_LOCAL_SRCS := \
 	test_arm_link.c \
 	test_ld_script.c \
 	test_opt_self_store.c \
-	test_opt_knownbits.c \
 	test_opt_helpers.c \
 	test_opt_utils.c \
 	test_opt_stack_addr_cse.c \

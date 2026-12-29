@@ -74,7 +74,14 @@ static const IROptPass ssa_prep_passes[] = {
   PASS_GATED("ptr_local_fwd", tcc_ir_opt_ptr_local_fwd, FLAG(opt_store_load_fwd)),
   /* A local filled by a whole copy of a by-value struct parameter becomes the parameter's own memory. */
   PASS_GATED("param_copy_alias", tcc_ir_opt_param_copy_alias, FLAG(opt_store_load_fwd)),
-  /* Last: clears stale `addrtaken` flags on VARs whose LEA the passes above made dead. */
+  /* Clears stale `addrtaken` flags on VARs whose LEA the passes above made dead, and drops the dead LEAs
+   * before yf_promote and the second pass over `&local` pointers run. */
+  PASS_GATED("dce", tcc_ir_opt_dce, FLAG(opt_dce)),
+  PASS_GATED("const_var_prop", tcc_ir_opt_const_var_prop, FLAG(opt_const_prop)),
+  /* -fyasc-facts: `int x; get(&x);` with a no-escape parameter -- x gets a register, its slot is used around the calls. */
+  PASS_GATED("yf_promote", tcc_ir_opt_yf_promote, FLAG(opt_store_load_fwd)),
+  PASS_GATED("ptr_local_fwd", tcc_ir_opt_ptr_local_fwd, FLAG(opt_store_load_fwd)),
+  PASS_GATED("dce", tcc_ir_opt_dce, FLAG(opt_dce)),
   PASS_GATED("const_var_prop", tcc_ir_opt_const_var_prop, FLAG(opt_const_prop)),
 };
 
@@ -82,12 +89,6 @@ static const IROptPass ssa_prep_passes[] = {
 static const IROptPass propagation_passes[] = {
   /* Runs first so later passes don't work on a body that is about to collapse. */
   PASS_GATED("uninit_ub", tcc_ir_opt_uninit_local_ub, FLAG(opt_dce)),
-  /* -fyasc-facts: `int x; get(&x);` with a no-escape parameter -- x gets a register, its slot is used around the calls. */
-  PASS_GATED("yf_promote", tcc_ir_opt_yf_promote, FLAG(opt_store_load_fwd)),
-  /* Again: SSA splits an inlined `p = &v; ... p++`, so each load through it names one local now. */
-  PASS_GATED("ptr_local_fwd", tcc_ir_opt_ptr_local_fwd, FLAG(opt_store_load_fwd)),
-  PASS_GATED("const_var_prop", tcc_ir_opt_const_var_prop, FLAG(opt_const_prop)),
-  PASS_GATED_CTX("known_bits", tcc_ir_opt_known_bits_ex, FLAG(opt_const_prop)),
   PASS_GATED("string_calls", tcc_ir_opt_const_string_calls, FLAG(opt_const_prop)),
   /* After the string folds (a folded call can shrink below the inline
    * threshold) and before ssa:slot_const/fusion so they see the expanded

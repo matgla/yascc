@@ -1388,6 +1388,23 @@ UT_TEST(test_fold_const_global_chain_records_late_reopt)
   return 0;
 }
 
+/* ZEXT of a sign-negative 32-bit immediate to INT64 folds to ASSIGN of the
+ * zero-extended 64-bit constant (0x00000000FFFFFEBA), preserving a zero high word. */
+UT_TEST(test_fold_zext64_neg_const_zero_extends)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/2);
+  int iz = ssa_add_instr(&c, TCCIR_OP_ZEXT, utb_temp(0, IROP_BTYPE_INT64), utb_imm(-326, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(0, IROP_BTYPE_INT64));
+  fold_build_rebuild(&c);
+
+  int ch = ssa_opt_fold(c.ctx);
+  UT_ASSERT_EQ(ch, 1);
+  UT_ASSERT_EQ(utb_op(c.ir, iz), TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ(irop_get_imm64_ex(c.ir, utb_src1(c.ir, iz)), (int64_t)0xFFFFFEBALL);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
 /* ========================================================================
  * Suite registration
  * ======================================================================== */

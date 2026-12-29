@@ -47,15 +47,30 @@
 /* Endpoints are int32: every seeding path clamps to the int32 domain before storing, and sv_set
  * drops anything that would not fit.  Only the intermediate math below runs in int64. */
 /* nz: the value is known non-zero where no single signed interval says so (`x >u 0`).
+ * kz / ko: 32-bit known-zero and known-one bitmasks (or low 32 bits of INT64 when low32_64).
  * sign64: a 64-bit value has no range here, only a known sign (1 >= 0, -1 < 0, 0 unknown). */
-typedef struct { int32_t lo, hi; uint8_t valid, nz; int8_t sign64; } SVRange;
+typedef struct
+{
+  int32_t lo, hi;
+  uint32_t kz, ko;
+  int32_t stack_off;
+  uint8_t valid, nz, low32_64, has_stack_off, load_fold_ok;
+  int8_t sign64;
+} SVRange;
 typedef struct { int slot; SVRange prev; } SVUndo;
 /* A 64-bit value's unsigned interval (see the 64-bit ranges section). */
 typedef struct { uint64_t lo, hi; uint8_t valid; } SVU64;
 typedef struct { int slot; SVU64 prev; } SVUndo64;
 /* A phi operand's range on its edge: the value at the end of the pred, under the facts in
  * scope there and the edge's own condition (sv_record_phi_edges). */
-typedef struct { int32_t lo, hi; uint64_t ulo, uhi; uint8_t v32, v64; } SVPhiEdge;
+typedef struct { int32_t lo, hi; uint64_t ulo, uhi; uint32_t kz, ko; uint8_t v32, v64, vkb; } SVPhiEdge;
+
+typedef struct
+{
+  int32_t off;
+  uint32_t kz, ko;
+} SVStackKB;
+#define SV_MAX_STACK_KB 32
 
 /* Inline-first per-function scratch (heap only past the inline cap).  Caps measured over
  * gcc.c-torture/execute (28,407 calls): 64 slots keeps 97.9% of range maps off the heap
@@ -100,6 +115,11 @@ typedef struct
   int wrapv;            /* -fwrapv: signed arithmetic may wrap, so no fact may assume it does not */
   int sym_budget;       /* symbolic-bound proof steps left for this run (compile-time cap) */
   int cur_cmp;          /* the compare sv_cmp_verdict is deciding */
+  int kb_on;            /* 1 unless TCC_DISABLE_PASS disables known_bits */
+  int stack_addr_escaped; /* 1 when a frame address may escape across calls/asm/chain */
+  int stack_kb_banned;  /* 1 when IR_FN_IJUMP disables per-BB stack-slot kb */
+  int n_stack_kb;
+  SVStackKB stack_kb[SV_MAX_STACK_KB];
   struct SVTerm *term;  /* [num_blocks] each block's closing compare, decoded on first use */
 } SVState;
 
@@ -523,6 +543,137 @@ static void sv_set_intersect(SVState *s, int slot, int64_t lo, int64_t hi)
       return;
   }
   sv_set(s, slot, lo, hi);
+}
+
+/* Bits common to every value of [lo,hi]: the shared leading prefix of the two endpoints.
+ * Only for a range that does not straddle zero, where unsigned order matches signed order. */
+static int sv_range_known_bits(int64_t lo, int64_t hi, uint32_t *ones, uint32_t *zeros)
+{
+  if ((lo < 0) != (hi < 0))
+    return 0;
+  uint32_t ulo = (uint32_t)lo, diff = ulo ^ (uint32_t)hi;
+  uint32_t prefix = 0xFFFFFFFFu;
+  while (diff)
+  {
+    prefix <<= 1;
+    diff >>= 1;
+  }
+  *ones = ulo & prefix;
+  *zeros = ~ulo & prefix;
+  return 1;
+}
+
+static uint32_t sv_kb_width_mask(int btype)
+{
+  if (btype == IROP_BTYPE_INT8)
+    return 0xFFu;
+  if (btype == IROP_BTYPE_INT16)
+    return 0xFFFFu;
+  return 0xFFFFFFFFu;
+}
+
+static int sv_kb_btype_bytes(int btype)
+{
+  if (btype == IROP_BTYPE_INT8)
+    return 1;
+  if (btype == IROP_BTYPE_INT16)
+    return 2;
+  if (btype == IROP_BTYPE_INT64 || btype == IROP_BTYPE_FLOAT64)
+    return 8;
+  return 4;
+}
+
+/* Pass btype/is_unsigned as scalars (never a by-value 9-byte packed IROperand). */
+static void sv_kb_apply_load_width(int btype, int is_unsigned, uint32_t *kz, uint32_t *ko)
+{
+  uint32_t mask = sv_kb_width_mask(btype);
+  if (mask == 0xFFFFFFFFu)
+    return;
+  *kz &= mask;
+  *ko &= mask;
+  uint32_t high_mask = ~mask;
+  if (is_unsigned)
+  {
+    *kz |= high_mask;
+    return;
+  }
+  uint32_t sign_bit = (btype == IROP_BTYPE_INT8) ? 0x80u : 0x8000u;
+  if (*ko & sign_bit)
+    *ko |= high_mask;
+  else if (*kz & sign_bit)
+    *kz |= high_mask;
+}
+
+static int sv_slot_is_llong(SVState *s, int slot)
+{
+  if (slot < 0)
+    return 0;
+  int32_t vr;
+  if (slot < s->temp_cap)
+    vr = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, slot);
+  else if (slot < s->temp_cap + s->param_cap)
+    vr = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_PARAM, slot - s->temp_cap);
+  else
+    vr = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, slot - s->temp_cap - s->param_cap);
+  IRLiveInterval *li = tcc_ir_try_get_live_interval(s->ctx->ir, vr);
+  return li && li->is_llong;
+}
+
+static void sv_set_kb(SVState *s, int slot, uint32_t kz, uint32_t ko)
+{
+  if (!s->kb_on || slot < 0 || ((kz | ko) == 0) || s->ranges[slot].low32_64 || sv_slot_is_llong(s, slot))
+    return;
+  kz |= s->ranges[slot].kz;
+  ko |= s->ranges[slot].ko;
+  if (kz & ko)
+    return;
+  if (kz != s->ranges[slot].kz || ko != s->ranges[slot].ko)
+  {
+    SVUndo entry = { slot, s->ranges[slot] };
+    SVUndoVec_push_back(s->log, entry);
+    s->ranges[slot].kz = kz;
+    s->ranges[slot].ko = ko;
+  }
+  if ((kz | ko) == 0xFFFFFFFFu)
+    sv_set_intersect(s, slot, (int64_t)(int32_t)ko, (int64_t)(int32_t)ko);
+  else if ((kz & 0x80000000u) || (ko & 0x80000000u))
+    sv_set_intersect(s, slot, (int64_t)(int32_t)ko, (int64_t)(int32_t)(~kz));
+  if (ko != 0)
+    sv_set_nonzero(s, slot);
+}
+
+static void sv_set_low32_64(SVState *s, int slot, uint32_t kz, uint32_t ko)
+{
+  if (!s->kb_on || slot < 0 || ((kz | ko) == 0) || (kz & ko))
+    return;
+  if (s->ranges[slot].low32_64 && s->ranges[slot].kz == kz && s->ranges[slot].ko == ko)
+    return;
+  SVUndo entry = { slot, s->ranges[slot] };
+  SVUndoVec_push_back(s->log, entry);
+  s->ranges[slot].low32_64 = 1;
+  s->ranges[slot].kz = kz;
+  s->ranges[slot].ko = ko;
+}
+
+static void sv_set_stack_off(SVState *s, int slot, int32_t off)
+{
+  if (!s->kb_on || slot < 0)
+    return;
+  if (s->ranges[slot].has_stack_off && s->ranges[slot].stack_off == off)
+    return;
+  SVUndo entry = { slot, s->ranges[slot] };
+  SVUndoVec_push_back(s->log, entry);
+  s->ranges[slot].has_stack_off = 1;
+  s->ranges[slot].stack_off = off;
+}
+
+static void sv_set_load_fold_ok(SVState *s, int slot)
+{
+  if (!s->kb_on || slot < 0 || s->ranges[slot].load_fold_ok)
+    return;
+  SVUndo entry = { slot, s->ranges[slot] };
+  SVUndoVec_push_back(s->log, entry);
+  s->ranges[slot].load_fold_ok = 1;
 }
 
 static int sv_mark(void *state) { return (int)((SVState *)state)->log->size; }
@@ -2191,27 +2342,727 @@ static void sv_seed_sar_width(SVState *s, IRQuadCompact *q, int dslot, IROperand
   sv_set_intersect(s, dslot, (int64_t)INT32_MIN >> k, (int64_t)INT32_MAX >> k);
 }
 
-/* Bits common to every value of [lo,hi]: the shared leading prefix of the two endpoints.
- * Only for a range that does not straddle zero, where unsigned order matches signed order. */
-static int sv_range_known_bits(int64_t lo, int64_t hi, uint32_t *ones, uint32_t *zeros)
+static int sv_is_direct_stackoff(IROperand op, int is_lval)
 {
-  if ((lo < 0) != (hi < 0))
+  return irop_is_local(op) && op.is_lval == is_lval && op.tag == IROP_TAG_STACKOFF && irop_get_vreg(op) < 0;
+}
+
+static int sv_vreg_stack_off(SVState *s, int32_t vr, int32_t *out_off)
+{
+  int sl = sv_slot(s, vr);
+  if (sl < 0 || !s->ranges[sl].has_stack_off)
     return 0;
-  uint32_t ulo = (uint32_t)lo, diff = ulo ^ (uint32_t)hi;
-  uint32_t prefix = 0xFFFFFFFFu;
-  while (diff)
-  {
-    prefix <<= 1;
-    diff >>= 1;
-  }
-  *ones = ulo & prefix;
-  *zeros = ~ulo & prefix;
+  *out_off = s->ranges[sl].stack_off;
   return 1;
 }
 
-/* `d <- x AND #k` / `d <- x OR #k` whose mask cannot change any value of x's range is
- * `d <- x`.  zig.h's full-width signed truncate (x & SIGN) ? x | MIN : x & MAX is exactly
- * this once the branch edge bounds x to one sign (sv_enter_and_test). */
+static int sv_lval_stack_off(SVState *s, IROperand op, int32_t *out_off)
+{
+  if (sv_is_direct_stackoff(op, 1))
+  {
+    *out_off = (int32_t)irop_get_imm64_ex(s->ctx->ir, op);
+    return 1;
+  }
+  if (op.tag == IROP_TAG_STACKOFF && irop_get_vreg(op) >= 0 && op.is_lval && !irop_is_llocal(op))
+    return 0;
+  if (op.is_lval)
+    return sv_vreg_stack_off(s, irop_get_vreg(op), out_off);
+  return 0;
+}
+
+static int32_t sv_kb_vreg_value_of(IROperand op)
+{
+  int32_t vr = irop_get_vreg(op);
+  if (vr < 0 || irop_is_sym(op))
+    return -1;
+  if (!op.is_lval)
+    return vr;
+  if (op.tag == IROP_TAG_STACKOFF && !irop_is_llocal(op) && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_VAR)
+    return vr;
+  return -1;
+}
+
+static int sv_base_stack_off(SVState *s, IROperand base, int32_t *out_off)
+{
+  if (sv_is_direct_stackoff(base, 0))
+  {
+    *out_off = (int32_t)irop_get_imm64_ex(s->ctx->ir, base);
+    return 1;
+  }
+  return sv_vreg_stack_off(s, sv_kb_vreg_value_of(base), out_off);
+}
+
+static int sv_stack_kb_lookup(SVState *s, int32_t off, uint32_t *out_kz, uint32_t *out_ko)
+{
+  if (s->stack_kb_banned)
+    return 0;
+  for (int i = 0; i < s->n_stack_kb; i++)
+    if (s->stack_kb[i].off == off)
+    {
+      *out_kz = s->stack_kb[i].kz;
+      *out_ko = s->stack_kb[i].ko;
+      return (*out_kz | *out_ko) != 0;
+    }
+  return 0;
+}
+
+static void sv_stack_kb_set(SVState *s, int32_t off, uint32_t kz, uint32_t ko)
+{
+  if (s->stack_kb_banned)
+    return;
+  for (int i = 0; i < s->n_stack_kb; i++)
+    if (s->stack_kb[i].off == off)
+    {
+      s->stack_kb[i].kz = kz;
+      s->stack_kb[i].ko = ko;
+      return;
+    }
+  if (s->n_stack_kb < SV_MAX_STACK_KB)
+  {
+    s->stack_kb[s->n_stack_kb].off = off;
+    s->stack_kb[s->n_stack_kb].kz = kz;
+    s->stack_kb[s->n_stack_kb].ko = ko;
+    s->n_stack_kb++;
+  }
+}
+
+static void sv_stack_kb_invalidate_overlap(SVState *s, int32_t off, int width, int exclude_exact)
+{
+  int w = 0;
+  for (int i = 0; i < s->n_stack_kb; i++)
+  {
+    if ((!exclude_exact || s->stack_kb[i].off != off) &&
+        s->stack_kb[i].off < off + width && s->stack_kb[i].off + 4 > off)
+      continue;
+    s->stack_kb[w++] = s->stack_kb[i];
+  }
+  s->n_stack_kb = w;
+}
+
+static void sv_stack_kb_remove_exact(SVState *s, int32_t off)
+{
+  int w = 0;
+  for (int i = 0; i < s->n_stack_kb; i++)
+    if (s->stack_kb[i].off != off)
+      s->stack_kb[w++] = s->stack_kb[i];
+  s->n_stack_kb = w;
+}
+
+/* Known bits for a <=32-bit operand (op passed by pointer to keep its 9th flags byte intact). */
+static int sv_operand_kb(SVState *s, const IROperand *op, uint32_t *out_kz, uint32_t *out_ko)
+{
+  *out_kz = 0;
+  *out_ko = 0;
+  if (!s->kb_on)
+    return 0;
+  int bt = irop_get_btype(*op);
+  if (bt != IROP_BTYPE_INT32 && bt != IROP_BTYPE_INT16 && bt != IROP_BTYPE_INT8)
+    return 0;
+  TCCIRState *ir = s->ctx->ir;
+  if (op->is_lval && tcc_ir_access_is_volatile(ir, *op))
+    return 0;
+  if (irop_is_immediate(*op) && !irop_is_sym(*op) && !op->is_lval)
+  {
+    uint32_t u = (uint32_t)irop_get_imm64_ex(ir, *op);
+    *out_ko = u;
+    *out_kz = ~u;
+    return 1;
+  }
+  if (op->is_lval)
+  {
+    int32_t stack_off;
+    if (sv_lval_stack_off(s, *op, &stack_off))
+    {
+      uint32_t kz = 0, ko = 0;
+      if (!sv_stack_kb_lookup(s, stack_off, &kz, &ko))
+        return 0;
+      sv_kb_apply_load_width(bt, op->is_unsigned, &kz, &ko);
+      *out_kz = kz;
+      *out_ko = ko;
+      return (kz | ko) != 0;
+    }
+  }
+  int sl = sv_operand_slot(s, *op);
+  if (sl < 0 || s->ranges[sl].low32_64)
+    return 0;
+  uint32_t z = s->ranges[sl].kz, o = s->ranges[sl].ko;
+  if (s->ranges[sl].valid)
+  {
+    uint32_t ro, rz;
+    if (sv_range_known_bits(s->ranges[sl].lo, s->ranges[sl].hi, &ro, &rz) &&
+        (((z | rz) & (o | ro)) == 0))
+    {
+      z |= rz;
+      o |= ro;
+    }
+  }
+  if (op->is_lval && (bt == IROP_BTYPE_INT8 || bt == IROP_BTYPE_INT16))
+    sv_kb_apply_load_width(bt, op->is_unsigned, &z, &o);
+  *out_kz = z;
+  *out_ko = o;
+  return (z | o) != 0;
+}
+
+static int sv_src2_kb(SVState *s, IRQuadCompact *q, const IROperand *src2, uint32_t *kz, uint32_t *ko)
+{
+  uint8_t enc = tcc_ir_barrel_shift_at(s->ctx->ir, q);
+  if (!enc)
+    return sv_operand_kb(s, src2, kz, ko);
+  *kz = *ko = 0;
+  if (!s->kb_on || irop_get_btype(*src2) != IROP_BTYPE_INT32 || irop_is_immediate(*src2))
+    return 0;
+  uint32_t xz = 0, xo = 0;
+  sv_operand_kb(s, src2, &xz, &xo);
+  int amt = enc & 0x1F;
+  if (amt == 0)
+  {
+    *kz = xz;
+    *ko = xo;
+    return (xz | xo) != 0;
+  }
+  switch (enc >> 5)
+  {
+  case 1: /* SHL */
+    *ko = xo << amt;
+    *kz = (xz << amt) | ((1u << amt) - 1u);
+    return 1;
+  case 2: /* SHR */
+    *ko = xo >> amt;
+    *kz = (xz >> amt) | (0xFFFFFFFFu << (32 - amt));
+    return 1;
+  case 3: /* SAR */
+  {
+    uint32_t high = 0xFFFFFFFFu << (32 - amt);
+    *ko = (xo >> amt) | ((xo & 0x80000000u) ? high : 0);
+    *kz = (xz >> amt) | ((xz & 0x80000000u) ? high : 0);
+    return (*kz | *ko) != 0;
+  }
+  default:
+    return 0;
+  }
+}
+
+static int sv_kb_compute(int op, uint32_t a_kz, uint32_t a_ko, uint32_t b_kz, uint32_t b_ko,
+                         uint32_t *out_kz, uint32_t *out_ko)
+{
+  *out_kz = 0;
+  *out_ko = 0;
+  switch (op)
+  {
+  case TCCIR_OP_AND:
+    *out_kz = a_kz | b_kz;
+    *out_ko = a_ko & b_ko;
+    break;
+  case TCCIR_OP_OR:
+    *out_ko = a_ko | b_ko;
+    *out_kz = a_kz & b_kz;
+    break;
+  case TCCIR_OP_XOR:
+    *out_ko = (a_ko & b_kz) | (a_kz & b_ko);
+    *out_kz = (a_ko & b_ko) | (a_kz & b_kz);
+    break;
+  case TCCIR_OP_SHL:
+  {
+    if ((b_kz | b_ko) != 0xFFFFFFFFu)
+      return 0;
+    uint32_t n = b_ko & 31u;
+    if (n == 0)
+    {
+      *out_kz = a_kz;
+      *out_ko = a_ko;
+    }
+    else
+    {
+      *out_ko = a_ko << n;
+      *out_kz = (a_kz << n) | ((1u << n) - 1u);
+    }
+    break;
+  }
+  case TCCIR_OP_SHR:
+  {
+    if ((b_kz | b_ko) != 0xFFFFFFFFu)
+      return 0;
+    uint32_t n = b_ko & 31u;
+    if (n == 0)
+    {
+      *out_kz = a_kz;
+      *out_ko = a_ko;
+    }
+    else
+    {
+      *out_ko = a_ko >> n;
+      *out_kz = (a_kz >> n) | (0xFFFFFFFFu << (32u - n));
+    }
+    break;
+  }
+  case TCCIR_OP_SAR:
+  {
+    if ((b_kz | b_ko) != 0xFFFFFFFFu)
+      return 0;
+    uint32_t n = b_ko & 31u;
+    if (n == 0)
+    {
+      *out_kz = a_kz;
+      *out_ko = a_ko;
+    }
+    else
+    {
+      uint32_t high = 0xFFFFFFFFu << (32u - n);
+      *out_ko = (a_ko >> n) | ((a_ko & 0x80000000u) ? high : 0);
+      *out_kz = (a_kz >> n) | ((a_kz & 0x80000000u) ? high : 0);
+    }
+    break;
+  }
+  case TCCIR_OP_ASSIGN:
+  case TCCIR_OP_LOAD:
+  case TCCIR_OP_ZEXT:
+    *out_kz = a_kz;
+    *out_ko = a_ko;
+    break;
+  case TCCIR_OP_ADD:
+  case TCCIR_OP_SUB:
+  {
+    uint32_t kz = 0, ko = 0;
+    uint32_t c_min = 0, c_max = 0;
+    if (op == TCCIR_OP_SUB)
+    {
+      uint32_t tmp = b_kz;
+      b_kz = b_ko;
+      b_ko = tmp;
+      c_min = c_max = 1u;
+    }
+    for (int i = 0; i < 32; i++)
+    {
+      uint32_t mask = 1u << i;
+      uint32_t a_min = (a_ko >> i) & 1u, a_max = 1u - ((a_kz >> i) & 1u);
+      uint32_t b_min = (b_ko >> i) & 1u, b_max = 1u - ((b_kz >> i) & 1u);
+      uint32_t s_min = a_min + b_min + c_min;
+      uint32_t s_max = a_max + b_max + c_max;
+      if (s_min == s_max)
+      {
+        if (s_min & 1u)
+          ko |= mask;
+        else
+          kz |= mask;
+      }
+      c_min = s_min >> 1;
+      c_max = s_max >> 1;
+    }
+    *out_kz = kz;
+    *out_ko = ko;
+    break;
+  }
+  default:
+    return 0;
+  }
+  return (*out_kz | *out_ko) != 0;
+}
+
+static int sv_low32_64_of(SVState *s, const IROperand *op, uint32_t *kz, uint32_t *ko)
+{
+  TCCIRState *ir = s->ctx->ir;
+  if (irop_is_immediate(*op) && !irop_is_sym(*op) && !op->is_lval)
+  {
+    uint32_t v = (uint32_t)irop_get_imm64_ex(ir, *op);
+    *kz = ~v;
+    *ko = v;
+    return 1;
+  }
+  if (!op->is_lval && !irop_is_sym(*op))
+  {
+    int sl = sv_slot(s, irop_get_vreg(*op));
+    if (sl >= 0 && s->ranges[sl].low32_64)
+    {
+      *kz = s->ranges[sl].kz;
+      *ko = s->ranges[sl].ko;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int sv_kb_dep_on_tmp(const TCCIRState *ir, int start, int end, IROperand op, int32_t root_vr)
+{
+  int32_t vr = irop_get_vreg(op);
+  if (vr == root_vr)
+    return 1;
+  if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
+    return 0;
+  for (int i = end; i >= start; i--)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP || !irop_config[q->op].has_dest)
+      continue;
+    if (tcc_ir_op_dest_vreg(ir, q) != vr || tcc_ir_op_dest_is_lval(ir, q))
+      continue;
+    if (irop_config[q->op].has_src1 && sv_kb_dep_on_tmp(ir, start, i - 1, tcc_ir_op_get_src1(ir, q), root_vr))
+      return 1;
+    if (irop_config[q->op].has_src2 && sv_kb_dep_on_tmp(ir, start, i - 1, tcc_ir_op_get_src2(ir, q), root_vr))
+      return 1;
+    return 0;
+  }
+  return 0;
+}
+
+static int sv_kb_load_feeds_same_slot_store(SVState *s, int load_i, IROperand load_src, IROperand load_dest)
+{
+  TCCIRState *ir = s->ctx->ir;
+  int32_t load_off;
+  int32_t load_vr = irop_get_vreg(load_dest);
+  if (load_vr < 0 || !sv_lval_stack_off(s, load_src, &load_off))
+    return 0;
+  int end = s->ctx->cfg->blocks[s->block].end_idx;
+  if (load_i + 9 < end)
+    end = load_i + 9;
+  for (int j = load_i + 1; j < end; j++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[j];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF || q->op == TCCIR_OP_IJUMP ||
+        q->op == TCCIR_OP_FUNCCALLVOID || q->op == TCCIR_OP_FUNCCALLVAL)
+      return 0;
+    if (q->op != TCCIR_OP_STORE)
+      continue;
+    int32_t store_off;
+    if (!sv_lval_stack_off(s, tcc_ir_op_get_dest(ir, q), &store_off) || store_off != load_off)
+      continue;
+    return sv_kb_dep_on_tmp(ir, load_i + 1, j - 1, tcc_ir_op_get_src1(ir, q), load_vr);
+  }
+  return 0;
+}
+
+static void sv_kb_track_mem(SVState *s, IRQuadCompact *q)
+{
+  if (!s->kb_on || s->stack_kb_banned)
+    return;
+  TCCIRState *ir = s->ctx->ir;
+  int op = q->op;
+  if (op == TCCIR_OP_STORE)
+  {
+    IROperand dest = tcc_ir_op_get_dest(ir, q);
+    IROperand src1 = tcc_ir_op_get_src1(ir, q);
+    int dest_btype = irop_get_btype(dest);
+    int32_t stack_off = INT32_MIN;
+    int have_off = sv_lval_stack_off(s, dest, &stack_off);
+    if (dest_btype == IROP_BTYPE_INT64 || dest_btype == IROP_BTYPE_FLOAT32 ||
+        dest_btype == IROP_BTYPE_FLOAT64 || dest_btype == IROP_BTYPE_STRUCT)
+    {
+      if (have_off && dest_btype != IROP_BTYPE_STRUCT)
+        sv_stack_kb_invalidate_overlap(s, stack_off, (dest_btype == IROP_BTYPE_FLOAT32) ? 4 : 8, 0);
+      else
+        s->n_stack_kb = 0;
+      return;
+    }
+    if (have_off)
+    {
+      int width = sv_kb_btype_bytes(dest_btype);
+      sv_stack_kb_invalidate_overlap(s, stack_off, width, 1);
+      uint32_t kz, ko;
+      if (sv_operand_kb(s, &src1, &kz, &ko))
+      {
+        uint32_t mask = sv_kb_width_mask(dest_btype);
+        sv_stack_kb_set(s, stack_off, kz & mask, ko & mask);
+      }
+      else
+        sv_stack_kb_remove_exact(s, stack_off);
+    }
+    else
+      s->n_stack_kb = 0;
+    return;
+  }
+  if (op == TCCIR_OP_STORE_INDEXED || op == TCCIR_OP_STORE_POSTINC)
+  {
+    IROperand base = tcc_ir_op_get_dest(ir, q);
+    IROperand ix = tcc_ir_op_get_src2(ir, q);
+    IROperand sc = tcc_ir_op_get_scale(ir, q);
+    int32_t base_off;
+    if (op == TCCIR_OP_STORE_INDEXED && sv_base_stack_off(s, base, &base_off) &&
+        irop_is_immediate(ix) && !irop_is_sym(ix) && irop_is_immediate(sc) && !irop_is_sym(sc))
+    {
+      int shift = (int)irop_get_imm64_ex(ir, sc) & 3;
+      int32_t off = base_off + (int32_t)((uint32_t)(int32_t)irop_get_imm64_ex(ir, ix) << shift);
+      int width = sv_kb_btype_bytes(irop_get_btype(tcc_ir_op_get_src1(ir, q)));
+      sv_stack_kb_invalidate_overlap(s, off, width, 0);
+    }
+    else
+      s->n_stack_kb = 0;
+    return;
+  }
+  if (op == TCCIR_OP_FUNCCALLVAL || op == TCCIR_OP_FUNCCALLVOID)
+  {
+    if (s->stack_addr_escaped)
+      s->n_stack_kb = 0;
+    return;
+  }
+  if (op == TCCIR_OP_BLOCK_COPY || op == TCCIR_OP_IJUMP || op == TCCIR_OP_INLINE_ASM ||
+      op == TCCIR_OP_SETJMP || op == TCCIR_OP_LONGJMP || op == TCCIR_OP_VLA_ALLOC ||
+      op == TCCIR_OP_SET_CHAIN)
+    s->n_stack_kb = 0;
+}
+
+static void sv_drop_use(IRSSAOptCtx *ctx, IROperand op, int idx);
+static void sv_rewrite_to_copy(IRSSAOptCtx *ctx, int idx, IROperand src1);
+
+/* Narrow a 64-bit operand whose low 32 bits are all known on a <=32-bit op. */
+static int sv_try_narrow_low32_64(IRSSAOptCtx *ctx, SVState *s, int idx)
+{
+  if (!s->kb_on)
+    return 0;
+  TCCIRState *ir = ctx->ir;
+  IRQuadCompact *q = &ir->compact_instructions[idx];
+  int op = q->op;
+  if ((op != TCCIR_OP_SHL && op != TCCIR_OP_SHR && op != TCCIR_OP_SAR &&
+       op != TCCIR_OP_AND && op != TCCIR_OP_OR && op != TCCIR_OP_XOR &&
+       op != TCCIR_OP_SUB && op != TCCIR_OP_ADD && op != TCCIR_OP_ASSIGN && op != TCCIR_OP_ZEXT) ||
+      !irop_config[op].has_dest || tcc_ir_barrel_shift_at(ir, q))
+    return 0;
+  IROperand dest = tcc_ir_op_get_dest(ir, q);
+  int dbt = irop_get_btype(dest);
+  if (dest.is_lval || irop_is_sym(dest) ||
+      (dbt != IROP_BTYPE_INT32 && dbt != IROP_BTYPE_INT16 && dbt != IROP_BTYPE_INT8))
+    return 0;
+  int changes = 0;
+  for (int side = 1; side <= 2; side++)
+  {
+    if (side == 1 ? !irop_config[op].has_src1 : !irop_config[op].has_src2)
+      continue;
+    IROperand sN = side == 1 ? tcc_ir_op_get_src1(ir, q) : tcc_ir_op_get_src2(ir, q);
+    if (irop_get_btype(sN) != IROP_BTYPE_INT64 || sN.is_lval || irop_is_immediate(sN) || irop_is_sym(sN))
+      continue;
+    uint32_t kz, ko;
+    if (!sv_low32_64_of(s, &sN, &kz, &ko) || (kz | ko) != 0xFFFFFFFFu)
+      continue;
+    sv_drop_use(ctx, sN, idx);
+    IROperand imm = irop_make_imm32(-1, (int32_t)ko, IROP_BTYPE_INT32);
+    if (side == 1)
+      tcc_ir_set_src1(ir, idx, imm);
+    else
+      tcc_ir_set_src2(ir, idx, imm);
+    changes++;
+  }
+  return changes;
+}
+
+/* Fold CMP operands that are fully-known stack-slot lvals to their immediates. */
+static int sv_kb_cmp_fold_lval_operands(IRSSAOptCtx *ctx, SVState *s, int idx, IRQuadCompact *q)
+{
+  TCCIRState *ir = ctx->ir;
+  if (!s->kb_on || q->op != TCCIR_OP_CMP || tcc_ir_barrel_shift_at(ir, q) ||
+      tcc_ir_instr_access_is_volatile(ir, q))
+    return 0;
+  int changes = 0;
+  for (int si = 0; si < 2; si++)
+  {
+    IROperand sop = tcc_ir_op_get_src1_or_2(ir, q, si != 0);
+    if (!sop.is_lval)
+      continue;
+    int sbt = irop_get_btype(sop);
+    if (sbt != IROP_BTYPE_INT32 && sbt != IROP_BTYPE_INT16 && sbt != IROP_BTYPE_INT8)
+      continue;
+    uint32_t kz, ko;
+    if (!sv_operand_kb(s, &sop, &kz, &ko) || (kz | ko) != 0xFFFFFFFFu)
+      continue;
+    sv_drop_use(ctx, sop, idx);
+    IROperand imm = irop_make_imm32(-1, (int32_t)ko, sbt);
+    imm.is_unsigned = sop.is_unsigned;
+    if (si == 0)
+      tcc_ir_set_src1(ir, idx, imm);
+    else
+      tcc_ir_set_src2(ir, idx, imm);
+    changes++;
+  }
+  return changes;
+}
+
+static void sv_seed_kb(SVState *s, int idx, IRQuadCompact *q)
+{
+  if (!s->kb_on)
+    return;
+  TCCIRState *ir = s->ctx->ir;
+  int op = q->op;
+  if (!irop_config[op].has_dest)
+    return;
+  IROperand dest = tcc_ir_op_get_dest(ir, q);
+  if (dest.is_lval || irop_is_sym(dest))
+    return;
+  int dslot = sv_slot(s, irop_get_vreg(dest));
+  if (dslot < 0)
+    return;
+  int bs = tcc_ir_barrel_shift_at(ir, q);
+  IROperand src1 = irop_config[op].has_src1 ? tcc_ir_op_get_src1(ir, q) : IROP_NONE;
+  IROperand src2 = irop_config[op].has_src2 ? tcc_ir_op_get_src2(ir, q) : IROP_NONE;
+
+  /* 1. Stack-frame offset tracking for address-holding vregs. */
+  if (!bs)
+  {
+    int32_t off;
+    if ((op == TCCIR_OP_ASSIGN || op == TCCIR_OP_LEA || op == TCCIR_OP_LOAD) && sv_is_direct_stackoff(src1, 0))
+    {
+      sv_set_stack_off(s, dslot, (int32_t)irop_get_imm64_ex(ir, src1));
+      return;
+    }
+    if ((op == TCCIR_OP_ASSIGN || (op == TCCIR_OP_LOAD && sv_kb_vreg_value_of(src1) >= 0)) &&
+        sv_vreg_stack_off(s, sv_kb_vreg_value_of(src1), &off))
+    {
+      sv_set_stack_off(s, dslot, off);
+      return;
+    }
+    if ((op == TCCIR_OP_ADD || op == TCCIR_OP_SUB) && irop_is_immediate(src2) && !irop_is_sym(src2) &&
+        !src2.is_lval && sv_vreg_stack_off(s, sv_kb_vreg_value_of(src1), &off))
+    {
+      int64_t delta = irop_get_imm64_ex(ir, src2);
+      int64_t new_off = (int64_t)off + (op == TCCIR_OP_SUB ? -delta : delta);
+      if (new_off >= INT32_MIN && new_off <= INT32_MAX)
+      {
+        sv_set_stack_off(s, dslot, (int32_t)new_off);
+        return;
+      }
+    }
+  }
+
+  /* 2. Low-32-bit tracking on INT64 defs. */
+  int dbt = irop_get_btype(dest);
+  if (dbt == IROP_BTYPE_INT64)
+  {
+    if (bs)
+      return;
+    if (op == TCCIR_OP_SHL && irop_is_immediate(src2) && !irop_is_sym(src2) && !src2.is_lval &&
+        irop_get_imm64_ex(ir, src2) >= 32)
+    {
+      sv_set_low32_64(s, dslot, 0xFFFFFFFFu, 0);
+      return;
+    }
+    if (op == TCCIR_OP_ADD || op == TCCIR_OP_SUB || op == TCCIR_OP_AND || op == TCCIR_OP_OR || op == TCCIR_OP_XOR)
+    {
+      uint32_t akz = 0, ako = 0, bkz = 0, bko = 0, dkz = 0, dko = 0;
+      int h1 = sv_low32_64_of(s, &src1, &akz, &ako);
+      int h2 = sv_low32_64_of(s, &src2, &bkz, &bko);
+      if ((h1 || h2) && sv_kb_compute(op, akz, ako, bkz, bko, &dkz, &dko))
+        sv_set_low32_64(s, dslot, dkz, dko);
+      return;
+    }
+    if (op == TCCIR_OP_ASSIGN || op == TCCIR_OP_ZEXT)
+    {
+      uint32_t kz = 0, ko = 0;
+      if (irop_get_btype(src1) == IROP_BTYPE_INT64 ? sv_low32_64_of(s, &src1, &kz, &ko)
+                                                    : (op == TCCIR_OP_ZEXT && sv_operand_kb(s, &src1, &kz, &ko)))
+        sv_set_low32_64(s, dslot, kz, ko);
+    }
+    return;
+  }
+  if (dbt != IROP_BTYPE_INT32 && dbt != IROP_BTYPE_INT16 && dbt != IROP_BTYPE_INT8)
+    return;
+
+  /* 3. Scalar <=32-bit known-bits transfer. */
+  if (op == TCCIR_OP_SETIF || op == TCCIR_OP_BOOL_OR || op == TCCIR_OP_BOOL_AND)
+  {
+    sv_set_kb(s, dslot, 0xFFFFFFFEu, 0);
+    return;
+  }
+  if (op == TCCIR_OP_LOAD_INDEXED || op == TCCIR_OP_LOAD_POSTINC)
+  {
+    if (dest.is_unsigned && (dbt == IROP_BTYPE_INT8 || dbt == IROP_BTYPE_INT16))
+      sv_set_kb(s, dslot, ~sv_kb_width_mask(dbt), 0);
+    return;
+  }
+  if ((op == TCCIR_OP_UBFX || op == TCCIR_OP_SBFX) && !bs && irop_is_plain_imm(src2))
+  {
+    uint32_t enc = (uint32_t)irop_get_imm64_ex(ir, src2);
+    int lsb = (int)(enc & 0x1Fu);
+    int width = (int)((enc >> 5) & 0x1Fu);
+    if (width == 0)
+      width = 8;
+    if (width <= 0 || width >= 32)
+      return;
+    uint32_t fmask = (1u << width) - 1u;
+    uint32_t akz = 0, ako = 0;
+    int h1 = !(enc & UBFX_HI_HALF) && lsb + width <= 32 && sv_operand_kb(s, &src1, &akz, &ako);
+    if (op == TCCIR_OP_UBFX)
+    {
+      uint32_t dkz = ~fmask, dko = 0;
+      if (h1)
+      {
+        dkz |= (akz >> lsb) & fmask;
+        dko |= (ako >> lsb) & fmask;
+      }
+      sv_set_kb(s, dslot, dkz, dko);
+    }
+    else if (h1)
+    {
+      uint32_t sbit = 1u << (width - 1);
+      uint32_t dkz = (akz >> lsb) & fmask, dko = (ako >> lsb) & fmask;
+      if (dko & sbit)
+        dko |= ~fmask;
+      else if (dkz & sbit)
+        dkz |= ~fmask;
+      sv_set_kb(s, dslot, dkz, dko);
+    }
+    return;
+  }
+  if (op == TCCIR_OP_SELECT && !bs)
+  {
+    uint32_t akz = 0, ako = 0, bkz = 0, bko = 0;
+    if (sv_operand_kb(s, &src1, &akz, &ako) && sv_operand_kb(s, &src2, &bkz, &bko))
+      sv_set_kb(s, dslot, akz & bkz, ako & bko);
+    return;
+  }
+  if (op == TCCIR_OP_ASSIGN || op == TCCIR_OP_ZEXT || op == TCCIR_OP_LOAD)
+  {
+    if (bs)
+      return;
+    uint32_t akz = 0, ako = 0;
+    if (!sv_operand_kb(s, &src1, &akz, &ako))
+      return;
+    if (op == TCCIR_OP_LOAD)
+    {
+      sv_kb_apply_load_width(dbt, dest.is_unsigned, &akz, &ako);
+      if (sv_kb_load_feeds_same_slot_store(s, idx, src1, dest) && (akz | ako) != 0xFFFFFFFFu)
+        return;
+      if ((akz | ako) == 0xFFFFFFFFu && !tcc_ir_instr_access_is_volatile(ir, q))
+      {
+        uint32_t low_mask = (dbt == IROP_BTYPE_INT8) ? 0xFFu : (dbt == IROP_BTYPE_INT16) ? 0xFFFFu : 0;
+        if (!(low_mask && (ako & low_mask) == low_mask))
+          sv_set_load_fold_ok(s, dslot);
+      }
+    }
+    sv_set_kb(s, dslot, akz, ako);
+    return;
+  }
+  if (op == TCCIR_OP_AND || op == TCCIR_OP_OR || op == TCCIR_OP_XOR || op == TCCIR_OP_ADD || op == TCCIR_OP_SUB)
+  {
+    uint32_t akz = 0, ako = 0, bkz = 0, bko = 0, dkz = 0, dko = 0;
+    int h1 = sv_operand_kb(s, &src1, &akz, &ako);
+    int h2 = sv_src2_kb(s, q, &src2, &bkz, &bko);
+    if ((h1 || h2) && sv_kb_compute(op, akz, ako, bkz, bko, &dkz, &dko))
+      sv_set_kb(s, dslot, dkz, dko);
+    return;
+  }
+  if ((op == TCCIR_OP_SHL || op == TCCIR_OP_SHR || op == TCCIR_OP_SAR) && !bs)
+  {
+    uint32_t akz = 0, ako = 0, bkz = 0, bko = 0, dkz = 0, dko = 0;
+    int64_t amt = -1;
+    if (irop_is_immediate(src2) && !irop_is_sym(src2) && !src2.is_lval)
+      amt = TARGET_SHIFT_COUNT(irop_get_imm64_ex(ir, src2), 32);
+    else if (sv_operand_kb(s, &src2, &bkz, &bko) && (bkz | bko) == 0xFFFFFFFFu)
+      amt = TARGET_SHIFT_COUNT((int64_t)(uint32_t)bko, 32);
+    if (amt >= 32 && (op == TCCIR_OP_SHL || op == TCCIR_OP_SHR))
+    {
+      sv_set_kb(s, dslot, 0xFFFFFFFFu, 0);
+      return;
+    }
+    if (amt >= 0 && amt < 32)
+    {
+      sv_operand_kb(s, &src1, &akz, &ako);
+      if (sv_kb_compute(op, akz, ako, ~(uint32_t)amt, (uint32_t)amt, &dkz, &dko))
+        sv_set_kb(s, dslot, dkz, dko);
+    }
+  }
+}
+
+/* `d <- x AND #k` / `d <- x OR #k` (either operand order) whose mask cannot change any value
+ * of x's range or known bits is `d <- x`.  zig.h's full-width signed truncate
+ * (x & SIGN) ? x | MIN : x & MAX is this once the branch edge bounds x to one sign. */
 static int sv_try_fold_mask_identity(IRSSAOptCtx *ctx, SVState *s, int idx)
 {
   TCCIRState *ir = ctx->ir;
@@ -2224,7 +3075,15 @@ static int sv_try_fold_mask_identity(IRSSAOptCtx *ctx, SVState *s, int idx)
   IROperand dest = tcc_ir_op_get_dest(ir, q);
   IROperand src1 = tcc_ir_op_get_src1(ir, q);
   IROperand src2 = tcc_ir_op_get_src2(ir, q);
-  if (dest.is_lval || irop_is_sym(dest) || irop_is_immediate(src1) || !irop_is_plain_imm(src2))
+  if (dest.is_lval || irop_is_sym(dest))
+    return 0;
+  if ((op == TCCIR_OP_AND || op == TCCIR_OP_OR) && irop_is_plain_imm(src1) && !irop_is_immediate(src2))
+  {
+    IROperand tmp = src1;
+    src1 = src2;
+    src2 = tmp;
+  }
+  if (irop_is_immediate(src1) || !irop_is_plain_imm(src2))
     return 0;
   if (dest.btype == IROP_BTYPE_INT64 && src1.btype == IROP_BTYPE_INT64 && op != TCCIR_OP_SBFX &&
       op != TCCIR_OP_UBFX)
@@ -2237,20 +3096,20 @@ static int sv_try_fold_mask_identity(IRSSAOptCtx *ctx, SVState *s, int idx)
     if (op == TCCIR_OP_AND ? !(known > 0 && (uk | sign) == ~(uint64_t)0)
                            : !(known < 0 && uk == sign))
       return 0;
-    q->op = TCCIR_OP_ASSIGN;
-    tcc_ir_set_src2_none(ir, idx);
+    sv_rewrite_to_copy(ctx, idx, src1);
     return 1;
   }
-  int64_t k, lo, hi;
-  if (!sv_read_const32(ir, src2, &k) || !sv_operand_range(s, src1, &lo, &hi))
+  int64_t k;
+  if (!sv_read_const32(ir, src2, &k))
     return 0;
   if (op == TCCIR_OP_SBFX || op == TCCIR_OP_UBFX)
   {
     /* A bit-0 field as wide as every value of x: (intN_t)x of an x that already fits.
      * The copy keeps the bits, so dest must read them the same way: same btype. */
+    int64_t lo, hi;
     int width = (int)((k >> 5) & 0x1F);
-    if ((k & 0x1F) != 0 || (k & UBFX_HI_HALF) || width == 0 || dest.btype != src1.btype ||
-        dest.is_unsigned != src1.is_unsigned)
+    if (!sv_operand_range(s, src1, &lo, &hi) || (k & 0x1F) != 0 || (k & UBFX_HI_HALF) || width == 0 ||
+        dest.btype != src1.btype || dest.is_unsigned != src1.is_unsigned)
       return 0;
     int64_t flo = op == TCCIR_OP_SBFX ? -((int64_t)1 << (width - 1)) : 0;
     int64_t fhi = op == TCCIR_OP_SBFX ? ((int64_t)1 << (width - 1)) - 1 : ((int64_t)1 << width) - 1;
@@ -2259,15 +3118,20 @@ static int sv_try_fold_mask_identity(IRSSAOptCtx *ctx, SVState *s, int idx)
   }
   else
   {
-    uint32_t ones, zeros, uk = (uint32_t)k;
-    if (dest.btype != IROP_BTYPE_INT32 || src1.btype != IROP_BTYPE_INT32 ||
-        !sv_range_known_bits(lo, hi, &ones, &zeros))
+    uint32_t ones = 0, zeros = 0, uk = (uint32_t)k;
+    int64_t lo, hi;
+    if (src1.is_lval || irop_is_sym(src1) || dest.btype != src1.btype ||
+        (dest.btype != IROP_BTYPE_INT32 && dest.btype != IROP_BTYPE_INT16 && dest.btype != IROP_BTYPE_INT8))
       return 0;
-    if (op == TCCIR_OP_AND ? (~uk & ~zeros) != 0 : (uk & ~ones) != 0)
+    if (!sv_operand_kb(s, &src1, &zeros, &ones) &&
+        !(dest.btype == IROP_BTYPE_INT32 && sv_operand_range(s, src1, &lo, &hi) &&
+          sv_range_known_bits(lo, hi, &ones, &zeros)))
+      return 0;
+    uint32_t wmask = sv_kb_width_mask(dest.btype);
+    if (op == TCCIR_OP_AND ? ((~uk & ~zeros) & wmask) != 0 : ((uk & ~ones) & wmask) != 0)
       return 0;
   }
-  q->op = TCCIR_OP_ASSIGN;
-  tcc_ir_set_src2_none(ir, idx);
+  sv_rewrite_to_copy(ctx, idx, src1);
   return 1;
 }
 
@@ -2413,7 +3277,7 @@ static int sv_try_fold_zero_operand(IRSSAOptCtx *ctx, SVState *s, int idx)
   return 1;
 }
 
-/* A pure 32-bit def whose range is one value is that constant. */
+/* A pure 32-bit (or known-bits narrowed/stack-loaded) def whose range is one value is that constant. */
 static int sv_try_fold_singleton(IRSSAOptCtx *ctx, SVState *s, int idx)
 {
   TCCIRState *ir = ctx->ir;
@@ -2423,6 +3287,7 @@ static int sv_try_fold_singleton(IRSSAOptCtx *ctx, SVState *s, int idx)
   case TCCIR_OP_ADD: case TCCIR_OP_SUB: case TCCIR_OP_MUL: case TCCIR_OP_AND: case TCCIR_OP_OR:
   case TCCIR_OP_XOR: case TCCIR_OP_SHL: case TCCIR_OP_SHR: case TCCIR_OP_SAR: case TCCIR_OP_UBFX:
   case TCCIR_OP_SBFX: case TCCIR_OP_DIV: case TCCIR_OP_UDIV: case TCCIR_OP_IMOD: case TCCIR_OP_UMOD:
+  case TCCIR_OP_LOAD:
     break;
   default:
     return 0;
@@ -2431,8 +3296,28 @@ static int sv_try_fold_singleton(IRSSAOptCtx *ctx, SVState *s, int idx)
   int dslot = sv_slot(s, irop_get_vreg(dest));
   if (dslot < 0 || dslot >= s->temp_cap || !s->ranges[dslot].valid || s->ranges[dslot].lo != s->ranges[dslot].hi)
     return 0;
+  if (q->op == TCCIR_OP_LOAD)
+  {
+    if (!s->ranges[dslot].load_fold_ok || dest.is_lval || irop_is_sym(dest) ||
+        tcc_ir_instr_access_is_volatile(ir, q) ||
+        (dest.btype != IROP_BTYPE_INT32 && dest.btype != IROP_BTYPE_INT16 && dest.btype != IROP_BTYPE_INT8))
+      return 0;
+    IROperand imm = irop_make_imm32(-1, s->ranges[dslot].lo, dest.btype);
+    imm.is_unsigned = dest.is_unsigned;
+    sv_rewrite_to_copy(ctx, idx, imm);
+    return 1;
+  }
   if (!sv_plain_int32_def(ir, q))
-    return 0;
+  {
+    if (!s->kb_on || (s->ranges[dslot].kz | s->ranges[dslot].ko) != 0xFFFFFFFFu ||
+        dest.is_lval || irop_is_sym(dest) || tcc_ir_instr_access_is_volatile(ir, q) ||
+        (dest.btype != IROP_BTYPE_INT16 && dest.btype != IROP_BTYPE_INT8))
+      return 0;
+    IROperand imm = irop_make_imm32(-1, (int32_t)s->ranges[dslot].ko, dest.btype);
+    imm.is_unsigned = dest.is_unsigned;
+    sv_rewrite_to_copy(ctx, idx, imm);
+    return 1;
+  }
   sv_rewrite_to_copy(ctx, idx, irop_make_imm32(-1, s->ranges[dslot].lo, IROP_BTYPE_INT32));
   return 1;
 }
@@ -2665,6 +3550,24 @@ static int sv_cmp_verdict(SVState *s, int cmp_idx, int tok, SVCmp *cmp, int32_t 
         cmp->x.btype == IROP_BTYPE_INT64 && cmp->c_op.btype == IROP_BTYPE_INT64 && !irop_is_sym(cmp->c_op))
       verdict = sv_range_verdict64(s->ranges[cmp->slot].lo, s->ranges[cmp->slot].hi,
                                    irop_get_imm64_ex(ir, cmp->c_op), tok);
+    if (verdict < 0 && cmp->c_ok && cmp->x.btype != IROP_BTYPE_INT64)
+    {
+      uint32_t kz, ko, uc = (uint32_t)cmp->c;
+      if (sv_operand_kb(s, &cmp->x, &kz, &ko))
+      {
+        if ((kz | ko) == 0xFFFFFFFFu && irop_get_btype(cmp->x) == IROP_BTYPE_INT32)
+          verdict = sv_range_verdict((int32_t)ko, (int32_t)ko, cmp->c, tok);
+        else if ((tok == VRP_TOK_EQ || tok == VRP_TOK_NE) && (((ko & ~uc) | (kz & uc)) != 0))
+          verdict = (tok == VRP_TOK_NE) ? 1 : 0;
+        else if (cmp->slot < 0 && cmp->c == 0 && irop_get_btype(cmp->x) == IROP_BTYPE_INT32)
+        {
+          if (ko != 0 && (tok == VRP_TOK_EQ || tok == VRP_TOK_NE || tok == VRP_TOK_ULE || tok == VRP_TOK_UGT))
+            verdict = (tok == VRP_TOK_NE || tok == VRP_TOK_UGT);
+          else if ((ko | kz) & 0x80000000u)
+            verdict = sv_range_verdict((int32_t)ko, (int32_t)(~kz), 0, tok);
+        }
+      }
+    }
     /* A phi whose operands all exclude c decides `x == c` even when the interval hull cannot. */
     if (verdict < 0 && cmp->c_ok && (tok == VRP_TOK_EQ || tok == VRP_TOK_NE))
     {
@@ -2689,6 +3592,13 @@ static int sv_cmp_verdict(SVState *s, int cmp_idx, int tok, SVCmp *cmp, int32_t 
   int verdict = -1;
   if (sv_operand_range(s, a, &alo, &ahi) && sv_operand_range(s, b, &blo, &bhi))
     verdict = sv_range_verdict2(alo, ahi, blo, bhi, tok);
+  if (verdict < 0 && (tok == VRP_TOK_EQ || tok == VRP_TOK_NE))
+  {
+    uint32_t akz, ako, bkz, bko;
+    if (sv_operand_kb(s, &a, &akz, &ako) && sv_operand_kb(s, &b, &bkz, &bko) &&
+        (((ako & bkz) | (akz & bko)) != 0))
+      verdict = (tok == VRP_TOK_NE) ? 1 : 0;
+  }
   if (verdict < 0 && sv_rel_holds(s, s->block, a, b, tok))
     verdict = 1;
   else if (verdict < 0 && vrp_negate_cmp_tok(tok) >= 0 && sv_rel_holds(s, s->block, a, b, vrp_negate_cmp_tok(tok)))
@@ -2963,13 +3873,17 @@ static void sv_enter_and_test(SVState *s, int cmp_idx, int eff_tok)
     if (xli && xli->is_llong)
       return;
   }
+  uint32_t uk = (uint32_t)k;
+  if (eff_tok == VRP_TOK_EQ)
+    sv_set_kb(s, xslot, uk, 0);
+  else if ((uk & (uk - 1u)) == 0)
+    sv_set_kb(s, xslot, 0, uk);
   int64_t xlo = INT32_MIN, xhi = INT32_MAX;
   if (s->ranges[xslot].valid)
   {
     xlo = s->ranges[xslot].lo;
     xhi = s->ranges[xslot].hi;
   }
-  uint32_t uk = (uint32_t)k;
   int m = 31;
   while (!(uk >> m))
     m--;
@@ -3522,6 +4436,134 @@ static void sv_seed_phi_rel(SVState *s, int block, IRPhiNode *p, int dslot)
     }
 }
 
+static int sv_phi_operand_kb(SVState *s, IRPhiNode *p, int k, uint32_t *kz, uint32_t *ko)
+{
+  SVPhiEdge *e = sv_phi_edge(s, p, k);
+  if (e && e->vkb)
+  {
+    *kz = e->kz;
+    *ko = e->ko;
+    return (*kz | *ko) != 0;
+  }
+  IROperand op = irop_make_vreg(p->operands[k].vreg, p->btype);
+  op.is_unsigned = p->is_unsigned;
+  return sv_operand_kb(s, &op, kz, ko);
+}
+
+static int sv_ind_kb_vr(SVState *s, int header, int32_t phi_vr, uint32_t hyp_kz, uint32_t hyp_ko,
+                        int32_t vr, int bt, int is_uns, uint32_t *out_kz, uint32_t *out_ko, int depth)
+{
+  *out_kz = 0;
+  *out_ko = 0;
+  if (vr == phi_vr)
+  {
+    *out_kz = hyp_kz;
+    *out_ko = hyp_ko;
+    return (hyp_kz | hyp_ko) != 0;
+  }
+  if (depth > 6 || vr < 0)
+    return 0;
+  int db = sv_def_block(s, vr);
+  if (db >= 0 && db != header && tcc_ir_cfg_dominates(s->ctx->cfg, db, header))
+  {
+    IROperand op = irop_make_vreg(vr, bt);
+    op.is_unsigned = is_uns;
+    return sv_operand_kb(s, &op, out_kz, out_ko);
+  }
+  if (TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
+    return 0;
+  IRSSAVregInfo *vi = ssa_opt_vinfo(s->ctx, vr);
+  if (!vi || vi->def_instr < 0 || ssa_opt_def_total(vi) != 1)
+    return 0;
+  TCCIRState *ir = s->ctx->ir;
+  IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
+  if (tcc_ir_barrel_shift_at(ir, dq))
+    return 0;
+  int op = dq->op;
+  IROperand s1 = irop_config[op].has_src1 ? tcc_ir_op_get_src1(ir, dq) : IROP_NONE;
+  IROperand s2 = irop_config[op].has_src2 ? tcc_ir_op_get_src2(ir, dq) : IROP_NONE;
+  uint32_t akz = 0, ako = 0, bkz = 0, bko = 0;
+  if (irop_config[op].has_src1)
+  {
+    if (irop_is_immediate(s1) && !irop_is_sym(s1) && !s1.is_lval)
+    {
+      uint32_t u = (uint32_t)irop_get_imm64_ex(ir, s1);
+      ako = u;
+      akz = ~u;
+    }
+    else if (!s1.is_lval && !irop_is_sym(s1))
+      sv_ind_kb_vr(s, header, phi_vr, hyp_kz, hyp_ko, irop_get_vreg(s1),
+                   irop_get_btype(s1), s1.is_unsigned, &akz, &ako, depth + 1);
+  }
+  if (irop_config[op].has_src2)
+  {
+    if (irop_is_immediate(s2) && !irop_is_sym(s2) && !s2.is_lval)
+    {
+      uint32_t u = (uint32_t)irop_get_imm64_ex(ir, s2);
+      bko = u;
+      bkz = ~u;
+    }
+    else if (!s2.is_lval && !irop_is_sym(s2))
+      sv_ind_kb_vr(s, header, phi_vr, hyp_kz, hyp_ko, irop_get_vreg(s2),
+                   irop_get_btype(s2), s2.is_unsigned, &bkz, &bko, depth + 1);
+  }
+  return sv_kb_compute(op, akz, ako, bkz, bko, out_kz, out_ko);
+}
+
+static void sv_seed_loop_phi_kb(SVState *s, int block, IRPhiNode *p, int dslot)
+{
+  IRCFG *cfg = s->ctx->cfg;
+  if (!s->kb_on || (p->btype != IROP_BTYPE_INT32 && p->btype != IROP_BTYPE_INT16 && p->btype != IROP_BTYPE_INT8))
+    return;
+  IRSSAVregInfo *vi = ssa_opt_vinfo(s->ctx, p->dest_vreg);
+  if (!vi || ssa_opt_def_total(vi) != 1)
+    return;
+  uint32_t ekz = 0xFFFFFFFFu, eko = 0xFFFFFFFFu;
+  int entries = 0;
+  for (int k = 0; k < p->num_operands; k++)
+  {
+    int pred = p->operands[k].pred_block;
+    if (pred < 0 || pred >= cfg->num_blocks)
+      return;
+    if (tcc_ir_cfg_dominates(cfg, block, pred))
+      continue;
+    uint32_t okz = 0, oko = 0;
+    if (!sv_phi_operand_kb(s, p, k, &okz, &oko))
+      return;
+    ekz &= okz;
+    eko &= oko;
+    entries++;
+  }
+  if (!entries || ((ekz | eko) == 0))
+    return;
+  uint32_t hyp_kz = ekz, hyp_ko = eko;
+  for (int round = 0; round < 4; round++)
+  {
+    uint32_t nkz = hyp_kz, nko = hyp_ko;
+    for (int k = 0; k < p->num_operands && ((nkz | nko) != 0); k++)
+    {
+      int pred = p->operands[k].pred_block;
+      if (!tcc_ir_cfg_dominates(cfg, block, pred))
+        continue;
+      uint32_t bkz = 0, bko = 0;
+      if (!sv_ind_kb_vr(s, block, p->dest_vreg, hyp_kz, hyp_ko, p->operands[k].vreg,
+                        p->btype, p->is_unsigned, &bkz, &bko, 0))
+        return;
+      nkz &= bkz;
+      nko &= bko;
+    }
+    if ((nkz | nko) == 0)
+      return;
+    if (nkz == hyp_kz && nko == hyp_ko)
+    {
+      sv_set_kb(s, dslot, nkz, nko);
+      return;
+    }
+    hyp_kz = nkz;
+    hyp_ko = nko;
+  }
+}
+
 /* Phi dest = hull of its operands; a loop phi by induction (back-edge scoped ranges are stale). */
 static void sv_seed_phis(SVState *s, int block)
 {
@@ -3530,42 +4572,68 @@ static void sv_seed_phis(SVState *s, int block)
   for (IRPhiNode *p = s->ctx->ssa->block_phis[block]; p; p = p->next)
   {
     int dslot = sv_slot(s, p->dest_vreg);
-    if (dslot < 0 || s->ranges[dslot].valid || p->num_operands <= 0)
+    if (dslot < 0 || p->num_operands <= 0)
       continue;
-    if (sv_phi_is_loop_phi(s, p, p->dest_vreg))
-      sv_seed_loop_phi(s, block, p, dslot);
-    else
+    int is_loop = sv_phi_is_loop_phi(s, p, p->dest_vreg);
+    if (!s->ranges[dslot].valid)
     {
-      int64_t lo = INT64_MAX, hi = INT64_MIN;
-      int k;
-      for (k = 0; k < p->num_operands; k++)
+      if (is_loop)
+        sv_seed_loop_phi(s, block, p, dslot);
+      else
       {
-        int64_t olo, ohi, elo, ehi;
-        int pred = p->operands[k].pred_block;
-        /* two sound views of the operand on its edge (the facts recorded
-           when the edge was entered; a query of the edge's compare): keep
-           what both allow, or whichever one answered */
-        const int have_rec = sv_phi_operand_range(s, p, k, &olo, &ohi);
-        const int have_edge = pred >= 0 && pred < s->ctx->cfg->num_blocks &&
-                              sv_range_on_edge(s, p->operands[k].vreg, pred, block, &elo, &ehi);
-        if (!have_rec && !have_edge)
-          break;
-        if (!have_rec)
-          olo = elo, ohi = ehi;
-        else if (have_edge && (elo > olo ? elo : olo) <= (ehi < ohi ? ehi : ohi))
+        int64_t lo = INT64_MAX, hi = INT64_MIN;
+        int k;
+        for (k = 0; k < p->num_operands; k++)
         {
-          if (elo > olo)
-            olo = elo;
-          if (ehi < ohi)
-            ohi = ehi;
+          int64_t olo, ohi, elo, ehi;
+          int pred = p->operands[k].pred_block;
+          /* two sound views of the operand on its edge (the facts recorded
+             when the edge was entered; a query of the edge's compare): keep
+             what both allow, or whichever one answered */
+          const int have_rec = sv_phi_operand_range(s, p, k, &olo, &ohi);
+          const int have_edge = pred >= 0 && pred < s->ctx->cfg->num_blocks &&
+                                sv_range_on_edge(s, p->operands[k].vreg, pred, block, &elo, &ehi);
+          if (!have_rec && !have_edge)
+            break;
+          if (!have_rec)
+            olo = elo, ohi = ehi;
+          else if (have_edge && (elo > olo ? elo : olo) <= (ehi < ohi ? ehi : ohi))
+          {
+            if (elo > olo)
+              olo = elo;
+            if (ehi < ohi)
+              ohi = ehi;
+          }
+          if (olo < lo) lo = olo;
+          if (ohi > hi) hi = ohi;
         }
-        if (olo < lo) lo = olo;
-        if (ohi > hi) hi = ohi;
+        if (k == p->num_operands)
+          sv_set(s, dslot, lo, hi);
       }
-      if (k == p->num_operands)
-        sv_set(s, dslot, lo, hi);
+      sv_seed_phi_rel(s, block, p, dslot);
     }
-    sv_seed_phi_rel(s, block, p, dslot);
+    if (s->kb_on && (p->btype == IROP_BTYPE_INT32 || p->btype == IROP_BTYPE_INT16 || p->btype == IROP_BTYPE_INT8))
+    {
+      if (is_loop)
+        sv_seed_loop_phi_kb(s, block, p, dslot);
+      else
+      {
+        uint32_t pkz = 0xFFFFFFFFu, pko = 0xFFFFFFFFu;
+        int k;
+        for (k = 0; k < p->num_operands; k++)
+        {
+          uint32_t okz = 0, oko = 0;
+          if (!sv_phi_operand_kb(s, p, k, &okz, &oko))
+            break;
+          pkz &= okz;
+          pko &= oko;
+          if ((pkz | pko) == 0)
+            break;
+        }
+        if (k == p->num_operands && ((pkz | pko) != 0))
+          sv_set_kb(s, dslot, pkz, pko);
+      }
+    }
   }
 }
 
@@ -4546,6 +5614,18 @@ static void sv_record_phi_edges(SVState *s, int pred)
           e->ulo = ulo;
           e->uhi = uhi;
         }
+        if (s->kb_on && (p->btype == IROP_BTYPE_INT32 || p->btype == IROP_BTYPE_INT16 || p->btype == IROP_BTYPE_INT8))
+        {
+          IROperand pop = irop_make_vreg(p->operands[k].vreg, p->btype);
+          pop.is_unsigned = p->is_unsigned;
+          uint32_t okz = 0, oko = 0;
+          e->vkb = (uint8_t)sv_operand_kb(s, &pop, &okz, &oko);
+          if (e->vkb)
+          {
+            e->kz = okz;
+            e->ko = oko;
+          }
+        }
       }
     sv_reset(s, wm);
   }
@@ -4578,6 +5658,107 @@ static void sv_phi_edges_init(SVState *s)
     }
 }
 
+static int sv_kb_op_may_be_frame(const TCCIRState *ir, IROperand op, const uint8_t *ftmp, int ntmp,
+                                 const uint8_t *fvar, int nvar)
+{
+  if (sv_is_direct_stackoff(op, 0))
+    return 1;
+  int32_t vr = irop_get_vreg(op);
+  if (irop_is_none(op) || vr < 0 || irop_is_sym(op))
+    return 0;
+  int type = TCCIR_DECODE_VREG_TYPE(vr), pos = TCCIR_DECODE_VREG_POSITION(vr);
+  if (type == TCCIR_VREG_TYPE_TEMP)
+    return !op.is_lval && pos >= 0 && pos < ntmp && ftmp[pos];
+  if (type == TCCIR_VREG_TYPE_VAR)
+    return (!op.is_lval || (op.tag == IROP_TAG_STACKOFF && !irop_is_llocal(op))) &&
+           pos >= 0 && pos < nvar && fvar[pos];
+  return 0;
+}
+
+/* Whole-function order-independent frame-address escape prescan across flat defs and SSA phis. */
+static int sv_kb_prescan_escape(SVState *s)
+{
+  TCCIRState *ir = s->ctx->ir;
+  IRCFG *cfg = s->ctx->cfg;
+  int n = ir->next_instruction_index;
+  int ntmp = s->temp_cap > 0 ? s->temp_cap : 1;
+  int nvar = s->var_cap > 0 ? s->var_cap : 1;
+  uint8_t *ftmp = tcc_mallocz((size_t)ntmp);
+  uint8_t *fvar = tcc_mallocz((size_t)nvar);
+  int escapes = 0;
+
+  for (int changed = 1; changed;)
+  {
+    changed = 0;
+    for (int i = 0; i < n; i++)
+    {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      int op = q->op;
+      if (op == TCCIR_OP_NOP || !irop_config[op].has_dest)
+        continue;
+      if (op != TCCIR_OP_ASSIGN && op != TCCIR_OP_LEA && op != TCCIR_OP_LOAD && op != TCCIR_OP_STORE &&
+          op != TCCIR_OP_ADD && op != TCCIR_OP_SUB && op != TCCIR_OP_AND && op != TCCIR_OP_OR &&
+          op != TCCIR_OP_SELECT)
+        continue;
+      IROperand dest = tcc_ir_op_get_dest(ir, q);
+      if (!irop_dest_defines_vreg(dest))
+        continue;
+      IROperand s1 = irop_config[op].has_src1 ? tcc_ir_op_get_src1(ir, q) : IROP_NONE;
+      int is_frame = (op == TCCIR_OP_LEA && !irop_is_sym(s1)) ||
+                     sv_kb_op_may_be_frame(ir, s1, ftmp, ntmp, fvar, nvar) ||
+                     (irop_config[op].has_src2 &&
+                      sv_kb_op_may_be_frame(ir, tcc_ir_op_get_src2(ir, q), ftmp, ntmp, fvar, nvar));
+      if (!is_frame)
+        continue;
+      int32_t vr = irop_get_vreg(dest);
+      int type = TCCIR_DECODE_VREG_TYPE(vr), pos = TCCIR_DECODE_VREG_POSITION(vr);
+      if (type == TCCIR_VREG_TYPE_TEMP && pos >= 0 && pos < ntmp && !ftmp[pos])
+        ftmp[pos] = 1, changed = 1;
+      else if (type == TCCIR_VREG_TYPE_VAR && pos >= 0 && pos < nvar && !fvar[pos])
+        fvar[pos] = 1, changed = 1;
+    }
+    if (s->ctx->ssa && s->ctx->ssa->block_phis)
+    {
+      for (int b = 0; b < cfg->num_blocks; b++)
+        for (IRPhiNode *p = s->ctx->ssa->block_phis[b]; p; p = p->next)
+        {
+          int dpos = TCCIR_DECODE_VREG_POSITION(p->dest_vreg);
+          if (TCCIR_DECODE_VREG_TYPE(p->dest_vreg) != TCCIR_VREG_TYPE_TEMP ||
+              dpos < 0 || dpos >= ntmp || ftmp[dpos])
+            continue;
+          for (int k = 0; k < p->num_operands; k++)
+          {
+            int32_t ovr = p->operands[k].vreg;
+            if (ovr >= 0 && TCCIR_DECODE_VREG_TYPE(ovr) == TCCIR_VREG_TYPE_TEMP)
+            {
+              int opos = TCCIR_DECODE_VREG_POSITION(ovr);
+              if (opos >= 0 && opos < ntmp && ftmp[opos])
+              {
+                ftmp[dpos] = 1;
+                changed = 1;
+                break;
+              }
+            }
+          }
+        }
+    }
+  }
+
+  for (int i = 0; i < n && !escapes; i++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_SET_CHAIN || q->op == TCCIR_OP_INLINE_ASM ||
+        q->op == TCCIR_OP_ASM_INPUT || q->op == TCCIR_OP_ASM_OUTPUT)
+      escapes = 1;
+    else if (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED ||
+             q->op == TCCIR_OP_STORE_POSTINC || q->op == TCCIR_OP_FUNCPARAMVAL)
+      escapes = sv_kb_op_may_be_frame(ir, tcc_ir_op_get_src1(ir, q), ftmp, ntmp, fvar, nvar);
+  }
+  tcc_free(ftmp);
+  tcc_free(fvar);
+  return escapes;
+}
+
 static int sv_visit(IRSSAOptCtx *ctx, int block, void *state)
 {
   SVState *s = state;
@@ -4586,6 +5767,7 @@ static int sv_visit(IRSSAOptCtx *ctx, int block, void *state)
   int changes = 0;
 
   s->block = block;
+  s->n_stack_kb = 0;
   sv_seed_phis(s, block);
   sv64_seed_phis(s, block);
   for (int i = bb->start_idx; i < bb->end_idx; i++)
@@ -4595,6 +5777,7 @@ static int sv_visit(IRSSAOptCtx *ctx, int block, void *state)
       continue;
     if (q->op == TCCIR_OP_CMP || q->op == TCCIR_OP_TEST_ZERO)
     {
+      changes += sv_kb_cmp_fold_lval_operands(ctx, s, i, q);
       int j = i + 1;
       while (j < bb->end_idx && ir->compact_instructions[j].op == TCCIR_OP_NOP)
         j++;
@@ -4622,12 +5805,15 @@ static int sv_visit(IRSSAOptCtx *ctx, int block, void *state)
       }
       continue;
     }
+    changes += sv_try_narrow_low32_64(ctx, s, i);
     changes += sv_try_fold_mask_identity(ctx, s, i);
     changes += sv_try_fold_div_pow2(ctx, s, i);
     changes += sv_try_fold_sext64(ctx, s, i);
     changes += sv_try_fold_zero_operand(ctx, s, i);
     changes += sv_try_fold_below_divisor(ctx, s, i);
+    sv_kb_track_mem(s, q);
     sv_seed_def(s, q);
+    sv_seed_kb(s, i, q);
     sv64_seed_def(s, i);
     if (q->op == TCCIR_OP_LOAD_INDEXED && sv_strnlen_zero(s, block, i))
     {
@@ -4661,11 +5847,15 @@ int ssa_opt_vrp(IRSSAOptCtx *ctx)
   s.wrapv = tcc_state && TCC_OPT(tcc_state, opt_wrapv);
   s.sym_budget = 1024;
   s.cur_cmp = -1;
+  s.kb_on = !tcc_ir_opt_pass_disabled("known_bits");
+  s.stack_kb_banned = (ir_opt_fn_features(ir) & IR_FN_IJUMP) != 0;
   s.term = tcc_mallocz(sizeof(SVTerm) * (size_t)cfg->num_blocks);
   s.temp_cap = ctx->vinfo_cap;
   s.param_cap = ir->next_parameter > 0 ? ir->next_parameter : 0;
   s.var_cap = ir->next_local_variable > 0 ? ir->next_local_variable : 0;
   s.cap = s.temp_cap + s.param_cap + s.var_cap;
+  if (s.kb_on && !s.stack_kb_banned)
+    s.stack_addr_escaped = sv_kb_prescan_escape(&s);
   SVRangeSeq_init(&ranges_owner, (size_t)s.cap);
   s.ranges = SVRangeSeq_data(&ranges_owner);
 

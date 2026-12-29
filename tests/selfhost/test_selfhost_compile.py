@@ -364,7 +364,6 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/flat/scalar/const_prop_tmp.c",
     "source/opt/flat/scalar/const_string_calls.c",
     "source/opt/flat/scalar/const_var_prop.c",
-    "source/opt/flat/scalar/known_bits.c",
     "source/opt/flat/scalar/narrow_store.c",
     "source/opt/flat/scalar/sdiv_pow2.c",
     "source/opt/flat/scalar/self_arith.c",

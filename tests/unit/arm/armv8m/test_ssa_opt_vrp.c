@@ -866,4 +866,80 @@ UT_TEST(test_ssa_vrp_empty_cfg)
   return 0;
 }
 
+/* ((x << 4) | 3) & 12: SHL #4 zeroes bits 3..0, OR #3 leaves bits 3..2 zero,
+ * so AND #12 has all 32 bits known zero and folds to ASSIGN #0 in ssa:vrp. */
+UT_TEST(test_ssa_vrp_known_bits_shl_or_and_zero)
+{
+  ssa_ctx c = ssa_ctx_new(1, 5);
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(0, I32), utb_param(0, I32));
+  ssa_add_instr3(&c, TCCIR_OP_SHL, utb_temp(1, I32), utb_temp(0, I32), utb_imm(4, I32));
+  ssa_add_instr3(&c, TCCIR_OP_OR, utb_temp(2, I32), utb_temp(1, I32), utb_imm(3, I32));
+  int iand = ssa_add_instr3(&c, TCCIR_OP_AND, utb_temp(3, I32), utb_temp(2, I32), utb_imm(12, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(3, I32));
+
+  build(&c);
+  int ch = ssa_opt_vrp(c.ctx);
+  UT_ASSERT(ch > 0);
+  UT_ASSERT_EQ(utb_op(c.ir, iand), TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ((int)utb_src1(c.ir, iand).u.imm32, 0);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+/* Non-loop PHI meet of known bits:
+ *   arm 1: (x << 4) | 3  -> bits 3..2 known 0, bit 0 known 1
+ *   arm 2: (y << 5) | 1  -> bits 4..1 known 0, bit 0 known 1
+ *   join:  bits 3..2 known 0, bit 0 known 1 -> (phi & 12) folds to #0. */
+UT_TEST(test_ssa_vrp_known_bits_phi_join_folds_zero)
+{
+  ssa_ctx c = ssa_ctx_new(4, 10);
+  ssa_ctx_alloc_var_intervals(&c, 1);
+
+  /* B0: if (P0 == 0) goto B2 */
+  emit_cmp(&c, utb_param(0, I32), utb_imm(0, I32));
+  emit_jumpif(&c, TOK_EQ, 6);
+  /* B1: V0 = (P1 << 4) | 3; goto B3 */
+  ssa_add_instr3(&c, TCCIR_OP_SHL, utb_temp(0, I32), utb_param(1, I32), utb_imm(4, I32));
+  ssa_add_instr3(&c, TCCIR_OP_OR, utb_temp(1, I32), utb_temp(0, I32), utb_imm(3, I32));
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_var(0, I32), utb_temp(1, I32));
+  ssa_add_instr(&c, TCCIR_OP_JUMP, utb_jdest(9), UTB_NONE);
+  /* B2 (idx 6): V0 = (P2 << 5) | 1 */
+  ssa_add_instr3(&c, TCCIR_OP_SHL, utb_temp(2, I32), utb_param(2, I32), utb_imm(5, I32));
+  ssa_add_instr3(&c, TCCIR_OP_OR, utb_temp(3, I32), utb_temp(2, I32), utb_imm(1, I32));
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_var(0, I32), utb_temp(3, I32));
+  /* B3 (idx 9): T4 = V0 & 12; return T4 */
+  int iand = ssa_add_instr3(&c, TCCIR_OP_AND, utb_temp(4, I32), utb_var(0, I32), utb_imm(12, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(4, I32));
+
+  UT_ASSERT_EQ(ssa_ctx_full_build(&c), 1);
+  ssa_ctx_rebuild(&c);
+  int ch = ssa_opt_vrp(c.ctx);
+  UT_ASSERT(ch > 0);
+  UT_ASSERT_EQ(utb_op(c.ir, iand), TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ((int)utb_src1(c.ir, iand).u.imm32, 0);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+/* Logical SHR of a sign-negative 32-bit value masks high bits to 0 (0x003FFFFF),
+ * while arithmetic SAR preserves the sign bit (-256 >> 4 == -16). */
+UT_TEST(test_ssa_vrp_known_bits_shr_neg_and_sar_neg)
+{
+  ssa_ctx c = ssa_ctx_new(1, 5);
+  int ishr = ssa_add_instr3(&c, TCCIR_OP_SHR, utb_temp(0, I32), utb_imm(-1, I32), utb_imm(10, I32));
+  int isar = ssa_add_instr3(&c, TCCIR_OP_SAR, utb_temp(1, I32), utb_imm(-256, I32), utb_imm(4, I32));
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(2, I32), utb_temp(0, I32), utb_temp(1, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(2, I32));
+
+  build(&c);
+  int ch = ssa_opt_vrp(c.ctx);
+  UT_ASSERT(ch > 0);
+  UT_ASSERT_EQ(utb_op(c.ir, ishr), TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ((int)utb_src1(c.ir, ishr).u.imm32, 0x003FFFFF);
+  UT_ASSERT_EQ(utb_op(c.ir, isar), TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ((int)utb_src1(c.ir, isar).u.imm32, -16);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
 UT_COVERS("ssa:vrp");

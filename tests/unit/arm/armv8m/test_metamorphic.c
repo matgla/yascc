@@ -37,7 +37,6 @@
 #include <inttypes.h>
 
 /* ── legacy pass entry points (forward-declared; defined in ir/opt_*.c) ── */
-int tcc_ir_opt_known_bits(TCCIRState *ir);
 int tcc_ir_opt_const_prop_tmp(TCCIRState *ir);
 int tcc_ir_opt_const_var_prop(TCCIRState *ir);
 int tcc_ir_opt_self_arith_fold(TCCIRState *ir);
@@ -56,7 +55,6 @@ typedef struct PassEntry
 /* The passes exercised by the metamorphic loop.  All are value/structure
  * transforms that must preserve straight-line semantics. */
 static const PassEntry g_passes[] = {
-    {"known_bits", tcc_ir_opt_known_bits},
     {"const_prop_tmp", tcc_ir_opt_const_prop_tmp},
     {"const_var_prop", tcc_ir_opt_const_var_prop},
     {"self_arith_fold", tcc_ir_opt_self_arith_fold},
@@ -578,141 +576,11 @@ UT_TEST(test_metamorphic_legacy_passes)
  *  generator RNG and trips an unrelated oracle false-positive, Finding #17 — so
  *  this deterministic case is the authoritative coverage of the INT64 fix.)
  */
-UT_TEST(test_zext64_neg_const_known_bits_FIXED)
-{
-  TCCIRState *f = utb_new();
-  irg_init_const_pools(f);
-  /* T1:I64 = ZEXT(#-326:I32). Correct zero-extend = 0x00000000FFFFFEBA. */
-  int i0 = utb_emit(f, TCCIR_OP_ZEXT, utb_temp(1, IROP_BTYPE_INT64),
-                    utb_imm(-326, IROP_BTYPE_INT32), UTB_NONE);
-
-  /* The reference interpreter computes the CORRECT zero-extended value. */
-  IreResult before;
-  ire_eval(f, NULL, 0, &before);
-  UT_ASSERT_EQ(before.status, IRE_OK);
-  UT_ASSERT_EQ(before.temp[1], (int64_t)0xFFFFFEBALL); /* zero-extended (correct) */
-
-  int ch = utb_run_to_fixpoint(f, tcc_ir_opt_known_bits, 16);
-  UT_ASSERT(ch > 0); /* the pass DID fold it */
-  UT_ASSERT_EQ(utb_op(f, i0), TCCIR_OP_ASSIGN);
-
-  /* FIXED (Finding #16): known_bits now zero-extends ZEXT from the source
-   * width, so the 64-bit result keeps a zero high half. */
-  int64_t folded = irop_get_imm64_ex(f, utb_src1(f, i0));
-  UT_ASSERT_EQ(folded, (int64_t)0xFFFFFEBALL); /* zero-extended (correct) */
-
-  free_gen_ir(f);
-  return 0;
-}
-
-/* Positive guard: ZEXT to INT32 (the no-op widening the generator does emit) is
- * value-preserving under known_bits, for both positive and negative sources. */
-UT_TEST(test_zext32_known_bits_preserves_value)
-{
-  TCCIRState *f = utb_new();
-  irg_init_const_pools(f);
-  utb_emit(f, TCCIR_OP_ZEXT, utb_temp(1, IROP_BTYPE_INT32),
-           utb_imm(-326, IROP_BTYPE_INT32), UTB_NONE);
-  utb_emit(f, TCCIR_OP_ZEXT, utb_temp(2, IROP_BTYPE_INT32),
-           utb_imm(1234, IROP_BTYPE_INT32), UTB_NONE);
-
-  IreResult before;
-  ire_eval(f, NULL, 0, &before);
-  UT_ASSERT_EQ(before.status, IRE_OK);
-
-  utb_run_to_fixpoint(f, tcc_ir_opt_known_bits, 16);
-  IreResult after;
-  ire_eval(f, NULL, 0, &after);
-  UT_ASSERT_EQ(after.status, IRE_OK);
-  UT_ASSERT(ire_result_equal(&before, &after));
-
-  free_gen_ir(f);
-  return 0;
-}
-
-/* ============================================================================
- *  PART E — GENUINE known_bits SHR width bug (Finding #16, NOW FIXED)
- * ============================================================================
- *  Same root area as D.2: ir/opt_knownbits.c:kb_const_compute does not truncate
- *  the constant SOURCE to the operation width before computing. For a 32-bit
- *  *logical* right shift:
- *
- *      case TCCIR_OP_SHR:  *out = a >> b;     // a is the 64-bit value
- *
- *  `a` is sign-extended to 64 bits by kb_operand_const_u64 (a signed INT32
- *  immediate -1 becomes 0xFFFFFFFFFFFFFFFF). Shifting that right by b leaves the
- *  high sign bits in place; the subsequent `*out &= 0xFFFFFFFF` then keeps them,
- *  and the sign-extend-if-bit31 step makes the result all-ones. So:
- *
- *      T:I32 = SHR(#-1, #10)
- *      => known_bits folds to  ASSIGN #-1            (0xFFFFFFFF, WRONG)
- *      => CORRECT is           ASSIGN #0x003FFFFF    ((uint32_t)0xFFFFFFFF >> 10)
- *
- *  A LOGICAL shift must mask the source to 32 bits first: `*out = (uint32_t)a >> b`
- *  (exactly what ir/opt_constprop.c's fold does). SAR is unaffected (it already
- *  casts (int32_t)(uint32_t)a). The bug fires for ANY constant SHR source with
- *  bit 31 set — e.g. (unsigned)x >> k where x folds to a negative-looking const.
- *
- *  FIXED in kb_const_compute: the SHR case now masks the source to the op width
- *  before the logical shift (`*out = (a & mask) >> b`). The test now asserts the
- *  correct logical-shift fold. (SHR stays out of the broad sweep for now — adding
- *  it shifts the generator RNG and exposes an unrelated oracle false-positive,
- *  Finding #17 — so this deterministic case is the authoritative coverage.)
- */
-UT_TEST(test_shr_neg_const_known_bits_FIXED)
-{
-  TCCIRState *f = utb_new();
-  irg_init_const_pools(f);
-  /* T1:I32 = SHR(#-1, #10). Correct logical result = 0x003FFFFF. */
-  int i0 = utb_emit(f, TCCIR_OP_SHR, utb_temp(1, IROP_BTYPE_INT32),
-                    utb_imm(-1, IROP_BTYPE_INT32), utb_imm(10, IROP_BTYPE_INT32));
-
-  /* The reference interpreter computes the CORRECT logical-shift value. */
-  IreResult before;
-  ire_eval(f, NULL, 0, &before);
-  UT_ASSERT_EQ(before.status, IRE_OK);
-  UT_ASSERT_EQ(before.temp[1], (int64_t)0x003FFFFF);
-
-  int ch = utb_run_to_fixpoint(f, tcc_ir_opt_known_bits, 16);
-  UT_ASSERT(ch > 0);
-  UT_ASSERT_EQ(utb_op(f, i0), TCCIR_OP_ASSIGN);
-
-  /* FIXED (Finding #16): logical SHR now masks the source to the op width. */
-  int64_t folded = irop_get_imm64_ex(f, utb_src1(f, i0));
-  UT_ASSERT_EQ(folded, (int64_t)0x003FFFFF);      /* logical-shift result (correct) */
-
-  free_gen_ir(f);
-  return 0;
-}
-
-/* Positive guard: SHR of a NON-negative constant folds correctly (the common
- * case), and SAR of a negative constant is correct (arithmetic shift). */
-UT_TEST(test_shr_sar_known_bits_correct_cases)
-{
-  TCCIRState *f = utb_new();
-  irg_init_const_pools(f);
-  int i_shr = utb_emit(f, TCCIR_OP_SHR, utb_temp(1, IROP_BTYPE_INT32),
-                       utb_imm(0x7FFFFFFF, IROP_BTYPE_INT32), utb_imm(4, IROP_BTYPE_INT32));
-  int i_sar = utb_emit(f, TCCIR_OP_SAR, utb_temp(2, IROP_BTYPE_INT32),
-                       utb_imm(-256, IROP_BTYPE_INT32), utb_imm(4, IROP_BTYPE_INT32));
-
-  utb_run_to_fixpoint(f, tcc_ir_opt_known_bits, 16);
-
-  UT_ASSERT_EQ(utb_op(f, i_shr), TCCIR_OP_ASSIGN);
-  UT_ASSERT_EQ(irop_get_imm64_ex(f, utb_src1(f, i_shr)), (int64_t)(0x7FFFFFFF >> 4));
-  UT_ASSERT_EQ(utb_op(f, i_sar), TCCIR_OP_ASSIGN);
-  UT_ASSERT_EQ(irop_get_imm64_ex(f, utb_src1(f, i_sar)), (int64_t)(-256 >> 4));
-
-  free_gen_ir(f);
-  return 0;
-}
-
 /* ============================================================================
  *  Suite registration
  * ============================================================================
  */
 
-UT_COVERS("known_bits");
 UT_COVERS("copy_prop");
 UT_COVERS("const_prop");
 UT_COVERS("const_prop_tmp");

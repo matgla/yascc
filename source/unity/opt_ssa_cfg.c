@@ -23,6 +23,7 @@
 #undef SV_CHAIN_DEPTH
 #undef SV_CHAIN_STEPS
 #undef SV_LOG64
+#undef SV_MAX_STACK_KB
 #undef SV_PROVE_DEPTH
 #undef SV_VAR_WRITES
 #undef SV_WRITES

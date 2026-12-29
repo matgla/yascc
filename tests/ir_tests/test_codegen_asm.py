@@ -3579,3 +3579,28 @@ def test_unrolled_static_const_table_folds(tmp_path):
     assert not [m for m, _ in funcs["unrolled_const_table"] if m.startswith("ldr")], funcs["unrolled_const_table"]
 
 
+def test_vrp_known_bits_folds(tmp_path):
+    """ssa-mid-propagation Step 3: ((x << 4) | 3) & 12 and a diamond phi
+    joining ((x << 4) | 3) with ((y << 5) | 1) masked by 12 fold to 0 in ssa:vrp."""
+    src = (
+        "int kb_direct(int x) { return ((x << 4) | 3) & 12; }\n"
+        "int kb_phi(int c, int x, int y) {\n"
+        "  int v = c ? ((x << 4) | 3) : ((y << 5) | 1);\n"
+        "  return v & 12;\n"
+        "}\n"
+    )
+    c_file = tmp_path / "ssa_mid_prop_kb.c"
+    o_file = tmp_path / "ssa_mid_prop_kb.o"
+    c_file.write_text(src)
+    r = subprocess.run(
+        [str(TCC), "-w", "-ccompat", "-O2", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft",
+         "-c", str(c_file), "-o", str(o_file)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    funcs = _disassemble(o_file)
+    for fn in ("kb_direct", "kb_phi"):
+        assert not [m for m, _ in funcs[fn] if m.startswith(("and", "lsl", "orr"))], (fn, funcs[fn])
+
+
+

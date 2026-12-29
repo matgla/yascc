@@ -2530,6 +2530,40 @@ static int fold_const_global_at(IRSSAOptCtx *ctx, int i)
   return changes;
 }
 
+static int fold_zext_imm(IRSSAOptCtx *ctx, int i)
+{
+  TCCIRState *ir = ctx->ir;
+  IRQuadCompact *q = &ir->compact_instructions[i];
+  IROperand dest = tcc_ir_op_get_dest(ir, q), s1 = tcc_ir_op_get_src1(ir, q);
+  if (!is_value_dest(dest) || tcc_ir_barrel_shift_at(ir, q) || s1.is_lval ||
+      !irop_is_immediate(s1) || irop_is_sym(s1))
+    return 0;
+  int sbt = irop_get_btype(s1), dbt = irop_get_btype(dest);
+  if (sbt != IROP_BTYPE_INT8 && sbt != IROP_BTYPE_INT16 &&
+      sbt != IROP_BTYPE_INT32 && sbt != IROP_BTYPE_INT64)
+    return 0;
+  if (dbt != IROP_BTYPE_INT8 && dbt != IROP_BTYPE_INT16 &&
+      dbt != IROP_BTYPE_INT32 && dbt != IROP_BTYPE_INT64)
+    return 0;
+  uint64_t raw = (uint64_t)irop_get_imm64_ex(ir, s1);
+  uint64_t val = sbt == IROP_BTYPE_INT8 ? (raw & 0xFFULL)
+               : sbt == IROP_BTYPE_INT16 ? (raw & 0xFFFFULL)
+               : sbt == IROP_BTYPE_INT32 ? (raw & 0xFFFFFFFFULL)
+               : raw;
+  IROperand imm;
+  if (dbt == IROP_BTYPE_INT64)
+    imm = ((int64_t)val >= INT32_MIN && (int64_t)val <= INT32_MAX)
+              ? irop_make_imm32(-1, (int32_t)val, IROP_BTYPE_INT64)
+              : irop_make_i64(-1, tcc_ir_pool_add_i64(ir, (int64_t)val), IROP_BTYPE_INT64);
+  else
+    imm = irop_make_imm32(-1, (int32_t)val, dbt);
+  imm.is_unsigned = dest.is_unsigned;
+  q->op = TCCIR_OP_ASSIGN;
+  tcc_ir_set_src1(ir, i, imm);
+  tcc_ir_set_src2_none(ir, i);
+  return 1;
+}
+
 int ssa_opt_fold(IRSSAOptCtx *ctx)
 {
   TCCIRState *ir = ctx->ir;
@@ -2551,6 +2585,7 @@ int ssa_opt_fold(IRSSAOptCtx *ctx)
     }
     case TCCIR_OP_LOAD:   _comb_changes += opt_dsl_dispatch_fold_load_nonlval_imm(ctx, i); break;
     case TCCIR_OP_ASSIGN: _comb_changes += fold_assign_lo_word(ctx, i); break;
+    case TCCIR_OP_ZEXT:   _comb_changes += fold_zext_imm(ctx, i); break;
     case TCCIR_OP_PACK64: _comb_changes += fold_pack64_of_halves(ctx, i); break;
     case TCCIR_OP_AND: {
       int c = fold_binary(ctx, i);

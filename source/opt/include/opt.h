@@ -79,9 +79,6 @@ int tcc_ir_opt_const_prop_tmp(struct TCCIRState *ir);
 /* Ungated core of the above (no pass-disable check / timing); shared with ssa_opt_const_prop_tmp. */
 int tcc_ir_opt_const_prop_tmp_core(struct TCCIRState *ir);
 
-/* Per-TMP known_zero/known_one masks, folding bitfield insert/extract chains const_prop misses. */
-int tcc_ir_opt_known_bits(struct TCCIRState *ir);
-
 /* DSE for STOREs through a LEA-temp deref; complements dead_local_slot_elim (direct StackLoc dests only). */
 int tcc_ir_opt_dead_lea_store_elim(struct TCCIRState *ir);
 
@@ -319,7 +316,6 @@ int tcc_ir_opt_backedge_phi_hoist(struct TCCIRState *ir);
 /* Post-RA: per noreturn callee keep the first guarded call as a shared sink and retarget later guards to it; TCC_NO_ABORT_MERGE disables. */
 int tcc_ir_opt_abort_tail_merge(struct TCCIRState *ir);
 
-int tcc_ir_opt_known_bits_ex(struct IROptCtx *ctx);
 int tcc_ir_opt_mem_inline(struct TCCIRState *ir);
 int tcc_ir_opt_escape_copy_call(struct TCCIRState *ir);
 int tcc_ir_opt_switch_to_data(struct TCCIRState *ir);
