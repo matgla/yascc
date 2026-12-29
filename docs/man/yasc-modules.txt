@@ -25,7 +25,7 @@ SYNOPSIS
                                     where an internal header goes
 
 DESCRIPTION
-       yasc is tcc's C dialect, on by default (tcc without -ccompat; or
+       yasc is the compiler's C dialect, on by default (yasc without -ccompat; or
        -std=yasc, or #pragma yasc). #include stays what it is in C: legacy
        text. A yasc file shares its declarations as a module instead:
 
@@ -141,7 +141,7 @@ INTERFACES
        file's module root (its directory, one up per '.' of its own module
        name) or in -fmodule-src=DIR -- and the interface is missing, from
        another compiler or older than that source, the compile builds it
-       first: tcc reads the module up to the end of its export section
+       first: yasc reads the module up to the end of its export section
        (-fmodule-interface), writes the interface, and compiles the
        importer again. An #include <NAME.h> of a module's header that is
        not written yet does the same in yasc (the header would only import
@@ -262,7 +262,7 @@ EXAMPLES
            yasc -c vec.c -o vec.o          # module lib.vec: lib/vec.ymi
            yasc -c shapes.c -o shapes.o    # imports lib.vec: shapes.ymi
            yasc -c main.c -o main.o        # imports shapes
-           tcc main.o shapes.o vec.o -o demo
+           yasc main.o shapes.o vec.o -o demo
 
        The tinycc tree has the full example, with a Makefile and a plain C
        caller, in examples/yasc_modules.
@@ -278,4 +278,4 @@ NOTES
        tinycc tree.
 
 SEE ALSO
-       tcc(1), tcc-options(1)
+       yasc(1), yasc-options(1)
