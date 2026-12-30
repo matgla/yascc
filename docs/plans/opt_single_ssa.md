@@ -1,6 +1,6 @@
 # Plan: one SSA form per function, kept instead of rebuilt
 
-**Status (`2026-12-28`):** steps 0-2a done; steps 2b-7 open. Part of
+**Status (`2026-12-30`):** steps 0-2a, 3, 5, 6 done; steps 2b, 4, 7 open. Part of
 [opt_ssa_first_redesign.md](opt_ssa_first_redesign.md) (Phases 2.2 to 4): that file keeps the results, this one says what to do next.
 Each step has one or more tasks in [docs/tasks](../tasks/README.md), with exact interfaces and tests; where the two differ, the task is right.
 
@@ -128,7 +128,7 @@ leans on scaled-index addresses, which cost the Cortex-M33 one cycle more. So:
 - **2b:** loops that read through a pointer, admitted only if the board agrees. `443` (`+4.3%`) and `277` (`+2.5%`) wait for this; their loss is
   counted in instructions, so measure their cycles before calling it one.
 
-### Step 3: move invariants out in SSA
+### Step 3: move invariants out in SSA (done)
 
 New `source/opt/ssa/loop/licm.c` for `ssa:licm`, `ssa:licm_global_load`, `ssa:licm_field_ptr` (`flat/loop/licm.c`, 3,243 lines).
 
@@ -136,6 +136,33 @@ New `source/opt/ssa/loop/licm.c` for `ssa:licm`, `ssa:licm_global_load`, `ssa:li
 - The value is appended to the preheader; a load also needs no store in the loop that may alias it, and a guard that runs it anyway or an
   address that cannot fault.
 - Keep the register limits of the flat pass, and rerun `ra:parked_split`'s tests: hoisting too much is what cost `mibench_sha` its registers.
+
+- **`ssa-licm` (done, `2026-12-30`):** Built `source/opt/ssa/loop/licm.c` (`ssa_opt_licm`, pass name `ssa:licm`) running in SSA form right after
+  `ssa:rotate` at the end of `run_early_ssa_finish_last`, unifying invariant scalar/ALU computations, non-trapping and must-execute divisions,
+  confined-symbol non-faulting global value loads (`GLH`), non-escaping anonymous frame-slot reads, C11 6.5p7 TBAA / disjoint-offset /
+  `-fyasc-facts` field-pointer loads (`FPH`), and general invariant `LOAD`/`LOAD_INDEXED` chains across up to 6 inner-to-outer rounds with a
+  single `ssa_edit_commit` per round. Added `ssa_edit_move_instr`, `ssa_edit_open_preheader`, `ssa_edit_stage_hdr_phi_copy`, and
+  `ssa_edit_guard_preheader` in `cfg_edit.c` (with post-commit `ssa_edit_repair` for header PHIs read downstream of multi-predecessor zero-trip
+  guard targets, and two-block rotated `JUMP -> CMP; JUMPIF` bare-header recognition). Preserved the 8-instruction sliding-window register
+  pressure budget with exact DAG `live_out(S)` accounting, speculative single-use vs multi-use/chain/sole-reader filtering, call/inline-asm
+  crossing cost guards, inner-loop PHI-initializer `ASSIGN` preservation, preceding-block non-returning call checks (`pr38819.c`), and LP64 x87
+  `long double` (`ldbl`) exclusions (`ra:parked_split`'s `test_live_through_value_leaves_loops_their_constants` green). Extracted post-RA
+  `ssa_opt_licm_late` (`ra:licm`) into `source/opt/ra/licm_late.c`, removed `ssa:licm`, `ssa:licm_global_load`, and `ssa:licm_field_ptr` from
+  `tcc_ir_opt_run_pre_ssa_passes` and `FLAT_MIDDLE`, and deleted `source/opt/flat/loop/licm.c` (3,469 LOC). Measured against
+  `feat/ssa-mid-aggregates` (5,910 files / 23,372 compiles):
+  - **Allocated bytes:** `-O0` `+0 B`, `-O1` `-860 B`, `-O2` `-304 B`, `-Os` `-114 B` (`0` status changes, `455` objects smaller vs `320`
+    larger; cumulative across first 10 tasks: `-O1` `-22,517 B`, `-O2` `-44,670 B`, `-Os` `-37,322 B`). Only `913_arm_acle_dsp.c` exceeds
+    `+100 B` (`+276 B` at `-O2`, `+280 B` at `-Os`, `-204 B` at `-O1`, out of ~`10 KB`: 64 ACLE DSP macro loop nests in `main` where sharing
+    `&in` shifts inner counter `j` from low register `r6` 16-bit Thumb `adds`/`cmp` to high register `sl` 32-bit Thumb-2 `add.w`/`cmp.w`).
+  - **Executed instructions (QEMU `-O2`, 1,873 IR tests, 208 differing):** `70,244,050 -> 70,229,144` (`-14,906` instructions, `-0.021%`;
+    `bench_matrix_mul` `-15.74%` / `-32,000`, `mibench_stringsearch` `-0.47%` / `-14,999`, `881_backedge_phi_hoist_fallthrough` `-1.99%`,
+    `876_dead_loop_guarded_phi_escape` `-1.73%`, `loop_shapes_s14` `-721`, `loop_shapes_entry` `-270`, `466_licm_global_load_alias` `-205`,
+    `mibench_sha` `-15`, `mibench_dijkstra` `-6`).
+  - **Compile cost (`perf stat instructions:u`, 300 IR tests, measured alone):** `-O0` `-0.01%`, `-O1` `-0.06%`, `-O2` `-0.04%`, `-Os` `+0.03%`.
+  - **Correctness:** `test_qemu.py` (`11,054 passed`) and `test_gcc_torture_ir.py` (`11,309 passed`) with `TCC_TEST_FULL=1`, 4-seed
+    `TCC_SHUFFLE_BLOCKS` (`1..4`), 3,000 O-level differential fuzz seeds (`0` divergent), x86_64 gate (`+2` new, `0` regressed), golden IR,
+    all 12 unit suites (`688` in `ssaopt`, 22 dedicated `ssa:licm` tests), frontend, asm, review cards, unity manifest, and selfhost suites
+    all green.
 
 ### Step 4: counters in SSA
 
