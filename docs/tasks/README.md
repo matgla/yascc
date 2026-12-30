@@ -11,7 +11,6 @@ command a screen of all of it.
 
 From [opt_single_ssa.md](../plans/opt_single_ssa.md), in an order they can be done:
 
-- [ssa-rotate-rest](ssa-rotate-rest.md) (M): rotate the loops that stay tested at the top; after ssa-rotate
 - [ssa-iv-strength](ssa-iv-strength.md) (L): counters in SSA: strength reduction; after ssa-rotate, ssa-licm
 - [ssa-iv-exits](ssa-iv-exits.md) (M): exit tests of loops in SSA; after ssa-iv-strength
 - [ssa-unroll-late](ssa-unroll-late.md) (M): reroll and the partial unroller in SSA; after ssa-iv-strength

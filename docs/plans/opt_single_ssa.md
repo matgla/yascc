@@ -1,6 +1,6 @@
 # Plan: one SSA form per function, kept instead of rebuilt
 
-**Status (`2026-12-30`):** steps 0-2a, 3, 5, 6 done; steps 2b, 4, 7 open. Part of
+**Status (`2026-12-30`):** steps 0-3, 5, 6 done; steps 4, 7 open. Part of
 [opt_ssa_first_redesign.md](opt_ssa_first_redesign.md) (Phases 2.2 to 4): that file keeps the results, this one says what to do next.
 Each step has one or more tasks in [docs/tasks](../tasks/README.md), with exact interfaces and tests; where the two differ, the task is right.
 
@@ -87,7 +87,7 @@ floor and forwards `#42`). Host cross-compile peak RSS
 baseline on largest self-host optimizer/IR TUs at `-O2` (`sra.c`, `licm.c`, `load_cse.c`, `codegen.c`, `regalloc_phi.c`, `tccpp.c`): ~5.0 MiB
 (device `alloc_trace` baseline unmeasured without YasOS rootfs sysroot in sandbox).
 
-### Step 2: rotate loops in SSA
+### Step 2: rotate loops in SSA (done)
 
 New `source/opt/ssa/loop/rotate.c`, to replace `flat/loop/loop_rotate.c` (1,004 lines), `ssa/loop/loop_bottom_test.c` (1,278),
 `ssa:loop_header_dup` and `flat/loop/loop_relayout.c` (338). For a loop with header `H`, whose test leaves to `E` or enters the body `B`:
@@ -125,8 +125,42 @@ leans on scaled-index addresses, which cost the Cortex-M33 one cycle more. So:
   - **Compile cost (`perf stat instructions:u`, 300 IR tests):** `-O0` `+0.01%`, `-O1` `+0.59%`, `-O2` `+0.78%`, `-Os` `+0.89%`.
   - **Correctness:** 5,000 O-level differential fuzz seeds (`0` divergent across `-O0`/`-O1`/`-O2`/`-Os`), 4-seed `TCC_SHUFFLE_BLOCKS`,
     x86_64 gate, golden IR, unit (`607` tests in `ssaopt`), frontend, asm, and selfhost suites all green.
-- **2b:** loops that read through a pointer, admitted only if the board agrees. `443` (`+4.3%`) and `277` (`+2.5%`) wait for this; their loss is
-  counted in instructions, so measure their cycles before calling it one.
+- **2b (`ssa-rotate-rest`, done, `2026-12-30`):**
+  1. **Memory-free loops (`1` jump per trip at `-O2`):** Removed the 1-instruction `non_jmp <= 1` veto in `source/opt/ssa/loop/rotate.c` so
+     single-op pure-compute loops (`while (x) x >>= 1`, `while (i < n) i++`, etc.) rotate to a 3-instruction, 1-jump bottom test; added a
+     post-`ssa:licm` `ssa_opt_rotate` pass in `run_early_ssa_finish_last` (clearing any pre-existing `block_after[latch]` relayout anchor before
+     re-anchoring to avoid a `latch <-> H2` layout cycle) so loops whose sole memory access is hoisted by `ssa:licm` (`invariant_load`) rotate to
+     `1` jump per trip (`LOOP_LIMITS["invariant_load"]` ratcheted from `(7, 2)` to `(6, 1)`); taught post-RA `tcc_ir_opt_backedge_phi_hoist`
+     `TCCIR_OP_TEST_ZERO`; and ran `ssa_deconstruct_hoist_backedge_phis(ir, 1)` right after `ra_resolve_phis` in `regalloc_entry.c` for
+     multi-PHI shift-register exit conflicts (`fib_for`, `fib_while`, `sha_transform`) and single-copy sole-predecessor exit saves (`int_sqrt`).
+  2. **Pointer-body candidate rules (measured at `-O2`; physical RP2350 hardware cycles not measured in this session — `R0` refusal kept):**
+
+     | Program / Metric | `R0` (kept: fused / prefix / single-exit branchy) | `R1` (+ bare `*p++` pointer-PHI walk, pre-scaled) | `R2` (+ read-only straight-line & stack `dst[j]`) | `R3` (all single-exit call-free pointer bodies) | `R4` (all call-free incl. multi-exit `search`) |
+     |---|---:|---:|---:|---:|---:|
+     | `mibench_dijkstra.c` (QEMU insns / M33 est cyc / RP2350 hist.) | `20,408,718` / `29,695,411` | `-7` (`-0.00%`) / `-8` | `-7` / `-8` (non-additive: `+16.19%` / `+10.49%`) | `-6,535` (`-0.03%`) / `-6,666` (`+5.1%` RP2350) | `-6,535` / `-6,666` (`+5.1%` RP2350) |
+     | `mibench_stringsearch.c` (QEMU insns / M33 est cyc / RP2350 hist.) | `3,192,207` / `4,758,127` | `+0` / `+0` | `+0` / `+0` | `+7` (`+0.00%`) / `+10` (`+8.7%` RP2350) | `+0` / `+0` (`+8.7%` RP2350) |
+     | `bench_memcpy.c` (QEMU insns / M33 est cyc / RP2350 hist.) | `2,600,732` / `4,270,858` | `+7` (`+0.00%`) / `+10` | `-2,518` (`-0.10%`) / `-2,522` (`+13.7%` RP2350) | `-2,511` (`-0.10%`) / `-2,512` (`+13.7%` RP2350) | `-2,518` / `-2,522` (`+13.7%` RP2350) |
+     | `mibench_sha.c` (QEMU insns / M33 est cyc / RP2350 hist.) | `665,406` / `936,235` | `+0` / `+0` | `+0` / `+0` | `+7` / `+10` (`+3.6%` RP2350 rounds) | `+0` / `+0` (`+3.6%` RP2350) |
+     | `bench_bubble_sort.c` (QEMU insns / M33 est cyc) | `33,425` / `39,595` | `+0` / `+0` | `+7` (`+0.02%`) / `+8` (non-additive: `+0.45%`) | `+0` / `+0` | `+0` / `+0` |
+     | `443_licm_invariant_slot_read.c` (QEMU insns / M33 est cyc) | `16,584` / `23,825` | `+0` / `+0` | `-17` (`-0.10%`) / `-20` | `-92` (`-0.55%`) / `-109` | `-99` (`-0.60%`) / `-119` |
+     | `277_fuzz_known_bits_switch_target_merge.c` (QEMU insns / M33 est cyc) | `11,319` / `15,155` | `+0` / `+0` | `+0` / `+0` | `-7` (`-0.06%`) / `-10` | `+0` / `+0` |
+     | Corpus `.text` vs `R0` (`-O1` / `-O2` / `-Os`, 5,910 files) | base | `-136` / `-54` / `-128 B` | `-24` / `+188` / `+18 B` | `-776` / `-632` / `-600 B` | `-262` / `-108` / `-198 B` |
+
+     `R2` loses outright (`+188 B` at `-O2`, `+7` insns on `bench_bubble_sort`, and exposes `bench_memcpy`'s stack-byte loop to the `+13.7%`
+     RP2350 scaled-index penalty); `R3` and `R4` trigger the previously measured RP2350 hardware cycle regressions (`+5.1%` / `+8.7%` / `+13.7%`
+     / `+3.6%`), and `R4` also regresses multi-exit binary search (`+524 B` vs `R3`). `R1` (pre-scaled bare `*p++` pointer-PHI walks) is neutral
+     on the 7-program set and `-54 B` at `-O2`, but because physical RP2350 hardware cycles were not measured in this session, `R0` is kept
+     unchanged until board verification.
+  3. **Step 2b §5 gates against `feat/ssa-licm` (`b100a2e892`, 5,910 files / 23,372 compiles):**
+     - **Allocated bytes:** `-O0` `+0 B`, `-O1` `-116 B`, `-O2` `-150 B`, `-Os` `-108 B` (`0` status changes, `100` objects smaller vs `65`
+       larger; zero files grow by `> 20 B`; cumulative across first 11 tasks: `-O1` `-22,633 B`, `-O2` `-44,820 B`, `-Os` `-37,430 B`).
+     - **Executed instructions (QEMU `-O2`, 1,873 IR tests, 23 differing):** `4,560,717 -> 4,529,210` (`-31,507` instructions, `-0.691%`,
+       23/23 differing tests faster, `0` slower: `mibench_sha` `-15,006` / `-2.21%`, `bench_matrix_mul` `-11,213` / `-6.55%`,
+       `test_mibench_sha` `-1,926` / `-1.82%`, `bug_live_through_loops` `-1,349` / `-1.04%`, `960_loop_unroll_partial` `-1,181` / `-0.13%`).
+     - **Compile cost (`perf stat instructions:u`, 300 IR tests, measured alone):** `-O0` `-0.00%`, `-O1` `+0.03%`, `-O2` `+0.00%`, `-Os` `+0.01%`.
+     - **Correctness:** `test_qemu.py` and `test_gcc_torture_ir.py` (`TCC_TEST_FULL=1`), 4-seed `TCC_SHUFFLE_BLOCKS` (`1..4`), 3,000 O-level
+       differential fuzz seeds (`0` divergent), x86_64 gate, golden IR (`23/23`), all 12 unit suites (`690` in `ssaopt`), frontend, asm, review
+       cards, unity manifest, and selfhost suites all green.
 
 ### Step 3: move invariants out in SSA (done)
 
