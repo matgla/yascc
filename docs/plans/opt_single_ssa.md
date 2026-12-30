@@ -229,6 +229,30 @@ and its rules about hidden entries (`tcc_ir_hidden_entry`) go, because the CFG h
   - **Correctness:** `test_qemu.py` (`11,054 passed`) and `test_gcc_torture_ir.py` (`11,309 passed`) with `TCC_TEST_FULL=1`, 4-seed
     `TCC_SHUFFLE_BLOCKS` (`1..4`), 3,000 O-level differential fuzz seeds (`0` divergent), x86_64 gate, golden IR (`23/23`), all 12 unit suites
     (`696` in `ssaopt`, 6 dedicated `ssa_opt_iv` tests), TIR verifier, frontend, asm, review cards, unity manifest, and selfhost suites all green.
+- **`ssa-iv-exits` (done, `2026-12-30`):** Ablated `ssa:bounds_iv` and `ssa:ptr_iv_exit_subst` across the 5,910-file corpus both standard
+  (`ssa:bounds_iv`: `+0 / -4 / +0 B`; `ssa:ptr_iv_exit_subst`: `+0 / +4 / +0 B`) and under `-fsanitize=bounds` (`ssa:bounds_iv`:
+  `+0 / -6 / +0 B`; `ssa:ptr_iv_exit_subst`: `+0 / +2 / +0 B`, `test_sanitize.py` `41/41` green), deleting `source/opt/flat/loop/bounds_iv.c`
+  and `source/opt/ssa/loop/ptr_iv_exit_subst.c` after teaching `ssa_edit_repair` (`repair_try_remove_trivial` in `cfg_edit.c`) and
+  `ssa_iv_collect_loops` (`iv.c`) to ignore phantom fallthrough edges from unreachable all-`NOP` blocks left when `ssa:vrp` + `ssa:dce` fold a
+  proven `-fsanitize=bounds` `TRAP`. Ported `ssa:first_iter_exit` (`ssa_opt_first_iter_exit` in `source/opt/ssa/loop/first_iter_exit.c`) onto
+  SSA (`iv.c` + single-path CFG entry-chain walk + header PHI seeding, block-order invariant under `TCC_SHUFFLE_BLOCKS`), and built dominance-based
+  `ssa:loop_guard_elim` (`ssa_opt_loop_guard_elim` in `source/opt/ssa/loop/guard_elim.c`) folding pre-loop guards decided either by a dominating
+  conditional edge `(D -> S)` on immutable SSA operands (`out_of_two` in `loop_shapes_entry.c`, signed/unsigned 32-bit interval and two-vreg
+  relational implication) or by the exact exit value of a dominating counted loop (`402_seq_loop_guard_elim.c`), deleting
+  `source/opt/flat/loop/seq_guard_elim.c` (702 LOC) and removing all four passes from `tcc_ir_opt_run_pre_ssa_passes` and `FLAT_MIDDLE` (`FIRES`
+  holds both `ssa:loop_guard_elim` and `ssa:first_iter_exit`). Measured against `feat/ssa-iv-strength` (`e744680e7e`, 5,910 files / 23,372
+  compiles):
+  - **Allocated bytes:** `-O0` `+0 B`, `-O1` `-28 B`, `-O2` `-16 B`, `-Os` `-24 B` (`0` status changes, zero files growing by `> 100 B`; max
+    growth `+20 B` on `bug_orphan_jump_hop.c`, `450_dead_loop_rotated.c` `-36 B`, `20221006-1.c` `-12 B`, `loop_shapes_entry.c` `-10 B`;
+    cumulative across first 13 tasks: `-O1` `-22,661 B`, `-O2` `-44,712 B`, `-Os` `-36,826 B`).
+  - **Executed instructions (QEMU `-O2`, 1,873 IR tests, 14 differing):** `4,092,643 -> 4,089,079` (`-3,564` instructions, `-0.087%`;
+    `mibench_stringsearch` `-3,299` / `-0.10%`, `943_vrp_upper_relations` `-201` / `-0.43%`, `450_dead_loop_rotated` `-70` / `-0.14%`,
+    `loop_shapes_entry` `-65` / `-0.04%`).
+  - **Compile cost (`perf stat instructions:u`, 300 IR tests, measured alone):** `-O0` `-0.01%`, `-O1` `+0.01%`, `-O2` `-0.04%` (`-2.15M`
+    instructions), `-Os` `-0.09%` (`-5.08M` instructions).
+  - **Correctness:** `test_qemu.py` (`11,054 passed`) and `test_gcc_torture_ir.py` (`11,309 passed`) with `TCC_TEST_FULL=1`, 4-seed
+    `TCC_SHUFFLE_BLOCKS` (`1..4`), 3,000 O-level differential fuzz seeds (`0` divergent), `test_sanitize.py` (`41/41`), x86_64 gate, golden IR
+    (`23/23`), all 12 unit suites (`704` in `ssaopt`), TIR verifier, frontend, asm, review cards, unity manifest, and selfhost suites all green.
 
 ### Step 5: unroll without leaving SSA
 
