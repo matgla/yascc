@@ -50,6 +50,7 @@ SSA_OPT_SRC = \
 	source/opt/ssa/dce/dce.c \
 	source/opt/ssa/loop/rotate.c \
 	source/opt/ssa/loop/licm.c \
+	source/opt/ssa/loop/iv.c \
 	source/opt/ssa/loop/first_iter_exit.c \
 	source/opt/ssa/loop/loop_cand.c \
 	source/opt/ssa/loop/ptr_iv_exit_subst.c \
@@ -100,6 +101,7 @@ SSA_OPT_HDRS = \
 	source/opt/ssa/dce/dce_common.h \
 	source/opt/ssa/dce/dce_passes.h \
 	source/opt/ssa/loop/loop_cand.h \
+	source/opt/ssa/loop/iv.h \
 	source/opt/ssa/include/opt/ssa/ssa_opt_helpers.h \
 	$(OPT_DSL_HEADERS) \
 	source/include/tcc.h source/ir/tccir.h source/ir/ir.h source/opt/ssa/include/ssa_opt.h source/opt/include/opt_utils.h
