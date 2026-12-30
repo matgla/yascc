@@ -131,9 +131,6 @@ int tcc_ir_opt_zero_half64(struct TCCIRState *ir);
  * consumer 32-bit, and before shift64_dead_half, whose producer disappears. */
 int tcc_ir_opt_shift64_extract_ubfx(struct TCCIRState *ir);
 
-/* Collapses identical macro-unrolled block runs back into a loop. */
-int tcc_ir_opt_reroll(struct TCCIRState *ir);
-
 /* Collapses repeated `T = -T` chains by tracking each TEMP's canonical (base, sign) pair. */
 
 /* (W & ~field) | (V << lsb) -> BFI; must run before barrel_shift_fusion; records lsb/width in ir->bfi_params[orig_index]. */

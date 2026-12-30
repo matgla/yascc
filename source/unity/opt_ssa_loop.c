@@ -80,6 +80,12 @@
 #undef PU_MAX_STEP
 #undef PU_MAX_TEMPS
 #undef USING_GLOBALS
+#include "../opt/ssa/loop/reroll.c"
+#undef REROLL_MAX_PERIOD
+#undef REROLL_MAX_ROUNDS
+#undef REROLL_MIN_PERIOD
+#undef REROLL_MIN_REPEATS
+#undef USING_GLOBALS
 #include "../opt/ssa/loop/rotate.c"
 #undef SSA_ROTATE_MAX_BODY_INS
 #undef SSA_ROTATE_MAX_HCHAIN

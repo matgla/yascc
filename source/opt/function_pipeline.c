@@ -356,6 +356,7 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
   int did_ivsr = 0;
   int did_lge = 0;
   int did_fie = 0;
+  int did_reroll = 0;
   ectx->is_early = 0;
   if (!tcc_ir_opt_pass_disabled("ssa:rotate")) {
     did_rotate = ssa_opt_rotate(ectx);
@@ -469,7 +470,13 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
     }
   }
   DUMP_IR_AFTER_PASS(ir, "ssa:first_iter_exit");
-  if ((did_rotate || did_unroll || did_licm > 0 || did_ivsr > 0 || did_lge > 0 || did_fie > 0) && !key)
+  if (TCC_OPT(tcc_state, opt_reroll) &&
+      !tcc_ir_opt_pass_disabled("ssa:reroll")) {
+    TCC_PASS_TIMED(did_reroll, "ssa:reroll", ssa_opt_reroll(ectx));
+  }
+  DUMP_IR_AFTER_PASS(ir, "ssa:reroll");
+  if ((did_rotate || did_unroll || did_licm > 0 || did_ivsr > 0 ||
+       did_lge > 0 || did_fie > 0 || did_reroll > 0) && !key)
     ssa_opt_lay_out_ssa(ectx);
   IRCFG *cfg = ectx->cfg;
   IRSSAState *ssa = ectx->ssa;
@@ -832,9 +839,6 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
                 tcc_ir_opt_stack_addr_simplify(ir) > 0
                     ? ((TCC_OPT(tcc_state, opt_dce) ? tcc_ir_dead_def(ir) : 0), 1)
                     : 0);
-
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:reroll", TCC_OPT(tcc_state, opt_reroll),
-                ssa_opt_reroll(ir) ? (tcc_ir_opt_compact_nops(ir), 1) : 0);
 
 #ifdef TCC_TARGET_X86_64
   OPT_FLAT_PASS(ir, ra_ch, "ssa:sum_idiom",

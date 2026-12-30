@@ -71,7 +71,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/loop/loop_unroll.c \
 	source/opt/flat/loop/decrement_carry.c \
 	source/opt/flat/loop/const_sim.c \
-	source/opt/flat/loop/reroll.c \
 	source/opt/flat/cfg/switch_to_data.c \
 	source/opt/flat/cfg/jump_thread.c \
 	source/opt/flat/cfg/bool_diamond_branch.c \

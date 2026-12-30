@@ -27,10 +27,3 @@
 #undef UNROLL_MAX_FOLD
 #undef UNROLL_MAX_RENAME
 #undef USING_GLOBALS
-#include "../opt/flat/loop/reroll.c"
-#undef LOG_REROLL
-#undef REROLL_MAX_PERIOD
-#undef REROLL_MIN_PERIOD
-#undef REROLL_MIN_REPEATS
-#undef RS_HASH
-#undef USING_GLOBALS

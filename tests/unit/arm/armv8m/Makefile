@@ -196,7 +196,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/loop/loop_eliminate.c \
 	$(TOP)/source/opt/flat/loop/loop_unroll.c \
 	$(TOP)/source/opt/flat/loop/decrement_carry.c \
-	$(TOP)/source/opt/flat/loop/reroll.c \
 	$(TOP)/source/opt/flat/scalar/bitfield.c \
 	$(TOP)/source/opt/flat/ipa/pure_via_sret.c \
 	$(TOP)/source/opt/flat/ipa/func_write_summary.c \
@@ -357,6 +356,7 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/opt/ssa/loop/iv_strength.c \
 	$(TOP)/source/opt/ssa/loop/guard_elim.c \
 	$(TOP)/source/opt/ssa/loop/first_iter_exit.c \
+	$(TOP)/source/opt/ssa/loop/reroll.c \
 	$(TOP)/source/opt/ssa/loop/early_unroll.c \
 	$(TOP)/source/opt/ssa/scalar/fold.c \
 	$(TOP)/source/opt/ssa/memory/load_combine.c \
@@ -494,7 +494,6 @@ UT_LOCAL_SRCS := \
 	test_opt_jump_thread.c \
 	test_opt_loop_const_sim.c \
 	test_opt_pack64.c \
-	test_opt_reroll.c \
 	test_opt_bitfield.c \
 	test_opt_memory.c \
 	test_opt_memory_extra.c \
@@ -1502,6 +1501,7 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/loop/iv_strength.c \
 	$(TOP)/source/opt/ssa/loop/guard_elim.c \
 	$(TOP)/source/opt/ssa/loop/first_iter_exit.c \
+	$(TOP)/source/opt/ssa/loop/reroll.c \
 	$(TOP)/source/opt/ssa/loop/early_unroll.c \
 	$(TOP)/source/opt/ssa/string/const_string_fold.c \
 	$(TOP)/source/opt/ssa/scalar/bitop_const_fold.c
@@ -1540,6 +1540,7 @@ UT11_LOCAL_SRCS := \
 	test_ssa_opt_licm.c \
 	test_ssa_opt_iv.c \
 	test_ssa_opt_early_unroll.c \
+	test_ssa_opt_unroll_late.c \
 	stubs.c \
 	elfsec_stubs.c \
 	tcc_state_stub.c

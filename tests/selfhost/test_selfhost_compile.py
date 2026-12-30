@@ -314,7 +314,6 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/flat/loop/loop_exit_analysis.c",
     "source/opt/flat/loop/loop_ir_mutate.c",
     "source/opt/flat/loop/loop_unroll.c",
-    "source/opt/flat/loop/reroll.c",
     "source/opt/flat/loop/stack_param_promote.c",
     # source/opt/flat/memory/
     "source/opt/flat/memory/bitfield_unit_narrow.c",
@@ -406,6 +405,7 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/ssa/loop/loop_cand.c",
     "source/opt/ssa/loop/early_unroll.c",
     "source/opt/ssa/loop/loop_const_sim.c",
+    "source/opt/ssa/loop/reroll.c",
     "source/opt/ssa/loop/rotate.c",
     "source/opt/ssa/loop/loop_unroll.c",
     "source/opt/ssa/loop/loop_unroll_partial.c",

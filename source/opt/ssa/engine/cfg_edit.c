@@ -1717,6 +1717,156 @@ int ssa_edit_open_before_term(IRSSAOptCtx *ctx, int blk, int *out_tail_blk,
   return -1;
 }
 
+int ssa_edit_reroll_run(IRSSAOptCtx *ctx, int blk, int run_first,
+                        int iter0_end, int run_end, int count)
+{
+  IRSSAEdit *e = ctx->edit;
+  TCCIRState *ir = ctx->ir;
+  if (!e || blk < 0 || blk >= e->orig_nb || count < 2)
+    return 0;
+  if (run_first < e->block_start[blk] || iter0_end <= run_first ||
+      run_end <= iter0_end || run_end > e->block_end[blk])
+    return 0;
+
+  const int orig_cur_nb = e->cur_nb;
+  const int line = ir->compact_instructions[run_first].line_num;
+  int32_t t_init = edit_alloc_temp(ctx, -1);
+  int32_t t_iv   = edit_alloc_temp(ctx, -1);
+  int32_t t_next = edit_alloc_temp(ctx, -1);
+
+  int pre_b = ssa_edit_new_block(ctx, blk);
+  int init_idx = ssa_edit_append(ctx, TCCIR_OP_ASSIGN,
+                                 irop_make_vreg(t_init, IROP_BTYPE_INT32),
+                                 irop_make_imm32(-1, 0, IROP_BTYPE_INT32),
+                                 IROP_NONE);
+  ir->compact_instructions[init_idx].line_num = line;
+  int pre_jmp = ssa_edit_jump(ctx, -1);
+
+  int loop_b = ssa_edit_new_block(ctx, pre_b);
+  edit_set_fixup(e, pre_jmp, loop_b);
+  ssa_edit_add_phi2(ctx, loop_b, t_iv, IROP_BTYPE_INT32, 0,
+                    pre_b, t_init, loop_b, t_next);
+
+  for (int i = run_first; i < iter0_end; i++) {
+    if (ir->compact_instructions[i].op == TCCIR_OP_NOP)
+      continue;
+    ssa_edit_move_instr(ctx, i);
+  }
+  for (int i = iter0_end; i < run_end; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    if (edit_is_def_quad(ir, q)) {
+      IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, tcc_ir_op_dest_vreg(ir, q));
+      if (dvi && dvi->def_instr == i) {
+        dvi->def_instr = -1;
+        if (dvi->def_count > 0)
+          dvi->def_count--;
+      }
+    }
+    ssa_opt_nop_instr(ctx, i);
+  }
+
+  int add_idx = ssa_edit_append(ctx, TCCIR_OP_ADD,
+                                irop_make_vreg(t_next, IROP_BTYPE_INT32),
+                                irop_make_vreg(t_iv, IROP_BTYPE_INT32),
+                                irop_make_imm32(-1, 1, IROP_BTYPE_INT32));
+  ir->compact_instructions[add_idx].line_num = line;
+  int cmp_idx = ssa_edit_append(ctx, TCCIR_OP_CMP, IROP_NONE,
+                                irop_make_vreg(t_next, IROP_BTYPE_INT32),
+                                irop_make_imm32(-1, count, IROP_BTYPE_INT32));
+  ir->compact_instructions[cmp_idx].line_num = line;
+  int jif_idx = ssa_edit_append(ctx, TCCIR_OP_JUMPIF,
+                                irop_make_imm32(-1, 0, IROP_BTYPE_INT32),
+                                irop_make_imm32(-1, TOK_LT, IROP_BTYPE_INT32),
+                                IROP_NONE);
+  ir->compact_instructions[jif_idx].line_num = line;
+  ir->compact_instructions[jif_idx].no_unroll = 1;
+  edit_set_fixup(e, jif_idx, loop_b);
+
+  int ft_b = ssa_edit_new_block(ctx, loop_b);
+  int ft_jmp = ssa_edit_jump(ctx, -1);
+
+  int tail_b = ssa_edit_new_block(ctx, ft_b);
+  edit_set_fixup(e, ft_jmp, tail_b);
+  int last_out_blk = tail_b;
+  int terminated = 0;
+
+  for (int i = run_end; i < e->block_end[blk]; i++) {
+    IRQuadCompact q = ir->compact_instructions[i];
+    if (q.op == TCCIR_OP_NOP)
+      continue;
+    if (q.op == TCCIR_OP_JUMP || q.op == TCCIR_OP_JUMPIF) {
+      int tgt_blk = edit_jump_target_block(ctx, i);
+      IROperand s1 = irop_config[q.op].has_src1 ? tcc_ir_op_get_src1(ir, &q) : IROP_NONE;
+      IROperand s2 = irop_config[q.op].has_src2 ? tcc_ir_op_get_src2(ir, &q) : IROP_NONE;
+      ssa_opt_nop_instr(ctx, i);
+      int nidx = ssa_edit_append(ctx, q.op, irop_make_imm32(-1, 0, IROP_BTYPE_INT32), s1, s2);
+      ir->compact_instructions[nidx].line_num = q.line_num;
+      ir->compact_instructions[nidx].no_unroll = q.no_unroll;
+      ir->compact_instructions[nidx].align_target = q.align_target;
+      tcc_ir_copy_orig_annotations(ir, q.orig_index, ir->compact_instructions[nidx].orig_index);
+      edit_set_fixup(e, nidx, tgt_blk);
+      if (tgt_blk >= 0)
+        edit_phi_rename_pred(e, tgt_blk, blk, tail_b);
+      if (q.op == TCCIR_OP_JUMPIF) {
+        int ft_blk = edit_fallthrough_target(ctx, blk);
+        int tail_ft = ssa_edit_new_block(ctx, tail_b);
+        ssa_edit_jump(ctx, ft_blk);
+        if (ft_blk >= 0 && ft_blk != tgt_blk)
+          edit_phi_rename_pred(e, ft_blk, blk, tail_ft);
+        last_out_blk = tail_ft;
+      }
+      terminated = 1;
+      break;
+    }
+    if (q.op == TCCIR_OP_SWITCH_TABLE) {
+      int tid = (int)tcc_ir_op_src2_imm(ir, &q);
+      if (tid >= 0 && tid < ir->num_switch_tables) {
+        TCCIRSwitchTable *tbl = &ir->switch_tables[tid];
+        uint8_t *seen = tcc_mallocz((size_t)e->cur_nb);
+        for (int ti = 0; ti < tbl->num_entries; ti++) {
+          int tb = edit_target_to_block(ctx, tbl->targets[ti]);
+          if (tb >= 0 && tb < e->cur_nb && !seen[tb]) {
+            seen[tb] = 1;
+            edit_phi_rename_pred(e, tb, blk, tail_b);
+          }
+        }
+        if (tbl->default_target >= 0) {
+          int db = edit_target_to_block(ctx, tbl->default_target);
+          if (db >= 0 && db < e->cur_nb && !seen[db]) {
+            seen[db] = 1;
+            edit_phi_rename_pred(e, db, blk, tail_b);
+          }
+        }
+        tcc_free(seen);
+      }
+      ssa_edit_move_instr(ctx, i);
+      terminated = 1;
+      break;
+    }
+    int nidx = ssa_edit_move_instr(ctx, i);
+    if (edit_is_hard_terminator(ir, &ir->compact_instructions[nidx])) {
+      terminated = 1;
+      break;
+    }
+  }
+
+  if (!terminated) {
+    int ft_blk = edit_fallthrough_target(ctx, blk);
+    ssa_edit_jump(ctx, ft_blk);
+    if (ft_blk >= 0)
+      edit_phi_rename_pred(e, ft_blk, blk, tail_b);
+  }
+
+  for (int b = 0; b < orig_cur_nb; b++) {
+    if (e->block_after[b] == blk)
+      e->block_after[b] = last_out_blk;
+  }
+  edit_write_jump_slot(ir, e, run_first, blk, pre_b);
+  return 1;
+}
+
 void ssa_edit_commit(IRSSAOptCtx *ctx)
 {
   IRSSAEdit *e = ctx->edit;

@@ -211,6 +211,8 @@ int  ssa_edit_open_before_term(IRSSAOptCtx *ctx, int blk, int *out_tail_blk,
 int  ssa_edit_add_phi2(IRSSAOptCtx *ctx, int blk, int32_t dest_vr, int btype,
                        int is_unsigned, int pred0, int32_t vr0, int pred1, int32_t vr1);
 void ssa_edit_remove_phi(IRSSAOptCtx *ctx, int blk, int32_t dest_vr);
+int  ssa_edit_reroll_run(IRSSAOptCtx *ctx, int blk, int run_first,
+                         int iter0_end, int run_end, int count);
 void ssa_edit_commit(IRSSAOptCtx *ctx);
 void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n);
 int  ssa_edit_check(IRSSAOptCtx *ctx);
@@ -346,16 +348,8 @@ int ssa_opt_decrement_to_zero_ssa(IRSSAOptCtx *ctx);
  * TCC_DISABLE_PASS=ssa:decrement_to_carry. */
 int ssa_opt_decrement_to_carry_cfg(struct TCCIRState *ir, struct IRCFG *cfg);
 
-/* Identical-block loop re-rolling (ssa:reroll).  Scans the linear stream for
- * runs of N>=4 structurally-identical blocks (period 3..32, internal vregs
- * renamed consistently) and re-rolls them into a counted loop.  Not a natural-
- * loop transform: it creates a loop from straight-line code, so it has no CFG
- * detector — the thin driver just runs the retained engine tcc_ir_opt_reroll
- * (ir/opt_reroll.c) at the head of the flat region, post-propagation, where
- * foldable runs are already collapsed by downstream const-prop and only
- * non-foldable repetition survives to re-roll.  Gated opt_reroll (-O2).
- * See docs/plan_legacy_loop_reroll_ssa.md. */
-int ssa_opt_reroll(struct TCCIRState *ir);
+/* Identical-block loop re-rolling in SSA form (ssa:reroll, source/opt/ssa/loop/reroll.c). */
+int ssa_opt_reroll(IRSSAOptCtx *ctx);
 
 /* Drop phi operands flowing from dead_pred_block into phis at target_block_idx.
  * Used after folding/eliminating an edge so that phi resolution does not emit

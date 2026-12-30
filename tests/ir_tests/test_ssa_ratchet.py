@@ -31,7 +31,7 @@ CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "un
 # passes on flat IR between the first SSA form and the last, as -dump-ir-passes=all names them (ZZ*: a group's marker)
 FLAT_MIDDLE = set("""
 ssa:cfg_cleanup
-ssa:stack_addr_simplify ssa:reroll
+ssa:stack_addr_simplify
 ssa:loop_unroll_partial
 """.split())
 
