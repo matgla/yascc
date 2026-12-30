@@ -34,9 +34,3 @@
 #undef REROLL_MIN_REPEATS
 #undef RS_HASH
 #undef USING_GLOBALS
-#include "../opt/flat/loop/seq_guard_elim.c"
-#undef SEQ_MAX_INSTRS
-#undef SEQ_MAX_TRACK
-#undef SEQ_ROTATED
-#undef SEQ_TOP_TESTED
-#undef USING_GLOBALS

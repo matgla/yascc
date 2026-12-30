@@ -279,6 +279,11 @@ int ssa_opt_licm(IRSSAOptCtx *ctx);
  * source/opt/ssa/loop/iv_strength.c). */
 int ssa_opt_iv_strength(IRSSAOptCtx *ctx);
 
+/* Dominance-based loop entry-guard elimination (ssa:loop_guard_elim).
+ * Folds pre-loop guards decided by a dominating branch edge or by the exact
+ * exit value of a dominating counted loop (source/opt/ssa/loop/guard_elim.c). */
+int ssa_opt_loop_guard_elim(IRSSAOptCtx *ctx);
+
 /* First-iteration-exit peeling (ssa:first_iter_exit).  Eliminates top-tested
  * natural loops in SSA form whose header exit test is provably TRUE on first
  * entry along a single-path entry chain.  Returns the number of loops

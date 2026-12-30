@@ -69,7 +69,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/loop/loop_exit_analysis.c \
 	source/opt/flat/loop/loop_eliminate.c \
 	source/opt/flat/loop/loop_unroll.c \
-	source/opt/flat/loop/seq_guard_elim.c \
 	source/opt/flat/loop/decrement_carry.c \
 	source/opt/flat/loop/const_sim.c \
 	source/opt/flat/loop/reroll.c \

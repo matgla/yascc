@@ -22,6 +22,10 @@
 #undef LD_TOK_EQ
 #undef LD_TOK_NE
 #undef SSA_FIRST_ITER_EXIT_MAX_PASSES
+#include "../opt/ssa/loop/guard_elim.c"
+#undef LGE_MAX_FACTS
+#undef LGE_MAX_ROUNDS
+#undef USING_GLOBALS
 #include "../opt/ssa/loop/iv.c"
 #undef USING_GLOBALS
 #include "../opt/ssa/loop/iv_strength.c"

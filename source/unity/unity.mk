@@ -302,8 +302,7 @@ UNITY_MEMBERS_opt_flat_loop = \
 	source/opt/flat/loop/loop_exit_analysis.c \
 	source/opt/flat/loop/loop_ir_mutate.c \
 	source/opt/flat/loop/loop_unroll.c \
-	source/opt/flat/loop/reroll.c \
-	source/opt/flat/loop/seq_guard_elim.c
+	source/opt/flat/loop/reroll.c
 UNITY_MEMBERS_opt_flat_loop_iv = \
 	source/opt/flat/loop/backedge_phi_hoist.c \
 	source/opt/flat/loop/iv_analysis.c \
@@ -395,6 +394,7 @@ UNITY_MEMBERS_opt_ssa_loop = \
 	source/opt/ssa/loop/decrement_to_zero.c \
 	source/opt/ssa/loop/early_unroll.c \
 	source/opt/ssa/loop/first_iter_exit.c \
+	source/opt/ssa/loop/guard_elim.c \
 	source/opt/ssa/loop/iv.c \
 	source/opt/ssa/loop/iv_strength.c \
 	source/opt/ssa/loop/licm.c \

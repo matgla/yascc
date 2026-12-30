@@ -32,7 +32,6 @@ CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "un
 FLAT_MIDDLE = set("""
 ssa:cfg_cleanup
 ssa:stack_addr_simplify ssa:reroll
-ssa:loop_guard_elim
 ssa:loop_unroll_partial
 """.split())
 
@@ -128,12 +127,10 @@ def test_innermost_loop(name, tmp_path):
 
 # A test program per loop pass that changes when the pass is off.  Without one a rewrite of the pass is tested by nothing.
 # A pass that is replaced takes its row along (the new pass's name); one that is deleted drops it.
-# Not here: ssa:bounds_iv, ssa:ptr_iv_exit_subst and ssa:loop_guard_elim (the constant zero-trip guards it used to fold
-# now fold in early SSA right after ssa:rotate).  Switched off, they change no program of this directory, and
-# test_sanitize.py and 345_ptr_iv_exit_subst.c still pass.
 FIRES = [
     ("ssa:rotate", "loop_shapes_entry.c", ()), ("ssa:licm", "loop_shapes_entry.c", ()),
     ("ssa:iv_strength_reduction", "374_postinc_sum.c", ()),
+    ("ssa:loop_guard_elim", "loop_shapes_entry.c", ()),
     ("ssa:first_iter_exit", "344_first_iter_exit.c", ()),
     ("ssa:reroll", "350_reroll_ssa.c", ()), ("ssa:loop_const_sim", "225_fuzz_phi_simplify_barrel_shift_dangling_use.c", ()),
     ("ssa:early_unroll", "loop_shapes_entry.c", ()), ("ssa:loop_unroll_partial", "960_loop_unroll_partial.c", ("-funroll-loops",)),

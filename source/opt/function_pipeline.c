@@ -354,6 +354,7 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
   int did_rotate = 0;
   int did_licm = 0;
   int did_ivsr = 0;
+  int did_lge = 0;
   int did_fie = 0;
   ectx->is_early = 0;
   if (!tcc_ir_opt_pass_disabled("ssa:rotate")) {
@@ -445,6 +446,18 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
     }
   }
   DUMP_IR_AFTER_PASS(ir, "ssa:iv_strength_reduction");
+  if (TCC_OPT(tcc_state, optimize) >= 1 &&
+      !tcc_ir_opt_pass_disabled("ssa:loop_guard_elim")) {
+    TCC_PASS_TIMED(did_lge, "ssa:loop_guard_elim", ssa_opt_loop_guard_elim(ectx));
+    if (did_lge > 0) {
+      if (TCC_OPT(tcc_state, opt_const_prop) && !tcc_ir_opt_pass_disabled("ssa:cprop"))
+        ssa_opt_cprop(ectx);
+      ssa_opt_dce_light(ectx);
+      if (!ssa_opt_refresh_cfg(ectx))
+        tcc_ir_ssa_opt_rebuild(ectx);
+    }
+  }
+  DUMP_IR_AFTER_PASS(ir, "ssa:loop_guard_elim");
   if (TCC_OPT(tcc_state, optimize) >= 1 && TCC_OPT(tcc_state, opt_const_prop) &&
       !tcc_ir_opt_pass_disabled("ssa:first_iter_exit")) {
     TCC_PASS_TIMED(did_fie, "ssa:first_iter_exit", ssa_opt_first_iter_exit(ectx));
@@ -456,7 +469,7 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
     }
   }
   DUMP_IR_AFTER_PASS(ir, "ssa:first_iter_exit");
-  if ((did_rotate || did_unroll || did_licm > 0 || did_ivsr > 0 || did_fie > 0) && !key)
+  if ((did_rotate || did_unroll || did_licm > 0 || did_ivsr > 0 || did_lge > 0 || did_fie > 0) && !key)
     ssa_opt_lay_out_ssa(ectx);
   IRCFG *cfg = ectx->cfg;
   IRSSAState *ssa = ectx->ssa;
@@ -828,9 +841,6 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
                 TCC_OPT(tcc_state, optimize) >= 2 && !TCC_OPT(tcc_state, optimize_size),
                 tcc_ir_opt_x86_sum_idiom(ir));
 #endif
-
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:loop_guard_elim", TCC_OPT(tcc_state, optimize) >= 1,
-                tcc_ir_opt_loop_guard_elim(ir));
 
   ir->unrolled_table_loads = 0;
 

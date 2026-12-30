@@ -52,6 +52,7 @@ SSA_OPT_SRC = \
 	source/opt/ssa/loop/licm.c \
 	source/opt/ssa/loop/iv.c \
 	source/opt/ssa/loop/iv_strength.c \
+	source/opt/ssa/loop/guard_elim.c \
 	source/opt/ssa/loop/first_iter_exit.c \
 	source/opt/ssa/loop/loop_cand.c \
 	source/opt/ssa/loop/early_unroll.c \

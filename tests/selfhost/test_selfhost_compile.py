@@ -315,7 +315,6 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/flat/loop/loop_ir_mutate.c",
     "source/opt/flat/loop/loop_unroll.c",
     "source/opt/flat/loop/reroll.c",
-    "source/opt/flat/loop/seq_guard_elim.c",
     "source/opt/flat/loop/stack_param_promote.c",
     # source/opt/flat/memory/
     "source/opt/flat/memory/bitfield_unit_narrow.c",
@@ -400,6 +399,7 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/ssa/loop/decrement_to_zero.c",
     "source/opt/ssa/loop/decrement_carry.c",
     "source/opt/ssa/loop/first_iter_exit.c",
+    "source/opt/ssa/loop/guard_elim.c",
     "source/opt/ssa/loop/iv.c",
     "source/opt/ssa/loop/iv_strength.c",
     "source/opt/ssa/loop/licm.c",

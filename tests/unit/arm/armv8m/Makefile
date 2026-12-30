@@ -195,7 +195,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/loop/loop_exit_analysis.c \
 	$(TOP)/source/opt/flat/loop/loop_eliminate.c \
 	$(TOP)/source/opt/flat/loop/loop_unroll.c \
-	$(TOP)/source/opt/flat/loop/seq_guard_elim.c \
 	$(TOP)/source/opt/flat/loop/decrement_carry.c \
 	$(TOP)/source/opt/flat/loop/reroll.c \
 	$(TOP)/source/opt/flat/scalar/bitfield.c \
@@ -356,6 +355,7 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/opt/ssa/loop/licm.c \
 	$(TOP)/source/opt/ssa/loop/iv.c \
 	$(TOP)/source/opt/ssa/loop/iv_strength.c \
+	$(TOP)/source/opt/ssa/loop/guard_elim.c \
 	$(TOP)/source/opt/ssa/loop/first_iter_exit.c \
 	$(TOP)/source/opt/ssa/loop/early_unroll.c \
 	$(TOP)/source/opt/ssa/scalar/fold.c \
@@ -1500,6 +1500,7 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/loop/licm.c \
 	$(TOP)/source/opt/ssa/loop/iv.c \
 	$(TOP)/source/opt/ssa/loop/iv_strength.c \
+	$(TOP)/source/opt/ssa/loop/guard_elim.c \
 	$(TOP)/source/opt/ssa/loop/first_iter_exit.c \
 	$(TOP)/source/opt/ssa/loop/early_unroll.c \
 	$(TOP)/source/opt/ssa/string/const_string_fold.c \

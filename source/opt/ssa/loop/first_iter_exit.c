@@ -267,6 +267,20 @@ static int ld_step(TCCIRState *ir, LdState *st, IRQuadCompact *q)
     return 1;
   }
 
+  case TCCIR_OP_STORE_INDEXED:
+  case TCCIR_OP_STORE_POSTINC:
+  case TCCIR_OP_BLOCK_COPY:
+    ld_clear_all_addrtaken(st);
+    if (op == TCCIR_OP_STORE_POSTINC) {
+      int d_kind, d_pos;
+      if (ld_decode_vreg(tcc_ir_op_get_dest(ir, q), &d_kind, &d_pos)) {
+        LdInfo *dslot = ld_slot(st, d_kind, d_pos);
+        if (dslot)
+          *dslot = (LdInfo){0};
+      }
+    }
+    return 1;
+
   case TCCIR_OP_TEST_ZERO:
   case TCCIR_OP_CMP:
     return 1;
