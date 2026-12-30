@@ -51,6 +51,15 @@ typedef struct SsaNaturalLoop
   uint8_t *in_loop; /* [cfg->num_blocks] membership mask */
 } SsaNaturalLoop;
 
+typedef struct SsaLoopBudget
+{
+  int header;
+  int max_hoist;
+  int compute_used;
+  int glh_used;
+  int fph_used;
+} SsaLoopBudget;
+
 static int slicm_max_vreg_pos(const TCCIRState *ir)
 {
   int max = ir->next_local_variable;
@@ -653,13 +662,15 @@ static int slicm_gwrites_sym(const SsaGLHWrites *w, const Sym *sym)
 }
 
 static int slicm_find_global_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
-                                   const SsaGLHWrites *gwrites,
+                                   const SsaGLHWrites *gwrites, int max_glh,
                                    SsaGLHCand *cands, SsaGLHOcc **out_occs, int *out_noccs)
 {
   *out_occs = NULL;
   *out_noccs = 0;
-  if (gwrites->unknown)
+  if (gwrites->unknown || max_glh <= 0)
     return 0;
+  if (max_glh > GLH_MAX_PER_LOOP)
+    max_glh = GLH_MAX_PER_LOOP;
 
   TCCIRState *ir = ctx->ir;
   IRCFG *cfg = ctx->cfg;
@@ -703,7 +714,7 @@ static int slicm_find_global_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
           }
         }
         if (cid < 0) {
-          if (ncand >= GLH_MAX_PER_LOOP)
+          if (ncand >= max_glh)
             continue;
           cid = ncand++;
           cands[cid].sym = ref->sym;
@@ -1456,12 +1467,17 @@ static int slicm_find_field_ptr_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
                                       const uint8_t *runs_every_trip,
                                       const uint8_t *runs_after_hdr,
                                       int guard_ok, const struct YfAlias *ya,
+                                      int max_fph,
                                       SsaFPHLoc *locs, uint8_t *claimed_fph,
                                       uint8_t *is_inv, int *need_guard)
 {
   TCCIRState *ir = ctx->ir;
   IRCFG *cfg = ctx->cfg;
   int nlocs = 0;
+  if (max_fph <= 0)
+    return 0;
+  if (max_fph > FPH_MAX_PER_LOOP)
+    max_fph = FPH_MAX_PER_LOOP;
 
   for (int lb = 0; lb < lp->nblocks; lb++) {
     const IRBasicBlock *bb = &cfg->blocks[lp->blocks[lb]];
@@ -1508,7 +1524,7 @@ static int slicm_find_field_ptr_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
         for (int c = 0; c < nlocs; c++)
           if (locs[c].root == root && locs[c].off == byte_off)
             found = c;
-        if (found < 0 && nlocs < FPH_MAX_PER_LOOP) {
+        if (found < 0 && nlocs < max_fph) {
           found = nlocs++;
           memset(&locs[found], 0, sizeof(locs[found]));
           locs[found].root = root;
@@ -1557,7 +1573,7 @@ static int slicm_find_field_ptr_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
           for (int c = 0; c < nlocs; c++)
             if (locs[c].root == root && locs[c].off == off)
               found = c;
-          if (found < 0 && nlocs < FPH_MAX_PER_LOOP) {
+          if (found < 0 && nlocs < max_fph) {
             found = nlocs++;
             memset(&locs[found], 0, sizeof(locs[found]));
             locs[found].root = root;
@@ -2041,10 +2057,495 @@ static int slicm_find_compute_and_general_loads(IRSSAOptCtx *ctx, const SsaNatur
   return ncand;
 }
 
+/* ============================================================================
+ * Register Pressure Budget & Profitability Filtering
+ * ============================================================================ */
+
+static int32_t slicm_counted_vreg(const TCCIRState *ir, IROperand op)
+{
+  if (irop_is_none(op) || !irop_has_vreg(op) || irop_is_immediate(op))
+    return -1;
+  int32_t vr = irop_get_vreg(op);
+  if (vr < 0)
+    return -1;
+  int t = TCCIR_DECODE_VREG_TYPE(vr);
+  int p = TCCIR_DECODE_VREG_POSITION(vr);
+  if (p < 0 || vr != TCCIR_ENCODE_VREG(t, p))
+    return -1;
+  switch (t) {
+  case TCCIR_VREG_TYPE_VAR:
+    return p < ir->next_local_variable ? vr : -1;
+  case TCCIR_VREG_TYPE_TEMP:
+    return p < ir->next_temporary_variable ? vr : -1;
+  case TCCIR_VREG_TYPE_PARAM:
+    return p < ir->next_parameter ? vr : -1;
+  default:
+    return -1;
+  }
+}
+
+static int slicm_estimate_loop_budget(const TCCIRState *ir, const IRCFG *cfg, const SsaNaturalLoop *lp)
+{
+  int total_regs = (tcc_state && tcc_state->registers_for_allocator > 0)
+                       ? tcc_state->registers_for_allocator
+                       : 11;
+
+#define SLICM_WINDOW_SIZE 8
+  int32_t window_buf[SLICM_WINDOW_SIZE][3];
+  int32_t set_vr[3 * SLICM_WINDOW_SIZE];
+  int set_n[3 * SLICM_WINDOW_SIZE], nset = 0;
+  int window_head = 0, window_fill = 0, max_pressure = 0;
+
+  for (int lb = 0; lb < lp->nblocks; lb++) {
+    const IRBasicBlock *bb = &cfg->blocks[lp->blocks[lb]];
+    for (int i = bb->start_idx; i < bb->end_idx; i++) {
+      const IRQuadCompact *q = &ir->compact_instructions[i];
+      if (q->op == TCCIR_OP_NOP)
+        continue;
+      if (window_fill == SLICM_WINDOW_SIZE) {
+        for (int j = 0; j < 3; j++) {
+          int32_t vr = window_buf[window_head][j];
+          if (vr < 0)
+            continue;
+          for (int k = 0; k < nset; k++) {
+            if (set_vr[k] == vr) {
+              if (--set_n[k] == 0) {
+                set_vr[k] = set_vr[nset - 1];
+                set_n[k] = set_n[nset - 1];
+                nset--;
+              }
+              break;
+            }
+          }
+        }
+        window_head = (window_head + 1) % SLICM_WINDOW_SIZE;
+        window_fill--;
+      }
+
+      int slot = (window_head + window_fill) % SLICM_WINDOW_SIZE;
+      IROperand ops[3];
+      ops[0] = irop_config[q->op].has_dest ? tcc_ir_op_get_dest((TCCIRState *)ir, (IRQuadCompact *)q) : IROP_NONE;
+      ops[1] = irop_config[q->op].has_src1 ? tcc_ir_op_get_src1((TCCIRState *)ir, (IRQuadCompact *)q) : IROP_NONE;
+      ops[2] = irop_config[q->op].has_src2 ? tcc_ir_op_get_src2((TCCIRState *)ir, (IRQuadCompact *)q) : IROP_NONE;
+      for (int j = 0; j < 3; j++) {
+        int32_t vr = slicm_counted_vreg(ir, ops[j]);
+        if (vr >= 0) {
+          int k = 0;
+          while (k < nset && set_vr[k] != vr)
+            k++;
+          if (k == nset) {
+            set_vr[nset] = vr;
+            set_n[nset++] = 0;
+          }
+          set_n[k]++;
+        }
+        window_buf[slot][j] = vr;
+      }
+      window_fill++;
+      if (nset > max_pressure)
+        max_pressure = nset;
+    }
+  }
+#undef SLICM_WINDOW_SIZE
+
+  if (max_pressure < 3)
+    max_pressure = 3;
+  int budget = total_regs - ir->parameters_count - max_pressure;
+  if (budget < 1)
+    budget = 1;
+  return budget;
+}
+
+static SsaLoopBudget *slicm_get_loop_budget(SsaLoopBudget **arr, int *n, int *cap,
+                                            const TCCIRState *ir, const IRCFG *cfg,
+                                            const SsaNaturalLoop *lp)
+{
+  for (int i = 0; i < *n; i++) {
+    if ((*arr)[i].header == lp->header)
+      return &(*arr)[i];
+  }
+  if (*n >= *cap) {
+    *cap = *cap ? (*cap * 2) : 8;
+    *arr = tcc_realloc(*arr, sizeof(SsaLoopBudget) * (size_t)(*cap));
+  }
+  SsaLoopBudget *e = &(*arr)[(*n)++];
+  memset(e, 0, sizeof(*e));
+  e->header = lp->header;
+  e->max_hoist = slicm_estimate_loop_budget(ir, cfg, lp);
+  return e;
+}
+
+static int slicm_sole_reader_of_sources(IRSSAOptCtx *ctx, int idx)
+{
+  TCCIRState *ir = ctx->ir;
+  IRQuadCompact *q = &ir->compact_instructions[idx];
+  int nsrc = 0;
+  int n_sides = tcc_ir_op_is_mac(q->op) ? 3 : 2;
+
+  for (int side = 0; side < n_sides; side++) {
+    if (side == 0 && !irop_config[q->op].has_src1)
+      continue;
+    if (side == 1 && !irop_config[q->op].has_src2)
+      continue;
+    IROperand s = (side == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, side != 0);
+    if (irop_is_immediate(s) || irop_get_tag(s) == IROP_TAG_SYMREF)
+      continue;
+    if (!slicm_is_plain_reg(s))
+      return 0;
+    int32_t vr = irop_get_vreg(s);
+    nsrc++;
+    if (TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP) {
+      IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
+      if (!vi || vi->use_count != 1 || vi->uses[0].kind != SSA_USE_INSTR || vi->uses[0].idx != idx)
+        return 0;
+      continue;
+    }
+    for (int i = 0; i < ir->next_instruction_index; i++) {
+      if (i == idx)
+        continue;
+      IRQuadCompact *o = &ir->compact_instructions[i];
+      if (o->op == TCCIR_OP_NOP)
+        continue;
+      IROperand ops[4];
+      int n = slicm_quad_operands(ir, i, ops);
+      for (int k = 0; k < n; k++)
+        if (irop_has_vreg(ops[k]) && !irop_is_immediate(ops[k]) && irop_get_vreg(ops[k]) == vr)
+          return 0;
+    }
+  }
+  return nsrc > 0;
+}
+
+static void slicm_cand_use_stats(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
+                                 const uint8_t *is_inv, int def_idx, int32_t dvr,
+                                 int *out_in_loop_uses, int *out_all_in_loop_inv)
+{
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  int lu = 0, all_inv = 1;
+
+  if (TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP) {
+    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, dvr);
+    if (vi) {
+      for (int u = 0; u < vi->use_count; u++) {
+        if (vi->uses[u].kind == SSA_USE_PHI) {
+          int pb = vi->uses[u].idx;
+          if (pb >= 0 && pb < cfg->num_blocks && lp->in_loop[pb]) {
+            lu++;
+            all_inv = 0;
+          }
+        } else {
+          int uidx = vi->uses[u].idx;
+          if (uidx >= 0 && uidx < cfg->num_instrs && lp->in_loop[cfg->instr_to_block[uidx]]) {
+            lu++;
+            if (!is_inv[uidx])
+              all_inv = 0;
+          }
+        }
+      }
+    }
+  } else {
+    for (int lb = 0; lb < lp->nblocks; lb++) {
+      const IRBasicBlock *bb = &cfg->blocks[lp->blocks[lb]];
+      for (int ii = bb->start_idx; ii < bb->end_idx; ii++) {
+        if (ii == def_idx)
+          continue;
+        IRQuadCompact *q = &ir->compact_instructions[ii];
+        if (q->op == TCCIR_OP_NOP)
+          continue;
+        IROperand ops[4];
+        int n = slicm_quad_operands(ir, ii, ops);
+        int start_k = (irop_config[q->op].has_dest && !ops[0].is_lval) ? 1 : 0;
+        for (int k = start_k; k < n; k++) {
+          if (irop_has_vreg(ops[k]) && !irop_is_immediate(ops[k]) && irop_get_vreg(ops[k]) == dvr) {
+            lu++;
+            if (!is_inv[ii])
+              all_inv = 0;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  *out_in_loop_uses = lu;
+  *out_all_in_loop_inv = (lu > 0 && all_inv);
+}
+
+static int slicm_def_has_use_outside_trial(IRSSAOptCtx *ctx, const int *instr_to_cand,
+                                           const uint8_t *trial, int def_idx, int32_t dvr)
+{
+  TCCIRState *ir = ctx->ir;
+  if (TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP) {
+    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, dvr);
+    if (!vi || vi->use_count == 0)
+      return 0;
+    for (int u = 0; u < vi->use_count; u++) {
+      if (vi->uses[u].kind == SSA_USE_PHI)
+        return 1;
+      int uidx = vi->uses[u].idx;
+      int ck = (uidx >= 0 && uidx < ir->next_instruction_index) ? instr_to_cand[uidx] : -1;
+      if (ck < 0 || !trial[ck])
+        return 1;
+    }
+    return 0;
+  }
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    if (i == def_idx)
+      continue;
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    IROperand ops[4];
+    int n = slicm_quad_operands(ir, i, ops);
+    int start_k = (irop_config[q->op].has_dest && !ops[0].is_lval) ? 1 : 0;
+    for (int k = start_k; k < n; k++) {
+      if (irop_has_vreg(ops[k]) && !irop_is_immediate(ops[k]) && irop_get_vreg(ops[k]) == dvr) {
+        int ck = instr_to_cand[i];
+        if (ck < 0 || !trial[ck])
+          return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static int slicm_filter_candidates(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
+                                   const SsaLicmVregSet *addr_taken,
+                                   const uint8_t *claimed_fph,
+                                   uint8_t *is_inv,
+                                   int *cand, int ncand,
+                                   int rem_budget, int *out_budget_used)
+{
+  *out_budget_used = 0;
+  if (ncand <= 0 || rem_budget <= 0) {
+    for (int k = 0; k < ncand; k++)
+      is_inv[cand[k]] = 0;
+    return 0;
+  }
+
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  const int nb = cfg->num_blocks;
+  const int n_ins = ir->next_instruction_index;
+
+  int *exits = tcc_malloc(sizeof(int) * (size_t)lp->nblocks);
+  int nexits = 0, has_call = 0;
+  for (int lb = 0; lb < lp->nblocks; lb++) {
+    int b = lp->blocks[lb];
+    const IRBasicBlock *bb = &cfg->blocks[b];
+    for (int si = 0; si < bb->num_succs; si++) {
+      int sb = bb->succs[si];
+      if (sb < 0 || sb >= nb || !lp->in_loop[sb]) {
+        exits[nexits++] = b;
+        break;
+      }
+    }
+    for (int ii = bb->start_idx; ii < bb->end_idx && !has_call; ii++) {
+      IRQuadCompact *q = &ir->compact_instructions[ii];
+      if (q->op == TCCIR_OP_NOP)
+        continue;
+      if (ir_op_has(q->op, IR_HZ_CALL | IR_HZ_ASM | IR_HZ_NONLOCAL) ||
+          (q->op == TCCIR_OP_BLOCK_COPY &&
+           (int)tcc_ir_op_src2_imm(ir, q) >= TCCIR_BLOCK_COPY_MEMCPY_MIN_BYTES))
+        has_call = 1;
+    }
+  }
+
+  uint8_t *dom_exits = tcc_mallocz((size_t)nb);
+  for (int lb = 0; nexits > 0 && lb < lp->nblocks; lb++) {
+    int b = lp->blocks[lb];
+    int ok = 1;
+    for (int ei = 0; ei < nexits && ok; ei++)
+      ok = tcc_ir_cfg_dominates(cfg, b, exits[ei]);
+    dom_exits[b] = (uint8_t)ok;
+  }
+  tcc_free(exits);
+
+  int *instr_to_cand = tcc_malloc(sizeof(int) * (size_t)n_ins);
+  for (int i = 0; i < n_ins; i++)
+    instr_to_cand[i] = -1;
+  for (int k = 0; k < ncand; k++)
+    instr_to_cand[cand[k]] = k;
+
+  int *in_loop_uses = tcc_mallocz(sizeof(int) * (size_t)ncand);
+  uint8_t *all_uses_inv = tcc_mallocz((size_t)ncand);
+  uint8_t *sole_reader = tcc_mallocz((size_t)ncand);
+  uint8_t *feeds_chain = tcc_mallocz((size_t)ncand);
+  uint8_t *multi_use_chain = tcc_mallocz((size_t)ncand);
+  int32_t *dest_vrs = tcc_malloc(sizeof(int32_t) * (size_t)ncand);
+
+  for (int k = 0; k < ncand; k++) {
+    int ii = cand[k];
+    IRQuadCompact *q = &ir->compact_instructions[ii];
+    dest_vrs[k] = tcc_ir_op_dest_vreg(ir, q);
+    int lu = 0, ainv = 0;
+    slicm_cand_use_stats(ctx, lp, is_inv, ii, dest_vrs[k], &lu, &ainv);
+    in_loop_uses[k] = lu;
+    all_uses_inv[k] = (uint8_t)ainv;
+    sole_reader[k] = (uint8_t)slicm_sole_reader_of_sources(ctx, ii);
+    if (lu >= 2)
+      multi_use_chain[k] = 1;
+
+    int n_sides = tcc_ir_op_is_mac(q->op) ? 3 : 2;
+    for (int s = 0; s < n_sides; s++) {
+      if (s == 0 && !irop_config[q->op].has_src1)
+        continue;
+      if (s == 1 && !irop_config[q->op].has_src2)
+        continue;
+      IROperand sop = (s == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, s != 0);
+      if (!irop_has_vreg(sop) || irop_is_immediate(sop))
+        continue;
+      int32_t svr = irop_get_vreg(sop);
+      if (svr >= 0 && TCCIR_DECODE_VREG_TYPE(svr) == TCCIR_VREG_TYPE_TEMP) {
+        IRSSAVregInfo *svi = ssa_opt_vinfo(ctx, svr);
+        if (svi && svi->def_instr >= 0 && svi->def_instr < n_ins) {
+          int pk = instr_to_cand[svi->def_instr];
+          if (pk >= 0 && pk < k && in_loop_uses[pk] == 1)
+            feeds_chain[k] = 1;
+        }
+      }
+    }
+  }
+
+  for (int k = ncand - 1; k >= 0; k--) {
+    if (!multi_use_chain[k])
+      continue;
+    IRQuadCompact *q = &ir->compact_instructions[cand[k]];
+    int n_sides = tcc_ir_op_is_mac(q->op) ? 3 : 2;
+    for (int s = 0; s < n_sides; s++) {
+      if (s == 0 && !irop_config[q->op].has_src1)
+        continue;
+      if (s == 1 && !irop_config[q->op].has_src2)
+        continue;
+      IROperand sop = (s == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, s != 0);
+      if (!irop_has_vreg(sop) || irop_is_immediate(sop))
+        continue;
+      int32_t svr = irop_get_vreg(sop);
+      if (svr >= 0 && TCCIR_DECODE_VREG_TYPE(svr) == TCCIR_VREG_TYPE_TEMP) {
+        IRSSAVregInfo *svi = ssa_opt_vinfo(ctx, svr);
+        if (svi && svi->def_instr >= 0 && svi->def_instr < n_ins) {
+          int pk = instr_to_cand[svi->def_instr];
+          if (pk >= 0 && pk < k && in_loop_uses[pk] == 1)
+            multi_use_chain[pk] = 1;
+        }
+      }
+    }
+  }
+
+  uint8_t *node_ok = tcc_mallocz((size_t)ncand);
+  uint8_t *can_root = tcc_mallocz((size_t)ncand);
+  for (int k = 0; k < ncand; k++) {
+    int ii = cand[k];
+    int bi = cfg->instr_to_block[ii];
+    IRQuadCompact *q = &ir->compact_instructions[ii];
+    int is_spec = slicm_q_is_speculatable_compute(ir, addr_taken, q);
+    if (is_spec && has_call && !multi_use_chain[k] && !sole_reader[k])
+      continue;
+    int root_ok = 1;
+    if (is_spec && !dom_exits[bi]) {
+      if (in_loop_uses[k] < 2 && !feeds_chain[k] && !sole_reader[k]) {
+        if (!all_uses_inv[k])
+          continue;
+        root_ok = 0;
+      }
+    }
+    node_ok[k] = 1;
+    can_root[k] = (uint8_t)root_ok;
+  }
+
+  uint8_t *keep = tcc_mallocz((size_t)ncand);
+  uint8_t *trial = tcc_mallocz((size_t)ncand);
+  int *wl = tcc_malloc(sizeof(int) * (size_t)ncand);
+  int cur_live_out = 0;
+
+  for (int k = 0; k < ncand; k++) {
+    if (!can_root[k] || keep[k])
+      continue;
+    memcpy(trial, keep, (size_t)ncand);
+    trial[k] = 1;
+    int sp = 0, deps_ok = 1;
+    wl[sp++] = k;
+
+    while (sp > 0 && deps_ok) {
+      int cur = wl[--sp];
+      IRQuadCompact *q = &ir->compact_instructions[cand[cur]];
+      int n_sides = tcc_ir_op_is_mac(q->op) ? 3 : 2;
+      for (int s = 0; s < n_sides && deps_ok; s++) {
+        if (s == 0 && !irop_config[q->op].has_src1)
+          continue;
+        if (s == 1 && !irop_config[q->op].has_src2)
+          continue;
+        IROperand sop = (s == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, s != 0);
+        if (!irop_has_vreg(sop) || irop_is_immediate(sop))
+          continue;
+        int32_t svr = irop_get_vreg(sop);
+        if (svr < 0 || TCCIR_DECODE_VREG_TYPE(svr) != TCCIR_VREG_TYPE_TEMP)
+          continue;
+        IRSSAVregInfo *svi = ssa_opt_vinfo(ctx, svr);
+        if (!svi || svi->def_instr < 0 || svi->def_instr >= n_ins)
+          continue;
+        int db = cfg->instr_to_block[svi->def_instr];
+        if (!lp->in_loop[db])
+          continue;
+        if (claimed_fph[svi->def_instr])
+          continue;
+        int pk = instr_to_cand[svi->def_instr];
+        if (pk < 0 || pk >= cur || !node_ok[pk]) {
+          deps_ok = 0;
+          break;
+        }
+        if (!trial[pk]) {
+          trial[pk] = 1;
+          wl[sp++] = pk;
+        }
+      }
+    }
+    if (!deps_ok)
+      continue;
+
+    int lo = 0;
+    for (int j = 0; j <= k && lo <= rem_budget; j++) {
+      if (trial[j] && slicm_def_has_use_outside_trial(ctx, instr_to_cand, trial, cand[j], dest_vrs[j]))
+        lo++;
+    }
+    if (lo <= rem_budget) {
+      memcpy(keep, trial, (size_t)ncand);
+      cur_live_out = lo;
+    }
+  }
+
+  int w = 0;
+  for (int k = 0; k < ncand; k++) {
+    if (keep[k])
+      cand[w++] = cand[k];
+    else
+      is_inv[cand[k]] = 0;
+  }
+
+  *out_budget_used = cur_live_out;
+
+  tcc_free(wl);
+  tcc_free(trial);
+  tcc_free(keep);
+  tcc_free(can_root);
+  tcc_free(node_ok);
+  tcc_free(dest_vrs);
+  tcc_free(multi_use_chain);
+  tcc_free(feeds_chain);
+  tcc_free(sole_reader);
+  tcc_free(all_uses_inv);
+  tcc_free(in_loop_uses);
+  tcc_free(instr_to_cand);
+  tcc_free(dom_exits);
+  return w;
+}
+
 static int slicm_hoist_one_loop(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
                                 const SsaLicmVregSet *addr_taken,
                                 const uint16_t *def_totals,
                                 const struct YfAlias *ya,
+                                SsaLoopBudget *budget,
                                 uint8_t *is_inv, uint8_t *claimed_fph,
                                 int *cand, int *edit_open)
 {
@@ -2067,7 +2568,7 @@ static int slicm_hoist_one_loop(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
   SsaHeaderGuard guard;
   memset(&guard, 0, sizeof(guard));
   int guard_ok = slicm_header_is_bare_test(ctx, lp, &guard);
-  int need_guard = 0;
+  int need_guard_fph = 0, need_guard_cand = 0;
 
   SsaGLHWrites gwrites;
   slicm_collect_global_writes(ctx, lp, addr_taken, &gwrites);
@@ -2075,11 +2576,14 @@ static int slicm_hoist_one_loop(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
   SsaGLHCand glh_cands[GLH_MAX_PER_LOOP];
   SsaGLHOcc *glh_occs = NULL;
   int nglh_occs = 0;
-  int nglh = slicm_find_global_loads(ctx, lp, &gwrites, glh_cands, &glh_occs, &nglh_occs);
+  int nglh = slicm_find_global_loads(ctx, lp, &gwrites,
+                                     GLH_MAX_PER_LOOP - budget->glh_used,
+                                     glh_cands, &glh_occs, &nglh_occs);
 
   SsaFPHLoc fph_locs[FPH_MAX_PER_LOOP];
   int nfph = slicm_find_field_ptr_loads(ctx, lp, addr_taken, runs_every_trip, runs_after_hdr,
-                                        guard_ok, ya, fph_locs, claimed_fph, is_inv, &need_guard);
+                                        guard_ok, ya, FPH_MAX_PER_LOOP - budget->fph_used,
+                                        fph_locs, claimed_fph, is_inv, &need_guard_fph);
   int nfph_alive = 0;
   for (int c = 0; c < nfph; c++)
     nfph_alive += fph_locs[c].alive;
@@ -2088,7 +2592,25 @@ static int slicm_hoist_one_loop(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
                                                    may_clobber, &gwrites, ya,
                                                    runs_every_trip, runs_after_hdr,
                                                    guard_ok, claimed_fph, is_inv,
-                                                   cand, &need_guard);
+                                                   cand, &need_guard_cand);
+  int cand_budget_used = 0;
+  ncand = slicm_filter_candidates(ctx, lp, addr_taken, claimed_fph, is_inv,
+                                  cand, ncand,
+                                  budget->max_hoist - budget->compute_used,
+                                  &cand_budget_used);
+
+  int need_guard = need_guard_fph;
+  if (!need_guard && need_guard_cand) {
+    for (int k = 0; k < ncand; k++) {
+      IRQuadCompact *kq = &ir->compact_instructions[cand[k]];
+      if (!slicm_q_is_speculatable_compute(ir, addr_taken, kq) &&
+          !slicm_op_is_trapping_div(kq->op) &&
+          !runs_every_trip[cfg->instr_to_block[cand[k]]]) {
+        need_guard = 1;
+        break;
+      }
+    }
+  }
 
   int total_actions = nglh + nfph_alive + ncand;
   if (total_actions <= 0) {
@@ -2123,6 +2645,8 @@ static int slicm_hoist_one_loop(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
 
   int actual_hdr = lp->header;
   int open_ph = ssa_edit_open_preheader(ctx, lp->header, &actual_hdr, remap, nr);
+  if (open_ph >= 0 && actual_hdr != lp->header)
+    budget->header = actual_hdr;
   if (open_ph < 0) {
     for (int lb = 0; lb < lp->nblocks; lb++) {
       const IRBasicBlock *bb = &cfg->blocks[lp->blocks[lb]];
@@ -2273,6 +2797,10 @@ static int slicm_hoist_one_loop(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
     }
   }
 
+  budget->glh_used += nglh;
+  budget->fph_used += nfph_alive;
+  budget->compute_used += cand_budget_used;
+
   tcc_free(glh_occs);
   tcc_free(runs_after_hdr);
   tcc_free(runs_every_trip);
@@ -2293,6 +2821,8 @@ int ssa_opt_licm(IRSSAOptCtx *ctx)
     return 0;
 
   int total_hoisted = 0;
+  SsaLoopBudget *budgets = NULL;
+  int nbudgets = 0, cap_budgets = 0;
 
   for (int round = 0; round < SSA_LICM_MAX_ROUNDS; round++) {
     SsaNaturalLoop *loops = NULL;
@@ -2329,7 +2859,8 @@ int ssa_opt_licm(IRSSAOptCtx *ctx)
       if (overlap)
         continue;
 
-      int hcnt = slicm_hoist_one_loop(ctx, lp, &addr_taken, def_totals, ya,
+      SsaLoopBudget *lbud = slicm_get_loop_budget(&budgets, &nbudgets, &cap_budgets, ir, ctx->cfg, lp);
+      int hcnt = slicm_hoist_one_loop(ctx, lp, &addr_taken, def_totals, ya, lbud,
                                       is_inv, claimed_fph, cand, &edit_open);
       if (hcnt <= 0)
         continue;
@@ -2365,5 +2896,6 @@ int ssa_opt_licm(IRSSAOptCtx *ctx)
     total_hoisted += round_hoisted;
   }
 
+  tcc_free(budgets);
   return total_hoisted;
 }

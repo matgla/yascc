@@ -1075,3 +1075,191 @@ UT_TEST(test_ssa_licm_hoists_loads_in_five_nested_loops)
   return 0;
 }
 
+/* 17. High-pressure loop (`4` parameters + >= 7 distinct vregs in an 8-insn
+ *     window -> `max_hoist == 1`): out of 4 independent invariants, at most 1
+ *     loop-live value may be hoisted across all rounds! */
+UT_TEST(test_ssa_licm_respects_register_pressure_budget)
+{
+  ssa_ctx sc = ssa_ctx_new(4, 30);
+  TCCIRState *ir = sc.ir;
+
+  /* B0 (0..2): t0 = 0; CMP t0, P0; JUMPIF >= B2 (idx 21) */
+  licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(0));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(21), licm_imm(UT_GE), UTB_NONE);
+  /* B1 (3..20): high-pressure rotated loop with 4 independent invariants t20..t23 */
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(20), licm_param(0), licm_imm(11));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(21), licm_param(1), licm_imm(22));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(22), licm_param(2), licm_imm(33));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(23), licm_param(3), licm_imm(44));
+  /* Dense 8-insn window touching > 8 distinct vregs (t1..t12 + t20..t23 + P0..P3) */
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(5), licm_tmp(1), licm_tmp(2));
+  licm_add_raw(ir, TCCIR_OP_XOR, licm_tmp(6), licm_tmp(3), licm_tmp(4));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(7), licm_tmp(5), licm_tmp(20));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(8), licm_tmp(6), licm_tmp(21));
+  licm_add_raw(ir, TCCIR_OP_XOR, licm_tmp(9), licm_tmp(7), licm_tmp(22));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(10), licm_tmp(8), licm_tmp(23));
+  licm_add_raw(ir, TCCIR_OP_XOR, licm_tmp(11), licm_tmp(9), licm_tmp(20));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(12), licm_tmp(10), licm_tmp(21));
+  licm_add_raw(ir, TCCIR_OP_XOR, licm_tmp(13), licm_tmp(11), licm_tmp(22));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(14), licm_tmp(12), licm_tmp(23));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(15), licm_tmp(13), licm_tmp(14));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(16), licm_tmp(1), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(16), licm_param(0));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+  /* B2 (21): RETURNVALUE t17 */
+  licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(17), UTB_NONE);
+
+  IRSSAOptCtx *ctx = licm_make_ctx(ir, 26, 4);
+  int p_hdr[2] = {0, 1};
+  int32_t v_i[2] = {licm_tvr(0), licm_tvr(16)};
+  int32_t v_a[2] = {licm_tvr(0), licm_tvr(15)};
+  int32_t v_b[2] = {licm_tvr(0), licm_tvr(13)};
+  int32_t v_c[2] = {licm_tvr(0), licm_tvr(14)};
+  licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+  licm_add_phi(ctx->ssa, 1, licm_tvr(2), v_a, p_hdr, 2);
+  licm_add_phi(ctx->ssa, 1, licm_tvr(3), v_b, p_hdr, 2);
+  licm_add_phi(ctx->ssa, 1, licm_tvr(4), v_c, p_hdr, 2);
+  licm_add_phi(ctx->ssa, 2, licm_tvr(17), v_a, p_hdr, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  int hoisted = ssa_opt_licm(ctx);
+  UT_ASSERT_EQ(hoisted, 1);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+
+  licm_free_ctx(ctx);
+  return 0;
+}
+
+/* 18. Top-tested unrotated loop (speculative compute in B2, which does NOT
+ *     dominate header exit B1):
+ *     - single-use `t3 = P0 + 11` (with P0 also used elsewhere) is DECLINED,
+ *     - multi-use `t4 = P0 + 22` (used twice in loop) IS hoisted,
+ *     - 2-op chain `t5 = P0 + 33; t6 = t5 ^ 7` IS hoisted! */
+UT_TEST(test_ssa_licm_speculative_single_use_declined_multi_and_chain_hoist)
+{
+  ssa_ctx sc = ssa_ctx_new(4, 16);
+  TCCIRState *ir = sc.ir;
+
+  /* B0 (0): t0 = 0 */
+  licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+  /* B1 (1..2): header: CMP t1, P1; JUMPIF >= B3 (idx 13) */
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(1), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(13), licm_imm(UT_GE), UTB_NONE);
+  /* B2 (3..12): body+latch:
+   *   t3 = P0 + 11 (single-use, P0 shared -> must stay)
+   *   t4 = P0 + 22 (used twice -> hoists)
+   *   t5 = P0 + 33; t6 = t5 ^ 7 (2-op chain -> both hoist) */
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(3), licm_param(0), licm_imm(11));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(4), licm_param(0), licm_imm(22));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(5), licm_param(0), licm_imm(33));
+  licm_add_raw(ir, TCCIR_OP_XOR, licm_tmp(6), licm_tmp(5), licm_imm(7));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(7), licm_tmp(2), licm_tmp(3));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(8), licm_tmp(7), licm_tmp(4));
+  licm_add_raw(ir, TCCIR_OP_XOR, licm_tmp(9), licm_tmp(8), licm_tmp(4));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(10), licm_tmp(9), licm_tmp(6));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(11), licm_tmp(1), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_JUMP, licm_imm(1), UTB_NONE, UTB_NONE);
+  /* B3 (13): RETURNVALUE t2 */
+  licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(2), UTB_NONE);
+
+  IRSSAOptCtx *ctx = licm_make_ctx(ir, 16, 2);
+  int p_hdr[2] = {0, 2};
+  int32_t v_i[2] = {licm_tvr(0), licm_tvr(11)};
+  int32_t v_s[2] = {licm_tvr(0), licm_tvr(10)};
+  licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+  licm_add_phi(ctx->ssa, 1, licm_tvr(2), v_s, p_hdr, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  TCCState dummy_state;
+  memset(&dummy_state, 0, sizeof(dummy_state));
+  dummy_state.registers_for_allocator = 16;
+  TCCState *saved_state = tcc_state;
+  tcc_state = &dummy_state;
+  int hoisted = ssa_opt_licm(ctx);
+  tcc_state = saved_state;
+  UT_ASSERT_EQ(hoisted, 3);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(3))), 1);
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(4))), 0);
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(5))), 0);
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(6))), 0);
+
+  licm_free_ctx(ctx);
+  return 0;
+}
+
+/* 19. Call-crossing register cost (`896_licm_promoted.c`):
+ *     - Case A (`promoted_call`): `t3 = P1 + 17; t4 = t3 >> 2` is the sole
+ *       reader of `P1`, so hoisting replaces `P1` across the call (net cost 0) -> HOISTS!
+ *     - Case B (`retained_source`): `t3 = P1 >> 2` while `P1` is ALSO read in
+ *       `t5 = t4 + P1` across the call (net cost +1 for single-use op) -> STAYS! */
+UT_TEST(test_ssa_licm_call_crossing_retains_shared_source_hoists_sole_reader)
+{
+  /* Case A: sole reader of P1 -> hoists both ops across call. */
+  {
+    ssa_ctx sc = ssa_ctx_new(4, 10);
+    TCCIRState *ir = sc.ir;
+
+    licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(2));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(10), licm_imm(UT_GE), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(3), licm_param(1), licm_imm(17));
+    licm_add_raw(ir, TCCIR_OP_SHR, licm_tmp(4), licm_tmp(3), licm_imm(2));
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(5), licm_tmp(2), licm_tmp(4));
+    licm_add_raw(ir, TCCIR_OP_FUNCCALLVOID, UTB_NONE, licm_param(0), licm_imm(0));
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(6), licm_tmp(1), licm_imm(1));
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(6), licm_param(2));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(7), UTB_NONE);
+
+    IRSSAOptCtx *ctx = licm_make_ctx(ir, 10, 3);
+    int p_hdr[2] = {0, 1};
+    int32_t v_i[2] = {licm_tvr(0), licm_tvr(6)};
+    int32_t v_s[2] = {licm_tvr(0), licm_tvr(5)};
+    licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+    licm_add_phi(ctx->ssa, 1, licm_tvr(2), v_s, p_hdr, 2);
+    licm_add_phi(ctx->ssa, 2, licm_tvr(7), v_s, p_hdr, 2);
+    tcc_ir_ssa_opt_rebuild(ctx);
+
+    int hoisted = ssa_opt_licm(ctx);
+    UT_ASSERT_EQ(hoisted, 2);
+    UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+    UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(4))), 0);
+    licm_free_ctx(ctx);
+  }
+
+  /* Case B: P1 retained in loop alongside call -> single-use `P1 >> 2` stays! */
+  {
+    ssa_ctx sc = ssa_ctx_new(4, 10);
+    TCCIRState *ir = sc.ir;
+
+    licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(2));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(10), licm_imm(UT_GE), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_SHR, licm_tmp(3), licm_param(1), licm_imm(2));
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(4), licm_tmp(2), licm_tmp(3));
+    licm_add_raw(ir, TCCIR_OP_FUNCCALLVOID, UTB_NONE, licm_param(0), licm_imm(0));
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(5), licm_tmp(4), licm_param(1));
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(6), licm_tmp(1), licm_imm(1));
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(6), licm_param(2));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(7), UTB_NONE);
+
+    IRSSAOptCtx *ctx = licm_make_ctx(ir, 10, 3);
+    int p_hdr[2] = {0, 1};
+    int32_t v_i[2] = {licm_tvr(0), licm_tvr(6)};
+    int32_t v_s[2] = {licm_tvr(0), licm_tvr(5)};
+    licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+    licm_add_phi(ctx->ssa, 1, licm_tvr(2), v_s, p_hdr, 2);
+    licm_add_phi(ctx->ssa, 2, licm_tvr(7), v_s, p_hdr, 2);
+    tcc_ir_ssa_opt_rebuild(ctx);
+
+    int hoisted = ssa_opt_licm(ctx);
+    UT_ASSERT_EQ(hoisted, 0);
+    UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(3))), 1);
+    licm_free_ctx(ctx);
+  }
+  return 0;
+}
+

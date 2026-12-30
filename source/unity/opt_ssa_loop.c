@@ -34,6 +34,7 @@
 #undef GLH_MAX_WRITTEN
 #undef LICM_MAX_ADDR_TEMPS
 #undef LICM_MAX_MEM_PARAMS
+#undef SLICM_WINDOW_SIZE
 #undef SSA_LICM_MAX_ROUNDS
 #undef USING_GLOBALS
 #include "../opt/ssa/loop/loop_cand.c"
