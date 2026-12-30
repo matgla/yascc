@@ -734,3 +734,48 @@ UT_TEST(test_cfg_edit_copy_block_slot3)
   free_ctx(ctx, ir);
   return 0;
 }
+
+/* When a previously folded check leaves an unreachable all-NOP block (was TRAP)
+ * falling through into a reachable block `B_use` (`-fsanitize=bounds` after
+ * `ssa:vrp` + `ssa:dce`), `ssa_edit_repair` must collapse the trivial PHI at
+ * `B_use` rather than keeping `PHI(reachable: t1, unreachable: defs[0])`. */
+UT_TEST(test_repair_ignores_unreachable_pred_fallthrough)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 6;
+
+  /* B0 [0..1]: t0 = 10; JUMP -> 3
+   * B1 [2..2]: TRAP (will be NOP'd, creating unreachable fallthrough B2 -> B3!)
+   * B2 [3..4]: t1 = 20; JUMP -> 6
+   * B3 [5..5]: TRAP (unreachable -> NOP -> falls through into B4!)
+   * B4 [6..6]: RETURNVALUE t0 (should repair to t1 with NO phi on B4!) */
+  add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(0), mk_imm(10), IROP_NONE);       /* 0 (B0) */
+  add_raw(ir, TCCIR_OP_JUMP, mk_imm(3), IROP_NONE, IROP_NONE);          /* 1 */
+  add_raw(ir, TCCIR_OP_TRAP, IROP_NONE, IROP_NONE, IROP_NONE);          /* 2 (B1) */
+  add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(1), mk_imm(20), IROP_NONE);       /* 3 (B2) */
+  add_raw(ir, TCCIR_OP_JUMP, mk_imm(6), IROP_NONE, IROP_NONE);          /* 4 */
+  add_raw(ir, TCCIR_OP_TRAP, IROP_NONE, IROP_NONE, IROP_NONE);          /* 5 (B3) */
+  add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, mk_tmp(0), IROP_NONE);   /* 6 (B4) */
+
+  IRCFG *cfg = NULL;
+  IRSSAState *ssa = NULL;
+  IRSSAOptCtx *ctx = make_ctx(ir, &cfg, &ssa);
+  UT_ASSERT_EQ(cfg->num_blocks, 5);
+
+  /* Simulate ssa:dce NOPing unreachable TRAPs at 2 and 5, followed by commit. */
+  ssa_opt_nop_instr(ctx, 2);
+  ssa_opt_nop_instr(ctx, 5);
+  ssa_edit_begin(ctx);
+  ssa_edit_commit(ctx);
+
+  int32_t defs[2] = {tmp_vr(0), tmp_vr(1)};
+  ssa_edit_repair(ctx, defs, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  /* B4's only reachable predecessor is B2 (t1): B4 must have NO phi and read t1 directly. */
+  UT_ASSERT(ctx->ssa->block_phis[4] == NULL);
+  UT_ASSERT_EQ(tcc_ir_op_src1_vreg(ir, &ir->compact_instructions[6]), tmp_vr(1));
+
+  free_ctx(ctx, ir);
+  return 0;
+}

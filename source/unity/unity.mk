@@ -294,7 +294,6 @@ UNITY_MEMBERS_opt_flat_ipa = \
 	source/opt/flat/ipa/tu_func_summary.c \
 	source/opt/flat/ipa/tu_noreturn.c
 UNITY_MEMBERS_opt_flat_loop = \
-	source/opt/flat/loop/bounds_iv.c \
 	source/opt/flat/loop/const_sim.c \
 	source/opt/flat/loop/decrement_carry.c \
 	source/opt/flat/loop/func_purity.c \
@@ -403,7 +402,6 @@ UNITY_MEMBERS_opt_ssa_loop = \
 	source/opt/ssa/loop/loop_const_sim.c \
 	source/opt/ssa/loop/loop_unroll.c \
 	source/opt/ssa/loop/loop_unroll_partial.c \
-	source/opt/ssa/loop/ptr_iv_exit_subst.c \
 	source/opt/ssa/loop/rotate.c
 UNITY_MEMBERS_opt_ssa_memory = \
 	source/opt/ssa/memory/addr_reassoc.c \

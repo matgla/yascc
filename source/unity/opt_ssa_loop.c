@@ -78,9 +78,6 @@
 #undef PU_MAX_STEP
 #undef PU_MAX_TEMPS
 #undef USING_GLOBALS
-#include "../opt/ssa/loop/ptr_iv_exit_subst.c"
-#undef PTRIV_MAX
-#undef SSA_PTR_IV_EXIT_SUBST_MAX_PASSES
 #include "../opt/ssa/loop/rotate.c"
 #undef SSA_ROTATE_MAX_BODY_INS
 #undef SSA_ROTATE_MAX_HCHAIN

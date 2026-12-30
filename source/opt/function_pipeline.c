@@ -820,16 +820,9 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
   OPT_FLAT_PASS(ir, ra_ch, "ssa:loop_guard_elim", TCC_OPT(tcc_state, optimize) >= 1,
                 tcc_ir_opt_loop_guard_elim(ir));
 
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:bounds_iv", TCC_OPT(tcc_state, optimize) >= 1,
-                tcc_ir_opt_bounds_iv(ir));
-
   OPT_FLAT_PASS(ir, ra_ch, "ssa:first_iter_exit",
                 TCC_OPT(tcc_state, optimize) >= 1 && TCC_OPT(tcc_state, opt_const_prop),
                 ssa_opt_first_iter_exit(ir));
-
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:ptr_iv_exit_subst",
-                TCC_OPT(tcc_state, optimize) >= 1 && TCC_OPT(tcc_state, opt_const_prop),
-                ssa_opt_ptr_iv_exit_subst(ir));
 
   ir->unrolled_table_loads = 0;
 

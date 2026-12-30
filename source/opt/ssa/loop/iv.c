@@ -113,7 +113,7 @@ int ssa_iv_collect_loops(IRSSAOptCtx *ctx, SsaLoop **out_loops)
       const IRBasicBlock *bb = &cfg->blocks[b];
       for (int i = 0; i < bb->num_preds; i++) {
         int p = bb->preds[i];
-        if (p >= 0 && p < nb && !in_loop[p]) {
+        if (p >= 0 && p < nb && !(cfg->dom_tin && cfg->dom_tin[p] < 0) && !in_loop[p]) {
           in_loop[p] = 1;
           wl[sp++] = p;
         }
@@ -134,6 +134,8 @@ int ssa_iv_collect_loops(IRSSAOptCtx *ctx, SsaLoop **out_loops)
         }
         for (int i = 0; i < bb->num_preds; i++) {
           int p = bb->preds[i];
+          if (p >= 0 && p < nb && cfg->dom_tin && cfg->dom_tin[p] < 0)
+            continue;
           if (p < 0 || p >= nb || !in_loop[p]) {
             irreducible = 1;
             break;

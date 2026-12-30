@@ -32,7 +32,7 @@ CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "un
 FLAT_MIDDLE = set("""
 ssa:cfg_cleanup
 ssa:stack_addr_simplify ssa:reroll
-ssa:loop_guard_elim ssa:bounds_iv ssa:first_iter_exit ssa:ptr_iv_exit_subst
+ssa:loop_guard_elim ssa:first_iter_exit
 ssa:loop_unroll_partial
 """.split())
 

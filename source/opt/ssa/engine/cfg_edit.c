@@ -1890,9 +1890,13 @@ static int32_t repair_try_remove_trivial(RepairState *rs, int b)
   IRPhiNode *phi = rs->new_phi[b];
   if (!phi || rs->visiting[b])
     return phi ? phi->dest_vreg : -1;
+  IRCFG *cfg = rs->ctx->cfg;
   int32_t pv = phi->dest_vreg;
   int32_t same = -1;
   for (int i = 0; i < phi->num_operands; i++) {
+    int pb = phi->operands[i].pred_block;
+    if (cfg->dom_tin && pb >= 0 && pb < cfg->num_blocks && cfg->dom_tin[pb] < 0)
+      continue;
     int32_t op = phi->operands[i].vreg;
     if (op == pv || op == same)
       continue;

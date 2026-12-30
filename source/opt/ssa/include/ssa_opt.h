@@ -287,14 +287,6 @@ int ssa_opt_iv_strength(IRSSAOptCtx *ctx);
  * See source/opt/ssa/loop/first_iter_exit.c. */
 int ssa_opt_first_iter_exit(struct TCCIRState *ir);
 
-/* Pointer-IV exit-value substitution (ssa:ptr_iv_exit_subst).  For counted
- * loops with known trip count N > 0: rewrites post-loop pointer-IV reads to
- * `Addr[StackLoc[X + step*N]]`, NOPs zero-trip entry guards, folds the
- * substituted CMP+JUMPIF consumers (`p != &a[N]`).  Flat IR, right after
- * ssa_opt_first_iter_exit.  Returns substitutions + control-flow changes.
- * See docs/plan_legacy_loop_ptr_iv_exit_subst_ssa.md. */
-int ssa_opt_ptr_iv_exit_subst(struct TCCIRState *ir);
-
 /* Loop constant simulation (ssa:loop_const_sim).  Collapses register-only
  * natural loops with a bounded trip count by executing the body on the host
  * and emitting residual final-value ASSIGN/STOREs.  Dominance-verified

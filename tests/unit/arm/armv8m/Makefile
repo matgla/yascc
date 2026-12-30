@@ -87,7 +87,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/scalar/gvn.c \
 	$(TOP)/source/opt/ssa/loop/first_iter_exit.c \
 	$(TOP)/source/opt/ssa/loop/loop_cand.c \
-	$(TOP)/source/opt/ssa/loop/ptr_iv_exit_subst.c \
 	$(TOP)/source/opt/ssa/loop/loop_const_sim.c \
 	$(TOP)/source/opt/ssa/loop/loop_unroll.c \
 	$(TOP)/source/opt/ssa/loop/loop_unroll_partial.c \
@@ -198,7 +197,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/loop/loop_eliminate.c \
 	$(TOP)/source/opt/flat/loop/loop_unroll.c \
 	$(TOP)/source/opt/flat/loop/seq_guard_elim.c \
-	$(TOP)/source/opt/flat/loop/bounds_iv.c \
 	$(TOP)/source/opt/flat/loop/decrement_carry.c \
 	$(TOP)/source/opt/flat/loop/reroll.c \
 	$(TOP)/source/opt/flat/scalar/bitfield.c \
