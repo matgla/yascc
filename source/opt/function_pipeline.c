@@ -352,6 +352,7 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
 {
   TCCIRState *ir = ectx->ir;
   int did_rotate = 0;
+  int did_licm = 0;
   ectx->is_early = 0;
   if (!tcc_ir_opt_pass_disabled("ssa:rotate")) {
     did_rotate = ssa_opt_rotate(ectx);
@@ -371,16 +372,36 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
         if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
           ssa_opt_cprop(ectx);
         ssa_opt_dce_light(ectx);
-        tcc_ir_ssa_opt_rebuild(ectx);
+        if (!ssa_opt_refresh_cfg(ectx))
+          tcc_ir_ssa_opt_rebuild(ectx);
       }
     }
-    if ((did_rotate || did_unroll) && !key)
-      ssa_opt_lay_out_ssa(ectx);
   } else {
     DUMP_IR_AFTER_PASS(ir, "ssa:rotate");
-    if (did_unroll && !key)
-      ssa_opt_lay_out_ssa(ectx);
   }
+  if (TCC_OPT(tcc_state, opt_licm) && !tcc_ir_opt_pass_disabled("ssa:licm")) {
+    TCC_PASS_TIMED(did_licm, "ssa:licm", ssa_opt_licm(ectx));
+    if (did_licm > 0) {
+      if (TCC_OPT(tcc_state, opt_const_prop)) {
+        if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
+          ssa_opt_cprop(ectx);
+        if (!tcc_ir_opt_pass_disabled("ssa:fold"))
+          ssa_opt_fold(ectx);
+        if (!tcc_ir_opt_pass_disabled("ssa:branch"))
+          ssa_opt_branch(ectx);
+        if (!tcc_ir_opt_pass_disabled("ssa:phi_simplify"))
+          ssa_opt_phi_simplify(ectx);
+        if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
+          ssa_opt_cprop(ectx);
+      }
+      ssa_opt_dce_light(ectx);
+      if (!ssa_opt_refresh_cfg(ectx))
+        tcc_ir_ssa_opt_rebuild(ectx);
+    }
+  }
+  DUMP_IR_AFTER_PASS(ir, "ssa:licm");
+  if ((did_rotate || did_unroll || did_licm > 0) && !key)
+    ssa_opt_lay_out_ssa(ectx);
   IRCFG *cfg = ectx->cfg;
   IRSSAState *ssa = ectx->ssa;
   tcc_ir_ssa_opt_free(ectx);
@@ -745,14 +766,6 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
 
   OPT_FLAT_PASS(ir, ra_ch, "ssa:reroll", TCC_OPT(tcc_state, opt_reroll),
                 ssa_opt_reroll(ir) ? (tcc_ir_opt_compact_nops(ir), 1) : 0);
-
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:licm", TCC_OPT(tcc_state, opt_licm), ssa_opt_licm_flat(ir));
-
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:licm_global_load", TCC_OPT(tcc_state, opt_licm),
-                ssa_opt_licm_global_load(ir));
-
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:licm_field_ptr", TCC_OPT(tcc_state, opt_licm),
-                ssa_opt_licm_field_ptr_load(ir));
 
 #ifdef TCC_TARGET_X86_64
   OPT_FLAT_PASS(ir, ra_ch, "ssa:sum_idiom",

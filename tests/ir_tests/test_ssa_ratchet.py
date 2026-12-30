@@ -31,7 +31,7 @@ CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "un
 # passes on flat IR between the first SSA form and the last, as -dump-ir-passes=all names them (ZZ*: a group's marker)
 FLAT_MIDDLE = set("""
 ssa:cfg_cleanup
-ssa:stack_addr_simplify ssa:reroll ssa:licm ssa:licm_global_load ssa:licm_field_ptr
+ssa:stack_addr_simplify ssa:reroll
 ssa:loop_guard_elim ssa:bounds_iv ssa:first_iter_exit ssa:ptr_iv_exit_subst
 ssa:iv_strength_reduction ssa:loop_unroll_partial
 """.split())
@@ -133,7 +133,6 @@ def test_innermost_loop(name, tmp_path):
 # test_sanitize.py and 345_ptr_iv_exit_subst.c still pass.
 FIRES = [
     ("ssa:rotate", "loop_shapes_entry.c", ()), ("ssa:licm", "loop_shapes_entry.c", ()),
-    ("ssa:licm_global_load", "174_bitfield_extract_fold.c", ()), ("ssa:licm_field_ptr", "loop_shapes_entry.c", ()),
     ("ssa:iv_strength_reduction", "374_postinc_sum.c", ()),
     ("ssa:first_iter_exit", "344_first_iter_exit.c", ()),
     ("ssa:reroll", "350_reroll_ssa.c", ()), ("ssa:loop_const_sim", "225_fuzz_phi_simplify_barrel_shift_dangling_use.c", ()),

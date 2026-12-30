@@ -1263,3 +1263,173 @@ UT_TEST(test_ssa_licm_call_crossing_retains_shared_source_hoists_sole_reader)
   return 0;
 }
 
+/* 20. Guarded preheader SSA repair (`loop_shapes_s13.c :: f9`):
+ *     When `ssa_edit_guard_preheader` adds a zero-trip edge `open_ph -> exit_blk`
+ *     bypassing `actual_hdr`, any header PHI (`t1`) read downstream of `exit_blk`
+ *     (without an existing PHI in `exit_blk`, because `actual_hdr` previously
+ *     dominated all predecessors of `exit_blk`) MUST be repaired so dominance
+ *     holds (`ssa_edit_check(ctx) == 0`)! */
+UT_TEST(test_ssa_licm_guard_preheader_repairs_downstream_header_phi_uses)
+{
+  ssa_ctx sc = ssa_ctx_new(4, 12);
+  TCCIRState *ir = sc.ir;
+
+  IROperand base_ptr = licm_param(0);
+  base_ptr.aux |= IROP_AUX_ALIAS_PTR;
+
+  /* B0 (0): t0 = 0
+   * B1 (1..2, header): CMP t1, P1; JUMPIF >= B4 (9)
+   * B2 (3..5): t2 <- P0 [LOAD_INDEXED #1, #2]; CMP t2, #28; JUMPIF <= B3 (7)
+   * B2b (6): JUMP B4 (9)
+   * B3 (7..8, latch): t3 = t1 + 1; JUMP B1 (1)
+   * B4 (9, exit_blk): JUMP B5 (10)
+   * B5 (10, downstream): RETURNVALUE t1  (direct use of header PHI t1!) */
+  licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(1), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(9), licm_imm(UT_GE), UTB_NONE);
+  licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(2), base_ptr, licm_imm(1), licm_imm(2));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(2), licm_imm(28));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(7), licm_imm(UT_LT), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_JUMP, licm_imm(9), UTB_NONE, UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(3), licm_tmp(1), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_JUMP, licm_imm(1), UTB_NONE, UTB_NONE);
+  ir->compact_instructions[9].is_jump_target = 1;
+  licm_add_raw(ir, TCCIR_OP_JUMP, licm_imm(10), UTB_NONE, UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(1), UTB_NONE);
+
+  IRSSAOptCtx *ctx = licm_make_ctx(ir, 8, 2);
+  int hdr_blk = ctx->cfg->instr_to_block[1];
+  int latch_blk = ctx->cfg->instr_to_block[7];
+  int p_hdr[2] = {0, latch_blk};
+  int32_t v_i[2] = {licm_tvr(0), licm_tvr(3)};
+  licm_add_phi(ctx->ssa, hdr_blk, licm_tvr(1), v_i, p_hdr, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  int hoisted = ssa_opt_licm(ctx);
+  UT_ASSERT_EQ(hoisted, 1);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(2))), 0);
+
+  licm_free_ctx(ctx);
+  return 0;
+}
+
+/* 21. Rotated empty-JUMP header followed by single-pred bare test
+ *     (`bug_licm_field_ptr_zero_trip.c :: count_until`):
+ *     After `ssa:rotate`, the rotated loop's header block holds the loop PHIs
+ *     and a bare `JUMP` to a single-pred test block (`CMP i, stop; JUMPIF == exit`).
+ *     `ssa:licm` must recognize the two-block header test, emit the zero-trip
+ *     guard copy in the preheader, and hoist `[P0 + 24]` out of the loop! */
+UT_TEST(test_ssa_licm_rotated_empty_jmp_header_guards_field_ptr_load)
+{
+  ssa_ctx sc = ssa_ctx_new(4, 14);
+  TCCIRState *ir = sc.ir;
+
+  IROperand base_ptr = licm_param(0);
+  base_ptr.aux |= IROP_AUX_ALIAS_PTR;
+
+  /* B0 (0..2): t0 = 0; CMP t0, P1; JUMPIF >= exit (13)
+   * B1 (3, rotated header with PHIs t1, t2): JUMP B2 (4)
+   * B2 (4..5, single-pred bare test): CMP t1, P2; JUMPIF == exit (13)
+   * B3 (6..9, body): t3 <- P0 [LOAD_INDEXED #6, #2]; t4 <- t3 [LOAD_INDEXED t1, #2];
+   *                  t5 = t2 + t4; t6 = t1 + 1
+   * B3..latch (10..12): CMP t6, P1; JUMPIF < B1 (3); JUMP exit (13)
+   * B_exit (13): RETURNVALUE t7 */
+  licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(13), licm_imm(UT_GE), UTB_NONE);
+  ir->compact_instructions[3].is_jump_target = 1;
+  licm_add_raw(ir, TCCIR_OP_JUMP, licm_imm(4), UTB_NONE, UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(1), licm_param(2));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(13), licm_imm(UT_EQ), UTB_NONE);
+  licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(3), base_ptr, licm_imm(6), licm_imm(2));
+  licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(4), licm_tmp(3), licm_tmp(1), licm_imm(2));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(5), licm_tmp(2), licm_tmp(4));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(6), licm_tmp(1), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(6), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_JUMP, licm_imm(13), UTB_NONE, UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(7), UTB_NONE);
+
+  IRSSAOptCtx *ctx = licm_make_ctx(ir, 10, 3);
+  int hdr_blk = ctx->cfg->instr_to_block[3];
+  int test_blk = ctx->cfg->instr_to_block[4];
+  int latch_blk = ctx->cfg->instr_to_block[11];
+  int latch_exit_blk = ctx->cfg->instr_to_block[12];
+  int exit_blk = ctx->cfg->instr_to_block[13];
+  int p_hdr[2] = {0, latch_blk};
+  int32_t v_i[2] = {licm_tvr(0), licm_tvr(6)};
+  int32_t v_s[2] = {licm_tvr(0), licm_tvr(5)};
+  licm_add_phi(ctx->ssa, hdr_blk, licm_tvr(1), v_i, p_hdr, 2);
+  licm_add_phi(ctx->ssa, hdr_blk, licm_tvr(2), v_s, p_hdr, 2);
+  int p_exit[3] = {0, test_blk, latch_exit_blk};
+  int32_t v_exit[3] = {licm_tvr(0), licm_tvr(2), licm_tvr(5)};
+  licm_add_phi(ctx->ssa, exit_blk, licm_tvr(7), v_exit, p_exit, 3);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  int hoisted = ssa_opt_licm(ctx);
+  UT_ASSERT_EQ(hoisted, 1);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(3))), 0);
+
+  licm_free_ctx(ctx);
+  return 0;
+}
+
+/* 22. Trapping division in a post-diamond block after a call in an earlier
+ *     in-loop block (`pr38819.c`):
+ *     `B1` calls `foo()` (which may `exit(0)` / `longjmp`), branches across a
+ *     diamond `B1 -> B2 -> B3`, and `B3` (which dominates the latch!) executes
+ *     `P1 % P2`.  `P1 % P2` MUST NOT hoist above `foo()`! */
+UT_TEST(test_ssa_licm_div_after_call_in_earlier_loop_block_not_hoisted)
+{
+  ssa_ctx sc = ssa_ctx_new(4, 14);
+  TCCIRState *ir = sc.ir;
+
+  /* B0 (0..2): t0 = 0; CMP t0, P3; JUMPIF >= exit (12)
+   * B1 (3..5, header): CALL P0; CMP P1, #8; JUMPIF != B3 (7)
+   * B2 (6): t3 = t1 + 1
+   * B3 (7..11, latch): t4 = P1 % P2; t5 = t2 + t4; t6 = t7 + 1; CMP t6, P3; JUMPIF < B1 (3)
+   * B_exit (12): RETURNVALUE t8 */
+  licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(3));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(12), licm_imm(UT_GE), UTB_NONE);
+  ir->compact_instructions[3].is_jump_target = 1;
+  licm_add_raw(ir, TCCIR_OP_FUNCCALLVOID, UTB_NONE, licm_param(0), licm_imm(0));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_param(1), licm_imm(8));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(7), licm_imm(UT_NE), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(3), licm_tmp(1), licm_imm(1));
+  ir->compact_instructions[7].is_jump_target = 1;
+  licm_add_raw(ir, TCCIR_OP_IMOD, licm_tmp(4), licm_param(1), licm_param(2));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(5), licm_tmp(2), licm_tmp(4));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(6), licm_tmp(7), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(6), licm_param(3));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(8), UTB_NONE);
+
+  IRSSAOptCtx *ctx = licm_make_ctx(ir, 10, 4);
+  int hdr_blk = ctx->cfg->instr_to_block[3];
+  int arm_blk = ctx->cfg->instr_to_block[6];
+  int latch_blk = ctx->cfg->instr_to_block[7];
+  int exit_blk = ctx->cfg->instr_to_block[12];
+  int p_hdr[2] = {0, latch_blk};
+  int32_t v_i[2] = {licm_tvr(0), licm_tvr(6)};
+  int32_t v_s[2] = {licm_tvr(0), licm_tvr(5)};
+  licm_add_phi(ctx->ssa, hdr_blk, licm_tvr(1), v_i, p_hdr, 2);
+  licm_add_phi(ctx->ssa, hdr_blk, licm_tvr(2), v_s, p_hdr, 2);
+  int p_join[2] = {hdr_blk, arm_blk};
+  int32_t v_join[2] = {licm_tvr(1), licm_tvr(3)};
+  licm_add_phi(ctx->ssa, latch_blk, licm_tvr(7), v_join, p_join, 2);
+  licm_add_phi(ctx->ssa, exit_blk, licm_tvr(8), v_s, p_hdr, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  int hoisted = ssa_opt_licm(ctx);
+  UT_ASSERT_EQ(hoisted, 0);
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(4))), 1);
+
+  licm_free_ctx(ctx);
+  return 0;
+}
+
+UT_COVERS("ssa:licm");
+

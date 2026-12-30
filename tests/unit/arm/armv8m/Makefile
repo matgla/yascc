@@ -159,7 +159,7 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/scalar/addrof_const_fold.c \
 	$(TOP)/source/opt/flat/loop/loop_detect.c \
 	$(TOP)/source/opt/flat/loop/func_purity.c \
-	$(TOP)/source/opt/flat/loop/licm.c \
+	$(TOP)/source/opt/ra/licm_late.c \
 	$(TOP)/source/opt/flat/loop/stack_param_promote.c \
 	$(TOP)/source/opt/flat/cfg/jump_thread.c \
 	$(TOP)/source/opt/flat/cfg/bool_diamond_branch.c \

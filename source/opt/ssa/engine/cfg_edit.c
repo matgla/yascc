@@ -1372,7 +1372,51 @@ static int32_t edit_hdr_phi_entry_vreg(const IRSSAEdit *e, int actual_hdr, int o
  * into `open_ph` (remapping any `actual_hdr` PHI operand in `s1`, `s2`, and
  * `exit_blk`'s PHIs to its incoming value from `open_ph`), then open and return
  * a fall-through continuation block `guarded_ph` wired into `actual_hdr`'s PHIs. */
+int ssa_edit_stage_hdr_phi_copy(IRSSAOptCtx *ctx, int open_ph, int actual_hdr,
+                                int32_t phi_vr, int32_t *out_copy_vr, int32_t *out_entry_vr)
+{
+  IRSSAEdit *e = ctx->edit;
+  TCCIRState *ir = ctx->ir;
+  if (!e || open_ph < 0 || open_ph >= e->cur_nb || actual_hdr < 0 || actual_hdr >= e->cur_nb)
+    return 0;
+  for (const IRPhiNode *hphi = e->block_phis[actual_hdr]; hphi; hphi = hphi->next) {
+    if (hphi->dest_vreg != phi_vr)
+      continue;
+    int32_t ev = -1;
+    for (int k = 0; k < hphi->num_operands; k++) {
+      if (hphi->operands[k].pred_block == open_ph) {
+        ev = hphi->operands[k].vreg;
+        break;
+      }
+    }
+    if (ev < 0)
+      return 0;
+    e->cur_blk = open_ph;
+    int32_t cvr = edit_alloc_temp(ctx, phi_vr);
+    if (hphi->btype == IROP_BTYPE_INT64)
+      tcc_ir_vreg_type_set_64bit(ir, cvr);
+    else if (hphi->btype == IROP_BTYPE_FLOAT32 || hphi->btype == IROP_BTYPE_FLOAT64)
+      tcc_ir_vreg_type_set_fp(ir, cvr, 1, hphi->btype == IROP_BTYPE_FLOAT64);
+    if (hphi->is_complex)
+      tcc_ir_vreg_type_set_complex(ir, cvr);
+    IROperand dst_op = irop_make_vreg(cvr, hphi->btype);
+    irop_set_ldouble_kind(&dst_op, hphi->ldbl);
+    dst_op.is_unsigned = hphi->is_unsigned;
+    dst_op.is_complex = hphi->is_complex;
+    IROperand src_op = irop_make_vreg(ev, hphi->btype);
+    irop_set_ldouble_kind(&src_op, hphi->ldbl);
+    src_op.is_unsigned = hphi->is_unsigned;
+    src_op.is_complex = hphi->is_complex;
+    ssa_edit_append(ctx, TCCIR_OP_ASSIGN, dst_op, src_op, IROP_NONE);
+    *out_copy_vr = cvr;
+    *out_entry_vr = ev;
+    return 1;
+  }
+  return 0;
+}
+
 int ssa_edit_guard_preheader(IRSSAOptCtx *ctx, int open_ph, int actual_hdr,
+                             int guard_src_blk,
                              TccIrOp cmp_op, IROperand s1, IROperand s2,
                              int cmp_orig, int cmp_line,
                              int exit_cond, int exit_blk, int jif_line)
@@ -1381,6 +1425,8 @@ int ssa_edit_guard_preheader(IRSSAOptCtx *ctx, int open_ph, int actual_hdr,
   TCCIRState *ir = ctx->ir;
   if (!e || open_ph < 0 || open_ph >= e->cur_nb)
     return -1;
+  if (guard_src_blk < 0 || guard_src_blk >= e->cur_nb)
+    guard_src_blk = actual_hdr;
   e->cur_blk = open_ph;
 
   if (!irop_is_none(s1) && irop_has_vreg(s1) && !irop_is_immediate(s1)) {
@@ -1409,14 +1455,14 @@ int ssa_edit_guard_preheader(IRSSAOptCtx *ctx, int open_ph, int actual_hdr,
   edit_set_fixup(e, jif_idx, exit_blk);
 
   if (exit_blk >= 0 && exit_blk < e->cur_nb) {
-    int ft_stub = (actual_hdr + 1 < e->cur_nb && e->block_after[actual_hdr + 1] == actual_hdr)
-                      ? (actual_hdr + 1)
+    int ft_stub = (guard_src_blk + 1 < e->cur_nb && e->block_after[guard_src_blk + 1] == guard_src_blk)
+                      ? (guard_src_blk + 1)
                       : -1;
     for (IRPhiNode *ephi = e->block_phis[exit_blk]; ephi; ephi = ephi->next) {
       int32_t ev = -1;
       for (int k = 0; k < ephi->num_operands; k++) {
         int pb = ephi->operands[k].pred_block;
-        if (pb == actual_hdr || (ft_stub >= 0 && pb == ft_stub)) {
+        if (pb == guard_src_blk || pb == actual_hdr || (ft_stub >= 0 && pb == ft_stub)) {
           ev = ephi->operands[k].vreg;
           break;
         }

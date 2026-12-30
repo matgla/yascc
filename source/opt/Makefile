@@ -69,6 +69,7 @@ RA_OPT_SRC = \
 	source/opt/ra/exit_sink.c \
 	source/opt/ra/fma_fusion.c \
 	source/opt/ra/incomplete_calls.c \
+	source/opt/ra/licm_late.c \
 	source/opt/ra/load_sink.c \
 	source/opt/ra/phi_const_chain.c \
 	source/opt/ra/return_sink.c \

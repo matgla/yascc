@@ -86,7 +86,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/cfg/abort_tail_merge.c \
 	source/opt/flat/loop/loop_detect.c \
 	source/opt/flat/loop/func_purity.c \
-	source/opt/flat/loop/licm.c \
 	source/opt/flat/loop/stack_param_promote.c \
 	source/opt/flat/memory/global_deref_cse.c \
 	source/opt/flat/memory/deref_operand_cse.c \

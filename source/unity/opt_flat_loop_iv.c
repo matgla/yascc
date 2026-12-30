@@ -8,14 +8,4 @@
 #undef APPLY_SHIFT
 #undef SR_TAINT_MAX
 #undef USING_GLOBALS
-#include "../opt/flat/loop/licm.c"
-#undef FPH_LOG
-#undef FPH_MAX_OCC
-#undef FPH_MAX_PER_LOOP
-#undef FPH_YF_ARGS
-#undef GLH_MAX_PER_LOOP
-#undef GLH_MAX_WRITTEN
-#undef LICM_LOOP_MAY_CLOBBER
-#undef LICM_MAX_ADDR_TEMPS
-#undef LICM_MAX_MEM_PARAMS
 #include "../opt/flat/loop/stack_param_promote.c"

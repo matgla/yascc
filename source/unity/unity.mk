@@ -309,7 +309,6 @@ UNITY_MEMBERS_opt_flat_loop_iv = \
 	source/opt/flat/loop/backedge_phi_hoist.c \
 	source/opt/flat/loop/iv_analysis.c \
 	source/opt/flat/loop/iv_strength_reduction.c \
-	source/opt/flat/loop/licm.c \
 	source/opt/flat/loop/stack_param_promote.c
 UNITY_MEMBERS_opt_flat_memory = \
 	source/opt/flat/memory/block_copy_init.c \
@@ -363,6 +362,7 @@ UNITY_MEMBERS_opt_ra = \
 	source/opt/ra/exit_sink.c \
 	source/opt/ra/fma_fusion.c \
 	source/opt/ra/incomplete_calls.c \
+	source/opt/ra/licm_late.c \
 	source/opt/ra/load_sink.c \
 	source/opt/ra/phi_const_chain.c \
 	source/opt/ra/return_sink.c \
