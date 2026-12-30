@@ -179,6 +179,10 @@ int  ssa_edit_new_block(IRSSAOptCtx *ctx, int after);
 int  ssa_edit_append(IRSSAOptCtx *ctx, TccIrOp op, IROperand dest, IROperand src1, IROperand src2);
 int  ssa_edit_append_slot3(IRSSAOptCtx *ctx, TccIrOp op, IROperand dest,
                            IROperand src1, IROperand src2, IROperand slot3);
+int  ssa_edit_guard_preheader(IRSSAOptCtx *ctx, int open_ph, int actual_hdr,
+                              TccIrOp cmp_op, IROperand s1, IROperand s2,
+                              int cmp_orig, int cmp_line,
+                              int exit_cond, int exit_blk, int jif_line);
 #endif
 int32_t ssa_edit_alloc_temp(IRSSAOptCtx *ctx, int32_t like_vreg);
 int  ssa_edit_jump(IRSSAOptCtx *ctx, int to);

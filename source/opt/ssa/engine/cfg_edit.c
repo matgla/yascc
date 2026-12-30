@@ -1352,6 +1352,91 @@ int ssa_edit_open_preheader(IRSSAOptCtx *ctx, int header, int *out_header, int *
   return open_blk;
 }
 
+static int32_t edit_hdr_phi_entry_vreg(const IRSSAEdit *e, int actual_hdr, int open_ph, int32_t vr)
+{
+  if (vr < 0 || actual_hdr < 0 || actual_hdr >= e->cur_nb)
+    return vr;
+  for (const IRPhiNode *phi = e->block_phis[actual_hdr]; phi; phi = phi->next) {
+    if (phi->dest_vreg != vr)
+      continue;
+    for (int k = 0; k < phi->num_operands; k++) {
+      if (phi->operands[k].pred_block == open_ph)
+        return phi->operands[k].vreg;
+    }
+    break;
+  }
+  return vr;
+}
+
+/* Append a zero-trip guard copy (`cmp_op s1, s2; JUMPIF exit_cond -> exit_blk`)
+ * into `open_ph` (remapping any `actual_hdr` PHI operand in `s1`, `s2`, and
+ * `exit_blk`'s PHIs to its incoming value from `open_ph`), then open and return
+ * a fall-through continuation block `guarded_ph` wired into `actual_hdr`'s PHIs. */
+int ssa_edit_guard_preheader(IRSSAOptCtx *ctx, int open_ph, int actual_hdr,
+                             TccIrOp cmp_op, IROperand s1, IROperand s2,
+                             int cmp_orig, int cmp_line,
+                             int exit_cond, int exit_blk, int jif_line)
+{
+  IRSSAEdit *e = ctx->edit;
+  TCCIRState *ir = ctx->ir;
+  if (!e || open_ph < 0 || open_ph >= e->cur_nb)
+    return -1;
+  e->cur_blk = open_ph;
+
+  if (!irop_is_none(s1) && irop_has_vreg(s1) && !irop_is_immediate(s1)) {
+    int32_t vr = irop_get_vreg(s1);
+    int32_t nvr = edit_hdr_phi_entry_vreg(e, actual_hdr, open_ph, vr);
+    if (nvr != vr)
+      irop_set_vreg(&s1, nvr);
+  }
+  if (!irop_is_none(s2) && irop_has_vreg(s2) && !irop_is_immediate(s2)) {
+    int32_t vr = irop_get_vreg(s2);
+    int32_t nvr = edit_hdr_phi_entry_vreg(e, actual_hdr, open_ph, vr);
+    if (nvr != vr)
+      irop_set_vreg(&s2, nvr);
+  }
+
+  int cmp_idx = ssa_edit_append(ctx, cmp_op, IROP_NONE, s1, s2);
+  ir->compact_instructions[cmp_idx].line_num = cmp_line;
+  if (cmp_orig >= 0)
+    tcc_ir_copy_orig_annotations(ir, cmp_orig, ir->compact_instructions[cmp_idx].orig_index);
+
+  int jif_idx = ssa_edit_append(ctx, TCCIR_OP_JUMPIF,
+                                irop_make_imm32(-1, 0, IROP_BTYPE_INT32),
+                                irop_make_imm32(-1, exit_cond, IROP_BTYPE_INT32),
+                                IROP_NONE);
+  ir->compact_instructions[jif_idx].line_num = jif_line;
+  edit_set_fixup(e, jif_idx, exit_blk);
+
+  if (exit_blk >= 0 && exit_blk < e->cur_nb) {
+    int ft_stub = (actual_hdr + 1 < e->cur_nb && e->block_after[actual_hdr + 1] == actual_hdr)
+                      ? (actual_hdr + 1)
+                      : -1;
+    for (IRPhiNode *ephi = e->block_phis[exit_blk]; ephi; ephi = ephi->next) {
+      int32_t ev = -1;
+      for (int k = 0; k < ephi->num_operands; k++) {
+        int pb = ephi->operands[k].pred_block;
+        if (pb == actual_hdr || (ft_stub >= 0 && pb == ft_stub)) {
+          ev = ephi->operands[k].vreg;
+          break;
+        }
+      }
+      if (ev >= 0) {
+        ev = edit_hdr_phi_entry_vreg(e, actual_hdr, open_ph, ev);
+        edit_phi_append_operand(ctx, ephi, exit_blk, open_ph, ev);
+      }
+    }
+  }
+
+  int guarded_ph = ssa_edit_new_block(ctx, open_ph);
+  for (int b = 0; b < guarded_ph; b++) {
+    if (e->block_after[b] == open_ph)
+      e->block_after[b] = guarded_ph;
+  }
+  edit_phi_rename_pred(e, actual_hdr, open_ph, guarded_ph);
+  return guarded_ph;
+}
+
 void ssa_edit_commit(IRSSAOptCtx *ctx)
 {
   IRSSAEdit *e = ctx->edit;

@@ -301,7 +301,6 @@ UT_TEST(test_ssa_licm_keeps_conditionally_guarded_div_in_loop)
   licm_free_ctx(ctx);
   return 0;
 }
-
 /* 4. 3-level nested loop: `t_all = P0 * #3` (invariant in all 3 loops) hoists
  *    outside the outermost loop, while `t_mid = i_outer + #9` (depends on outer
  *    loop's phi) hoists out of the 2 inner loops and stops in the outer loop! */
@@ -472,7 +471,6 @@ UT_TEST(test_ssa_licm_top_tested_div_not_hoisted_above_zero_trip_exit)
   licm_free_ctx(ctx);
   return 0;
 }
-
 /* 8. Division preceded by a call in the same block (`may_exit_if_zero(P1);
  *    t3 = P0 / P1;`) must NOT be hoisted across the call! */
 UT_TEST(test_ssa_licm_div_after_call_in_same_block_not_hoisted)
@@ -506,6 +504,572 @@ UT_TEST(test_ssa_licm_div_after_call_in_same_block_not_hoisted)
   int hoisted = ssa_opt_licm(ctx);
   UT_ASSERT_EQ(hoisted, 0);
   UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(3))), 1);
+
+  licm_free_ctx(ctx);
+  return 0;
+}
+
+static void licm_add_slot3(TCCIRState *ir, TccIrOp op, IROperand d, IROperand s1, IROperand s2, IROperand s3)
+{
+  int idx = ir->next_instruction_index;
+  if (idx + 1 >= ir->compact_instructions_size) {
+    int ns = ir->compact_instructions_size ? ir->compact_instructions_size * 2 : 64;
+    ir->compact_instructions = tcc_realloc(ir->compact_instructions, ns * sizeof(IRQuadCompact));
+    ir->compact_instructions_size = ns;
+  }
+  if (ir->iroperand_pool_count + 4 > ir->iroperand_pool_capacity)
+    tcc_ir_pool_ensure(ir, 4);
+  int base = ir->iroperand_pool_count;
+  if (irop_config[op].has_dest)
+    tcc_ir_pool_add(ir, d);
+  if (irop_config[op].has_src1)
+    tcc_ir_pool_add(ir, s1);
+  if (irop_config[op].has_src2)
+    tcc_ir_pool_add(ir, s2);
+  tcc_ir_pool_add(ir, s3);
+  IRQuadCompact *q = &ir->compact_instructions[idx];
+  memset(q, 0, sizeof(*q));
+  q->op = op;
+  q->orig_index = tcc_ir_fresh_orig_index(ir);
+  q->operand_base = base;
+  ir->next_instruction_index = idx + 1;
+}
+
+static IROperand licm_global_op(TCCIRState *ir, Sym *sym, int btype, int is_lval, int is_unsigned)
+{
+  IROperand op = utb_symref(ir, sym, is_lval, 0, 0, btype);
+  op.is_unsigned = is_unsigned ? 1 : 0;
+  return op;
+}
+
+/* 9. Global value loads: loop writes confined to `g_tbl[i]` (STORE_INDEXED with
+ *    counter `t1`), while reading `g_len` as unsigned INT16 twice and signed
+ *    INT16 once (`1001` + `466`).  All three global reads must be rewritten to
+ *    preheader LOADs, with the two unsigned reads sharing ONE hoisted temp and
+ *    the signed read getting a DISTINCT hoisted temp! */
+UT_TEST(test_ssa_licm_hoists_global_load_disjoint_write_and_signedness)
+{
+  ssa_ctx sc = ssa_ctx_new(4, 10);
+  TCCIRState *ir = sc.ir;
+  utb_pools_init(ir);
+
+  Sym g_len = {0}, g_tbl = {0};
+  g_len.v = 101;
+  g_len.type.t = VT_SHORT;
+  g_tbl.v = 102;
+  g_tbl.type.t = VT_INT;
+
+  IROperand g_len_u16 = licm_global_op(ir, &g_len, IROP_BTYPE_INT16, 1, 1);
+  IROperand g_len_s16 = licm_global_op(ir, &g_len, IROP_BTYPE_INT16, 1, 0);
+  IROperand g_tbl_addr = licm_global_op(ir, &g_tbl, I32, 0, 0);
+
+  /* B0 (0..2): t0 = 0; CMP t0, P0; JUMPIF >= B2 (idx 10) */
+  licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(0));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(10), licm_imm(UT_GE), UTB_NONE);
+  /* B1 (3..9):
+   *   3: t2 = t1 + g_len(u16)
+   *   4: t3 = t2 + g_len(u16)
+   *   5: t4 = t3 + g_len(s16)
+   *   6: STORE_INDEXED g_tbl_addr, src1=t4, src2=t1, scale=#2
+   *   7: t5 = t1 + 1; 8: CMP t5, P0; 9: JUMPIF < B1 (3) */
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(2), licm_tmp(1), g_len_u16);
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(3), licm_tmp(2), g_len_u16);
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(4), licm_tmp(3), g_len_s16);
+  licm_add_slot3(ir, TCCIR_OP_STORE_INDEXED, g_tbl_addr, licm_tmp(4), licm_tmp(1), licm_imm(2));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(5), licm_tmp(1), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(5), licm_param(0));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+  /* B2 (10): RETURNVALUE t6 */
+  licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(6), UTB_NONE);
+
+  IRSSAOptCtx *ctx = licm_make_ctx(ir, 10, 1);
+  int p_hdr[2] = {0, 1};
+  int32_t v_i[2] = {licm_tvr(0), licm_tvr(5)};
+  int32_t v_ret[2] = {licm_tvr(0), licm_tvr(4)};
+  licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+  licm_add_phi(ctx->ssa, 2, licm_tvr(6), v_ret, p_hdr, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  int hoisted = ssa_opt_licm(ctx);
+  UT_ASSERT(hoisted >= 2);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+
+  IRSSAVregInfo *vi2 = ssa_opt_vinfo(ctx, licm_tvr(2));
+  IRSSAVregInfo *vi3 = ssa_opt_vinfo(ctx, licm_tvr(3));
+  IRSSAVregInfo *vi4 = ssa_opt_vinfo(ctx, licm_tvr(4));
+  IROperand s2_u1 = tcc_ir_op_get_src2(ir, &ir->compact_instructions[vi2->def_instr]);
+  IROperand s2_u2 = tcc_ir_op_get_src2(ir, &ir->compact_instructions[vi3->def_instr]);
+  IROperand s2_s1 = tcc_ir_op_get_src2(ir, &ir->compact_instructions[vi4->def_instr]);
+  UT_ASSERT_EQ(s2_u1.is_lval, 0);
+  UT_ASSERT_EQ(s2_u2.is_lval, 0);
+  UT_ASSERT_EQ(s2_s1.is_lval, 0);
+  UT_ASSERT_EQ(irop_get_vreg(s2_u1), irop_get_vreg(s2_u2));
+  UT_ASSERT(irop_get_vreg(s2_u1) != irop_get_vreg(s2_s1));
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, irop_get_vreg(s2_u1))), 0);
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, irop_get_vreg(s2_s1))), 0);
+
+  licm_free_ctx(ctx);
+  return 0;
+}
+
+/* 10. Global value load MUST stay inside the loop when an unplaced pointer
+ *     store `*P1 = ...` inside the loop could alias `g_len`. */
+UT_TEST(test_ssa_licm_keeps_aliased_global_load_in_loop)
+{
+  ssa_ctx sc = ssa_ctx_new(4, 8);
+  TCCIRState *ir = sc.ir;
+  utb_pools_init(ir);
+
+  Sym g_len = {0};
+  g_len.v = 103;
+  g_len.type.t = VT_INT;
+  IROperand g_len_val = licm_global_op(ir, &g_len, I32, 1, 0);
+  IROperand ptr_deref = licm_param(1);
+  ptr_deref.is_lval = 1;
+
+  /* B0 (0..2): t0 = 0; CMP t0, P0; JUMPIF >= B2 (8) */
+  licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(0));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(8), licm_imm(UT_GE), UTB_NONE);
+  /* B1 (3..7): t2 = t1 + g_len; STORE *P1 <- t2; t3 = t1 + 1; CMP t3, P0; JUMPIF < B1 (3) */
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(2), licm_tmp(1), g_len_val);
+  licm_add_raw(ir, TCCIR_OP_STORE, ptr_deref, licm_tmp(2), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(3), licm_tmp(1), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(3), licm_param(0));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+  /* B2 (8): RETURNVALUE t4 */
+  licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(4), UTB_NONE);
+
+  IRSSAOptCtx *ctx = licm_make_ctx(ir, 8, 2);
+  int p_hdr[2] = {0, 1};
+  int32_t v_i[2] = {licm_tvr(0), licm_tvr(3)};
+  int32_t v_ret[2] = {licm_tvr(0), licm_tvr(2)};
+  licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+  licm_add_phi(ctx->ssa, 2, licm_tvr(4), v_ret, p_hdr, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  int hoisted = ssa_opt_licm(ctx);
+  UT_ASSERT_EQ(hoisted, 0);
+  IRSSAVregInfo *vi2 = ssa_opt_vinfo(ctx, licm_tvr(2));
+  IROperand s2 = tcc_ir_op_get_src2(ir, &ir->compact_instructions[vi2->def_instr]);
+  UT_ASSERT_EQ(s2.is_lval, 1);
+  UT_ASSERT_EQ(irop_is_sym(s2), 1);
+
+  licm_free_ctx(ctx);
+  return 0;
+}
+
+/* 11. Anonymous frame-slot read (`StackLoc[off]` with `is_lval=1, vreg=-1`) in
+ *     an ALU op (`t2 = StackLoc[-8] * #400`, `443_licm_invariant_slot_read.c`)
+ *     hoists when the slot address never escapes, and stays in the loop when
+ *     `LEA t_addr <- &StackLoc[-8]` escapes! */
+UT_TEST(test_ssa_licm_slot_read_hoists_when_private_and_stays_when_escaped)
+{
+  /* Case A: private slot -> hoists even across a pointer store `*P1 = ...`. */
+  {
+    ssa_ctx sc = ssa_ctx_new(4, 9);
+    TCCIRState *ir = sc.ir;
+    IROperand slot_read = irop_make_stackoff(-1, -8, 1, 0, I32);
+    IROperand ptr_deref = licm_param(1);
+    ptr_deref.is_lval = 1;
+
+    licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(0));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(9), licm_imm(UT_GE), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_MUL, licm_tmp(2), slot_read, licm_imm(400));
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(3), licm_tmp(1), licm_tmp(2));
+    licm_add_raw(ir, TCCIR_OP_STORE, ptr_deref, licm_tmp(3), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(4), licm_tmp(1), licm_imm(1));
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(4), licm_param(0));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(5), UTB_NONE);
+
+    IRSSAOptCtx *ctx = licm_make_ctx(ir, 9, 2);
+    int p_hdr[2] = {0, 1};
+    int32_t v_i[2] = {licm_tvr(0), licm_tvr(4)};
+    int32_t v_ret[2] = {licm_tvr(0), licm_tvr(3)};
+    licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+    licm_add_phi(ctx->ssa, 2, licm_tvr(5), v_ret, p_hdr, 2);
+    tcc_ir_ssa_opt_rebuild(ctx);
+
+    int hoisted = ssa_opt_licm(ctx);
+    UT_ASSERT_EQ(hoisted, 1);
+    UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+    UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(2))), 0);
+    licm_free_ctx(ctx);
+  }
+
+  /* Case B: slot address escapes (`LEA t6 <- &StackLoc[-8]; STORE *P2 <- t6`) -> stays! */
+  {
+    ssa_ctx sc = ssa_ctx_new(4, 11);
+    TCCIRState *ir = sc.ir;
+    IROperand slot_read = irop_make_stackoff(-1, -8, 1, 0, I32);
+    IROperand slot_addr = irop_make_stackoff(-1, -8, 0, 0, I32);
+    IROperand ptr_deref = licm_param(1);
+    ptr_deref.is_lval = 1;
+    IROperand esc_deref = licm_param(2);
+    esc_deref.is_lval = 1;
+
+    licm_add_raw(ir, TCCIR_OP_LEA, licm_tmp(6), slot_addr, UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_STORE, esc_deref, licm_tmp(6), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(0));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(11), licm_imm(UT_GE), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_MUL, licm_tmp(2), slot_read, licm_imm(400));
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(3), licm_tmp(1), licm_tmp(2));
+    licm_add_raw(ir, TCCIR_OP_STORE, ptr_deref, licm_tmp(3), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(4), licm_tmp(1), licm_imm(1));
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(4), licm_param(0));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(5), licm_imm(UT_LT), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(5), UTB_NONE);
+
+    IRSSAOptCtx *ctx = licm_make_ctx(ir, 11, 3);
+    int p_hdr[2] = {0, 1};
+    int32_t v_i[2] = {licm_tvr(0), licm_tvr(4)};
+    int32_t v_ret[2] = {licm_tvr(0), licm_tvr(3)};
+    licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+    licm_add_phi(ctx->ssa, 2, licm_tvr(5), v_ret, p_hdr, 2);
+    tcc_ir_ssa_opt_rebuild(ctx);
+
+    int hoisted = ssa_opt_licm(ctx);
+    UT_ASSERT_EQ(hoisted, 0);
+    UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(2))), 1);
+    licm_free_ctx(ctx);
+  }
+  return 0;
+}
+
+/* 12. Field-pointer load (Form A `LOAD_INDEXED #1, #2` = byte offset +4 with
+ *     `IROP_AUX_ALIAS_PTR`, `1057` + ProcessMemoryPool shape) hoists past a
+ *     non-pointer scalar `STORE_INDEXED` carrying `IROP_AUX_ALIAS_PTR`, and its
+ *     preheader load preserves byte offset `1 << 2 == 4`! */
+UT_TEST(test_ssa_licm_hoists_field_ptr_scaled_past_nonptr_store)
+{
+  ssa_ctx sc = ssa_ctx_new(4, 9);
+  TCCIRState *ir = sc.ir;
+
+  IROperand base_ptr = licm_param(0);
+  base_ptr.aux |= IROP_AUX_ALIAS_PTR;
+
+  /* B0 (0..2): t0 = 0; CMP t0, P1; JUMPIF >= B2 (9) */
+  licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(9), licm_imm(UT_GE), UTB_NONE);
+  /* B1 (3..8):
+   *   3: t2 <- P0 [LOAD_INDEXED #1, #2]  (p->used at byte offset +4)
+   *   4: t3 <- t2 [LOAD_INDEXED t1, #2]  (p->used[i])
+   *   5: STORE_INDEXED dest=t2(ALIAS_PTR=non-ptr write), src1=t3, src2=t1, scale=#2
+   *   6: t4 = t1 + 1; 7: CMP t4, P1; 8: JUMPIF < B1 (3) */
+  licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(2), base_ptr, licm_imm(1), licm_imm(2));
+  licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(3), licm_tmp(2), licm_tmp(1), licm_imm(2));
+  IROperand store_base = licm_tmp(2);
+  store_base.aux |= IROP_AUX_ALIAS_PTR;
+  licm_add_slot3(ir, TCCIR_OP_STORE_INDEXED, store_base, licm_tmp(3), licm_tmp(1), licm_imm(2));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(4), licm_tmp(1), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(4), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+  /* B2 (9): RETURNVALUE t5 */
+  licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(5), UTB_NONE);
+
+  IRSSAOptCtx *ctx = licm_make_ctx(ir, 9, 2);
+  int p_hdr[2] = {0, 1};
+  int32_t v_i[2] = {licm_tvr(0), licm_tvr(4)};
+  int32_t v_ret[2] = {licm_tvr(0), licm_tvr(3)};
+  licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+  licm_add_phi(ctx->ssa, 2, licm_tvr(5), v_ret, p_hdr, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  int hoisted = ssa_opt_licm(ctx);
+  UT_ASSERT_EQ(hoisted, 1);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  int def_b = licm_def_block(ctx, licm_tvr(2));
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, def_b), 0);
+  /* Verify the hoisted load neither runs on the 0-trip path (def_b != 0)
+   * nor drops the `1 << 2 == 4` byte offset! */
+  UT_ASSERT(def_b != 0);
+  IRSSAVregInfo *vi2 = ssa_opt_vinfo(ctx, licm_tvr(2));
+  IRQuadCompact *hq = &ir->compact_instructions[vi2->def_instr];
+  UT_ASSERT_EQ(hq->op, TCCIR_OP_LOAD_INDEXED);
+  int shift = irop_is_none(tcc_ir_op_get_scale(ir, hq)) ? 2 : (int)irop_get_imm32(tcc_ir_op_get_scale(ir, hq));
+  int byte_off = (int)((uint32_t)tcc_ir_op_src2_imm32(ir, hq) << shift);
+  UT_ASSERT_EQ(byte_off, 4);
+
+  licm_free_ctx(ctx);
+  return 0;
+}
+
+/* 13. Aliasing pointer-typed store (`*P2 = P3`, without `IROP_AUX_ALIAS_PTR`,
+ *     like `walk` in `bug_licm_field_second_round.c`) MUST keep `p->line`
+ *     inside the loop! */
+UT_TEST(test_ssa_licm_keeps_field_ptr_load_on_aliasing_ptr_store)
+{
+  ssa_ctx sc = ssa_ctx_new(4, 9);
+  TCCIRState *ir = sc.ir;
+
+  IROperand base_ptr = licm_param(0);
+  base_ptr.aux |= IROP_AUX_ALIAS_PTR;
+  IROperand q_deref = licm_param(2);
+  q_deref.is_lval = 1; /* unmarked pointer-writing store `*q = next` */
+
+  licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(9), licm_imm(UT_GE), UTB_NONE);
+  licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(2), base_ptr, licm_imm(0), licm_imm(0));
+  licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(3), licm_tmp(2), licm_tmp(1), licm_imm(0));
+  licm_add_raw(ir, TCCIR_OP_STORE, q_deref, licm_param(3), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(4), licm_tmp(1), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(4), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+  licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(5), UTB_NONE);
+
+  IRSSAOptCtx *ctx = licm_make_ctx(ir, 9, 4);
+  int p_hdr[2] = {0, 1};
+  int32_t v_i[2] = {licm_tvr(0), licm_tvr(4)};
+  int32_t v_ret[2] = {licm_tvr(0), licm_tvr(3)};
+  licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+  licm_add_phi(ctx->ssa, 2, licm_tvr(5), v_ret, p_hdr, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  int hoisted = ssa_opt_licm(ctx);
+  UT_ASSERT_EQ(hoisted, 0);
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(2))), 1);
+
+  licm_free_ctx(ctx);
+  return 0;
+}
+
+/* 14. Two-round top-tested unrotated loop (`find_other(c, d, i)`:
+ *     `while (i < c->len && d->line[i] != 32) i++;`):
+ *     - Round 0 hoists `c->len` out of header B1 (since B1 executes on trip 0),
+ *       turning B1 into a bare `CMP t1, t2; JUMPIF >= exit` header!
+ *     - Round 1 hoists `d->line` out of B2 BEHIND a preheader guard copy of B1,
+ *       so `d->line` is outside the loop AND does NOT dominate `exit` (i.e.
+ *       never runs when `i >= c->len` on entry)! */
+UT_TEST(test_ssa_licm_top_tested_two_round_guarded_field_loads)
+{
+  ssa_ctx sc = ssa_ctx_new(6, 10);
+  TCCIRState *ir = sc.ir;
+
+  IROperand d_ptr = licm_param(1);
+  d_ptr.aux |= IROP_AUX_ALIAS_PTR;
+
+  /* B0 (0): t0 = P2 (initial i) */
+  licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_param(2), UTB_NONE);
+  /* B1 (1..3): header: phi t1 = [B0: t0, B3: t5];
+   *   t2 <- P0 [LOAD_INDEXED #4, #0] (c->len); CMP t1, t2; JUMPIF >= B4 (idx 9) */
+  licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(2), licm_param(0), licm_imm(4), licm_imm(0));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(1), licm_tmp(2));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(9), licm_imm(UT_GE), UTB_NONE);
+  /* B2 (4..7): second test:
+   *   t3 <- P1 [LOAD_INDEXED #0, #0] (d->line);
+   *   t4 <- t3 [LOAD_INDEXED t1, #0] (d->line[i]);
+   *   CMP t4, #32; JUMPIF == B4 (idx 9) */
+  licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(3), d_ptr, licm_imm(0), licm_imm(0));
+  licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(4), licm_tmp(3), licm_tmp(1), licm_imm(0));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(4), licm_imm(32));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(9), licm_imm(UT_EQ), UTB_NONE);
+  /* B3 (8..9-1): latch: t5 = t1 + 1; JUMP B1 (1) */
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(5), licm_tmp(1), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_JUMP, licm_imm(1), UTB_NONE, UTB_NONE);
+  /* Wait: B4 is at idx 10! Fix the two JUMPIF targets above to 10. */
+  tcc_ir_op_set_dest_imm32(ir, &ir->compact_instructions[3], 10, I32);
+  tcc_ir_op_set_dest_imm32(ir, &ir->compact_instructions[7], 10, I32);
+  /* B4 (10): phi t6 = [B1: t1, B2: t1]; RETURNVALUE t6 */
+  licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(6), UTB_NONE);
+
+  IRSSAOptCtx *ctx = licm_make_ctx(ir, 10, 3);
+  int p_hdr[2] = {0, 3};
+  int32_t v_i[2] = {licm_tvr(0), licm_tvr(5)};
+  licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+  int p_ex[2] = {1, 2};
+  int32_t v_ex[2] = {licm_tvr(1), licm_tvr(1)};
+  licm_add_phi(ctx->ssa, 4, licm_tvr(6), v_ex, p_ex, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  int hoisted = ssa_opt_licm(ctx);
+  UT_ASSERT_EQ(hoisted, 2);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+
+  int len_blk = licm_def_block(ctx, licm_tvr(2));
+  int line_blk = licm_def_block(ctx, licm_tvr(3));
+  int ret_blk = ctx->cfg->instr_to_block[10];
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, len_blk), 0);
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, line_blk), 0);
+  /* `d->line` MUST sit behind the zero-trip guard, so `line_blk` must NOT
+   * dominate `ret_blk`! */
+  UT_ASSERT_EQ(tcc_ir_cfg_dominates(ctx->cfg, line_blk, ret_blk), 0);
+
+  licm_free_ctx(ctx);
+  return 0;
+}
+
+/* 15. Guarded vs conditional loads:
+ *     - Case A (`count_until` in `bug_licm_field_ptr_zero_trip.c`): rotated loop
+ *       whose bare header is `if (i == stop) break;` hoists `*P0` BEHIND a
+ *       preheader guard copy of `i == stop` (so `*P0` never runs when `stop == 0`).
+ *     - Case B (interior diamond `if (P2 != 0) s += *P0;` that rejoins latch
+ *       without exiting): `*P0` does NOT run on every trip -> MUST stay in loop! */
+UT_TEST(test_ssa_licm_keeps_load_after_early_break_in_loop)
+{
+  /* Case A: `count_until` bare rotated header break -> hoists behind guard copy. */
+  {
+    ssa_ctx sc = ssa_ctx_new(6, 10);
+    TCCIRState *ir = sc.ir;
+
+    IROperand p_ptr = licm_param(0);
+    p_ptr.aux |= IROP_AUX_ALIAS_PTR;
+
+    licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(1));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(10), licm_imm(UT_GE), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(1), licm_param(2));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(10), licm_imm(UT_EQ), UTB_NONE);
+    licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(3), p_ptr, licm_imm(0), licm_imm(0));
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(4), licm_tmp(2), licm_tmp(3));
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(5), licm_tmp(1), licm_imm(1));
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(5), licm_param(1));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(6), UTB_NONE);
+
+    IRSSAOptCtx *ctx = licm_make_ctx(ir, 10, 3);
+    int p_hdr[2] = {0, 2};
+    int32_t v_i[2] = {licm_tvr(0), licm_tvr(5)};
+    int32_t v_s[2] = {licm_tvr(0), licm_tvr(4)};
+    licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+    licm_add_phi(ctx->ssa, 1, licm_tvr(2), v_s, p_hdr, 2);
+    int p_ex[3] = {0, 1, 2};
+    int32_t v_ex[3] = {licm_tvr(0), licm_tvr(2), licm_tvr(4)};
+    licm_add_phi(ctx->ssa, 3, licm_tvr(6), v_ex, p_ex, 3);
+    tcc_ir_ssa_opt_rebuild(ctx);
+
+    int hoisted = ssa_opt_licm(ctx);
+    UT_ASSERT_EQ(hoisted, 1);
+    UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+    int def_b = licm_def_block(ctx, licm_tvr(3));
+    int ret_b = ctx->cfg->instr_to_block[10];
+    UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, def_b), 0);
+    UT_ASSERT_EQ(tcc_ir_cfg_dominates(ctx->cfg, def_b, ret_b), 0);
+    licm_free_ctx(ctx);
+  }
+
+  /* Case B: interior diamond `if (P2 != 0) s += *P0;` -> must NOT hoist! */
+  {
+    ssa_ctx sc = ssa_ctx_new(6, 10);
+    TCCIRState *ir = sc.ir;
+
+    IROperand p_ptr = licm_param(0);
+    p_ptr.aux |= IROP_AUX_ALIAS_PTR;
+
+    /* B0 (0..2): t0 = 0; CMP t0, P1; JUMPIF >= B4 (idx 10) */
+    licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(0), licm_param(1));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(10), licm_imm(UT_GE), UTB_NONE);
+    /* B1 (3..4): header: CMP P2, #0; JUMPIF == B3 (idx 7) */
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_param(2), licm_imm(0));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(7), licm_imm(UT_EQ), UTB_NONE);
+    /* B2 (5..6): conditional arm: t3 <- P0 [LOAD_INDEXED #0, #0]; t4 = t2 + t3 */
+    licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(3), p_ptr, licm_imm(0), licm_imm(0));
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(4), licm_tmp(2), licm_tmp(3));
+    /* B3 (7..9): latch: phi t5 = [B1: t2, B2: t4]; t6 = t1 + 1; CMP t6, P1; JUMPIF < B1 (3) */
+    licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(6), licm_tmp(1), licm_imm(1));
+    licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(6), licm_param(1));
+    licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+    /* B4 (10): RETURNVALUE t7 */
+    licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(7), UTB_NONE);
+
+    IRSSAOptCtx *ctx = licm_make_ctx(ir, 10, 3);
+    int p_hdr[2] = {0, 3};
+    int32_t v_i[2] = {licm_tvr(0), licm_tvr(6)};
+    int32_t v_s[2] = {licm_tvr(0), licm_tvr(5)};
+    licm_add_phi(ctx->ssa, 1, licm_tvr(1), v_i, p_hdr, 2);
+    licm_add_phi(ctx->ssa, 1, licm_tvr(2), v_s, p_hdr, 2);
+    int p_lat[2] = {1, 2};
+    int32_t v_lat[2] = {licm_tvr(2), licm_tvr(4)};
+    licm_add_phi(ctx->ssa, 3, licm_tvr(5), v_lat, p_lat, 2);
+    int32_t v_ret[2] = {licm_tvr(0), licm_tvr(5)};
+    licm_add_phi(ctx->ssa, 4, licm_tvr(7), v_ret, p_hdr, 2);
+    tcc_ir_ssa_opt_rebuild(ctx);
+
+    int hoisted = ssa_opt_licm(ctx);
+    UT_ASSERT_EQ(hoisted, 0);
+    UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(3))), 1);
+    licm_free_ctx(ctx);
+  }
+  return 0;
+}
+
+/* 16. 5-level nested loops (`Hidden tests: loads in five loops`):
+ *     - `t_all <- P0 [LOAD_INDEXED #0, #2]` hoists outside all 5 loops!
+ *     - `t_l0 <- P0 [LOAD_INDEXED t_i0, #2]` (depends on outermost loop L0's
+ *       counter `t_i0`) hoists out of L4, L3, L2, L1 and stops inside L0! */
+UT_TEST(test_ssa_licm_hoists_loads_in_five_nested_loops)
+{
+  ssa_ctx sc = ssa_ctx_new(14, 24);
+  TCCIRState *ir = sc.ir;
+
+  /* B0 (0): t0 = 0 */
+  licm_add_raw(ir, TCCIR_OP_ASSIGN, licm_tmp(0), licm_imm(0), UTB_NONE);
+  /* B1..B4 (1..4): headers of L0, L1, L2, L3 */
+  licm_add_raw(ir, TCCIR_OP_NOP, UTB_NONE, UTB_NONE, UTB_NONE); /* B1: L0 hdr (phi t1) */
+  licm_add_raw(ir, TCCIR_OP_NOP, UTB_NONE, UTB_NONE, UTB_NONE); /* B2: L1 hdr (phi t2) */
+  licm_add_raw(ir, TCCIR_OP_NOP, UTB_NONE, UTB_NONE, UTB_NONE); /* B3: L2 hdr (phi t3) */
+  licm_add_raw(ir, TCCIR_OP_NOP, UTB_NONE, UTB_NONE, UTB_NONE); /* B4: L3 hdr (phi t4) */
+  /* B5 (5..10): innermost L4 hdr+latch (phi t5):
+   *   t10 <- P0 [LOAD_INDEXED #0, #2]   (invariant in all 5 loops)
+   *   t11 <- P0 [LOAD_INDEXED t1, #2]   (invariant in L1..L4, varies in L0)
+   *   t12 = t10 + t11
+   *   t13 = t5 + t12
+   *   CMP t13, P1; JUMPIF < B5 (5) */
+  licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(10), licm_param(0), licm_imm(0), licm_imm(2));
+  licm_add_slot3(ir, TCCIR_OP_LOAD_INDEXED, licm_tmp(11), licm_param(0), licm_tmp(1), licm_imm(2));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(12), licm_tmp(10), licm_tmp(11));
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(13), licm_tmp(5), licm_tmp(12));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(13), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(5), licm_imm(UT_LT), UTB_NONE);
+  /* B6 (11..13): L3 latch -> B4 (4) */
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(14), licm_tmp(4), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(14), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(4), licm_imm(UT_LT), UTB_NONE);
+  /* B7 (14..16): L2 latch -> B3 (3) */
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(15), licm_tmp(3), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(15), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(3), licm_imm(UT_LT), UTB_NONE);
+  /* B8 (17..19): L1 latch -> B2 (2) */
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(16), licm_tmp(2), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(16), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(2), licm_imm(UT_LT), UTB_NONE);
+  /* B9 (20..22): L0 latch -> B1 (1) */
+  licm_add_raw(ir, TCCIR_OP_ADD, licm_tmp(17), licm_tmp(1), licm_imm(1));
+  licm_add_raw(ir, TCCIR_OP_CMP, UTB_NONE, licm_tmp(17), licm_param(1));
+  licm_add_raw(ir, TCCIR_OP_JUMPIF, licm_imm(1), licm_imm(UT_LT), UTB_NONE);
+  /* B10 (23): RETURNVALUE t13 */
+  licm_add_raw(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, licm_tmp(13), UTB_NONE);
+
+  IRSSAOptCtx *ctx = licm_make_ctx(ir, 20, 2);
+  int p1[2] = {0, 9}; int32_t v1[2] = {licm_tvr(0), licm_tvr(17)};
+  int p2[2] = {1, 8}; int32_t v2[2] = {licm_tvr(0), licm_tvr(16)};
+  int p3[2] = {2, 7}; int32_t v3[2] = {licm_tvr(0), licm_tvr(15)};
+  int p4[2] = {3, 6}; int32_t v4[2] = {licm_tvr(0), licm_tvr(14)};
+  int p5[2] = {4, 5}; int32_t v5[2] = {licm_tvr(0), licm_tvr(13)};
+  licm_add_phi(ctx->ssa, 1, licm_tvr(1), v1, p1, 2);
+  licm_add_phi(ctx->ssa, 2, licm_tvr(2), v2, p2, 2);
+  licm_add_phi(ctx->ssa, 3, licm_tvr(3), v3, p3, 2);
+  licm_add_phi(ctx->ssa, 4, licm_tvr(4), v4, p4, 2);
+  licm_add_phi(ctx->ssa, 5, licm_tvr(5), v5, p5, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  int hoisted = ssa_opt_licm(ctx);
+  UT_ASSERT(hoisted >= 3);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  /* t10 (`P0[0]`) is outside ALL 5 loops! */
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(10))), 0);
+  /* t11 (`P0[i0]`) and t12 (`t10 + t11`) are inside L0 (dominated by L0's header)
+   * and outside L1..L4 (NOT dominated by L1's header B2)! */
+  int l1_hdr_blk = ctx->cfg->instr_to_block[2];
+  UT_ASSERT_EQ(licm_block_in_any_loop(ctx->cfg, licm_def_block(ctx, licm_tvr(11))), 1);
+  UT_ASSERT_EQ(tcc_ir_cfg_dominates(ctx->cfg, l1_hdr_blk, licm_def_block(ctx, licm_tvr(11))), 0);
+  UT_ASSERT_EQ(tcc_ir_cfg_dominates(ctx->cfg, l1_hdr_blk, licm_def_block(ctx, licm_tvr(12))), 0);
 
   licm_free_ctx(ctx);
   return 0;

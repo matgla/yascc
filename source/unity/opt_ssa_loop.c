@@ -27,6 +27,13 @@
 #include "../opt/ssa/loop/iv_strength_reduction.c"
 #undef SSA_IVSR_MAX_PASSES
 #include "../opt/ssa/loop/licm.c"
+#undef FPH_MAX_OCC
+#undef FPH_MAX_PER_LOOP
+#undef FPH_YF_ARGS
+#undef GLH_MAX_PER_LOOP
+#undef GLH_MAX_WRITTEN
+#undef LICM_MAX_ADDR_TEMPS
+#undef LICM_MAX_MEM_PARAMS
 #undef SSA_LICM_MAX_ROUNDS
 #undef USING_GLOBALS
 #include "../opt/ssa/loop/loop_cand.c"
