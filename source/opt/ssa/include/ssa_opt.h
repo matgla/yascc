@@ -196,6 +196,8 @@ int  ssa_edit_invert_branch(IRSSAOptCtx *ctx, int b);
 int  ssa_edit_redirect(IRSSAOptCtx *ctx, int from, int old_to, int new_to);
 int  ssa_edit_split_edge(IRSSAOptCtx *ctx, int from, int to);
 int  ssa_edit_preheader(IRSSAOptCtx *ctx, int header);
+int  ssa_edit_move_instr(IRSSAOptCtx *ctx, int i);
+int  ssa_edit_open_preheader(IRSSAOptCtx *ctx, int header, int *out_header, int *remap_idxs, int nremap);
 void ssa_edit_commit(IRSSAOptCtx *ctx);
 void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n);
 int  ssa_edit_check(IRSSAOptCtx *ctx);
@@ -256,6 +258,9 @@ int ssa_opt_switch_fold(IRSSAOptCtx *ctx);
  * form at the end of the last round of early SSA via cfg_edit.c.
  * Returns the number of loops rotated or relayouted (source/opt/ssa/loop/rotate.c). */
 int ssa_opt_rotate(IRSSAOptCtx *ctx);
+
+/* SSA loop-invariant code motion (ssa:licm, source/opt/ssa/loop/licm.c). */
+int ssa_opt_licm(IRSSAOptCtx *ctx);
 
 /* First-iteration-exit peeling (ssa:first_iter_exit).  Eliminates top-tested
  * natural loops whose header exit test is provably TRUE on first entry

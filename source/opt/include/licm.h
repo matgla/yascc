@@ -83,8 +83,8 @@ int tcc_ir_opt_licm(TCCIRState *ir);
 /* Caller owns the result and must free it with tcc_ir_free_loops(); NULL if no loops. */
 IRLoops *tcc_ir_opt_licm_ex(TCCIRState *ir);
 
-/* ssa:licm — runs on flat IR before ssa:iv_strength_reduction. */
-int ssa_opt_licm(TCCIRState *ir);
+/* ssa:licm — legacy flat IR wrapper until Step 4 deletes flat/loop/licm.c. */
+int ssa_opt_licm_flat(TCCIRState *ir);
 int ssa_opt_licm_late(TCCIRState *ir);
 int ssa_opt_licm_global_load(TCCIRState *ir);
 

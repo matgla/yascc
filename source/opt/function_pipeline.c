@@ -746,7 +746,7 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
   OPT_FLAT_PASS(ir, ra_ch, "ssa:reroll", TCC_OPT(tcc_state, opt_reroll),
                 ssa_opt_reroll(ir) ? (tcc_ir_opt_compact_nops(ir), 1) : 0);
 
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:licm", TCC_OPT(tcc_state, opt_licm), ssa_opt_licm(ir));
+  OPT_FLAT_PASS(ir, ra_ch, "ssa:licm", TCC_OPT(tcc_state, opt_licm), ssa_opt_licm_flat(ir));
 
   OPT_FLAT_PASS(ir, ra_ch, "ssa:licm_global_load", TCC_OPT(tcc_state, opt_licm),
                 ssa_opt_licm_global_load(ir));

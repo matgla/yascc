@@ -2686,7 +2686,7 @@ int tcc_ir_opt_licm(TCCIRState *ir)
 
 /* ssa:licm regalloc-time driver: runs the proven LICM engine on flat IR in the
  * ssa: region, before ssa:iv_strength_reduction (docs/plan_legacy_loop_licm_ssa.md). */
-int ssa_opt_licm(TCCIRState *ir)
+int ssa_opt_licm_flat(TCCIRState *ir)
 {
   IRLoops *loops = tcc_ir_opt_licm_ex(ir);
   int changed = loops != NULL;

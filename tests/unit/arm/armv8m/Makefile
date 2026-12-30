@@ -358,6 +358,7 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/opt/ssa/dce/dce.c \
 	$(TOP)/source/opt/ssa/loop/dead_loop.c \
 	$(TOP)/source/opt/ssa/loop/rotate.c \
+	$(TOP)/source/opt/ssa/loop/licm.c \
 	$(TOP)/source/opt/ssa/loop/early_unroll.c \
 	$(TOP)/source/opt/ssa/scalar/fold.c \
 	$(TOP)/source/opt/ssa/memory/load_combine.c \
@@ -1499,6 +1500,7 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/scalar/strength.c \
 	$(TOP)/source/opt/ssa/loop/dead_loop.c \
 	$(TOP)/source/opt/ssa/loop/rotate.c \
+	$(TOP)/source/opt/ssa/loop/licm.c \
 	$(TOP)/source/opt/ssa/loop/early_unroll.c \
 	$(TOP)/source/opt/ssa/string/const_string_fold.c \
 	$(TOP)/source/opt/ssa/scalar/bitop_const_fold.c
@@ -1534,6 +1536,7 @@ UT11_LOCAL_SRCS := \
 	test_opt_dsl_phi.c \
 	test_ssa_cfg_edit.c \
 	test_ssa_opt_rotate.c \
+	test_ssa_opt_licm.c \
 	test_ssa_opt_early_unroll.c \
 	stubs.c \
 	elfsec_stubs.c \

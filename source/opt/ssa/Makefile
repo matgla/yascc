@@ -49,6 +49,7 @@ SSA_OPT_SRC = \
 	source/opt/ssa/dce/var_liveness.c \
 	source/opt/ssa/dce/dce.c \
 	source/opt/ssa/loop/rotate.c \
+	source/opt/ssa/loop/licm.c \
 	source/opt/ssa/loop/first_iter_exit.c \
 	source/opt/ssa/loop/loop_cand.c \
 	source/opt/ssa/loop/ptr_iv_exit_subst.c \

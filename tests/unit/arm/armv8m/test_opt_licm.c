@@ -202,7 +202,7 @@ UT_TEST(test_ssa_opt_licm_hoists_invariant)
   int n_before = ir->next_instruction_index;
   int nops_before = count_nops(ir);
 
-  int changed = ssa_opt_licm(ir);
+  int changed = ssa_opt_licm_flat(ir);
 
   UT_ASSERT_EQ(changed, 1);
   UT_ASSERT_EQ(ir->next_instruction_index, n_before + 1);
