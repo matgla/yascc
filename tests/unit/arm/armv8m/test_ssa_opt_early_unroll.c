@@ -1025,3 +1025,76 @@ UT_TEST(test_ssa_loop_const_sim_narrow_phi_btype_32bit_value)
   eu_free_ctx(ctx, ir);
   return 0;
 }
+
+/* 13. Loop reading and overwriting an isolated recorded frame-object word slot
+ * (e.g. a residual array element left after early unroll + slot_const, 232_fuzz)
+ * simulates the slot and emits its final constant store on exit. */
+UT_TEST(test_ssa_loop_const_sim_isolated_frame_object_slot)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 12;
+  TCCState st = {0};
+  TCCState *saved_st = tcc_state;
+  st.optimize = 2;
+  st.opt_store_load_fwd = 1;
+  st.ir = ir;
+  tcc_state = &st;
+  int obj_off = tcc_ir_frame_alloc(0, 32, -4);
+  IROperand slot = irop_make_stackoff(-1, obj_off + 28, 1, 0, I32);
+
+  /* B0 [0..3]: slot = 100; t0 = 0; t1 = 0; NOP
+   * B1 [4..5]: i(t2)=phi(B0:t0, B2:t6); acc(t3)=phi(B0:t1, B2:t5);
+   *            CMP t2, #7; JUMPIF >= 11 (B3)
+   * B2 [6..10]: t4 = LOAD(slot); t5 = t3 + t4; STORE(slot, #3); t6 = t2 + #1; JUMP 4
+   * B3 [11..13]: t7 = LOAD(slot); t8 = t3 + t7; RETURN t8
+   * Expected: iter 0 adds 100, iters 1..6 add 3*6=18 -> acc=118, final slot=3 -> 121. */
+  eu_add_raw(ir, TCCIR_OP_STORE, slot, eu_imm(100), IROP_NONE);             /* 0 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(0), eu_imm(0), IROP_NONE);         /* 1 */
+  eu_add_raw(ir, TCCIR_OP_ASSIGN, eu_tmp(1), eu_imm(0), IROP_NONE);         /* 2 */
+  eu_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);            /* 3 */
+  eu_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, eu_tmp(2), eu_imm(7));            /* 4 (B1) */
+  eu_add_raw(ir, TCCIR_OP_JUMPIF, eu_imm(11), eu_imm(UT_GE), IROP_NONE);    /* 5 */
+  eu_add_raw(ir, TCCIR_OP_LOAD, eu_tmp(4), slot, IROP_NONE);                /* 6 (B2) */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(5), eu_tmp(3), eu_tmp(4));            /* 7 */
+  eu_add_raw(ir, TCCIR_OP_STORE, slot, eu_imm(3), IROP_NONE);               /* 8 */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(6), eu_tmp(2), eu_imm(1));            /* 9 */
+  eu_add_raw(ir, TCCIR_OP_JUMP, eu_imm(4), IROP_NONE, IROP_NONE);           /* 10 */
+  eu_add_raw(ir, TCCIR_OP_LOAD, eu_tmp(7), slot, IROP_NONE);                /* 11 (B3) */
+  eu_add_raw(ir, TCCIR_OP_ADD, eu_tmp(8), eu_tmp(3), eu_tmp(7));            /* 12 */
+  eu_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, eu_tmp(8), IROP_NONE);    /* 13 */
+  ir->compact_instructions[4].is_jump_target = 1;
+  ir->compact_instructions[11].is_jump_target = 1;
+
+  IRSSAState *ssa = NULL;
+  IRCFG *cfg = NULL;
+  IRSSAOptCtx *ctx = eu_make_ctx(ir, &ssa, &cfg);
+  int preds[2] = {cfg->instr_to_block[0], cfg->instr_to_block[6]};
+  int32_t ivs[2] = {eu_tvr(0), eu_tvr(6)};
+  int32_t acs[2] = {eu_tvr(1), eu_tvr(5)};
+  eu_add_phi(ssa, cfg->instr_to_block[4], eu_tvr(2), ivs, preds, 2);
+  eu_add_phi(ssa, cfg->instr_to_block[4], eu_tvr(3), acs, preds, 2);
+  tcc_ir_ssa_opt_rebuild(ctx);
+
+  int ch = ssa_opt_loop_const_sim_ssa(ctx);
+  int cyc = eu_has_reachable_cycle(ctx->cfg);
+  if (ch > 0) {
+    ssa_opt_slot_const(ctx);
+    ssa_opt_cprop(ctx);
+    ssa_opt_fold(ctx);
+    ssa_opt_cprop(ctx);
+  }
+  tcc_state = saved_st;
+  UT_ASSERT(ch > 0);
+  UT_ASSERT_EQ(cyc, 0);
+
+  int got = -1;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_RETURNVALUE && irop_is_immediate(tcc_ir_op_get_src1(ir, q)))
+      got = (int)tcc_ir_op_src1_imm(ir, q);
+  }
+  UT_ASSERT_EQ(got, 121);
+
+  eu_free_ctx(ctx, ir);
+  return 0;
+}

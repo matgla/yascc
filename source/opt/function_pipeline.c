@@ -734,7 +734,6 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
   int ra_ch;
   dbg_scan_overlap(ir, "ssa_regalloc_entry");
 
-  OPT_FLAT_PASS(ir, ra_ch, "sret_nrvo", TCC_OPT(tcc_state, optimize) > 0, tcc_ir_opt_sret_nrvo(ir));
   OPT_FLAT_PASS(ir, ra_ch, "ssa:mem_init", 1, ssa_opt_mem_init(ir));
 
   OPT_FLAT_PASS(ir, ra_ch, "ssa:cfg_cleanup",
@@ -871,11 +870,14 @@ void tcc_ir_opt_run_function_pipeline(TCCIRState *ir, Sym *sym, int func_var,
   ir->sra_var_lo = ir->sra_var_hi = -1;
   run_ssa_prep_passes(ir);
   if (tcc_state && TCC_OPT(tcc_state, optimize) > 0) {
+    int pre_ch = 0;
     tcc_ir_refresh_stale_var_addrtaken(ir);
     if (TCC_OPT(tcc_state, opt_const_prop) && !tcc_ir_opt_pass_disabled("ssa:stack_addr_simplify")) {
       if (tcc_ir_opt_stack_addr_simplify(ir) > 0 && TCC_OPT(tcc_state, opt_dce))
         tcc_ir_dead_def(ir);
     }
+    OPT_FLAT_PASS(ir, pre_ch, "sret_nrvo", 1, tcc_ir_opt_sret_nrvo(ir));
+    (void)pre_ch;
     tcc_ir_compact_temps(ir);
     ir_opt_frame_ptr_free(ir);
     if (!tcc_ir_opt_pass_disabled("sra")) {

@@ -293,7 +293,8 @@ static int nrvo_arg_kind(TCCIRState *ir, IROperand o, int at, int32_t p0, int *o
     *off = boff + (int)irop_get_imm64_ex(ir, k);
     return 1;
   }
-  if (q->op != TCCIR_OP_ASSIGN && q->op != TCCIR_OP_LEA)
+  if (q->op != TCCIR_OP_ASSIGN && q->op != TCCIR_OP_LEA &&
+      !(q->op == TCCIR_OP_LOAD && irop_is_vreg_value(tcc_ir_op_get_src1(ir, q))))
     return 0;
   IROperand s = tcc_ir_op_get_src1(ir, q);
   if (nrvo_frame_addr(s))
@@ -309,18 +310,21 @@ static int nrvo_arg_kind(TCCIRState *ir, IROperand o, int at, int32_t p0, int *o
   if (sv >= 0 && TCCIR_DECODE_VREG_TYPE(sv) == TCCIR_VREG_TYPE_VAR && !irop_is_llocal(s) && nrvo_var_frame_addr(ir, sv, off))
     return 1;
   /* P0's copy in a VAR, or the frontend's sret home slot */
-  if (!s.is_lval && sv >= 0 && TCCIR_DECODE_VREG_TYPE(sv) == TCCIR_VREG_TYPE_VAR)
+  if (sv >= 0 && TCCIR_DECODE_VREG_TYPE(sv) == TCCIR_VREG_TYPE_VAR && irop_is_vreg_value(s))
   {
     int defs = 0, ok = 1;
     for (int j = 0; j < ir->next_instruction_index && ok; j++)
     {
       IRQuadCompact *vq = &ir->compact_instructions[j];
-      if (vq->op == TCCIR_OP_NOP || !irop_config[vq->op].has_dest || !irop_config[vq->op].has_src1)
+      if (vq->op == TCCIR_OP_NOP || !irop_config[vq->op].has_dest || !irop_config[vq->op].has_src1 ||
+          vq->op == TCCIR_OP_STORE_INDEXED || vq->op == TCCIR_OP_STORE_POSTINC)
         continue;
-      if (tcc_ir_op_dest_vreg(ir, vq) != sv)
+      IROperand vd = tcc_ir_op_get_dest(ir, vq);
+      if (irop_get_vreg(vd) != sv || irop_is_llocal(vd))
         continue;
       defs++;
-      if (tcc_ir_op_src1_is_lval(ir, vq) || tcc_ir_op_src1_vreg(ir, vq) != p0)
+      if ((vq->op != TCCIR_OP_ASSIGN && vq->op != TCCIR_OP_STORE) ||
+          tcc_ir_op_src1_is_lval(ir, vq) || tcc_ir_op_src1_vreg(ir, vq) != p0)
         ok = 0;
     }
     return ok && defs == 1 ? 3 : 0;

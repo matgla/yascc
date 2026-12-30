@@ -1003,6 +1003,17 @@ OPT_GEN_SSA(fold_double_neg, TCCIR_OP_SUB) {
  * reading a bit-field back from the word it was just inserted in.  With SHL,
  * also up shifts, fused into an OR or not: bit N of OP is bit N - *SHL of *OUT,
  * *SHL negative after a right shift.  1 when *OUT is another value than OP. */
+static int fold_int_low_bits_cover(int bt, uint32_t demanded)
+{
+  if (bt == IROP_BTYPE_INT32)
+    return 1;
+  if (bt == IROP_BTYPE_INT16)
+    return (demanded & ~0xFFFFu) == 0;
+  if (bt == IROP_BTYPE_INT8)
+    return (demanded & ~0xFFu) == 0;
+  return 0;
+}
+
 static int fold_demanded_source(IRSSAOptCtx *ctx, IROperand op, uint32_t demanded, int at, IROperand *out, int *shl)
 {
   TCCIRState *ir = ctx->ir;
@@ -1014,7 +1025,7 @@ static int fold_demanded_source(IRSSAOptCtx *ctx, IROperand op, uint32_t demande
     int sh = 0;
     const uint8_t bs = dq ? tcc_ir_barrel_shift_at(ir, dq) : 0;
     if (!dq || (bs && dq->op != TCCIR_OP_OR) || tcc_ir_op_get_dest(ir, dq).is_lval ||
-        tcc_ir_op_dest_btype(ir, dq) != IROP_BTYPE_INT32)
+        !fold_int_low_bits_cover(tcc_ir_op_dest_btype(ir, dq), demanded))
       break;
     const int d = (int)(dq - ir->compact_instructions);
     if (dq->op == TCCIR_OP_ASSIGN) {
@@ -1034,6 +1045,18 @@ static int fold_demanded_source(IRSSAOptCtx *ctx, IROperand op, uint32_t demande
         next = tcc_ir_op_get_src1(ir, dq);
         sh = dq->op == TCCIR_OP_SHL ? k : -k;
       }
+    } else if (dq->op == TCCIR_OP_BFI && !bs) {
+      uint16_t params = tcc_ir_bfi_params_at(ir, dq);
+      int lsb = params & 0xFF, width = params >> 8;
+      if (width > 0 && lsb + width <= 32) {
+        uint32_t mask = (width == 32) ? 0xFFFFFFFFu : (((1u << width) - 1u) << lsb);
+        if (!(demanded & mask)) {
+          next = tcc_ir_op_get_src1(ir, dq);
+        } else if (!(demanded & ~mask) && (shl || lsb == 0)) {
+          next = tcc_ir_op_get_src2(ir, dq);
+          sh = lsb;
+        }
+      }
     } else if (dq->op == TCCIR_OP_OR) {
       IROperand a = tcc_ir_op_get_src1(ir, dq), b = tcc_ir_op_get_src2(ir, dq);
       int budget = 1024;
@@ -1047,14 +1070,16 @@ static int fold_demanded_source(IRSSAOptCtx *ctx, IROperand op, uint32_t demande
         }
       }
     }
-    /* only a value that is the same here: a TEMP defined once */
-    if (next.is_lval || irop_get_btype(next) != IROP_BTYPE_INT32 || !fold_single_dom_def(ctx, next, at))
-      break;
     /* the shift must have filled none of them with zeros */
     if (sh > 0 ? demanded & ((1u << sh) - 1u) : sh < 0 && demanded >> (32 + sh))
       break;
+    uint32_t next_demanded = sh < 0 ? demanded << -sh : demanded >> sh;
+    /* only a value that is the same here: a TEMP defined once */
+    if (next.is_lval || !fold_int_low_bits_cover(irop_get_btype(next), next_demanded) ||
+        !fold_single_dom_def(ctx, next, at))
+      break;
     op = next;
-    demanded = sh < 0 ? demanded << -sh : demanded >> sh;
+    demanded = next_demanded;
     if (shl)
       *shl += sh;
     found = 1;
@@ -1589,8 +1614,25 @@ OPT_GEN_SSA(fold_sbfx, TCCIR_OP_SBFX) {
   int32_t result = 0;
   MATCH();
   BIND(dest);
-  GUARD(when(fold_bfx_value(ctx, i, 1, &result)));
-  REWRITE(set_op(TCCIR_OP_ASSIGN), set_src1_imm(result, irop_get_btype(dest)));
+  BIND(src1);
+  BIND_IMM(src2);
+  GUARD(when(!(is_imm32(src2) && ((int32_t)imm(src2) & UBFX_HI_HALF))));
+  if (fold_bfx_value(ctx, i, 1, &result))
+    REWRITE(set_op(TCCIR_OP_ASSIGN), set_src1_imm(result, irop_get_btype(dest)));
+  {
+    const int32_t f = (int32_t)imm(src2);
+    const int width = (f >> 5) & 0x1F;
+    IROperand w;
+    const int lsb = f & 0x1F, bits = width ? width : 8;
+    int shl = 0;
+    if (!tcc_ir_barrel_shift_at(ir, q) && !irop_is_64bit(dest) && !irop_is_64bit(src1) && lsb + bits <= 32 &&
+        fold_demanded_source(ctx, src1, ((1u << bits) - 1u) << lsb, i, &w, &shl)) {
+      opt_dsl_drop_use(ctx, &src1, i);
+      opt_dsl_add_use(ctx, &w, i);
+      REWRITE(set_src1(w), set_src2_imm(f - shl, irop_get_btype(src2)));
+    }
+  }
+  return 0;
 }
 
 /* clz/rbit/rev/rev16 of a compile-time constant.  tccgen lowers the matching

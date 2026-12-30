@@ -23,6 +23,7 @@
 #include "opt_loop_const_sim.h"
 #include "loop_cand.h"
 #include "opt_utils.h"
+#include "opt_alias.h"
 
 #define SSA_LOOP_CONST_SIM_MAX_PASSES 4
 #define SSA_LCS_MAX_SPAN 256
@@ -111,6 +112,7 @@ int ssa_opt_loop_const_sim(TCCIRState *ir)
 #define SLCS_MAX_CALLS       32
 #define SLCS_MAX_PHIS        128
 #define SLCS_MAX_ESC         64
+#define SLCS_MAX_MEM         16
 
 typedef struct SlcsSlot {
   int64_t value;
@@ -134,6 +136,10 @@ typedef struct SlcsState {
   int n_tmps;
   SlcsSlot *vars;
   int n_vars;
+  SlcsSlot mem[SLCS_MAX_MEM];
+  int mem_off[SLCS_MAX_MEM];
+  uint8_t mem_written[SLCS_MAX_MEM];
+  int n_mem;
   SlcsCallSlot calls[SLCS_MAX_CALLS];
   int64_t cmp_v1;
   int64_t cmp_v2;
@@ -596,6 +602,120 @@ static int slcs_read_vreg(IRSSAOptCtx *ctx, const uint8_t *member, const SlcsSta
   return 1;
 }
 
+static int slcs_is_word_frame_slot(const TCCIRState *ir, IROperand op, int *out_off)
+{
+  if (irop_get_tag(op) != IROP_TAG_STACKOFF || irop_get_vreg(op) >= 0 ||
+      !irop_is_local(op) || !op.is_lval || irop_is_llocal(op) || op.is_param ||
+      op.is_complex || op.ldbl || irop_get_btype(op) != IROP_BTYPE_INT32 ||
+      tcc_ir_access_is_volatile(ir, op))
+    return 0;
+  *out_off = irop_get_stack_offset(op);
+  return 1;
+}
+
+static int slcs_check_isolated_frame_slot(IRSSAOptCtx *ctx, int off)
+{
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  if (tcc_ir_frame_shared_with_nested(ir))
+    return 0;
+  int olo = 0, ohi = 0;
+  if (!tcc_ir_frame_object_at(ir, off, &olo, &ohi) || off < olo || off + 4 > ohi)
+    return 0;
+
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    if (cfg->dom_tin[b] < 0)
+      continue;
+    for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (q->op == TCCIR_OP_NOP)
+        continue;
+      IROperand ops[4];
+      uint8_t is_dest[4] = {0, 0, 0, 0};
+      int nops = 0;
+      if (irop_config[q->op].has_dest) {
+        is_dest[nops] = 1;
+        ops[nops++] = tcc_ir_op_get_dest(ir, q);
+      }
+      if (irop_config[q->op].has_src1)
+        ops[nops++] = tcc_ir_op_get_src1(ir, q);
+      if (irop_config[q->op].has_src2)
+        ops[nops++] = tcc_ir_op_get_src2(ir, q);
+      if (ir_op_has(q->op, IROP_A_SLOT3))
+        ops[nops++] = ir->iroperand_pool[q->operand_base + 3];
+
+      for (int k = 0; k < nops; k++) {
+        IROperand o = ops[k];
+        if (irop_get_tag(o) != IROP_TAG_STACKOFF || irop_get_vreg(o) >= 0 ||
+            !irop_is_local(o) || irop_is_llocal(o))
+          continue;
+        if (!o.is_lval) {
+          if (o.is_param || q->op == TCCIR_OP_ASM_INPUT || q->op == TCCIR_OP_ASM_OUTPUT)
+            return 0;
+          int aoff = irop_get_stack_offset(o), alo = 0, ahi = 0;
+          if (!tcc_ir_frame_object_at(ir, aoff, &alo, &ahi) &&
+              !tcc_ir_frame_object_at(ir, aoff - 1, &alo, &ahi))
+            return 0;
+          if (aoff >= olo && aoff <= ohi)
+            return 0;
+          continue;
+        }
+        if (o.is_param)
+          continue;
+        int soff = irop_get_stack_offset(o);
+        int slo = soff, shi = soff;
+        if (q->op == TCCIR_OP_BLOCK_COPY) {
+          if (tcc_ir_op_src2_tag(ir, q) != IROP_TAG_IMM32 || tcc_ir_op_src2_is_lval(ir, q))
+            return 0;
+          int sz = tcc_ir_op_src2_imm32(ir, q);
+          if (sz <= 0)
+            return 0;
+          shi = soff + sz;
+        } else if (o.is_complex || o.ldbl || irop_get_btype(o) == IROP_BTYPE_STRUCT) {
+          if (soff < ohi && olo < soff + 16)
+            return 0;
+          continue;
+        } else {
+          int w = ir_opt_store_btype_size_bytes(irop_get_btype(o));
+          if (w <= 0)
+            return 0;
+          shi = soff + w;
+        }
+        if (slo < off + 4 && off < shi) {
+          if (slo != off || shi != off + 4 || o.is_complex || o.ldbl ||
+              irop_get_btype(o) != IROP_BTYPE_INT32 ||
+              tcc_ir_instr_access_is_volatile(ir, q) ||
+              q->op == TCCIR_OP_BLOCK_COPY ||
+              q->op == TCCIR_OP_ASM_INPUT || q->op == TCCIR_OP_ASM_OUTPUT)
+            return 0;
+          if (is_dest[k] && q->op != TCCIR_OP_STORE && q->op != TCCIR_OP_ASSIGN)
+            return 0;
+        }
+      }
+    }
+  }
+  return 1;
+}
+
+static int slcs_find_or_add_mem(IRSSAOptCtx *ctx, SlcsState *st, int off, int is_write)
+{
+  for (int k = 0; k < st->n_mem; k++) {
+    if (st->mem_off[k] == off) {
+      if (is_write)
+        st->mem_written[k] = 1;
+      return k;
+    }
+  }
+  if (st->n_mem >= SLCS_MAX_MEM || !slcs_check_isolated_frame_slot(ctx, off))
+    return -1;
+  int k = st->n_mem++;
+  memset(&st->mem[k], 0, sizeof(st->mem[k]));
+  st->mem[k].btype = IROP_BTYPE_INT32;
+  st->mem_off[k] = off;
+  st->mem_written[k] = (uint8_t)(is_write != 0);
+  return k;
+}
+
 static int slcs_read_operand(IRSSAOptCtx *ctx, const uint8_t *member, const SlcsState *st,
                              IROperand op, int64_t *out)
 {
@@ -604,6 +724,18 @@ static int slcs_read_operand(IRSSAOptCtx *ctx, const uint8_t *member, const Slcs
     *out = irop_get_imm64_ex(ir, op);
     return 1;
   }
+  int moff = 0;
+  if (slcs_is_word_frame_slot(ir, op, &moff)) {
+    for (int k = 0; k < st->n_mem; k++) {
+      if (st->mem_off[k] == moff) {
+        if (!st->mem[k].known)
+          return 0;
+        *out = slcs_truncate(st->mem[k].value, IROP_BTYPE_INT32);
+        return 1;
+      }
+    }
+    return 0;
+  }
   if (irop_is_sym(op) || irop_is_llocal(op) || op.is_complex || op.ldbl)
     return 0;
   if (!irop_is_vreg_value(op) || tcc_ir_operand_names_volatile_var(ir, op))
@@ -611,8 +743,21 @@ static int slcs_read_operand(IRSSAOptCtx *ctx, const uint8_t *member, const Slcs
   return slcs_read_vreg(ctx, member, st, irop_get_vreg(op), irop_get_btype(op), op.is_unsigned, out);
 }
 
-static int slcs_write_dest(SlcsState *st, IROperand d, int64_t val, int btype)
+static int slcs_write_dest(const TCCIRState *ir, SlcsState *st, IROperand d, int64_t val, int btype)
 {
+  int moff = 0;
+  if (slcs_is_word_frame_slot(ir, d, &moff)) {
+    for (int k = 0; k < st->n_mem; k++) {
+      if (st->mem_off[k] == moff) {
+        st->mem[k].known = 1;
+        st->mem[k].btype = IROP_BTYPE_INT32;
+        st->mem[k].is_unsigned = (uint8_t)d.is_unsigned;
+        st->mem[k].value = slcs_truncate(val, IROP_BTYPE_INT32);
+        return 1;
+      }
+    }
+    return 0;
+  }
   int32_t vr = irop_get_vreg(d);
   if (vr < 0)
     return 0;
@@ -739,7 +884,7 @@ static void slcs_seed_entry_vars(IRSSAOptCtx *ctx, int entry_pred, int is_nested
       if (slcs_read_operand(ctx, member, st, s1, &sv)) {
         if (q->op == TCCIR_OP_LOAD && !irop_is_immediate(s1))
           sv = slcs_fit_int(sv, irop_get_btype(s1), s1.is_unsigned);
-        slcs_write_dest(st, d, sv, irop_get_btype(d));
+        slcs_write_dest(ir, st, d, sv, irop_get_btype(d));
       }
     }
   }
@@ -789,7 +934,7 @@ static void slcs_seed_entry_vars(IRSSAOptCtx *ctx, int entry_pred, int is_nested
       if (slcs_read_operand(ctx, member, st, s1, &sv)) {
         if (dq->op == TCCIR_OP_LOAD && !irop_is_immediate(s1))
           sv = slcs_fit_int(sv, irop_get_btype(s1), s1.is_unsigned);
-        slcs_write_dest(st, d, sv, irop_get_btype(d));
+        slcs_write_dest(ir, st, d, sv, irop_get_btype(d));
       }
     }
   }
@@ -797,6 +942,93 @@ static void slcs_seed_entry_vars(IRSSAOptCtx *ctx, int entry_pred, int is_nested
   tcc_free(ext_def_idx);
   tcc_free(ext_def_cnt);
   tcc_free(seen);
+}
+
+static int slcs_eval_ext_const_op(IRSSAOptCtx *ctx, const uint8_t *member,
+                                  IROperand s, int64_t *out)
+{
+  if (irop_is_immediate(s) && !s.is_lval) {
+    *out = slcs_truncate(irop_get_imm64_ex(ctx->ir, s), IROP_BTYPE_INT32);
+    return 1;
+  }
+  if (!s.is_lval && irop_get_tag(s) == IROP_TAG_VREG && !irop_is_llocal(s) &&
+      !irop_is_sym(s) && !s.is_complex && !s.ldbl) {
+    int64_t v = 0;
+    if (!slcs_resolve_ext_temp(ctx, member, irop_get_vreg(s), &v, 0))
+      return 0;
+    *out = slcs_truncate(v, IROP_BTYPE_INT32);
+    return 1;
+  }
+  return 0;
+}
+
+static void slcs_seed_entry_mem(IRSSAOptCtx *ctx, int entry_pred, int is_nested,
+                                const uint8_t *member, SlcsState *st)
+{
+  if (st->n_mem <= 0)
+    return;
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  const IRBasicBlock *eb = &cfg->blocks[entry_pred];
+
+  for (int k = 0; k < st->n_mem; k++) {
+    int off = st->mem_off[k];
+    int found = 0;
+    for (int i = eb->end_idx - 1; i >= eb->start_idx; i--) {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (q->op == TCCIR_OP_NOP || !irop_config[q->op].has_dest)
+        continue;
+      IROperand d = tcc_ir_op_get_dest(ir, q);
+      int doff = 0;
+      if (!slcs_is_word_frame_slot(ir, d, &doff) || doff != off)
+        continue;
+      found = 1;
+      int64_t sv = 0;
+      if ((q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_ASSIGN) &&
+          slcs_eval_ext_const_op(ctx, member, tcc_ir_op_get_src1(ir, q), &sv)) {
+        st->mem[k].known = 1;
+        st->mem[k].btype = IROP_BTYPE_INT32;
+        st->mem[k].is_unsigned = (uint8_t)d.is_unsigned;
+        st->mem[k].value = sv;
+      }
+      break;
+    }
+    if (found || (is_nested && st->mem_written[k]))
+      continue;
+
+    int def_blk = -1, def_idx = -1, multi_blk = 0;
+    for (int b = 0; b < cfg->num_blocks && !multi_blk; b++) {
+      if (member[b] || cfg->dom_tin[b] < 0)
+        continue;
+      for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
+        IRQuadCompact *q = &ir->compact_instructions[i];
+        if (q->op == TCCIR_OP_NOP || !irop_config[q->op].has_dest)
+          continue;
+        int doff = 0;
+        if (slcs_is_word_frame_slot(ir, tcc_ir_op_get_dest(ir, q), &doff) && doff == off) {
+          if (def_blk >= 0 && def_blk != b) {
+            multi_blk = 1;
+            break;
+          }
+          def_blk = b;
+          def_idx = i;
+        }
+      }
+    }
+    if (def_blk >= 0 && !multi_blk && def_idx >= 0 &&
+        tcc_ir_cfg_dominates(cfg, def_blk, entry_pred)) {
+      IRQuadCompact *dq = &ir->compact_instructions[def_idx];
+      IROperand d = tcc_ir_op_get_dest(ir, dq);
+      int64_t sv = 0;
+      if ((dq->op == TCCIR_OP_STORE || dq->op == TCCIR_OP_ASSIGN) &&
+          slcs_eval_ext_const_op(ctx, member, tcc_ir_op_get_src1(ir, dq), &sv)) {
+        st->mem[k].known = 1;
+        st->mem[k].btype = IROP_BTYPE_INT32;
+        st->mem[k].is_unsigned = (uint8_t)d.is_unsigned;
+        st->mem[k].value = sv;
+      }
+    }
+  }
 }
 
 static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
@@ -808,8 +1040,13 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
   if (lc->real_insns <= 0 || lc->real_insns > SLCS_MAX_SPAN)
     return 0;
 
-  /* Verify every block/instruction in `member[]` is memory-free, volatile-free,
-   * and uses only supported opcodes and single-def SSA TEMPs. */
+  /* Verify every block/instruction in `member[]` is memory-free (except isolated
+   * recorded frame-object 32-bit word slots), volatile-free, and uses only
+   * supported opcodes and single-def SSA TEMPs. */
+  SlcsState st;
+  memset(&st, 0, sizeof(st));
+  st.esc = esc;
+
   int max_tmp = -1, max_var = -1;
   int max_member_blk = h;
   for (int b = 0; b < cfg->num_blocks; b++) {
@@ -845,28 +1082,36 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
           q->op != TCCIR_OP_FUNCCALLVOID && q->op != TCCIR_OP_FUNCPARAMVOID) {
         IROperand d = tcc_ir_op_get_dest(ir, q);
         if (d.is_complex || d.ldbl || irop_get_btype(d) == IROP_BTYPE_STRUCT ||
-            lcs_operand_is_memory(d) || lcs_operand_is_volatile(ir, d))
+            lcs_operand_is_volatile(ir, d))
           return 0;
-        int32_t dvr = irop_get_vreg(d);
-        if (dvr < 0 || !irop_dest_defines_vreg(d))
-          return 0;
-        int dty = TCCIR_DECODE_VREG_TYPE(dvr);
-        int dpos = TCCIR_DECODE_VREG_POSITION(dvr);
-        if (dty == TCCIR_VREG_TYPE_TEMP) {
-          if (q->op == TCCIR_OP_STORE)
+        if (lcs_operand_is_memory(d)) {
+          int moff = 0;
+          if ((q->op != TCCIR_OP_STORE && q->op != TCCIR_OP_ASSIGN) ||
+              !slcs_is_word_frame_slot(ir, d, &moff) ||
+              slcs_find_or_add_mem(ctx, &st, moff, 1) < 0)
             return 0;
-          IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, dvr);
-          if (dvi && ssa_opt_def_total(dvi) != 1)
-            return 0;
-          if (dpos > max_tmp)
-            max_tmp = dpos;
-        } else if (dty == TCCIR_VREG_TYPE_VAR) {
-          if (slcs_is_escaped(ir, esc, dvr))
-            return 0;
-          if (dpos > max_var)
-            max_var = dpos;
         } else {
-          return 0;
+          int32_t dvr = irop_get_vreg(d);
+          if (dvr < 0 || !irop_dest_defines_vreg(d))
+            return 0;
+          int dty = TCCIR_DECODE_VREG_TYPE(dvr);
+          int dpos = TCCIR_DECODE_VREG_POSITION(dvr);
+          if (dty == TCCIR_VREG_TYPE_TEMP) {
+            if (q->op == TCCIR_OP_STORE)
+              return 0;
+            IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, dvr);
+            if (dvi && ssa_opt_def_total(dvi) != 1)
+              return 0;
+            if (dpos > max_tmp)
+              max_tmp = dpos;
+          } else if (dty == TCCIR_VREG_TYPE_VAR) {
+            if (slcs_is_escaped(ir, esc, dvr))
+              return 0;
+            if (dpos > max_var)
+              max_var = dpos;
+          } else {
+            return 0;
+          }
         }
       }
       if (q->op != TCCIR_OP_JUMP && q->op != TCCIR_OP_JUMPIF && !is_call && q->op != TCCIR_OP_FUNCPARAMVOID) {
@@ -879,8 +1124,15 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
             continue;
           IROperand so = tcc_ir_op_get_src1_or_2(ir, q, s != 0);
           if (so.is_complex || so.ldbl || irop_get_btype(so) == IROP_BTYPE_STRUCT ||
-              lcs_operand_is_memory(so) || lcs_operand_is_volatile(ir, so))
+              lcs_operand_is_volatile(ir, so))
             return 0;
+          if (lcs_operand_is_memory(so)) {
+            int moff = 0;
+            if (!slcs_is_word_frame_slot(ir, so, &moff) ||
+                slcs_find_or_add_mem(ctx, &st, moff, 0) < 0)
+              return 0;
+            continue;
+          }
           int32_t svr = irop_get_vreg(so);
           if (svr >= 0) {
             int sty = TCCIR_DECODE_VREG_TYPE(svr);
@@ -905,9 +1157,6 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
   if (max_tmp >= SLCS_MAX_POS || max_var >= SLCS_MAX_POS)
     return 0;
 
-  SlcsState st;
-  memset(&st, 0, sizeof(st));
-  st.esc = esc;
   st.n_tmps = max_tmp + 1;
   st.n_vars = max_var + 1;
   if (st.n_tmps > 0)
@@ -933,6 +1182,8 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
     }
     slcs_seed_entry_vars(ctx, lc->single_outside, lc->is_nested, member, var_written, &st);
   }
+  if (st.n_mem > 0)
+    slcs_seed_entry_mem(ctx, lc->single_outside, lc->is_nested, member, &st);
 
   /* Execute CFG trace starting from `single_outside -> h`. */
   int cur_blk = h, prev_blk = lc->single_outside;
@@ -1039,7 +1290,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
         if (res < 0)
           goto out;
         IROperand d = tcc_ir_op_get_dest(ir, q);
-        if (!slcs_write_dest(&st, d, res, irop_get_btype(d)))
+        if (!slcs_write_dest(ir, &st, d, res, irop_get_btype(d)))
           goto out;
         continue;
       }
@@ -1109,7 +1360,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
           st.calls[slot].params[p].known = 0;
         if (op == TCCIR_OP_FUNCCALLVAL) {
           IROperand d = tcc_ir_op_get_dest(ir, q);
-          if (!slcs_write_dest(&st, d, res, irop_get_btype(d) ? irop_get_btype(d) : rbt))
+          if (!slcs_write_dest(ir, &st, d, res, irop_get_btype(d) ? irop_get_btype(d) : rbt))
             goto out;
         }
         continue;
@@ -1127,7 +1378,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
         if (op == TCCIR_OP_LOAD && !irop_is_immediate(s1) && !is_fp)
           v = slcs_fit_int(v, sbt, s1.is_unsigned);
         int64_t stored = is_fp ? v : slcs_truncate(v, dbt);
-        if (!slcs_write_dest(&st, d, stored, dbt))
+        if (!slcs_write_dest(ir, &st, d, stored, dbt))
           goto out;
         continue;
       }
@@ -1197,7 +1448,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
       default:
         goto out;
       }
-      if (!slcs_write_dest(&st, d, slcs_truncate(result, dbt), dbt))
+      if (!slcs_write_dest(ir, &st, d, slcs_truncate(result, dbt), dbt))
         goto out;
     }
 
@@ -1342,6 +1593,12 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
       goto out;
     }
   }
+  for (int k = 0; k < st.n_mem; k++) {
+    if (st.mem_written[k] && !st.mem[k].known) {
+      tcc_free(def_in_loop); tcc_free(live_out_tmp); tcc_free(bsh_out_tmp);
+      goto out;
+    }
+  }
 
   const int nb_orig = cfg->num_blocks;
   int map_n = (ctx->vinfo_cap > ir->next_temporary_variable ? ctx->vinfo_cap : ir->next_temporary_variable) +
@@ -1424,6 +1681,14 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
     d.is_unsigned = st.vars[p].is_unsigned;
     IROperand s = slcs_residual_src(ir, bt, st.vars[p].value);
     ssa_edit_append(ctx, TCCIR_OP_ASSIGN, d, s, IROP_NONE);
+  }
+  for (int k = 0; k < st.n_mem; k++) {
+    if (!st.mem_written[k])
+      continue;
+    IROperand d = irop_make_stackoff(-1, st.mem_off[k], 1, 0, IROP_BTYPE_INT32);
+    d.is_unsigned = st.mem[k].is_unsigned;
+    IROperand s = slcs_residual_src(ir, IROP_BTYPE_INT32, st.mem[k].value);
+    ssa_edit_append(ctx, TCCIR_OP_STORE, d, s, IROP_NONE);
   }
   ssa_edit_jump(ctx, exit_blk);
   ssa_edit_redirect(ctx, ph, h, u);
@@ -1543,3 +1808,4 @@ int ssa_opt_loop_const_sim_ssa(IRSSAOptCtx *ctx)
 #undef SLCS_MAX_CALLS
 #undef SLCS_MAX_PHIS
 #undef SLCS_MAX_ESC
+#undef SLCS_MAX_MEM

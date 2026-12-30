@@ -40,33 +40,41 @@ OPT_GEN_SSA(cprop_assign, TCCIR_OP_ASSIGN) {
     and_not(src1.is_lval || irop_is_llocal(src1) || irop_is_local(src1));
     and(vreg(dest) >= 0 && vreg(src1) >= 0);
     and(TCCIR_DECODE_VREG_TYPE(vreg(dest)) == TCCIR_VREG_TYPE_TEMP);
-    and(TCCIR_DECODE_VREG_TYPE(vreg(src1)) == TCCIR_VREG_TYPE_TEMP);
-    and(irop_get_btype(dest) == irop_get_btype(src1)));
+    and(TCCIR_DECODE_VREG_TYPE(vreg(src1)) == TCCIR_VREG_TYPE_TEMP));
 
   int32_t dest_vr = vreg(dest);
   int32_t src_vr = vreg(src1);
+  int dbt = irop_get_btype(dest);
+  int sbt = irop_get_btype(src1);
 
   IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, dest_vr);
   if (ssa_opt_def_total(vi) > 1)
     return 0;
 
-  /* The SOURCE must be single-def too.  A TEMP is not automatically SSA: an
-   * in-place `T <-- x [STORE]` (what a register-promoted local's assignment
-   * lowers to) is a second def under the SAME name, so forwarding src into a
-   * use that sits AFTER that store hands out the new value where the old one
-   * was copied.  ptr fuzz seed 2513:
-   *     T17 <-- #a [ASSIGN]      u5 = a
-   *     T3  <-- T17 [ASSIGN]     u4 = u5      (copy of the OLD value)
-   *     T17 <-- #b [STORE]       u5 = b
-   *     PARAM1 T3                            -> rewritten to T17, i.e. #b.
-   *
-   * Both tests go through ssa_opt_def_total, not def_count: when the first def
-   * is a PHI (the same local written on one arm of an if) def_count is 1 even
-   * though the STORE makes two, and the plain check let exactly this shape
-   * through a second time. */
   IRSSAVregInfo *svi = ssa_opt_vinfo(ctx, src_vr);
   if (ssa_opt_def_total(svi) > 1)
     return 0;
+
+  if (dbt != sbt) {
+    /* Narrow-to-INT32-to-narrow round-trip (e.g. an SRA-promoted 8/16-bit
+     * struct or field): T_wide(INT32) <- T_orig(bt, u); dest(bt, u) <- T_wide
+     * holds the exact value and width of T_orig on both 32- and 64-bit targets. */
+    if ((dbt != IROP_BTYPE_INT8 && dbt != IROP_BTYPE_INT16) || sbt != IROP_BTYPE_INT32 ||
+        !svi || svi->def_instr < 0)
+      return 0;
+    IRQuadCompact *dq = &ctx->ir->compact_instructions[svi->def_instr];
+    if (dq->op != TCCIR_OP_ASSIGN)
+      return 0;
+    IROperand orig = tcc_ir_op_get_src1(ctx->ir, dq);
+    int32_t ovr = irop_get_vreg(orig);
+    if (orig.tag != IROP_TAG_VREG || orig.is_lval || irop_is_local(orig) || irop_is_llocal(orig) ||
+        ovr < 0 || TCCIR_DECODE_VREG_TYPE(ovr) != TCCIR_VREG_TYPE_TEMP ||
+        irop_get_btype(orig) != dbt || orig.is_unsigned != dest.is_unsigned)
+      return 0;
+    if (ssa_opt_def_total(ssa_opt_vinfo(ctx, ovr)) > 1)
+      return 0;
+    src_vr = ovr;
+  }
 
   /* dest feeding a phi: folding it away reintroduces the lost-copy problem at
    * out-of-SSA resolution (fuzz seed 2698). */

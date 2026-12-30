@@ -30,6 +30,7 @@
 #include "../opt/ssa/loop/loop_const_sim.c"
 #undef SLCS_MAX_CALLS
 #undef SLCS_MAX_ESC
+#undef SLCS_MAX_MEM
 #undef SLCS_MAX_OUTER_TRIPS
 #undef SLCS_MAX_PARAMS
 #undef SLCS_MAX_PHIS

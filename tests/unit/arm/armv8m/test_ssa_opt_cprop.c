@@ -1088,4 +1088,30 @@ UT_TEST(test_cprop_symref_cse_skips_redefined_temp)
   return 0;
 }
 
+UT_TEST(test_cprop_assign_narrow_roundtrip)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/5);
+  IROperand t0_u16 = utb_temp(0, IROP_BTYPE_INT16);
+  t0_u16.is_unsigned = 1;
+  IROperand t2_u16 = utb_temp(2, IROP_BTYPE_INT16);
+  t2_u16.is_unsigned = 1;
+
+  /* t0(u16) = *P0; t1(i32) = t0(u16); t2(u16) = t1(i32); t3 = t2(u16) & #1 -> t3 = t0 & #1 */
+  ssa_add_instr(&c, TCCIR_OP_LOAD, t0_u16, utb_lval(utb_param(0, IROP_BTYPE_INT16)));
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(1, I32), t0_u16);
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, t2_u16, utb_temp(1, I32));
+  int use_i = ssa_add_instr3(&c, TCCIR_OP_AND, utb_temp(3, I32), t2_u16, utb_imm(1, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_cprop(c.ctx);
+  UT_ASSERT(changed > 0);
+  UT_ASSERT_EQ(irop_get_vreg(utb_src1(c.ir, use_i)), irop_get_vreg(t0_u16));
+
+  ssa_ctx_free(&c);
+  return 0;
+}
+
 UT_COVERS("ssa:cprop");

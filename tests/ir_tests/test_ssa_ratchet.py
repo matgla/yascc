@@ -30,7 +30,6 @@ CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "un
 
 # passes on flat IR between the first SSA form and the last, as -dump-ir-passes=all names them (ZZ*: a group's marker)
 FLAT_MIDDLE = set("""
-sret_nrvo
 block_copy_init small_memset_to_store small_global_memset_to_store ssa:mem_init ssa:cfg_cleanup
 ssa:stack_addr_simplify ssa:reroll ssa:licm ssa:licm_global_load ssa:licm_field_ptr
 ssa:loop_guard_elim ssa:bounds_iv ssa:first_iter_exit ssa:ptr_iv_exit_subst

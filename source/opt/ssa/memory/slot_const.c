@@ -49,7 +49,7 @@
 #define SC_NONE INT_MAX       /* no frame address */
 #define SC_MANY (INT_MAX - 1) /* an address of some frame object */
 #define SC_MAX_WRITES 1024
-#define SC_MAX_RUN 16
+#define SC_MAX_RUN 32
 #define SC_PARAM_BAND 0x20000000
 #define SC_PARAM_STRIDE 64
 #define SC_PARAM_MAX 4096
@@ -74,7 +74,6 @@ typedef struct
   int all_bad;  /* an address of some object, not known which, is out of sight */
   int overflow; /* too many writes to list */
   int *barrier; /* by instruction: the last one before it that may write any object out of sight, -1 */
-  int *call;    /* ... and the last call */
   int *crossed; /* by instruction: > 0 when a jump from it or below goes back to it or above */
   uint8_t *param_set;      /* by position: the parameter is assigned somewhere */
   uint8_t *param_has_addr; /* by position: &Pp appears in this non-variadic function */
@@ -255,8 +254,18 @@ static int sc_build_bases(ScState *s)
   TCCIRState *ir = s->ir;
   IRSSAState *ssa = s->ctx->ssa;
   IRCFG *cfg = s->ctx->cfg;
+  int max_temp = ir->next_temporary_variable;
+  if (s->ctx->vinfo_cap > max_temp)
+    max_temp = s->ctx->vinfo_cap;
+  if (ssa && ssa->next_ssa_vreg >= 0 &&
+      TCCIR_DECODE_VREG_TYPE(ssa->next_ssa_vreg) == TCCIR_VREG_TYPE_TEMP)
+  {
+    int sp = TCCIR_DECODE_VREG_POSITION(ssa->next_ssa_vreg);
+    if (sp > max_temp)
+      max_temp = sp;
+  }
   s->nbase[TCCIR_VREG_TYPE_VAR] = ir->next_local_variable;
-  s->nbase[TCCIR_VREG_TYPE_TEMP] = ir->next_temporary_variable;
+  s->nbase[TCCIR_VREG_TYPE_TEMP] = max_temp;
   s->nbase[TCCIR_VREG_TYPE_PARAM] = ir->next_parameter;
   for (int t = 1; t <= 3; t++)
   {
@@ -373,11 +382,38 @@ static int sc_resolve_addr(ScState *s, int32_t vr, int *out_off)
   return 0;
 }
 
+static int sc_const_index_imm32(ScState *s, IRQuadCompact *q, int32_t *out_idx)
+{
+  TCCIRState *ir = s->ir;
+  if (tcc_ir_op_src2_tag(ir, q) == IROP_TAG_IMM32 && !tcc_ir_op_src2_is_lval(ir, q))
+  {
+    *out_idx = tcc_ir_op_src2_imm32(ir, q);
+    return 1;
+  }
+  IROperand idx = tcc_ir_op_get_src2(ir, q);
+  int32_t vr = irop_get_vreg(idx);
+  if (irop_get_tag(idx) != IROP_TAG_VREG || idx.is_lval || irop_is_local(idx) || irop_is_llocal(idx) ||
+      vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
+    return 0;
+  const IRSSAVregInfo *vi = ssa_opt_vinfo(s->ctx, vr);
+  if (!vi || vi->def_instr < 0 || ssa_opt_def_total(vi) != 1)
+    return 0;
+  IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
+  if (dq->op != TCCIR_OP_ASSIGN)
+    return 0;
+  IROperand c = tcc_ir_op_get_src1(ir, dq);
+  if (irop_get_tag(c) != IROP_TAG_IMM32 || c.is_lval || irop_is_sym(c))
+    return 0;
+  *out_idx = irop_get_imm32(c);
+  return 1;
+}
+
 /* base + (index << scale), both constant, as a frame offset. */
 static int sc_indexed_off(ScState *s, IRQuadCompact *q, IROperand base, int *off)
 {
   IROperand scale = tcc_ir_op_get_scale(s->ir, q);
   int p = -1;
+  int32_t idx_imm = 0;
   if (sc_is_frame_addr(base) && !base.is_param)
     *off = irop_get_stack_offset(base);
   else if (s->any_param_addr && sc_param_addr_op(s->ir, base, &p) && s->param_has_addr[p])
@@ -386,11 +422,11 @@ static int sc_indexed_off(ScState *s, IRQuadCompact *q, IROperand base, int *off
     return 0;
   if (!irop_is_none(scale) && (irop_get_tag(scale) != IROP_TAG_IMM32 || (unsigned)irop_get_imm32(scale) > 3))
     return 0;
-  if (tcc_ir_op_src2_tag(s->ir, q) != IROP_TAG_IMM32 || tcc_ir_op_src2_is_lval(s->ir, q))
+  if (!sc_const_index_imm32(s, q, &idx_imm))
     return 0;
   int base_p = -1;
   int was_param = sc_is_param_off(s->ir, *off, &base_p);
-  int delta = (int)((uint32_t)tcc_ir_op_src2_imm32(s->ir, q) << (irop_is_none(scale) ? 0 : irop_get_imm32(scale)));
+  int delta = (int)((uint32_t)idx_imm << (irop_is_none(scale) ? 0 : irop_get_imm32(scale)));
   if (was_param)
   {
     int rel = (*off - (SC_PARAM_BAND + base_p * SC_PARAM_STRIDE)) + delta;
@@ -713,6 +749,35 @@ static int sc_same_run(const IRCFG *cfg, int a, int b)
   return 1;
 }
 
+static int sc_run_has_call(ScState *s, int w_instr, int r_instr)
+{
+  const IRCFG *cfg = s->ctx->cfg;
+  const TCCIRState *ir = s->ir;
+  int wb = cfg->instr_to_block[w_instr], b = cfg->instr_to_block[r_instr];
+  if (wb < 0 || b < 0)
+    return 1;
+  if (wb == b)
+  {
+    for (int k = w_instr + 1; k < r_instr; k++)
+      if (ir_op_has(ir->compact_instructions[k].op, IR_HZ_CALL))
+        return 1;
+    return 0;
+  }
+  for (int k = cfg->blocks[b].start_idx; k < r_instr; k++)
+    if (ir_op_has(ir->compact_instructions[k].op, IR_HZ_CALL))
+      return 1;
+  for (int hop = 0; b != wb && hop < SC_MAX_RUN; hop++)
+  {
+    b = cfg->blocks[b].preds[0];
+    int lo = b == wb ? w_instr + 1 : cfg->blocks[b].start_idx;
+    int hi = cfg->blocks[b].end_idx;
+    for (int k = lo; k < hi; k++)
+      if (ir_op_has(ir->compact_instructions[k].op, IR_HZ_CALL))
+        return 1;
+  }
+  return 0;
+}
+
 /* Reading register REG at I instead of the slot W wrote is worth the longer
  * life of REG: only within the run of blocks, and only up to the next call for a
  * parameter, which then needs another register than it came in, and for a
@@ -722,7 +787,8 @@ static int sc_reg_pays(ScState *s, const ScWrite *w, int i, int32_t reg)
   IRCFG *cfg = s->ctx->cfg;
   if (!sc_same_run(cfg, cfg->instr_to_block[w->instr], cfg->instr_to_block[i]))
     return 0;
-  return (TCCIR_DECODE_VREG_TYPE(reg) != TCCIR_VREG_TYPE_PARAM && !irop_is_64bit(w->val)) || s->call[i] < w->instr;
+  return (TCCIR_DECODE_VREG_TYPE(reg) != TCCIR_VREG_TYPE_PARAM && !irop_is_64bit(w->val)) ||
+         !sc_run_has_call(s, w->instr, i);
 }
 
 /* V's register pair holds the bits a 64-bit access of type BT reads: a long
@@ -910,6 +976,7 @@ static int sc_fold_read(ScState *s, int i, int side)
     return 0;
 
   int32_t ptr = irop_get_tag(src) == IROP_TAG_VREG ? irop_get_vreg(src) : -1;
+  int32_t idx_vr = indexed && irop_config[q->op].has_src2 ? tcc_ir_op_src2_vreg(ir, q) : -1;
   if (lsb >= 0)
   {
     sc_set_extract(ir, i, val, lsb, 8 * size, acc.is_unsigned);
@@ -930,6 +997,11 @@ static int sc_fold_read(ScState *s, int i, int side)
       !(irop_config[q->op].has_src1 && tcc_ir_op_src1_vreg(ir, q) == ptr) &&
       !(irop_config[q->op].has_src2 && tcc_ir_op_src2_vreg(ir, q) == ptr) && ssa_opt_vinfo(s->ctx, ptr))
     ssa_opt_remove_use_instr(ssa_opt_vinfo(s->ctx, ptr), i);
+  if (idx_vr >= 0 && idx_vr != ptr &&
+      !(irop_config[q->op].has_dest && tcc_ir_op_dest_vreg(ir, q) == idx_vr) &&
+      !(irop_config[q->op].has_src1 && tcc_ir_op_src1_vreg(ir, q) == idx_vr) &&
+      !(irop_config[q->op].has_src2 && tcc_ir_op_src2_vreg(ir, q) == idx_vr) && ssa_opt_vinfo(s->ctx, idx_vr))
+    ssa_opt_remove_use_instr(ssa_opt_vinfo(s->ctx, idx_vr), i);
   IRSSAVregInfo *vi = ssa_opt_vinfo(s->ctx, reg);
   if (vi)
     ssa_opt_add_use_instr(vi, i);
@@ -1217,9 +1289,8 @@ int ssa_opt_slot_const(IRSSAOptCtx *ctx)
   ScState s = {.ctx = ctx, .ir = ir};
   s.param_set = tcc_mallocz(ir->next_parameter + 1);
   s.param_has_addr = tcc_mallocz(ir->next_parameter + 1);
-  s.barrier = tcc_malloc(sizeof(int) * (3 * n + 1));
-  s.call = s.barrier + n;
-  s.crossed = s.call + n;
+  s.barrier = tcc_malloc(sizeof(int) * (2 * n + 1));
+  s.crossed = s.barrier + n;
   sc_mark_crossed(&s, n);
   for (int i = 0; i < n; i++)
   {
@@ -1254,26 +1325,24 @@ int ssa_opt_slot_const(IRSSAOptCtx *ctx)
     for (int i = 0; i < n && !s.overflow; i++)
     {
       IRQuadCompact *q = &ir->compact_instructions[i];
-      s.barrier[i] = s.call[i] = -1;
+      s.barrier[i] = -1;
       if (q->op == TCCIR_OP_NOP)
         continue;
       sc_note_escapes(&s, q);
       sc_note_write(&s, i, q);
       if (ir_op_has(q->op, IR_HZ_CALL))
       {
-        s.barrier[i] = s.call[i] = i;
+        s.barrier[i] = i;
         if (ir->yf_calls)
           sc_note_call_writes(&s, i);
       }
     }
     /* From "here" to "the last one above". */
-    for (int i = 0, barrier = -1, call = -1; i < n && !s.overflow; i++)
+    for (int i = 0, barrier = -1; i < n && !s.overflow; i++)
     {
-      int b = s.barrier[i], c = s.call[i];
+      int b = s.barrier[i];
       s.barrier[i] = barrier;
-      s.call[i] = call;
       barrier = b >= 0 ? b : barrier;
-      call = c >= 0 ? c : call;
     }
     for (int i = 0; i < n && !s.overflow; i++)
     {

@@ -2034,5 +2034,62 @@ UT_TEST(test_slot_const_partial_store_fold)
   return 0;
 }
 
+/* After ssa:early_unroll appends unrolled iteration blocks at the end of
+ * compact_instructions, fresh SSA address/index TEMPs have positions above
+ * ir->next_temporary_variable, w->instr can exceed the reader's index i while
+ * dominating i in the CFG (B0 -> B2 -> B1), and LOAD_INDEXED may hold a
+ * single-def constant TEMP index before cprop runs. */
+UT_TEST(test_slot_const_unrolled_fresh_ssa_temps_and_const_temp_index)
+{
+  setup_tcc_state();
+  ssa_ctx c = ssa_ctx_new_full(4, 10);
+  c.ir->next_parameter = 1;
+  tcc_state->ir = c.ir;
+  int off_t = tcc_ir_frame_alloc(0, 8, -4);
+  IROperand addr_t = irop_make_stackoff(-1, off_t, 0, 0, I32);
+
+  /* B0: t[0] = 77; jump to appended unrolled block B2. */
+  ssa_add_instr(&c, TCCIR_OP_STORE, irop_make_stackoff(-1, off_t, 1, 0, I32),
+                utb_imm(77, I32));
+  int b0_jmp = ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(0, I32), UTB_NONE);
+
+  /* B1 (reader block, lower linear indices than B2):
+   * T3 = #1; T4 = LOAD_INDEXED(addr_t, T3, scale=2); return T4. */
+  int b1_start = c.num_instrs;
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(3, I32), utb_imm(1, I32));
+  int ld_idx = ssa_add_instr4(&c, TCCIR_OP_LOAD_INDEXED, utb_temp(4, I32),
+                              addr_t, utb_temp(3, I32), utb_imm(2, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(4, I32));
+
+  /* B2 (appended unrolled copy, higher linear indices than B1):
+   * T6 = addr_t + #4 (fresh SSA temp >= ir->next_temporary_variable);
+   * *T6 = P0; jump back to B1. */
+  int b2_start = c.num_instrs;
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(6, I32), addr_t, utb_imm(4, I32));
+  ssa_add_instr(&c, TCCIR_OP_STORE, utb_lval(utb_temp(6, I32)), utb_param(0, I32));
+  ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(b1_start, I32), UTB_NONE);
+
+  tcc_ir_set_dest(c.ir, b0_jmp, utb_imm(b2_start, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  c.ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, 8);
+  /* Simulate cfg_edit allocating T3..T6 without bumping ir->next_temporary_variable. */
+  c.ir->next_temporary_variable = 2;
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_slot_const(c.ctx);
+  TccIrOp op_after = utb_op(c.ir, ld_idx);
+  int32_t vr_after = utb_vreg(utb_src1(c.ir, ld_idx));
+
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+
+  UT_ASSERT(changed >= 1);
+  UT_ASSERT_EQ(op_after, TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ(vr_after, utb_vreg(utb_param(0, I32)));
+  return 0;
+}
+
 UT_COVERS("ssa:cmp_loads");
 UT_COVERS("ssa:load_cse");

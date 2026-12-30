@@ -1405,6 +1405,48 @@ UT_TEST(test_fold_zext64_neg_const_zero_extends)
   return 0;
 }
 
+/* Extracting bits disjoint from or contained in a narrow/word BFI forwards
+ * directly to the host word or inserted value via fold_demanded_source. */
+UT_TEST(test_fold_demanded_source_through_bfi_disjoint_and_contained)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/8);
+  IROperand t0_u16 = utb_temp(0, IROP_BTYPE_INT16);
+  t0_u16.is_unsigned = 1;
+  IROperand t2_u16 = utb_temp(2, IROP_BTYPE_INT16);
+  t2_u16.is_unsigned = 1;
+
+  ssa_add_instr(&c, TCCIR_OP_LOAD, t0_u16, utb_lval(utb_param(0, IROP_BTYPE_INT16)));
+  fold_emit_opaque(&c, 1);
+  /* t2(u16) = BFI(t0_u16, t1, lsb=0, width=1); t3(u16) = t2;
+   * t4 = UBFX(t3, lsb=9, width=7) -> UBFX(t0_u16, 9, 7);
+   * t5 = SBFX(t3, lsb=9, width=7) -> SBFX(t0_u16, 9, 7);
+   * t6 = AND(t3, #1)              -> AND(t1, #1). */
+  int ibfi = ssa_add_instr3(&c, TCCIR_OP_BFI, t2_u16, t0_u16, utb_temp(1, I32));
+  c.ir->bfi_params_len = c.num_instrs + 8;
+  c.ir->bfi_params = tcc_mallocz(sizeof(uint16_t) * c.ir->bfi_params_len);
+  c.ir->compact_instructions[ibfi].orig_index = ibfi;
+  c.ir->bfi_params[ibfi] = (uint16_t)(0 | (1 << 8));
+
+  IROperand t3_u16 = utb_temp(3, IROP_BTYPE_INT16);
+  t3_u16.is_unsigned = 1;
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, t3_u16, t2_u16);
+  int iubfx = ssa_add_instr3(&c, TCCIR_OP_UBFX, utb_temp(4, I32), t3_u16,
+                             utb_imm(9 | (7 << 5), I32));
+  int isbfx = ssa_add_instr3(&c, TCCIR_OP_SBFX, utb_temp(5, I32), t3_u16,
+                             utb_imm(9 | (7 << 5), I32));
+  int iand = ssa_add_instr3(&c, TCCIR_OP_AND, utb_temp(6, I32), t3_u16,
+                            utb_imm(1, I32));
+  fold_build_rebuild(&c);
+
+  int ch = ssa_opt_fold(c.ctx);
+  UT_ASSERT(ch >= 3);
+  UT_ASSERT_EQ(IROP_VR(utb_src1(c.ir, iubfx)), IROP_VR(t0_u16));
+  UT_ASSERT_EQ(IROP_VR(utb_src1(c.ir, isbfx)), IROP_VR(t0_u16));
+  UT_ASSERT_EQ(IROP_VR(utb_src1(c.ir, iand)), IROP_VR(utb_temp(1, I32)));
+  ssa_ctx_free(&c);
+  return 0;
+}
+
 /* ========================================================================
  * Suite registration
  * ======================================================================== */

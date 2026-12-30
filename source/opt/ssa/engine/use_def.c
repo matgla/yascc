@@ -196,6 +196,18 @@ static void ssa_opt_build_chains(IRSSAOptCtx *ctx)
   ssa_opt_rebuild_uses(ctx);
 }
 
+static int ssa_opt_needed_vinfo_cap(const TCCIRState *ir, const IRSSAState *ssa)
+{
+  int cap = ir ? ir->next_temporary_variable : 0;
+  if (ssa && ssa->next_ssa_vreg >= 0 &&
+      TCCIR_DECODE_VREG_TYPE(ssa->next_ssa_vreg) == TCCIR_VREG_TYPE_TEMP) {
+    int sp = TCCIR_DECODE_VREG_POSITION(ssa->next_ssa_vreg);
+    if (sp > cap)
+      cap = sp;
+  }
+  return cap > 0 ? cap : 1;
+}
+
 void tcc_ir_ssa_opt_init(IRSSAOptCtx *ctx, TCCIRState *ir,
                          IRSSAState *ssa, IRCFG *cfg)
 {
@@ -203,9 +215,7 @@ void tcc_ir_ssa_opt_init(IRSSAOptCtx *ctx, TCCIRState *ir,
   ctx->ir = ir;
   ctx->ssa = ssa;
   ctx->cfg = cfg;
-  ctx->vinfo_cap = ir->next_temporary_variable;
-  if (ctx->vinfo_cap <= 0)
-    ctx->vinfo_cap = 1;
+  ctx->vinfo_cap = ssa_opt_needed_vinfo_cap(ir, ssa);
   ctx->vinfo = tcc_mallocz(ctx->vinfo_cap * sizeof(IRSSAVregInfo));
   ssa_opt_build_chains(ctx);
 }
@@ -237,7 +247,7 @@ void tcc_ir_ssa_opt_rebuild(IRSSAOptCtx *ctx)
     ctx->vinfo[i].use_count = 0;
   }
 
-  ssa_opt_vinfo_grow(ctx, ctx->ir->next_temporary_variable);
+  ssa_opt_vinfo_grow(ctx, ssa_opt_needed_vinfo_cap(ctx->ir, ctx->ssa));
 
   ssa_opt_build_chains(ctx);
 }

@@ -90,11 +90,17 @@ int ssa_opt_resolve_lea_stackloc_ex(IRSSAOptCtx *ctx, int32_t vr, int32_t *out_b
     if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB) {
       IROperand src1 = tcc_ir_op_get_src1(ir, dq);
       if (!src1.is_lval && tcc_ir_op_src2_is_imm(ir, dq)) {
+        int delta = tcc_ir_op_src2_imm32(ir, dq);
+        /* wraparound add/subtract (delta may be INT_MIN): unsigned, no UB */
+        int next_acc = (int)((unsigned)acc + ((dq->op == TCCIR_OP_ADD) ? (unsigned)delta : 0u - (unsigned)delta));
+        if (src1.tag == IROP_TAG_STACKOFF && !irop_is_llocal(src1)) {
+          if (out_base_var)
+            *out_base_var = irop_get_vreg(src1);
+          return irop_get_stack_offset(src1) + next_acc;
+        }
         int32_t s1vr = irop_get_vreg(src1);
         if (s1vr >= 0) {
-          int delta = tcc_ir_op_src2_imm32(ir, dq);
-          /* wraparound add/subtract (delta may be INT_MIN): unsigned, no UB */
-          acc = (int)((unsigned)acc + ((dq->op == TCCIR_OP_ADD) ? (unsigned)delta : 0u - (unsigned)delta));
+          acc = next_acc;
           vr = s1vr;
           continue;
         }
