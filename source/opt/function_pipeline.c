@@ -475,8 +475,30 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
     TCC_PASS_TIMED(did_reroll, "ssa:reroll", ssa_opt_reroll(ectx));
   }
   DUMP_IR_AFTER_PASS(ir, "ssa:reroll");
+  int did_pu = 0;
+  if (TCC_OPT(tcc_state, opt_loop_unroll) && TCC_OPT(tcc_state, opt_unroll_loops) &&
+      TCC_OPT(tcc_state, optimize) >= 2 && !TCC_OPT(tcc_state, optimize_size) &&
+      !tcc_ir_opt_pass_disabled("ssa:loop_unroll_partial")) {
+    TCC_PASS_TIMED(did_pu, "ssa:loop_unroll_partial", ssa_opt_loop_unroll_partial(ectx));
+    if (did_pu > 0) {
+      if (TCC_OPT(tcc_state, opt_const_prop)) {
+        if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
+          ssa_opt_cprop(ectx);
+        if (!tcc_ir_opt_pass_disabled("ssa:fold"))
+          ssa_opt_fold(ectx);
+        if (!tcc_ir_opt_pass_disabled("ssa:phi_simplify"))
+          ssa_opt_phi_simplify(ectx);
+        if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
+          ssa_opt_cprop(ectx);
+      }
+      ssa_opt_dce_light(ectx);
+      if (!ssa_opt_refresh_cfg(ectx))
+        tcc_ir_ssa_opt_rebuild(ectx);
+    }
+  }
+  DUMP_IR_AFTER_PASS(ir, "ssa:loop_unroll_partial");
   if ((did_rotate || did_unroll || did_licm > 0 || did_ivsr > 0 ||
-       did_lge > 0 || did_fie > 0 || did_reroll > 0) && !key)
+       did_lge > 0 || did_fie > 0 || did_reroll > 0 || did_pu > 0) && !key)
     ssa_opt_lay_out_ssa(ectx);
   IRCFG *cfg = ectx->cfg;
   IRSSAState *ssa = ectx->ssa;
@@ -857,11 +879,6 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
     (void)vz_ch;
   }
 #endif
-
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:loop_unroll_partial",
-                TCC_OPT(tcc_state, opt_loop_unroll) && TCC_OPT(tcc_state, opt_unroll_loops) &&
-                    TCC_OPT(tcc_state, optimize) >= 2 && !TCC_OPT(tcc_state, optimize_size),
-                ssa_opt_loop_unroll_partial(ir));
 
   if (tcc_state && TCC_OPT(tcc_state, opt_dce) && !tcc_ir_opt_pass_disabled("dce"))
     tcc_ir_opt_dce(ir);

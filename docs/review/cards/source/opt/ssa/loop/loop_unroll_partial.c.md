@@ -101,50 +101,6 @@ NOTHING.
   body instructions makes such a loop hard to write.
 - I read the whole of `loop_unroll_partial.c`; nothing in `pu_rewrite` was skipped.
 
-## `pu_biv_read`
-
-- hash: efa55c2abd
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Returns operand O read OFF further on in the BIV's progression: O itself for off 0, else emits `t <- iv + #off` and returns O renamed to t (a value read keeps its signedness, a deref keeps its lval flags).
-
-**Needs.**  1. off is the true distance (c*step, plus step after the def) in the iv's units.
-2. The iv register still holds the trip-group's starting value where the ADD is emitted (the iv bump is emitted after all copies).
-3. The temp's btype is the iv's, which equals O's for a value read; a deref keeps its own pointee btype.
-4. The off fits the int32 immediate and the slot estimate covers the extra ADD.
-
-**Checked by.**  1. pu_emit_copy line 819: off = c*step + (i>def ? step : 0), the caller skips off 0.
-2. pu_emit_copy: the iv bump is emitted at 990-991 after all copies; pu_scan_body 404-410 rejects a second def or a write of the BIV.
-3. pu_match_biv 267 / pu_scan_body 408 (a BIV operand is a vreg value or an lval vreg); a value read of the iv has the iv's btype.
-4. |step| <= PU_MAX_STEP (pu_match 636), k <= 4, so off fits; pu_slot_estimate counts every BIV read, folded or not.
-
-**Tried.**  Programs a1-a3 (indexed int/short/char arrays, narrow ivs, pointer ivs, count-down, `*d++ = *s++`) ran the ADD path (lines 776-782): same. Lines 784-785 (deref read of a BIV by a non-foldable op) never ran; line 775 is dead because the caller already skips off 0.
-
-**Open.**  Whether any shape reaches 784-785 (an lval BIV operand in an op that is neither ASSIGN/LOAD nor imm ADD/SUB); the `irop_set_vreg` keeps the other operand fields (offset, sym) unchanged.
-
-## `pu_slot_estimate`
-
-- hash: 78e22f5715
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Returns the number of NOP slots the rewrite reserves in front of the loop: 9 + k*(ncopy+BIV reads) + nbiv + 4 (+4 non-legacy).
-
-**Needs.**  1. Never smaller than what pu_rewrite emits (else pu_emit ICEs, a crash not a miscompile).
-2. Slot reading uses the same operand mask as the copy.
-
-**Checked by.**  1. Over-counts: reads includes skipped chain instructions and folded reads, ncopy excludes skipped; fixed 9 and 4+4 cover the prologue/tail (~9 and ~4-8) -- by inspection only, pu_emit's ICE at 739 is the backstop.
-2. Same pu_slots as pu_emit_copy.
-
-**Tried.**  Programs a1-a3 ran all 10 lines, no ICE. The prologue/tail bound was counted by hand against pu_rewrite 944-1025 and pu_test_exit (not in this group).
-
-**Open.**  pu_test_exit's size (non-legacy tail and prologue both use it) was not counted; a pre-test part with many instructions could exceed the +4+4 only if it emits copies of the pre part.
-
 ## `pu_try`
 
 - hash: 7619db8c94
@@ -274,26 +230,6 @@ NOTHING.
 **Tried.**  nothing (trivial)
 
 **Open.**  nothing
-
-## `pu_temps_local`
-
-- hash: 5ac95f35cc
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  True when no instruction outside the loop names a TEMP defined in the loop body.
-
-**Needs.**  1. Every instruction outside [start,end] is scanned, including all four operand slots.
-2. Inside the loop only the exit test may read a body TEMP.
-
-**Checked by.**  1. loop 456-468 over all instructions with pu_slots (slot3 included).
-2. Inside readers: pu_scan_body (live-in check) and pu_chain_skips; the cmp operand is an alias by pu_ctl_operand.
-
-**Tried.**  a switch-entry loop and plain loops; same.
-
-**Open.**  A TEMP read after the loop through a jump-table entry is still an instruction in the scan; the pool slots of NOPs are skipped (line 461), which is safe.
 
 ## `pu_same_operand`
 
@@ -427,60 +363,6 @@ NOTHING.
 
 **Open.**  nothing
 
-## `pu_emit`
-
-- hash: 549f23f130
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Writes one instruction into the next free NOP slot of the preheader area, ICE when the estimate was too small.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  none needed
-
-**Tried.**  nothing (trivial)
-
-**Open.**  nothing
-
-## `pu_temp`
-
-- hash: fe22b75270
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Allocates a fresh TEMP vreg and returns it as an operand of the given type.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  none needed
-
-**Tried.**  nothing (trivial)
-
-**Open.**  nothing
-
-## `pu_jumpif`
-
-- hash: afe097f0a7
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Emits a JUMPIF with target and condition.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  none needed
-
-**Tried.**  nothing (trivial)
-
-**Open.**  nothing
-
 ## `pu_test_exit`
 
 - hash: b0295e755e
@@ -512,42 +394,6 @@ NOTHING.
 **Says.**  Builds an int32 immediate operand of type bt from v.
 
 **Needs.**  none beyond the types (only caller: TEST_ZERO, v=0).
-
-**Checked by.**  n/a (trivial)
-
-**Tried.**  nothing needed.
-
-**Open.**  nothing.
-
-## `pu_next_real`
-
-- hash: 9fcb8d8a48
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  First non-NOP index >= i, up to end+1.
-
-**Needs.**  none beyond the types.
-
-**Checked by.**  n/a (trivial)
-
-**Tried.**  nothing needed.
-
-**Open.**  nothing.
-
-## `pu_prev_real`
-
-- hash: b32ef7dd30
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Last non-NOP index <= i, down to start-1.
-
-**Needs.**  none beyond the types.
 
 **Checked by.**  n/a (trivial)
 
@@ -645,46 +491,6 @@ NOTHING.
 
 **Open.**  nothing.
 
-## `pu_defs_in`
-
-- hash: 2b9deacc44
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Counts defining instructions of vr in [lo,hi], sets *last.
-
-**Needs.**
-1. every def of vr appears as slot-0 dest of an op with has_dest
-2. a dest that only reads (lvalue store through vreg) is not counted
-
-**Checked by.**
-1. lines 174-177 (only slot 0 is a dest; ops with a second dest do not exist, UMULL/SMULL carry a 64-bit dest, SLOT3 is an accumulator)
-2. irop_dest_defines_vreg line 177
-
-**Tried.**  p1-p3 shapes; counts of 1 and >1 both ran. No difference.
-
-**Open.**  Inline asm outputs not examined.
-
-## `pu_ctl_insn`
-
-- hash: f1d0a54e14
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  True for the loop's exit CMP/JUMPIF when the loop is top-tested.
-
-**Needs.**  none beyond the types.
-
-**Checked by.**  n/a (trivial)
-
-**Tried.**  nothing needed.
-
-**Open.**  nothing.
-
 ## `pu_biv_var_ok`
 
 - hash: c96070e9cf
@@ -708,30 +514,6 @@ NOTHING.
 **Tried.**  p3 h1/h2/h3: &i taken, written through pointer in loop; rejected, outputs agree.
 
 **Open.**  Address escaping without a LEA (e.g. nested-function frame) not examined.
-
-## `pu_copy_of`
-
-- hash: 6b2d674ad5
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Says TEMP t is a single `t <- v` copy before index hi in the body.
-
-**Needs.**
-1. t TEMP with exactly one def in the loop
-2. def precedes hi and is in the body, not the control insn
-3. src is a value of v with equal btype
-
-**Checked by.**
-1. 206
-2. 207
-3. 210-214
-
-**Tried.**  p2 g1/g2/g3 exercised it (all lines ran), no diff.
-
-**Open.**  Whether v is redefined between copy and add: relies on v having one def (pu_match_biv:246).
 
 ## `pu_step_add`
 

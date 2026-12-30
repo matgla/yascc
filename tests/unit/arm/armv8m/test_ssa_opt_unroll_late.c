@@ -284,7 +284,282 @@ UT_TEST(test_ssa_reroll_negative_cases)
     UT_ASSERT_EQ(ssa_opt_reroll(ctx), 0);
     ult_free_ctx(ctx, ir);
   }
+
+  /* (4) >= 12-instruction void function without RETURNVOID and no rerollable run
+   * must NOT append a spurious `JMP to 0` self-loop at the epilogue! */
+  {
+    TCCIRState *ir = utb_new();
+    ir->next_temporary_variable = 16;
+
+    for (int k = 0; k < 7; k++) {
+      ult_add_raw(ir, TCCIR_OP_ADD, ult_tmp(k), utb_param(0, I32), ult_imm(k * 4 + 4));
+      IROperand td = ult_tmp(k);
+      td.is_lval = 1;
+      ult_add_raw(ir, TCCIR_OP_STORE, td, ult_imm(k + 1), IROP_NONE);
+    }
+    int orig_n = ir->next_instruction_index;
+
+    IRCFG *cfg = tcc_ir_cfg_build(ir);
+    IRSSAState *ssa = tcc_mallocz(sizeof(IRSSAState));
+    ssa->cfg = cfg;
+    ssa->block_phis = tcc_mallocz(cfg->num_blocks * sizeof(IRPhiNode *));
+    ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+
+    IRSSAOptCtx *ctx = ult_make_ctx(ir, ssa, cfg);
+    UT_ASSERT_EQ(ssa_opt_reroll(ctx), 0);
+    UT_ASSERT_EQ(ir->next_instruction_index, orig_n);
+    ult_free_ctx(ctx, ir);
+  }
+  return 0;
+}
+
+#define UT_GE 0x9d
+
+/* Multi-block rotated SSA-PHI loop (`up_lt` in 960_loop_unroll_partial.c):
+ * B0 (guard) -> B1 (header: i_phi, s_phi) -> B2 (body: s += i * 3) ->
+ * B3 (latch: i_next = i + 1; CMP i_next, n; JUMPIF <S -> B1) -> B4 (exit PHI).
+ * Partial unroller emits 2x unrolled body + remainder loop and preserves SSA. */
+UT_TEST(test_ssa_unroll_partial_rotated_ssa_phi_loop)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 16;
+
+  /* B0 [0..3]: t0 = 0; t1 = param0; CMP t1, param1; JUMPIF >=S -> 11 (B4)
+   * B1 [4..4] (header): t2 = phi(B0:t1, B3:t6); t3 = phi(B0:t0, B3:t5); JUMP -> 5
+   * B2 [5..7] (body):   t4 = t2 * 3; t5 = t3 + t4; JUMP -> 8
+   * B3 [8..10] (latch): t6 = t2 + 1; CMP t6, param1; JUMPIF <S -> 4
+   * B4 [11..11] (exit): t7 = phi(B0:t0, B3:t5); RETURNVALUE t7 */
+  ult_add_raw(ir, TCCIR_OP_ASSIGN, ult_tmp(0), ult_imm(0), IROP_NONE);        /* 0 */
+  ult_add_raw(ir, TCCIR_OP_ASSIGN, ult_tmp(1), utb_param(0, I32), IROP_NONE); /* 1 */
+  ult_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, ult_tmp(1), utb_param(1, I32));    /* 2 */
+  ult_add_raw(ir, TCCIR_OP_JUMPIF, ult_imm(11), ult_imm(UT_GE), IROP_NONE);   /* 3 */
+  ult_add_raw(ir, TCCIR_OP_JUMP, ult_imm(5), IROP_NONE, IROP_NONE);           /* 4 */
+  ult_add_raw(ir, TCCIR_OP_MUL, ult_tmp(4), ult_tmp(2), ult_imm(3));          /* 5 */
+  ult_add_raw(ir, TCCIR_OP_ADD, ult_tmp(5), ult_tmp(3), ult_tmp(4));          /* 6 */
+  ult_add_raw(ir, TCCIR_OP_JUMP, ult_imm(8), IROP_NONE, IROP_NONE);           /* 7 */
+  ult_add_raw(ir, TCCIR_OP_ADD, ult_tmp(6), ult_tmp(2), ult_imm(1));          /* 8 */
+  ult_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, ult_tmp(6), utb_param(1, I32));    /* 9 */
+  ult_add_raw(ir, TCCIR_OP_JUMPIF, ult_imm(4), ult_imm(UT_LT), IROP_NONE);    /* 10 */
+  ult_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, ult_tmp(7), IROP_NONE);    /* 11 */
+  ir->compact_instructions[4].is_jump_target = 1;
+  ir->compact_instructions[5].is_jump_target = 1;
+  ir->compact_instructions[8].is_jump_target = 1;
+  ir->compact_instructions[11].is_jump_target = 1;
+
+  IRCFG *cfg = tcc_ir_cfg_build(ir);
+  IRSSAState *ssa = tcc_mallocz(sizeof(IRSSAState));
+  ssa->cfg = cfg;
+  ssa->block_phis = tcc_mallocz(cfg->num_blocks * sizeof(IRPhiNode *));
+  ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+  int h_b = cfg->instr_to_block[4];
+  int l_b = cfg->instr_to_block[8];
+  int e_b = cfg->instr_to_block[11];
+  int hpreds[2] = {0, l_b};
+  int32_t vi[2] = {ult_tvr(1), ult_tvr(6)};
+  int32_t vs[2] = {ult_tvr(0), ult_tvr(5)};
+  ult_add_phi(ssa, h_b, ult_tvr(2), I32, 0, vi, hpreds, 2);
+  ult_add_phi(ssa, h_b, ult_tvr(3), I32, 0, vs, hpreds, 2);
+  int epreds[2] = {0, l_b};
+  int32_t ve[2] = {ult_tvr(0), ult_tvr(5)};
+  ult_add_phi(ssa, e_b, ult_tvr(7), I32, 0, ve, epreds, 2);
+
+  IRSSAOptCtx *ctx = ult_make_ctx(ir, ssa, cfg);
+  int ch = ssa_opt_loop_unroll_partial(ctx);
+  UT_ASSERT_EQ(ch, 1);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+
+  int muls = 0, no_unroll_jifs = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    if (ir->compact_instructions[i].op == TCCIR_OP_MUL)
+      muls++;
+    if (ir->compact_instructions[i].op == TCCIR_OP_JUMPIF && ir->compact_instructions[i].no_unroll)
+      no_unroll_jifs++;
+  }
+  UT_ASSERT_EQ(muls, 3); /* 2 in unrolled loop + 1 in remainder loop */
+  UT_ASSERT_EQ(no_unroll_jifs, 2);
+
+  ult_free_ctx(ctx, ir);
+  return 0;
+}
+
+/* Unguarded bottom-tested countdown loop (`do { s += *p++; } while (--n); return s;`,
+ * `do_pre` in 963_unroll_countdown.c): `exit_b` originally has sole pred `latch`
+ * and `RETURNVALUE` reads body-defined `t_s_next` directly without a PHI.
+ * Partial unroller must repair `exit_b` with an exit PHI! */
+UT_TEST(test_ssa_unroll_partial_bottom_live_out_repairs_exit_phi)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 16;
+  IROperand p0 = utb_param(0, I32);
+  IROperand p1 = utb_param(1, I32);
+  IROperand t1_deref = ult_tmp(1);
+  t1_deref.is_lval = 1;
+
+  /* B0 [0..0]: t0 = 0
+   * B1 [1..8] (loop): t_s = phi(B0:t0, B1:t4);
+   *                   t1 = P0; t2 = t1 + 4; P0 = t2; t4 = t_s + *t1;
+   *                   t5 = P1 + (-1); P1 = t5; TEST_ZERO t5; JUMPIF != -> 1
+   * B2 [9..9] (exit): RETURNVALUE t4 */
+  ult_add_raw(ir, TCCIR_OP_ASSIGN, ult_tmp(0), ult_imm(0), IROP_NONE);        /* 0 */
+  ult_add_raw(ir, TCCIR_OP_ASSIGN, ult_tmp(1), p0, IROP_NONE);                /* 1 */
+  ult_add_raw(ir, TCCIR_OP_ADD, ult_tmp(2), ult_tmp(1), ult_imm(4));          /* 2 */
+  ult_add_raw(ir, TCCIR_OP_STORE, p0, ult_tmp(2), IROP_NONE);                 /* 3 */
+  ult_add_raw(ir, TCCIR_OP_ADD, ult_tmp(4), ult_tmp(3), t1_deref);            /* 4 */
+  ult_add_raw(ir, TCCIR_OP_ADD, ult_tmp(5), p1, ult_imm(-1));                 /* 5 */
+  ult_add_raw(ir, TCCIR_OP_STORE, p1, ult_tmp(5), IROP_NONE);                 /* 6 */
+  ult_add_raw(ir, TCCIR_OP_TEST_ZERO, IROP_NONE, ult_tmp(5), IROP_NONE);      /* 7 */
+  ult_add_raw(ir, TCCIR_OP_JUMPIF, ult_imm(1), ult_imm(UT_NE), IROP_NONE);    /* 8 */
+  ult_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, ult_tmp(4), IROP_NONE);    /* 9 */
+  ir->compact_instructions[1].is_jump_target = 1;
+
+  IRCFG *cfg = tcc_ir_cfg_build(ir);
+  IRSSAState *ssa = tcc_mallocz(sizeof(IRSSAState));
+  ssa->cfg = cfg;
+  ssa->block_phis = tcc_mallocz(cfg->num_blocks * sizeof(IRPhiNode *));
+  ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+  int preds[2] = {0, 1};
+  int32_t vrs[2] = {ult_tvr(0), ult_tvr(4)};
+  ult_add_phi(ssa, 1, ult_tvr(3), I32, 0, vrs, preds, 2);
+
+  IRSSAOptCtx *ctx = ult_make_ctx(ir, ssa, cfg);
+  UT_ASSERT_EQ(ssa_opt_loop_unroll_partial(ctx), 1);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  int exit_b = ctx->cfg->instr_to_block[9];
+  UT_ASSERT(ctx->ssa->block_phis[exit_b] != NULL);
+
+  ult_free_ctx(ctx, ir);
+  return 0;
+}
+
+/* Entry-header (`header == 0`) top-tested pointer-copy loop (`copy_ne` in
+ * 964_unroll_pointer_walk.c: `while (s != e) *d++ = *s++;`): opens a preheader
+ * before block 0, unrolls 2x with free BIV copies, and passes `ssa_edit_check`. */
+UT_TEST(test_ssa_unroll_partial_entry_header_param_ptr_copy)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 16;
+  IROperand p0 = utb_param(0, I32);
+  IROperand p1 = utb_param(1, I32);
+  IROperand p2 = utb_param(2, I32);
+  IROperand t0_deref = ult_tmp(0);
+  t0_deref.is_lval = 1;
+  IROperand t2_deref = ult_tmp(2);
+  t2_deref.is_lval = 1;
+
+  ult_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, p1, p2);                           /* 0 */
+  ult_add_raw(ir, TCCIR_OP_JUMPIF, ult_imm(11), ult_imm(UT_EQ), IROP_NONE);   /* 1 */
+  ult_add_raw(ir, TCCIR_OP_ASSIGN, ult_tmp(0), p0, IROP_NONE);                /* 2 */
+  ult_add_raw(ir, TCCIR_OP_ADD, ult_tmp(1), ult_tmp(0), ult_imm(4));          /* 3 */
+  ult_add_raw(ir, TCCIR_OP_STORE, p0, ult_tmp(1), IROP_NONE);                 /* 4 */
+  ult_add_raw(ir, TCCIR_OP_ASSIGN, ult_tmp(2), p1, IROP_NONE);                /* 5 */
+  ult_add_raw(ir, TCCIR_OP_ADD, ult_tmp(3), ult_tmp(2), ult_imm(4));          /* 6 */
+  ult_add_raw(ir, TCCIR_OP_STORE, p1, ult_tmp(3), IROP_NONE);                 /* 7 */
+  ult_add_raw(ir, TCCIR_OP_LOAD, ult_tmp(4), t2_deref, IROP_NONE);            /* 8 */
+  ult_add_raw(ir, TCCIR_OP_STORE, t0_deref, ult_tmp(4), IROP_NONE);           /* 9 */
+  ult_add_raw(ir, TCCIR_OP_JUMP, ult_imm(0), IROP_NONE, IROP_NONE);           /* 10 */
+  ult_add_raw(ir, TCCIR_OP_RETURNVOID, IROP_NONE, IROP_NONE, IROP_NONE);      /* 11 */
+  ir->compact_instructions[0].is_jump_target = 1;
+  ir->compact_instructions[11].is_jump_target = 1;
+
+  IRCFG *cfg = tcc_ir_cfg_build(ir);
+  IRSSAState *ssa = tcc_mallocz(sizeof(IRSSAState));
+  ssa->cfg = cfg;
+  ssa->block_phis = tcc_mallocz(cfg->num_blocks * sizeof(IRPhiNode *));
+  ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+
+  IRSSAOptCtx *ctx = ult_make_ctx(ir, ssa, cfg);
+  UT_ASSERT_EQ(ssa_opt_loop_unroll_partial(ctx), 1);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+
+  ult_free_ctx(ctx, ir);
+  return 0;
+}
+
+/* Top-tested pointer walk with a live-out header PHI and no pre-existing exit PHI
+ * (`walk_lt` in 964_unroll_pointer_walk.c: `int s = 0; for (; p < e; p++) s += *p; return s;`):
+ * the 0-trip preheader branch to `exit_b` must repair `RETURNVALUE s_phi` via an exit PHI! */
+UT_TEST(test_ssa_unroll_partial_top_live_out_header_phi_repairs_exit)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 16;
+  IROperand p0 = utb_param(0, I32);
+  p0.is_unsigned = 1;
+  IROperand p1 = utb_param(1, I32);
+  p1.is_unsigned = 1;
+  IROperand p0_deref = utb_param(0, I32);
+  p0_deref.is_lval = 1;
+
+  /* B0 [0..0]: t0 = 0
+   * B1 [1..2] (header): t_s = phi(B0:t0, B2:t2); CMP P0, P1; JUMPIF >=U -> 8
+   * B2 [3..7] (latch):  t1 = *P0; t2 = t_s + t1; t3 = P0 + 4; P0 = t3; JUMP -> 1
+   * B3 [8..8] (exit):   RETURNVALUE t_s */
+  ult_add_raw(ir, TCCIR_OP_ASSIGN, ult_tmp(0), ult_imm(0), IROP_NONE);        /* 0 */
+  ult_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, p0, p1);                           /* 1 */
+  ult_add_raw(ir, TCCIR_OP_JUMPIF, ult_imm(8), ult_imm(0x93 /* TOK_UGE */), IROP_NONE); /* 2 */
+  ult_add_raw(ir, TCCIR_OP_LOAD, ult_tmp(1), p0_deref, IROP_NONE);            /* 3 */
+  ult_add_raw(ir, TCCIR_OP_ADD, ult_tmp(2), ult_tmp(4), ult_tmp(1));          /* 4 */
+  ult_add_raw(ir, TCCIR_OP_ADD, ult_tmp(3), p0, ult_imm(4));                  /* 5 */
+  ult_add_raw(ir, TCCIR_OP_STORE, p0, ult_tmp(3), IROP_NONE);                 /* 6 */
+  ult_add_raw(ir, TCCIR_OP_JUMP, ult_imm(1), IROP_NONE, IROP_NONE);           /* 7 */
+  ult_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, ult_tmp(4), IROP_NONE);    /* 8 */
+  ir->compact_instructions[1].is_jump_target = 1;
+  ir->compact_instructions[8].is_jump_target = 1;
+
+  IRCFG *cfg = tcc_ir_cfg_build(ir);
+  IRSSAState *ssa = tcc_mallocz(sizeof(IRSSAState));
+  ssa->cfg = cfg;
+  ssa->block_phis = tcc_mallocz(cfg->num_blocks * sizeof(IRPhiNode *));
+  ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+  int preds[2] = {0, 2};
+  int32_t vrs[2] = {ult_tvr(0), ult_tvr(2)};
+  ult_add_phi(ssa, 1, ult_tvr(4), I32, 0, vrs, preds, 2);
+
+  IRSSAOptCtx *ctx = ult_make_ctx(ir, ssa, cfg);
+  UT_ASSERT_EQ(ssa_opt_loop_unroll_partial(ctx), 1);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+  int exit_b = ctx->cfg->instr_to_block[8];
+  UT_ASSERT(ctx->ssa->block_phis[exit_b] != NULL);
+
+  ult_free_ctx(ctx, ir);
+  return 0;
+}
+
+/* Negative cases for ssa_opt_loop_unroll_partial:
+ * (1) non-power-of-two step (`i += 3`) -> declines;
+ * (2) `.no_unroll = 1` on back-edge -> declines. */
+UT_TEST(test_ssa_unroll_partial_negative_cases)
+{
+  for (int mode = 0; mode < 2; mode++) {
+    TCCIRState *ir = utb_new();
+    ir->next_temporary_variable = 12;
+
+    ult_add_raw(ir, TCCIR_OP_ASSIGN, ult_tmp(0), ult_imm(0), IROP_NONE);        /* 0 */
+    ult_add_raw(ir, TCCIR_OP_ADD, ult_tmp(3), ult_tmp(2), ult_tmp(1));          /* 1 */
+    ult_add_raw(ir, TCCIR_OP_ADD, ult_tmp(4), ult_tmp(1), ult_imm(mode == 0 ? 3 : 1)); /* 2 */
+    ult_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, ult_tmp(4), utb_param(0, I32));    /* 3 */
+    ult_add_raw(ir, TCCIR_OP_JUMPIF, ult_imm(1), ult_imm(UT_LT), IROP_NONE);    /* 4 */
+    ult_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, ult_tmp(3), IROP_NONE);    /* 5 */
+    ir->compact_instructions[1].is_jump_target = 1;
+    if (mode == 1)
+      ir->compact_instructions[4].no_unroll = 1;
+
+    IRCFG *cfg = tcc_ir_cfg_build(ir);
+    IRSSAState *ssa = tcc_mallocz(sizeof(IRSSAState));
+    ssa->cfg = cfg;
+    ssa->block_phis = tcc_mallocz(cfg->num_blocks * sizeof(IRPhiNode *));
+    ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+    int preds[2] = {0, 1};
+    int32_t vi[2] = {ult_tvr(0), ult_tvr(4)};
+    int32_t vs[2] = {ult_tvr(0), ult_tvr(3)};
+    ult_add_phi(ssa, 1, ult_tvr(1), I32, 0, vi, preds, 2);
+    ult_add_phi(ssa, 1, ult_tvr(2), I32, 0, vs, preds, 2);
+
+    IRSSAOptCtx *ctx = ult_make_ctx(ir, ssa, cfg);
+    UT_ASSERT_EQ(ssa_opt_loop_unroll_partial(ctx), 0);
+    ult_free_ctx(ctx, ir);
+  }
   return 0;
 }
 
 UT_COVERS("ssa_opt_reroll");
+UT_COVERS("ssa_opt_loop_unroll_partial");

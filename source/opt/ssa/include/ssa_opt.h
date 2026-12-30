@@ -189,9 +189,14 @@ int  ssa_edit_guard_preheader(IRSSAOptCtx *ctx, int open_ph, int actual_hdr,
 #endif
 int32_t ssa_edit_alloc_temp(IRSSAOptCtx *ctx, int32_t like_vreg);
 int  ssa_edit_jump(IRSSAOptCtx *ctx, int to);
+int  ssa_edit_jumpif(IRSSAOptCtx *ctx, int cond, int to);
+void ssa_edit_set_block_after(IRSSAOptCtx *ctx, int blk, int after);
 int  ssa_edit_copy_block(IRSSAOptCtx *ctx, int b, int after, int32_t *map, int map_n);
 int  ssa_edit_copy_block_chain(IRSSAOptCtx *ctx, const int *blocks, int nblocks,
                                int after, int32_t *map, int map_n);
+int  ssa_edit_copy_block_body(IRSSAOptCtx *ctx, int dst_blk,
+                              const int *blocks, int nblocks,
+                              int32_t *map, int map_n);
 int  ssa_edit_copy_block_chain_into(IRSSAOptCtx *ctx, int dst_blk,
                                     const int *blocks, int nblocks,
                                     int32_t *map, int map_n);
@@ -210,6 +215,7 @@ int  ssa_edit_open_before_term(IRSSAOptCtx *ctx, int blk, int *out_tail_blk,
                                int *remap_idxs, int nremap);
 int  ssa_edit_add_phi2(IRSSAOptCtx *ctx, int blk, int32_t dest_vr, int btype,
                        int is_unsigned, int pred0, int32_t vr0, int pred1, int32_t vr1);
+int  ssa_edit_add_phi_operand(IRSSAOptCtx *ctx, int blk, int32_t dest_vr, int pred, int32_t vreg);
 void ssa_edit_remove_phi(IRSSAOptCtx *ctx, int blk, int32_t dest_vr);
 int  ssa_edit_reroll_run(IRSSAOptCtx *ctx, int blk, int run_first,
                          int iter0_end, int run_end, int count);
@@ -314,8 +320,9 @@ int ssa_opt_loop_unroll_midexit(struct TCCIRState *ir);
  * the innermost loops of a nest go first, the next round folds the copies. */
 int ssa_opt_early_unroll(struct TCCIRState *ir);
 int ssa_opt_early_unroll_ssa(IRSSAOptCtx *ctx);
-/* Partial unrolling of counted loops with a runtime trip count (ssa:loop_unroll_partial). */
-int ssa_opt_loop_unroll_partial(struct TCCIRState *ir);
+/* Partial unrolling of counted loops with a runtime trip count in SSA form
+ * (ssa:loop_unroll_partial, source/opt/ssa/loop/loop_unroll_partial.c). */
+int ssa_opt_loop_unroll_partial(IRSSAOptCtx *ctx);
 /* Combine OR-chains of consecutive zero-extended byte loads into one halfword/word load. */
 int ssa_opt_load_combine(IRSSAOptCtx *ctx);
 /* A load folded into an arithmetic operand through `base + (i << s)` /

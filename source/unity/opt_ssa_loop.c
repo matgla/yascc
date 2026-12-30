@@ -75,7 +75,9 @@
 #undef PU_FREE_BIV_COPIES
 #undef PU_MAX_BIV
 #undef PU_MAX_BODY
+#undef PU_MAX_CHAIN
 #undef PU_MAX_LIVE_IN
+#undef PU_MAX_PHIS
 #undef PU_MAX_SPAN
 #undef PU_MAX_STEP
 #undef PU_MAX_TEMPS
@@ -85,6 +87,7 @@
 #undef REROLL_MAX_ROUNDS
 #undef REROLL_MIN_PERIOD
 #undef REROLL_MIN_REPEATS
+#undef RR_HT_ADD
 #undef USING_GLOBALS
 #include "../opt/ssa/loop/rotate.c"
 #undef SSA_ROTATE_MAX_BODY_INS

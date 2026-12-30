@@ -32,7 +32,6 @@ CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "un
 FLAT_MIDDLE = set("""
 ssa:cfg_cleanup
 ssa:stack_addr_simplify
-ssa:loop_unroll_partial
 """.split())
 
 # instructions in the innermost loop at -O2, and jumps among them (one: the test is at the bottom, two: at the top, or an

@@ -420,8 +420,26 @@ static int reroll_run_is_safe(IRSSAOptCtx *ctx, const int *live, int nlive,
   vrset_init(&defs);
   collect_body_defs_live(ir, live, pos, P, &defs);
 
-  /* Non-TEMP vregs (VAR/PARAM) defined in iteration 0 must map to themselves
-   * in every iteration 1..N-1 so one body updates the same storage N times. */
+  /* Non-TEMP vregs (VAR/PARAM) defined in iteration 0 either map to themselves
+   * in every iteration (an accumulator updated N times in place), or are
+   * iteration-private locals (e.g. `{ int i = 1; cleanup(&i); }` in 101_cleanup)
+   * that must have zero references anywhere outside [run_lo, run_hi]. */
+  unsigned ht_size = 64;
+  while (ht_size < (unsigned)(P * N) * 2u)
+    ht_size <<= 1;
+  int32_t *ht = NULL;
+  int has_renamed_non_temp = 0;
+#define RR_HT_ADD(val) do { \
+    if (!ht) { \
+      ht = tcc_malloc((size_t)ht_size * sizeof(int32_t)); \
+      for (unsigned _j = 0; _j < ht_size; _j++) ht[_j] = -1; \
+    } \
+    unsigned _h = (((uint32_t)(val) * 2654435761u) & (ht_size - 1)); \
+    while (ht[_h] >= 0 && ht[_h] != (val)) _h = (_h + 1) & (ht_size - 1); \
+    ht[_h] = (val); \
+    has_renamed_non_temp = 1; \
+  } while (0)
+
   VregRenameMap map;
   vrmap_init(&map);
   int ok = 1;
@@ -433,13 +451,52 @@ static int reroll_run_is_safe(IRSSAOptCtx *ctx, const int *live, int nlive,
     for (int m = 0; m < map.count; m++) {
       if (TCCIR_DECODE_VREG_TYPE(map.src[m]) != TCCIR_VREG_TYPE_TEMP &&
           map.src[m] != map.dst[m]) {
-        ok = 0;
-        break;
+        if (TCCIR_DECODE_VREG_TYPE(map.src[m]) != TCCIR_VREG_TYPE_VAR ||
+            TCCIR_DECODE_VREG_TYPE(map.dst[m]) != TCCIR_VREG_TYPE_VAR) {
+          ok = 0;
+          break;
+        }
+        RR_HT_ADD(map.src[m]);
+        RR_HT_ADD(map.dst[m]);
       }
     }
   }
   vrmap_free(&map);
   vrset_free(&defs);
+#undef RR_HT_ADD
+
+  if (ok && has_renamed_non_temp) {
+    for (int i = 0; i < ir->next_instruction_index && ok; i++) {
+      if (i >= run_lo && i <= run_hi)
+        continue;
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (q->op == TCCIR_OP_NOP)
+        continue;
+      IROperand ops[4];
+      int nops = 0;
+      if (irop_config[q->op].has_dest)
+        ops[nops++] = tcc_ir_op_get_dest(ir, q);
+      if (irop_config[q->op].has_src1)
+        ops[nops++] = tcc_ir_op_get_src1(ir, q);
+      if (irop_config[q->op].has_src2)
+        ops[nops++] = tcc_ir_op_get_src2(ir, q);
+      if (ir_op_has(q->op, IROP_A_SLOT3))
+        ops[nops++] = ir->iroperand_pool[q->operand_base + 3];
+      for (int s = 0; s < nops; s++) {
+        int32_t v = irop_get_vreg(ops[s]);
+        if (v < 0 || TCCIR_DECODE_VREG_TYPE(v) != TCCIR_VREG_TYPE_VAR)
+          continue;
+        unsigned h = (((uint32_t)v * 2654435761u) & (ht_size - 1));
+        while (ht[h] >= 0 && ht[h] != v)
+          h = (h + 1) & (ht_size - 1);
+        if (ht[h] == v) {
+          ok = 0;
+          break;
+        }
+      }
+    }
+  }
+  tcc_free(ht);
   if (!ok)
     return 0;
 
@@ -514,6 +571,8 @@ static int reroll_try_block(IRSSAOptCtx *ctx, int b, VregRenameMap *map, VregSet
       if (reps_ub < REROLL_MIN_REPEATS || reps_ub * P <= best_score)
         continue;
       collect_body_defs_live(ir, live, pos, P, defs);
+      if (!block_matches_live(ir, live, pos, P, 1, map, defs))
+        continue;
       int reps = count_repeats_live(ir, live, nlive, pos, P, map, defs);
       if (reps < REROLL_MIN_REPEATS)
         continue;
@@ -525,13 +584,20 @@ static int reroll_try_block(IRSSAOptCtx *ctx, int b, VregRenameMap *map, VregSet
       }
     }
 
-    if (best_P > 0 && reroll_run_is_safe(ctx, live, nlive, pos, best_P, best_N, bb->end_idx)) {
-      int run_first = live[pos];
-      int iter0_end = live[pos + best_P];
-      int run_end = (pos + best_P * best_N < nlive) ? live[pos + best_P * best_N] : bb->end_idx;
-      if (ssa_edit_reroll_run(ctx, b, run_first, iter0_end, run_end, best_N)) {
-        found = 1;
-        break;
+    if (best_P > 0) {
+      if (reroll_run_is_safe(ctx, live, nlive, pos, best_P, best_N, bb->end_idx)) {
+        int run_first = live[pos];
+        int iter0_end = live[pos + best_P];
+        int run_end = (pos + best_P * best_N < nlive) ? live[pos + best_P * best_N] : bb->end_idx;
+        if (!ctx->edit)
+          ssa_edit_begin(ctx);
+        if (ssa_edit_reroll_run(ctx, b, run_first, iter0_end, run_end, best_N)) {
+          found = 1;
+          break;
+        }
+      } else if (best_N > 8) {
+        /* Skip past the unsafe run instead of re-testing all O(N) suffixes. */
+        pos += best_P * (best_N - REROLL_MIN_REPEATS);
       }
     }
   }
@@ -560,18 +626,17 @@ int ssa_opt_reroll(IRSSAOptCtx *ctx)
       tcc_ir_cfg_compute_dominators(cfg);
     int orig_nb = cfg->num_blocks;
     int round_ch = 0;
-    ssa_edit_begin(ctx);
     for (int b = 0; b < orig_nb; b++) {
       if (cfg->dom_tin && cfg->dom_tin[b] < 0)
         continue;
       if (reroll_try_block(ctx, b, &map, &defs))
         round_ch++;
     }
-    if (round_ch > 0) {
+    if (ctx->edit)
       ssa_edit_commit(ctx);
+    if (round_ch > 0) {
       total += round_ch;
     } else {
-      ssa_edit_abort(ctx);
       break;
     }
   }

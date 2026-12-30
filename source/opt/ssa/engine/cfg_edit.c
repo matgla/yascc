@@ -475,7 +475,7 @@ void ssa_edit_begin(IRSSAOptCtx *ctx)
     int last_i = edit_last_non_nop(ir, e, last_b);
     if (last_i < 0) {
       int jidx = edit_append_raw(ir, TCCIR_OP_JUMP,
-                                 irop_make_imm32(-1, 0, IROP_BTYPE_INT32),
+                                 irop_make_imm32(-1, e->orig_end + 1, IROP_BTYPE_INT32),
                                  IROP_NONE, IROP_NONE);
       e->block_end[last_b] = ir->next_instruction_index;
       edit_set_fixup(e, jidx, -1);
@@ -488,7 +488,7 @@ void ssa_edit_begin(IRSSAOptCtx *ctx)
           ssa_edit_jump(ctx, -1);
         } else {
           int jidx = edit_append_raw(ir, TCCIR_OP_JUMP,
-                                     irop_make_imm32(-1, 0, IROP_BTYPE_INT32),
+                                     irop_make_imm32(-1, e->orig_end + 1, IROP_BTYPE_INT32),
                                      IROP_NONE, IROP_NONE);
           e->block_end[last_b] = ir->next_instruction_index;
           edit_set_fixup(e, jidx, -1);
@@ -498,7 +498,7 @@ void ssa_edit_begin(IRSSAOptCtx *ctx)
   }
 }
 
-void ssa_edit_abort(IRSSAOptCtx *ctx)
+static void edit_free_session(IRSSAOptCtx *ctx)
 {
   IRSSAEdit *e = ctx->edit;
   if (!e)
@@ -511,6 +511,27 @@ void ssa_edit_abort(IRSSAOptCtx *ctx)
   tcc_free(e->sw_fixups);
   tcc_free(e);
   ctx->edit = NULL;
+}
+
+void ssa_edit_abort(IRSSAOptCtx *ctx)
+{
+  IRSSAEdit *e = ctx->edit;
+  if (!e)
+    return;
+  TCCIRState *ir = ctx->ir;
+  if (ir->next_instruction_index == e->orig_end + 1 && e->cur_nb == e->orig_nb) {
+    ir->next_instruction_index = e->orig_end;
+  } else {
+    const int cur_end = ir->next_instruction_index;
+    for (int i = 0; i < e->n_fixups; i++) {
+      int idx = e->fixups[i].instr_idx;
+      int tb = e->fixups[i].target_blk;
+      int tgt = (tb < 0) ? cur_end : e->block_start[tb];
+      tcc_ir_op_set_dest(ir, &ir->compact_instructions[idx],
+                         irop_make_imm32(-1, tgt, IROP_BTYPE_INT32));
+    }
+  }
+  edit_free_session(ctx);
 }
 
 int32_t ssa_edit_alloc_temp(IRSSAOptCtx *ctx, int32_t like_vreg)
@@ -638,6 +659,23 @@ int ssa_edit_jump(IRSSAOptCtx *ctx, int to)
   return idx;
 }
 
+int ssa_edit_jumpif(IRSSAOptCtx *ctx, int cond, int to)
+{
+  int idx = ssa_edit_append(ctx, TCCIR_OP_JUMPIF,
+                            irop_make_imm32(-1, 0, IROP_BTYPE_INT32),
+                            irop_make_imm32(-1, cond, IROP_BTYPE_INT32),
+                            IROP_NONE);
+  edit_set_fixup(ctx->edit, idx, to);
+  return idx;
+}
+
+void ssa_edit_set_block_after(IRSSAOptCtx *ctx, int blk, int after)
+{
+  IRSSAEdit *e = ctx->edit;
+  if (e && blk >= 0 && blk < e->cur_nb)
+    e->block_after[blk] = after;
+}
+
 static int edit_dup_switch_table(TCCIRState *ir, int old_id)
 {
   if (old_id < 0 || old_id >= ir->num_switch_tables)
@@ -658,9 +696,9 @@ static int edit_dup_switch_table(TCCIRState *ir, int old_id)
   return nid;
 }
 
-int ssa_edit_copy_block_chain_into(IRSSAOptCtx *ctx, int nb,
-                                   const int *blocks, int nblocks,
-                                   int32_t *map, int map_n)
+int ssa_edit_copy_block_body(IRSSAOptCtx *ctx, int nb,
+                             const int *blocks, int nblocks,
+                             int32_t *map, int map_n)
 {
   TCCIRState *ir = ctx->ir;
   IRSSAEdit *e = ctx->edit;
@@ -781,6 +819,14 @@ int ssa_edit_copy_block_chain_into(IRSSAOptCtx *ctx, int nb,
     }
   }
 
+  return terminated;
+}
+
+int ssa_edit_copy_block_chain_into(IRSSAOptCtx *ctx, int nb,
+                                   const int *blocks, int nblocks,
+                                   int32_t *map, int map_n)
+{
+  int terminated = ssa_edit_copy_block_body(ctx, nb, blocks, nblocks, map, map_n);
   if (!terminated && nblocks > 0) {
     int last_b = blocks[nblocks - 1];
     int ft_blk = edit_fallthrough_target(ctx, last_b);
@@ -1223,8 +1269,12 @@ int ssa_edit_open_preheader(IRSSAOptCtx *ctx, int header, int *out_header, int *
         ssa_opt_nop_instr(ctx, i);
         int nidx = ssa_edit_append(ctx, q.op, irop_make_imm32(-1, 0, IROP_BTYPE_INT32), s1, s2);
         ir->compact_instructions[nidx].line_num = q.line_num;
+        ir->compact_instructions[nidx].no_unroll = q.no_unroll;
         tcc_ir_copy_orig_annotations(ir, q.orig_index, ir->compact_instructions[nidx].orig_index);
         edit_set_fixup(e, nidx, mapped_tgt);
+        for (int rk = 0; rk < nremap; rk++)
+          if (remap_idxs[rk] == i)
+            remap_idxs[rk] = nidx;
         if (tgt_blk > 0)
           edit_phi_rename_pred(e, tgt_blk, 0, h2);
         if (q.op == TCCIR_OP_JUMPIF) {
@@ -1504,6 +1554,20 @@ int ssa_edit_add_phi2(IRSSAOptCtx *ctx, int blk, int32_t dest_vr, int btype,
   edit_phi_append_operand(ctx, phi, blk, pred0, vr0);
   edit_phi_append_operand(ctx, phi, blk, pred1, vr1);
   return 1;
+}
+
+int ssa_edit_add_phi_operand(IRSSAOptCtx *ctx, int blk, int32_t dest_vr, int pred, int32_t vreg)
+{
+  IRSSAEdit *e = ctx->edit;
+  if (!e || blk < 0 || blk >= e->cur_nb || dest_vr < 0)
+    return 0;
+  for (IRPhiNode *phi = e->block_phis[blk]; phi; phi = phi->next) {
+    if (phi->dest_vreg == dest_vr) {
+      edit_phi_append_operand(ctx, phi, blk, pred, vreg);
+      return 1;
+    }
+  }
+  return 0;
 }
 
 void ssa_edit_remove_phi(IRSSAOptCtx *ctx, int blk, int32_t dest_vr)
@@ -1963,7 +2027,7 @@ void ssa_edit_commit(IRSSAOptCtx *ctx)
 
   tcc_ir_frame_scope_widen(ir, 0, new_end);
 
-  ssa_edit_abort(ctx);
+  edit_free_session(ctx);
   tcc_ir_ssa_opt_rebuild(ctx);
 
 #ifdef TCC_IR_VERIFY
