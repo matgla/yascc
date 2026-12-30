@@ -352,7 +352,7 @@ static void sra_note_field(SraUnit *u, int off, int bytes, int is_unsigned, int 
     return;
   }
   SB(u)->acc[at] |= bytes << (is_store ? 3 : 0);
-  if (bytes < 4)
+  if (!is_store && bytes < 4)
     SB(u)->sgn[at] |= (is_unsigned ? 2 : 1) << (bytes == 1 ? 0 : 2);
   if (!is_store)
     u->nloads++;
@@ -489,7 +489,7 @@ static void sra_resolve_fields(SraUnit *u, int whole)
         sra_why(u, "narrow-sign-mix", 0);
         return;
       }
-      SB(u)->sign[at] = sg;
+      SB(u)->sign[at] = sg ? sg : 2;
       /* A narrow field's own-width store is its definition and must fit
        * (sra_store_as_def); a partial one is masked. */
       if (SB(u)->nofit[at] & w)

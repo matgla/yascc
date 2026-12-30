@@ -1228,19 +1228,22 @@ static void gload_state_copy(GLoadState *dst, const GLoadState *src)
   memcpy(dst->vslots, src->vslots, sizeof src->vslots[0] * src->vscount);
 }
 
-/* `T <- slot [LOAD]` (8 or 16 bits) after `slot <- X [STORE]`: the reload is
- * X's low bits extended by the load's signedness, `T <- X UBFX|SBFX #0,#w`. */
-static int sstore_narrow_reload(IRSSAOptCtx *ctx, int i, IRQuadCompact *q, int32_t stored_vr, IROperand src1)
+/* `T <- slot [LOAD]` (8 or 16 bits at bit offset `lsb`) after an earlier
+ * 32-bit store/load `X`: the read is X's bits extended by the load's
+ * signedness, `T <- X UBFX|SBFX #lsb,#w`. */
+static int sstore_narrow_reload_at(IRSSAOptCtx *ctx, int i, IRQuadCompact *q,
+                                   int32_t stored_vr, IROperand src1, int lsb)
 {
   TCCIRState *ir = ctx->ir;
   int bt = irop_get_btype(src1);
-  if ((bt != IROP_BTYPE_INT8 && bt != IROP_BTYPE_INT16) || src1.is_complex || tcc_ir_barrel_shift_at(ir, q))
+  int width = (bt == IROP_BTYPE_INT8) ? 8 : (bt == IROP_BTYPE_INT16 ? 16 : 0);
+  if (!width || lsb < 0 || lsb + width > 32 || src1.is_complex || tcc_ir_barrel_shift_at(ir, q))
     return 0;
   IROperand d = tcc_ir_op_get_dest(ir, q);
   if (d.is_lval || irop_is_64bit(d))
     return 0;
   IROperand x = irop_make_vreg(stored_vr, IROP_BTYPE_INT32);
-  IROperand bits = irop_make_imm32(-1, (bt == IROP_BTYPE_INT8 ? 8 : 16) << 5, IROP_BTYPE_INT32);
+  IROperand bits = irop_make_imm32(-1, lsb | (width << 5), IROP_BTYPE_INT32);
   int base = tcc_ir_iroperand_pool_add(ir, d);
   tcc_ir_iroperand_pool_add(ir, x);
   tcc_ir_iroperand_pool_add(ir, bits);
@@ -1253,6 +1256,11 @@ static int sstore_narrow_reload(IRSSAOptCtx *ctx, int i, IRQuadCompact *q, int32
   if (pvi)
     ssa_opt_remove_use_instr(pvi, i);
   return 1;
+}
+
+static int sstore_narrow_reload(IRSSAOptCtx *ctx, int i, IRQuadCompact *q, int32_t stored_vr, IROperand src1)
+{
+  return sstore_narrow_reload_at(ctx, i, q, stored_vr, src1, 0);
 }
 
 /* `V <- X [STORE]; ...; T <- V [LOAD]`, the load 8 or 16 bits of a local
@@ -2516,6 +2524,23 @@ static int gload_process_block(IRSSAOptCtx *ctx, const LcseDefCounts *dc,
             changes++;
             continue;
           }
+          if (q->op == TCCIR_OP_LOAD && (acc_btype == IROP_BTYPE_INT8 || acc_btype == IROP_BTYPE_INT16)) {
+            int sz = (acc_btype == IROP_BTYPE_INT8) ? 1 : 2;
+            int narrowed = 0;
+            for (int delta = 0; delta + sz <= 4 && !narrowed; delta++) {
+              int wf = iload_find(st, canon_base, canon_off - delta, -1, 0, IROP_BTYPE_INT32, 0);
+              if (wf < 0)
+                wf = iload_find(st, canon_base, canon_off - delta, -1, 0, IROP_BTYPE_INT32, 1);
+              if (wf >= 0 && sstore_narrow_reload_at(ctx, i, q, st->iloads[wf].result_vr, src1, delta * 8)) {
+                iload_track(st, canon_base, canon_off, -1, 0, acc_btype, acc_sx, dest_vr,
+                            irop_access_alias_ptr(src1) && st->iloads[wf].ptr_obj);
+                changes++;
+                narrowed = 1;
+              }
+            }
+            if (narrowed)
+              continue;
+          }
           iload_track(st, canon_base, canon_off, -1, 0, acc_btype, acc_sx, dest_vr,
                       irop_access_alias_ptr(src1));
         }
@@ -2634,6 +2659,22 @@ static int gload_process_block(IRSSAOptCtx *ctx, const LcseDefCounts *dc,
       tcc_ir_set_src2_none(ir, i);
       changes++;
     } else {
+      if (q->op == TCCIR_OP_LOAD && (acc_btype == IROP_BTYPE_INT8 || acc_btype == IROP_BTYPE_INT16)) {
+        int sz = (acc_btype == IROP_BTYPE_INT8) ? 1 : 2;
+        int narrowed = 0;
+        for (int delta = 0; delta + sz <= 4 && !narrowed; delta++) {
+          int wf = gload_find(st, ref->sym, ref->addend - delta, IROP_BTYPE_INT32, 0);
+          if (wf < 0)
+            wf = gload_find(st, ref->sym, ref->addend - delta, IROP_BTYPE_INT32, 1);
+          if (wf >= 0 && sstore_narrow_reload_at(ctx, i, q, st->entries[wf].result_vr, src1, delta * 8)) {
+            gload_track(st, ref->sym, ref->addend, acc_btype, acc_sx, dest_vr);
+            changes++;
+            narrowed = 1;
+          }
+        }
+        if (narrowed)
+          continue;
+      }
       gload_track(st, ref->sym, ref->addend, acc_btype, acc_sx, dest_vr);
     }
   }

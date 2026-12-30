@@ -533,6 +533,40 @@ static IROperand sc_stored_value(ScState *s, IROperand v)
   return irop_is_immediate(c) && irop_get_vreg(c) < 0 && irop_get_btype(c) == irop_get_btype(v) ? c : v;
 }
 
+static int sc_is_rodata_image(TCCIRState *ir, IROperand op, int bc_size,
+                              const Section **out_sec, unsigned long *out_off)
+{
+  if (!tcc_state || bc_size <= 0 || irop_get_tag(op) != IROP_TAG_SYMREF ||
+      op.is_lval || irop_is_local(op) || irop_is_llocal(op))
+    return 0;
+  IRPoolSymref *sr = irop_get_symref_ex(ir, op);
+  Sym *sym = sr ? sr->sym : NULL;
+  if (!sym || sym->a.weak || sym->a.dllimport || sym->a.tentative ||
+      (sym->type.t & (VT_VLA | VT_VOLATILE)))
+    return 0;
+  const CType *t = &sym->type;
+  for (int depth = 0; (t->t & VT_ARRAY) && t->ref && depth < 16; depth++)
+    t = &t->ref->type;
+  if (!(t->t & VT_CONSTANT) || (t->t & VT_VOLATILE))
+    return 0;
+  ElfSym *esym = elfsym(sym);
+  if (!esym || esym->st_shndx == SHN_UNDEF || esym->st_shndx == SHN_COMMON ||
+      esym->st_shndx >= (unsigned)tcc_state->nb_sections ||
+      ELFW(ST_BIND)(esym->st_info) == STB_WEAK)
+    return 0;
+  Section *sec = tcc_state->sections[esym->st_shndx];
+  if (!sec || (sec->sh_flags & SHF_WRITE) || sec->sh_type == SHT_NOBITS || !sec->data)
+    return 0;
+  int64_t base_off = (int64_t)esym->st_value + sr->addend;
+  if (base_off < 0 || (uint64_t)base_off + (uint64_t)bc_size > (uint64_t)sec->data_offset)
+    return 0;
+  if (out_sec)
+    *out_sec = sec;
+  if (out_off)
+    *out_off = (unsigned long)base_off;
+  return 1;
+}
+
 /* Lists what instruction I writes to the frame, or poisons the object. */
 static void sc_note_write(ScState *s, int i, IRQuadCompact *q)
 {
@@ -580,7 +614,11 @@ static void sc_note_write(ScState *s, int i, IRQuadCompact *q)
     if (q->op == TCCIR_OP_BLOCK_COPY && irop_get_tag(d) == IROP_TAG_STACKOFF && irop_get_vreg(d) < 0 && !d.is_param &&
         !irop_is_llocal(d) && tcc_ir_op_src2_is_imm(ir, q))
     {
-      sc_add_write(s, i, irop_get_stack_offset(d), (int)tcc_ir_op_src2_imm(ir, q), 0, NULL);
+      int bc_size = (int)tcc_ir_op_src2_imm(ir, q);
+      IROperand bc_src = tcc_ir_op_get_src1(ir, q);
+      int known = !tcc_ir_access_is_volatile(ir, d) &&
+                  sc_is_rodata_image(ir, bc_src, bc_size, NULL, NULL);
+      sc_add_write(s, i, irop_get_stack_offset(d), bc_size, IROP_BTYPE_STRUCT, known ? &bc_src : NULL);
       return;
     }
     d.is_lval = 0;
@@ -828,6 +866,65 @@ static int sc_read_value(ScState *s, const ScWrite *w, int off, IROperand acc, I
   int bt = irop_get_btype(acc), size = sc_width(acc);
   if (!w->known || off < w->lo || off + size > w->hi)
     return 0;
+  if (w->btype == IROP_BTYPE_STRUCT && irop_get_tag(w->val) == IROP_TAG_SYMREF)
+  {
+    const Section *sec = NULL;
+    unsigned long base_off = 0;
+    if (!sc_is_rodata_image(s->ir, w->val, w->hi - w->lo, &sec, &base_off))
+      return 0;
+    unsigned long byte_off = base_off + (unsigned long)(off - w->lo);
+    if (byte_off + (unsigned long)size > sec->data_offset)
+      return 0;
+    if (sec->reloc && sec->reloc->data && sec->reloc->data_offset)
+    {
+      ElfW_Rel *rel;
+      for_each_elem(sec->reloc, 0, rel, ElfW_Rel)
+      {
+        unsigned long r_off = (unsigned long)rel->r_offset;
+        if (r_off < byte_off + (unsigned long)size && byte_off < r_off + (unsigned long)PTR_SIZE)
+          return 0;
+      }
+    }
+    if (bt == IROP_BTYPE_FLOAT32)
+    {
+#ifdef TCC_TARGET_X86_64
+      return 0;
+#else
+      if (size != 4)
+        return 0;
+      uint32_t u32 = 0;
+      memcpy(&u32, sec->data + byte_off, 4);
+      *out = irop_make_f32(-1, u32);
+      return 1;
+#endif
+    }
+    if (bt == IROP_BTYPE_FLOAT64)
+    {
+#ifdef TCC_TARGET_X86_64
+      return 0;
+#else
+      if (size != 8)
+        return 0;
+      uint64_t u64 = 0;
+      memcpy(&u64, sec->data + byte_off, 8);
+      *out = irop_make_f64(-1, tcc_ir_pool_add_f64(s->ir, u64));
+      return 1;
+#endif
+    }
+    if (bt == IROP_BTYPE_FUNC || size <= 0 || size > 8)
+      return 0;
+    uint64_t bits = 0;
+    for (int b = 0; b < size; b++)
+      bits |= (uint64_t)sec->data[byte_off + (unsigned long)b] << (8 * b);
+    int sh = 64 - 8 * size;
+    int64_t v = acc.is_unsigned ? (int64_t)((bits << sh) >> sh) : ((int64_t)(bits << sh)) >> sh;
+    if (size == 8)
+      *out = irop_make_i64(-1, tcc_ir_pool_add_i64(s->ir, v), IROP_BTYPE_INT64);
+    else
+      *out = irop_make_imm32(-1, (int32_t)v, IROP_BTYPE_INT32);
+    out->is_unsigned = acc.is_unsigned;
+    return 1;
+  }
   if (irop_get_vreg(w->val) >= 0)
   {
     if (off != w->lo || size < 4 || w->btype != irop_get_btype(w->val) || (bt != w->btype && !sc_same_pair(s, w->val, bt)))
@@ -1012,6 +1109,7 @@ static int sc_fold_read(ScState *s, int i, int side)
 
 typedef struct
 {
+  int32_t base_vr; /* -1 for StackLoc, else canonical pointer TEMP/PARAM */
   int32_t off;
   uint32_t val;
   int store;
@@ -1026,6 +1124,52 @@ static int scsf_slot(IROperand op, int32_t *off)
   return 1;
 }
 
+static int scsf_base_vreg(IRSSAOptCtx *ctx, int32_t pvr, const uint8_t *param_set,
+                          int32_t *out_base, int32_t *out_off)
+{
+  if (pvr < 0)
+    return 0;
+  int32_t bvr = -1, boff = 0;
+  if (!ssa_opt_resolve_temp_to_base_off(ctx, pvr, &bvr, &boff) || bvr < 0)
+  {
+    bvr = pvr;
+    boff = 0;
+  }
+  int bty = TCCIR_DECODE_VREG_TYPE(bvr), bpos = TCCIR_DECODE_VREG_POSITION(bvr);
+  if (bty == TCCIR_VREG_TYPE_TEMP)
+  {
+    if (ssa_opt_def_total(ssa_opt_vinfo(ctx, bvr)) != 1)
+      return 0;
+  }
+  else if (bty == TCCIR_VREG_TYPE_PARAM)
+  {
+    if (bpos < 0 || bpos >= ctx->ir->next_parameter || param_set[bpos] ||
+        tcc_ir_vreg_flag_addrtaken_get(ctx->ir, bvr))
+      return 0;
+  }
+  else
+  {
+    return 0;
+  }
+  *out_base = bvr;
+  *out_off = boff;
+  return 1;
+}
+
+static int scsf_loc(IRSSAOptCtx *ctx, IROperand op, const uint8_t *param_set,
+                    int32_t *out_base, int32_t *out_off)
+{
+  if (scsf_slot(op, out_off))
+  {
+    *out_base = -1;
+    return 1;
+  }
+  if (op.is_lval && irop_get_tag(op) == IROP_TAG_VREG && !irop_is_local(op) &&
+      !irop_is_llocal(op) && !irop_is_sym(op))
+    return scsf_base_vreg(ctx, irop_get_vreg(op), param_set, out_base, out_off);
+  return 0;
+}
+
 static int scsf_nops(int op)
 {
   int n = irop_config[op].has_dest + irop_config[op].has_src1 + irop_config[op].has_src2;
@@ -1034,21 +1178,47 @@ static int scsf_nops(int op)
   return n;
 }
 
-static void scsf_forget(ScsfWord *w, int *nw, int32_t lo, int32_t hi)
+static void scsf_forget_ptrs(ScsfWord *w, int *nw)
 {
   for (int k = 0; k < *nw;)
   {
-    if (w[k].off < hi && w[k].off + 4 > lo)
+    if (w[k].base_vr >= 0)
       w[k] = w[--*nw];
     else
       k++;
   }
 }
 
-static int scsf_find(const ScsfWord *w, int nw, int32_t off)
+static void scsf_forget_loc(ScsfWord *w, int *nw, int32_t base_vr, int32_t lo, int32_t hi, int addr_taken)
+{
+  for (int k = 0; k < *nw;)
+  {
+    int drop = 0;
+    if (w[k].base_vr == base_vr)
+      drop = (w[k].off < hi && w[k].off + 4 > lo);
+    else if (base_vr >= 0 && w[k].base_vr >= 0)
+      drop = 1;
+    else if (addr_taken)
+      drop = 1;
+    if (drop)
+      w[k] = w[--*nw];
+    else
+      k++;
+  }
+}
+
+static int scsf_find(const ScsfWord *w, int nw, int32_t base_vr, int32_t off)
 {
   for (int k = 0; k < nw; k++)
-    if (w[k].off == off)
+    if (w[k].base_vr == base_vr && w[k].off == off)
+      return k;
+  return -1;
+}
+
+static int scsf_find_covering(const ScsfWord *w, int nw, int32_t base_vr, int32_t off, int width)
+{
+  for (int k = 0; k < nw; k++)
+    if (w[k].base_vr == base_vr && off >= w[k].off && off + width <= w[k].off + 4)
       return k;
   return -1;
 }
@@ -1072,9 +1242,9 @@ static int scsf_addr_taken(TCCIRState *ir, int n)
   return 0;
 }
 
-/* Within a CFG basic block, fold constant byte/halfword StackLoc stores into
- * an earlier constant word store covering the same aligned word when nothing
- * in between reads or clobbers that word. */
+/* Within a CFG basic block, fold constant byte/halfword StackLoc or single-base
+ * pointer stores into an earlier constant word store covering the same word
+ * when nothing in between reads or clobbers that word. */
 static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
 {
   TCCIRState *ir = ctx->ir;
@@ -1085,6 +1255,32 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
 
   const int n = ir->next_instruction_index;
   const int addr_taken = scsf_addr_taken(ir, n);
+  uint8_t pset_stack[64];
+  uint8_t *param_set = ir->next_parameter < 64 ? pset_stack : tcc_mallocz((size_t)ir->next_parameter + 1);
+  if (param_set == pset_stack)
+    memset(pset_stack, 0, sizeof(pset_stack));
+  for (int i = 0; i < n; i++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    if (q->op == TCCIR_OP_LOAD_POSTINC || q->op == TCCIR_OP_STORE_POSTINC)
+    {
+      int32_t svr = tcc_ir_op_src1_vreg(ir, q);
+      if (svr >= 0 && TCCIR_DECODE_VREG_TYPE(svr) == TCCIR_VREG_TYPE_PARAM &&
+          TCCIR_DECODE_VREG_POSITION(svr) < ir->next_parameter)
+        param_set[TCCIR_DECODE_VREG_POSITION(svr)] = 1;
+    }
+    if (irop_config[q->op].has_dest && q->op != TCCIR_OP_STORE_INDEXED)
+    {
+      IROperand d = tcc_ir_op_get_dest(ir, q);
+      int32_t vr = irop_get_vreg(d);
+      if (irop_dest_defines_vreg(d) && vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_PARAM &&
+          TCCIR_DECODE_VREG_POSITION(vr) < ir->next_parameter)
+        param_set[TCCIR_DECODE_VREG_POSITION(vr)] = 1;
+    }
+  }
+
   ScsfWord w[SCSF_MAX];
   int changes = 0;
 
@@ -1104,27 +1300,29 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
       if (q->op == TCCIR_OP_STORE)
       {
         IROperand d = tcc_ir_op_get_dest(ir, q), v = tcc_ir_op_get_src1(ir, q);
-        int32_t off;
-        if (scsf_slot(d, &off) && d.is_lval && irop_get_tag(v) == IROP_TAG_IMM32 &&
+        int32_t base_vr = -1, off = 0;
+        if (scsf_loc(ctx, d, param_set, &base_vr, &off) && d.is_lval &&
+            irop_get_tag(v) == IROP_TAG_IMM32 && !v.is_lval &&
             !tcc_ir_access_is_volatile(ir, d))
         {
           const int width = ir_opt_store_btype_size_bytes(d.btype);
           const uint32_t imm = (uint32_t)irop_get_imm32(v);
-          if (width == 4 && d.btype == IROP_BTYPE_INT32 && !(off & 3))
+          if (width == 4 && d.btype == IROP_BTYPE_INT32 && (base_vr >= 0 || !(off & 3)))
           {
-            int k = scsf_find(w, nw, off);
+            scsf_forget_loc(w, &nw, base_vr, off, off + 4, addr_taken);
+            int k = scsf_find(w, nw, base_vr, off);
             if (k < 0 && nw < SCSF_MAX)
               k = nw++;
             if (k >= 0)
-              w[k] = (ScsfWord){.off = off, .val = imm, .store = i};
+              w[k] = (ScsfWord){.base_vr = base_vr, .off = off, .val = imm, .store = i};
             continue;
           }
-          if (width == 1 || (width == 2 && !(off & 1)))
+          if (width == 1 || width == 2)
           {
-            int k = scsf_find(w, nw, off & ~3);
-            if (k >= 0)
+            int k = scsf_find_covering(w, nw, base_vr, off, width);
+            if (k >= 0 && (width == 1 || !((off - w[k].off) & 1)))
             {
-              const int sh = (off & 3) * 8;
+              const int sh = (off - w[k].off) * 8;
               const uint32_t mask = (width == 1 ? 0xffu : 0xffffu) << sh;
               w[k].val = (w[k].val & ~mask) | ((imm << sh) & mask);
               IRQuadCompact *sq = &ir->compact_instructions[w[k].store];
@@ -1137,6 +1335,26 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
             }
           }
         }
+      }
+
+      if (q->op == TCCIR_OP_STORE_INDEXED)
+      {
+        IROperand d = tcc_ir_op_get_dest(ir, q), s1 = tcc_ir_op_get_src1(ir, q);
+        IROperand idx = tcc_ir_op_get_src2(ir, q), sc = tcc_ir_op_get_scale(ir, q);
+        int32_t bvr = -1, boff = 0;
+        int width = ir_opt_store_btype_size_bytes(irop_get_btype(s1));
+        if (!d.is_lval && irop_get_tag(d) == IROP_TAG_VREG && !irop_is_local(d) &&
+            irop_is_immediate(idx) && irop_is_immediate(sc) && width > 0 &&
+            scsf_base_vreg(ctx, irop_get_vreg(d), param_set, &bvr, &boff))
+        {
+          int32_t disp = boff + (irop_get_imm32(idx) << irop_get_imm32(sc));
+          scsf_forget_loc(w, &nw, bvr, disp, disp + width, addr_taken);
+        }
+        else
+        {
+          nw = 0;
+        }
+        continue;
       }
 
       switch (q->op)
@@ -1158,7 +1376,6 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
       case TCCIR_OP_VLA_ALLOC:
       case TCCIR_OP_VLA_SP_SAVE:
       case TCCIR_OP_VLA_SP_RESTORE:
-      case TCCIR_OP_STORE_INDEXED:
       case TCCIR_OP_STORE_POSTINC:
       case TCCIR_OP_BLOCK_COPY:
         nw = 0;
@@ -1168,70 +1385,60 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
       }
       if (q->op == TCCIR_OP_STORE)
       {
-        int32_t off;
-        if (!scsf_slot(tcc_ir_op_get_dest(ir, q), &off))
+        int32_t bvr = -1, off = 0;
+        IROperand d = tcc_ir_op_get_dest(ir, q);
+        int width = ir_opt_store_btype_size_bytes(d.btype);
+        if (!scsf_loc(ctx, d, param_set, &bvr, &off) || width <= 0)
         {
           nw = 0;
           continue;
         }
+        scsf_forget_loc(w, &nw, bvr, off, off + width, addr_taken);
+        continue;
       }
 
       const int nops = scsf_nops(q->op);
-      if (addr_taken && nw)
+      if (q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_LOAD_POSTINC)
       {
-        if (q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_LOAD_POSTINC)
+        int32_t off;
+        int direct = 0;
+        for (int k = 0; k < nops; k++)
+          if (scsf_slot(ir->iroperand_pool[q->operand_base + k], &off))
+            direct = 1;
+        if (!direct)
         {
-          int direct = 0;
-          for (int k = 0; k < nops; k++)
-          {
-            int32_t off;
-            if (scsf_slot(ir->iroperand_pool[q->operand_base + k], &off))
-            {
-              direct = 1;
-              break;
-            }
-          }
-          if (!direct)
-          {
+          if (addr_taken)
             nw = 0;
-            continue;
-          }
-        }
-        else
-        {
-          int ptr_read = 0;
-          for (int k = irop_config[q->op].has_dest ? 1 : 0; k < nops; k++)
-          {
-            int32_t off;
-            IROperand op = ir->iroperand_pool[q->operand_base + k];
-            if (op.is_lval && !scsf_slot(op, &off))
-            {
-              ptr_read = 1;
-              break;
-            }
-          }
-          if (ptr_read)
-          {
-            nw = 0;
-            continue;
-          }
+          else
+            scsf_forget_ptrs(w, &nw);
+          continue;
         }
       }
 
       for (int k = 0; k < nops && nw; k++)
       {
         IROperand op = ir->iroperand_pool[q->operand_base + k];
-        int32_t off;
-        if (!scsf_slot(op, &off))
-          continue;
-        int width = op.is_lval ? ir_opt_store_btype_size_bytes(op.btype) : 0;
-        if (width <= 0)
-          nw = 0;
-        else
-          scsf_forget(w, &nw, off, off + width);
+        int32_t bvr = -1, off = 0;
+        if (scsf_loc(ctx, op, param_set, &bvr, &off))
+        {
+          int width = op.is_lval ? ir_opt_store_btype_size_bytes(op.btype) : 0;
+          if (width <= 0)
+            nw = 0;
+          else
+            scsf_forget_loc(w, &nw, bvr, off, off + width, addr_taken);
+        }
+        else if (op.is_lval)
+        {
+          if (addr_taken)
+            nw = 0;
+          else
+            scsf_forget_ptrs(w, &nw);
+        }
       }
     }
   }
+  if (param_set != pset_stack)
+    tcc_free(param_set);
   return changes;
 }
 
@@ -1253,7 +1460,7 @@ static void sc_mark_crossed(ScState *s, int n)
 int ssa_opt_slot_const(IRSSAOptCtx *ctx)
 {
   TCCIRState *ir = ctx->ir;
-  int n = ir->next_instruction_index, stores = 0, frame = 0, changes = 0, clt_changes = 0, fold_changes = 0;
+  int n = ir->next_instruction_index, stores = 0, imm_stores = 0, frame = 0, changes = 0, clt_changes = 0, fold_changes = 0;
   if (!ctx->cfg || ctx->no_stack_fwd || tcc_ir_frame_shared_with_nested(ir))
     return 0;
   for (int i = 0; i < n; i++)
@@ -1261,18 +1468,23 @@ int ssa_opt_slot_const(IRSSAOptCtx *ctx)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (ir_op_has(q->op, IR_HZ_ASM | IR_HZ_NONLOCAL | IR_HZ_VLA | IR_HZ_CHAIN))
       return 0;
-    if (stores && frame)
+    if (stores && frame && imm_stores > 1)
       continue;
     IROperand d = irop_config[q->op].has_dest ? tcc_ir_op_get_dest(ir, q) : IROP_NONE;
     IROperand v = irop_config[q->op].has_src1 ? tcc_ir_op_get_src1(ir, q) : IROP_NONE;
     frame |= sc_is_frame_addr(v) || sc_is_frame_addr(d) || sc_is_frame_slot(d) || sc_param_addr_op(ir, v, NULL);
+    if (q->op == TCCIR_OP_STORE && d.is_lval && irop_get_tag(v) == IROP_TAG_IMM32 && !v.is_lval)
+      imm_stores++;
     if (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_STORE_INDEXED)
       stores |= (d.is_lval || q->op == TCCIR_OP_STORE_INDEXED) &&
                 (sc_is_const_value(v) || (irop_get_tag(v) == IROP_TAG_VREG && !v.is_lval));
+    else if (q->op == TCCIR_OP_BLOCK_COPY && tcc_ir_op_src2_is_imm(ir, q))
+      stores |= d.is_lval && sc_is_const_value(v);
   }
+  if (imm_stores > 1)
+    fold_changes = sc_fold_partial_const_stores(ctx);
   if (!frame)
-    return 0;
-  fold_changes = sc_fold_partial_const_stores(ctx);
+    return fold_changes;
   if (!stores)
   {
     if (!ir->clt_done && tcc_state && TCC_OPT(tcc_state, opt_const_prop) &&
@@ -1367,7 +1579,7 @@ int ssa_opt_slot_const(IRSSAOptCtx *ctx)
   tcc_free(s.barrier);
   tcc_free(s.bad);
   tcc_free(s.w);
-  if (!changes && !ir->clt_done && tcc_state && TCC_OPT(tcc_state, opt_const_prop) &&
+  if (!ir->clt_done && tcc_state && TCC_OPT(tcc_state, opt_const_prop) &&
       !tcc_ir_opt_pass_disabled("const_local_table"))
   {
     ir->clt_done = 1;

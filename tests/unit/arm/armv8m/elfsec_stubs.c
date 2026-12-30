@@ -181,7 +181,9 @@ void tcc_elf_add_sec_idx(void *s, const char *name, unsigned long addr,
  * never depend on noreturn-callee classification. */
 ElfSym *elfsym(Sym *s)
 {
-  (void)s;
+  if (tcc_state && symtab_section && symtab_section->data && s && s->c > 0 &&
+      (unsigned long)(s->c + 1) * sizeof(ElfSym) <= symtab_section->data_offset)
+    return &((ElfSym *)symtab_section->data)[s->c];
   return NULL;
 }
 

@@ -734,8 +734,6 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
   int ra_ch;
   dbg_scan_overlap(ir, "ssa_regalloc_entry");
 
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:mem_init", 1, ssa_opt_mem_init(ir));
-
   OPT_FLAT_PASS(ir, ra_ch, "ssa:cfg_cleanup",
                 TCC_OPT(tcc_state, optimize) >= 1 && TCC_OPT(tcc_state, opt_jump_threading),
                 opt_pre_ssa_cfg_cleanup(ir));
@@ -877,7 +875,6 @@ void tcc_ir_opt_run_function_pipeline(TCCIRState *ir, Sym *sym, int func_var,
         tcc_ir_dead_def(ir);
     }
     OPT_FLAT_PASS(ir, pre_ch, "sret_nrvo", 1, tcc_ir_opt_sret_nrvo(ir));
-    (void)pre_ch;
     tcc_ir_compact_temps(ir);
     ir_opt_frame_ptr_free(ir);
     if (!tcc_ir_opt_pass_disabled("sra")) {
@@ -890,6 +887,12 @@ void tcc_ir_opt_run_function_pipeline(TCCIRState *ir, Sym *sym, int func_var,
       tcc_ir_opt_param_home_fwd(ir);
       tcc_ir_dump_after_pass(ir, "param_home_fwd");
     }
+    OPT_FLAT_PASS(ir, pre_ch, "ssa:mem_init", 1, ssa_opt_mem_init(ir));
+    (void)pre_ch;
+  } else if (tcc_state) {
+    int pre_ch = 0;
+    OPT_FLAT_PASS(ir, pre_ch, "ssa:mem_init", 1, ssa_opt_mem_init(ir));
+    (void)pre_ch;
   }
   run_early_ssa_stage(ir);
   tcc_state->ir_post_float_narrow = 1;
