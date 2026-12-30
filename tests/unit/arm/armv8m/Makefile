@@ -85,7 +85,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/memory/unique_ptr.c \
 	$(TOP)/source/memory/vector.c \
 	$(TOP)/source/opt/ssa/scalar/gvn.c \
-	$(TOP)/source/opt/ssa/loop/first_iter_exit.c \
 	$(TOP)/source/opt/ssa/loop/loop_cand.c \
 	$(TOP)/source/opt/ssa/loop/loop_const_sim.c \
 	$(TOP)/source/opt/ssa/loop/loop_unroll.c \
@@ -357,6 +356,7 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/opt/ssa/loop/licm.c \
 	$(TOP)/source/opt/ssa/loop/iv.c \
 	$(TOP)/source/opt/ssa/loop/iv_strength.c \
+	$(TOP)/source/opt/ssa/loop/first_iter_exit.c \
 	$(TOP)/source/opt/ssa/loop/early_unroll.c \
 	$(TOP)/source/opt/ssa/scalar/fold.c \
 	$(TOP)/source/opt/ssa/memory/load_combine.c \
@@ -492,7 +492,6 @@ UT_LOCAL_SRCS := \
 	test_opt_constfold.c \
 	test_opt_licm.c \
 	test_opt_jump_thread.c \
-	test_opt_loop_dead.c \
 	test_opt_loop_const_sim.c \
 	test_opt_pack64.c \
 	test_opt_reroll.c \
@@ -1501,6 +1500,7 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/loop/licm.c \
 	$(TOP)/source/opt/ssa/loop/iv.c \
 	$(TOP)/source/opt/ssa/loop/iv_strength.c \
+	$(TOP)/source/opt/ssa/loop/first_iter_exit.c \
 	$(TOP)/source/opt/ssa/loop/early_unroll.c \
 	$(TOP)/source/opt/ssa/string/const_string_fold.c \
 	$(TOP)/source/opt/ssa/scalar/bitop_const_fold.c

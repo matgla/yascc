@@ -280,12 +280,10 @@ int ssa_opt_licm(IRSSAOptCtx *ctx);
 int ssa_opt_iv_strength(IRSSAOptCtx *ctx);
 
 /* First-iteration-exit peeling (ssa:first_iter_exit).  Eliminates top-tested
- * natural loops whose header exit test is provably TRUE on first entry
- * (straight-line entry walk over VAR/TEMP constants and &VAR pointers).
- * Runs on flat IR immediately after ssa_opt_loop_rotate, before CFG/SSA
- * construction.  Returns the number of loops eliminated.
- * See source/opt/ssa/loop/first_iter_exit.c. */
-int ssa_opt_first_iter_exit(struct TCCIRState *ir);
+ * natural loops in SSA form whose header exit test is provably TRUE on first
+ * entry along a single-path entry chain.  Returns the number of loops
+ * eliminated (source/opt/ssa/loop/first_iter_exit.c). */
+int ssa_opt_first_iter_exit(IRSSAOptCtx *ctx);
 
 /* Loop constant simulation (ssa:loop_const_sim).  Collapses register-only
  * natural loops with a bounded trip count by executing the body on the host

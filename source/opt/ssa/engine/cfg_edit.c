@@ -1880,6 +1880,14 @@ static int32_t repair_read_block_exit(RepairState *rs, int b)
   return v;
 }
 
+static int repair_block_all_nops(const TCCIRState *ir, const IRBasicBlock *bb)
+{
+  for (int i = bb->start_idx; i < bb->end_idx; i++)
+    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
+      return 0;
+  return 1;
+}
+
 /* Braun et al. (2013) tryRemoveTrivialPhi: when `phi` in block `b` has only
  * `phi->dest_vreg` and a single other value `same`, unlink it, replace every
  * reference to `phi->dest_vreg` in other newly-created phis and memoized
@@ -1895,7 +1903,8 @@ static int32_t repair_try_remove_trivial(RepairState *rs, int b)
   int32_t same = -1;
   for (int i = 0; i < phi->num_operands; i++) {
     int pb = phi->operands[i].pred_block;
-    if (cfg->dom_tin && pb >= 0 && pb < cfg->num_blocks && cfg->dom_tin[pb] < 0)
+    if (cfg->dom_tin && pb >= 0 && pb < cfg->num_blocks && cfg->dom_tin[pb] < 0 &&
+        repair_block_all_nops(rs->ctx->ir, &cfg->blocks[pb]))
       continue;
     int32_t op = phi->operands[i].vreg;
     if (op == pv || op == same)
@@ -2186,7 +2195,13 @@ int ssa_edit_check(IRSSAOptCtx *ctx)
         if (pos < nvr)
           def_cnt[pos]++;
       }
-      if (phi->num_operands != bb->num_preds)
+      int reach_preds = 0;
+      for (int j = 0; j < bb->num_preds; j++) {
+        int pj = bb->preds[j];
+        if (!cfg->dom_tin || (pj >= 0 && pj < nb && cfg->dom_tin[pj] >= 0))
+          reach_preds++;
+      }
+      if (phi->num_operands != bb->num_preds && phi->num_operands != reach_preds)
         faults++;
       for (int k = 0; k < phi->num_operands; k++) {
         int p = phi->operands[k].pred_block;
@@ -2409,19 +2424,36 @@ int ssa_opt_refresh_cfg(IRSSAOptCtx *ctx)
   tcc_free(keep);
   tcc_free(ends);
 
-  /* Drop PHI operands from edges that no longer exist in `new_cfg`. */
+  /* Drop PHI operands from edges that no longer exist (or come from unreachable
+   * phantom fallthrough blocks) in `new_cfg`, and clear PHIs on dead blocks. */
   int pruned = 0;
   for (int b = 0; b < new_cfg->num_blocks; b++) {
+    if (new_cfg->dom_tin && new_cfg->dom_tin[b] < 0) {
+      IRPhiNode *phi = ctx->ssa->block_phis[b];
+      if (phi) {
+        while (phi) {
+          IRPhiNode *nx = phi->next;
+          tcc_free(phi->operands);
+          tcc_free(phi);
+          phi = nx;
+        }
+        ctx->ssa->block_phis[b] = NULL;
+        pruned = 1;
+      }
+      continue;
+    }
     const IRBasicBlock *bb = &new_cfg->blocks[b];
     for (IRPhiNode *phi = ctx->ssa->block_phis[b]; phi; phi = phi->next) {
       int w = 0;
       for (int k = 0; k < phi->num_operands; k++) {
         int pb = phi->operands[k].pred_block;
         int alive = 0;
-        for (int pi = 0; pi < bb->num_preds; pi++) {
-          if (bb->preds[pi] == pb) {
-            alive = 1;
-            break;
+        if (!new_cfg->dom_tin || (pb >= 0 && pb < new_cfg->num_blocks && new_cfg->dom_tin[pb] >= 0)) {
+          for (int pi = 0; pi < bb->num_preds; pi++) {
+            if (bb->preds[pi] == pb) {
+              alive = 1;
+              break;
+            }
           }
         }
         if (alive) {

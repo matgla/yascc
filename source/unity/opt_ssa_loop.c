@@ -19,8 +19,6 @@
 #undef USING_GLOBALS
 #include "../opt/ssa/loop/first_iter_exit.c"
 #undef FIE_EXIT_TEST_LOOKAHEAD
-#undef LD_MAX_TMPS
-#undef LD_MAX_VARS
 #undef LD_TOK_EQ
 #undef LD_TOK_NE
 #undef SSA_FIRST_ITER_EXIT_MAX_PASSES
