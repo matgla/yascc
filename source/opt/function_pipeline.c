@@ -803,19 +803,7 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
 
   if (tcc_state && TCC_OPT(tcc_state, optimize) > 0)
     tcc_ir_compact_temps(ir);
-
-  ir->sra_var_lo = ir->sra_var_hi = -1;
   ir_opt_frame_ptr_free(ir);
-  if (tcc_state && TCC_OPT(tcc_state, optimize) > 0 && !tcc_ir_opt_pass_disabled("sra")) {
-    tcc_ir_opt_sra(ir);
-    if (TCC_OPT(tcc_state, opt_dce))
-      tcc_ir_dead_def(ir);
-    tcc_ir_dump_after_pass(ir, "sra");
-  }
-  if (tcc_state && TCC_OPT(tcc_state, optimize) > 0 && !tcc_ir_opt_pass_disabled("param_home_fwd")) {
-    tcc_ir_opt_param_home_fwd(ir);
-    tcc_ir_dump_after_pass(ir, "param_home_fwd");
-  }
 }
 
 int tcc_ir_opt_run_ssa_stage(TCCIRState *ir, struct IRCFG **out_cfg,
@@ -880,7 +868,27 @@ void tcc_ir_opt_run_function_pipeline(TCCIRState *ir, Sym *sym, int func_var,
       DUMP_IR_AFTER_PASS(ir, "ssa:switch_call_replace");
   }
 
+  ir->sra_var_lo = ir->sra_var_hi = -1;
   run_ssa_prep_passes(ir);
+  if (tcc_state && TCC_OPT(tcc_state, optimize) > 0) {
+    tcc_ir_refresh_stale_var_addrtaken(ir);
+    if (TCC_OPT(tcc_state, opt_const_prop) && !tcc_ir_opt_pass_disabled("ssa:stack_addr_simplify")) {
+      if (tcc_ir_opt_stack_addr_simplify(ir) > 0 && TCC_OPT(tcc_state, opt_dce))
+        tcc_ir_dead_def(ir);
+    }
+    tcc_ir_compact_temps(ir);
+    ir_opt_frame_ptr_free(ir);
+    if (!tcc_ir_opt_pass_disabled("sra")) {
+      tcc_ir_opt_sra(ir);
+      if (TCC_OPT(tcc_state, opt_dce))
+        tcc_ir_dead_def(ir);
+      tcc_ir_dump_after_pass(ir, "sra");
+    }
+    if (!tcc_ir_opt_pass_disabled("param_home_fwd")) {
+      tcc_ir_opt_param_home_fwd(ir);
+      tcc_ir_dump_after_pass(ir, "param_home_fwd");
+    }
+  }
   run_early_ssa_stage(ir);
   tcc_state->ir_post_float_narrow = 1;
   if (TCC_OPT(tcc_state, optimize) >= 1) {

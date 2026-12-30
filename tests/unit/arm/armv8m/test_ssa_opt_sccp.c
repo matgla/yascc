@@ -831,6 +831,68 @@ UT_TEST(test_sccp_unknown)
 }
 
 /* ========================================================================
+ * A constant-valued loop PHI that also feeds a PHI (e.g. its own latch edge
+ * or a downstream join PHI before dead edges are pruned) must still fold its
+ * instruction uses while keeping the PHI node intact for remaining PHI uses.
+ * ======================================================================== */
+
+UT_TEST(test_sccp_const_phi_with_self_phi_use_folds_instr_uses)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/5, /*temps=*/6);
+
+  /* B0: T0 = 0, jump to header B1. */
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(0, I32), utb_imm(0, I32));
+  int b0_jmp = ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(0, I32), UTB_NONE);
+
+  /* B1 (header): T2 = PHI(B0: T0, B2: T2, B3: T3).
+   * CMP T2, #0; if >= 0 jump to B2 (always taken), else fall through to B3. */
+  int b1_start = c.num_instrs;
+  int cmp_i = ssa_add_instr3(&c, TCCIR_OP_CMP, UTB_NONE, utb_temp(2, I32), utb_imm(0, I32));
+  int jif_b2 = ssa_add_instr3(&c, TCCIR_OP_JUMPIF, utb_imm(0, I32),
+                              utb_imm(TOK_GE, I32), UTB_NONE);
+
+  /* B3 (unreachable when T2 == 0): T3 = 99; jump back to B1. */
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(3, I32), utb_imm(99, I32));
+  int b3_jmp = ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(b1_start, I32), UTB_NONE);
+  (void)b3_jmp;
+
+  /* B2 (live latch/exit): if param P0 == 0 jump back to B1, else exit B4. */
+  int b2_start = c.num_instrs;
+  ssa_add_instr3(&c, TCCIR_OP_CMP, UTB_NONE, utb_param(0, I32), utb_imm(0, I32));
+  ssa_add_instr3(&c, TCCIR_OP_JUMPIF, utb_imm(b1_start, I32),
+                 utb_imm(TOK_EQ, I32), UTB_NONE);
+
+  /* B4 (exit): return T2. */
+  int ret_i = ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(2, I32));
+
+  tcc_ir_set_dest(c.ir, b0_jmp, utb_imm(b1_start, I32));
+  tcc_ir_set_dest(c.ir, jif_b2, utb_imm(b2_start, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+
+  int b1_blk = c.cfg->instr_to_block[b1_start];
+  ssa_add_phi(&c, b1_blk, utb_vreg(utb_temp(2, I32)),
+              (int32_t[]){ utb_vreg(utb_temp(0, I32)),
+                           utb_vreg(utb_temp(3, I32)),
+                           utb_vreg(utb_temp(2, I32)) }, 3);
+  patch_phi_preds(&c, b1_blk, c.ssa->block_phis[b1_blk]);
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_sccp(c.ctx);
+  UT_ASSERT(changed > 0);
+  UT_ASSERT_EQ(utb_src1(c.ir, cmp_i).tag, IROP_TAG_IMM32);
+  UT_ASSERT_EQ(utb_src1(c.ir, cmp_i).u.imm32, 0);
+  UT_ASSERT_EQ(utb_src1(c.ir, ret_i).tag, IROP_TAG_IMM32);
+  UT_ASSERT_EQ(utb_src1(c.ir, ret_i).u.imm32, 0);
+  /* The PHI itself still has its self-edge SSA_USE_PHI and must stay valid. */
+  UT_ASSERT(c.ssa->block_phis[b1_blk] != NULL);
+
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+/* ========================================================================
  * Suite registration
  * ======================================================================== */
 

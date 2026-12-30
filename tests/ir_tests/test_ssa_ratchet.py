@@ -34,7 +34,7 @@ sret_nrvo
 block_copy_init small_memset_to_store small_global_memset_to_store ssa:mem_init ssa:cfg_cleanup
 ssa:stack_addr_simplify ssa:reroll ssa:licm ssa:licm_global_load ssa:licm_field_ptr
 ssa:loop_guard_elim ssa:bounds_iv ssa:first_iter_exit ssa:ptr_iv_exit_subst
-ssa:iv_strength_reduction ssa:loop_unroll_partial sra param_home_fwd
+ssa:iv_strength_reduction ssa:loop_unroll_partial
 """.split())
 
 # instructions in the innermost loop at -O2, and jumps among them (one: the test is at the bottom, two: at the top, or an

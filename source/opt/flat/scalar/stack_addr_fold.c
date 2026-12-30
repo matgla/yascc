@@ -140,7 +140,7 @@ static void sav_build_def_map(TCCIRState *ir)
      * argument, a def no instruction shows (a stack-passed one has not even an
      * entry copy), so any def written here is at least its second: toysh's
      * "if (!ant) ant = &deck;" made every later "ant != &deck" fold to equal. */
-    if (d.is_lval || type == TCCIR_VREG_TYPE_PARAM)
+    if (!irop_dest_defines_vreg(d) || type == TCCIR_VREG_TYPE_PARAM)
       sav_def_only[k] = -2;
     else
       sav_def_only[k] = sav_def_only[k] == -1 ? j : -2;
@@ -234,10 +234,11 @@ static int ir_resolve_unique_stack_addr(TCCIRState *ir, IROperand op, int avoid_
     }
     return 0;
   }
-  if (dq->op == TCCIR_OP_ASSIGN || (dq->op == TCCIR_OP_STORE && sav_dest_is_def(ir, dq)))
+  if (dq->op == TCCIR_OP_ASSIGN || dq->op == TCCIR_OP_LOAD ||
+      (dq->op == TCCIR_OP_STORE && sav_dest_is_def(ir, dq)))
   {
     IROperand src = tcc_ir_op_get_src1(ir, dq);
-    if (src.is_lval && !irop_dest_defines_vreg(src))
+    if (src.is_lval && !irop_is_vreg_value(src))
       return 0;
     return ir_resolve_unique_stack_addr(ir, src, only, out, depth + 1);
   }

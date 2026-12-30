@@ -41,6 +41,8 @@ int tcc_ir_opt_rmw_byte_clear(TCCIRState *ir);
 int tcc_ir_opt_struct_copy_roundtrip_elim(TCCIRState *ir);
 int tcc_ir_opt_const_memcpy_to_dest(TCCIRState *ir);
 int tcc_ir_opt_deref_operand_cse(TCCIRState *ir);
+int tcc_ir_opt_stack_addr_simplify(TCCIRState *ir);
+int tcc_ir_opt_sra(TCCIRState *ir);
 
 #define I8  IROP_BTYPE_INT8
 #define I32 IROP_BTYPE_INT32
@@ -492,6 +494,68 @@ UT_TEST(test_const_memcpy_to_dest_incomplete_coverage_kept)
   UT_ASSERT_EQ(changes, 0);
   UT_ASSERT_EQ(utb_op(ir, icall), TCCIR_OP_FUNCCALLVOID);
 
+  utb_free(ir);
+  return 0;
+}
+
+/* Pre-SSA inlined pointer parameter: V0 <-- T0 (&StackLoc[-16]) via STORE,
+ * T1 <-- V0 via LOAD, *(T1 + 4) <-- #42 via STORE, T3 <-- *(T1 + 4) via LOAD.
+ * stack_addr_simplify resolves the single-def VAR STORE/LOAD chain to
+ * StackLoc[-12], and sra promotes the 8-byte frame object even when accessed
+ * through a VAR pointer defined by TCCIR_OP_STORE. */
+UT_TEST(test_stack_addr_simplify_and_sra_pre_ssa_var_store_ptr)
+{
+  TCCIRState *ir = utb_hoist_new(8);
+  utb_pools_init(ir);
+  ir->variables_live_intervals_size = 16;
+  ir->variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 16);
+  ir->next_local_variable = 1;
+  int saved_opt = tcc_state->optimize;
+  TCCIRState *saved_ir = tcc_state->ir;
+  tcc_state->optimize = 2;
+  tcc_state->ir = ir;
+  int obj_off = tcc_ir_frame_alloc(0, 8, -4);
+
+  IROperand v0_home = irop_make_stackoff(utb_vreg(utb_var(0, I32)), -24, 1, 0, I32);
+  utb_emit(ir, TCCIR_OP_LEA, utb_temp(0, I32), irop_make_stackoff(-1, obj_off, 0, 0, I32), UTB_NONE);
+  utb_emit(ir, TCCIR_OP_STORE, v0_home, utb_temp(0, I32), UTB_NONE);
+  utb_emit(ir, TCCIR_OP_LOAD, utb_temp(1, I32), v0_home, UTB_NONE);
+  utb_emit(ir, TCCIR_OP_ADD, utb_temp(2, I32), utb_temp(1, I32), utb_imm(4, I32));
+  int st = utb_emit(ir, TCCIR_OP_STORE, utb_deref_temp_nv(2, I32), utb_imm(42, I32), UTB_NONE);
+  int ld = utb_emit(ir, TCCIR_OP_LOAD, utb_temp(3, I32), utb_deref_temp_nv(2, I32), UTB_NONE);
+  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(3, I32), UTB_NONE);
+
+  int sa_ch = tcc_ir_opt_stack_addr_simplify(ir);
+  UT_ASSERT(sa_ch >= 2);
+  UT_ASSERT_EQ(irop_get_tag(utb_dest(ir, st)), IROP_TAG_STACKOFF);
+  UT_ASSERT_EQ(irop_get_stack_offset(utb_dest(ir, st)), obj_off + 4);
+  UT_ASSERT_EQ(irop_get_tag(utb_src1(ir, ld)), IROP_TAG_STACKOFF);
+  UT_ASSERT_EQ(irop_get_stack_offset(utb_src1(ir, ld)), obj_off + 4);
+
+  /* Also verify sra promotes an object reached directly via a VAR pointer
+   * defined by TCCIR_OP_STORE without prior stack_addr_simplify. */
+  TCCIRState *ir2 = utb_hoist_new(8);
+  utb_pools_init(ir2);
+  ir2->variables_live_intervals_size = 16;
+  ir2->variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 16);
+  ir2->next_local_variable = 1;
+  tcc_state->ir = ir2;
+  int obj2_off = tcc_ir_frame_alloc(0, 8, -4);
+  utb_emit(ir2, TCCIR_OP_LEA, utb_temp(0, I32), irop_make_stackoff(-1, obj2_off, 0, 0, I32), UTB_NONE);
+  utb_emit(ir2, TCCIR_OP_STORE, v0_home, utb_temp(0, I32), UTB_NONE);
+  utb_emit(ir2, TCCIR_OP_LOAD, utb_temp(1, I32), v0_home, UTB_NONE);
+  utb_emit(ir2, TCCIR_OP_ADD, utb_temp(2, I32), utb_temp(1, I32), utb_imm(4, I32));
+  utb_emit(ir2, TCCIR_OP_STORE, utb_deref_temp_nv(2, I32), utb_imm(42, I32), UTB_NONE);
+  utb_emit(ir2, TCCIR_OP_LOAD, utb_temp(3, I32), utb_deref_temp_nv(2, I32), UTB_NONE);
+  utb_emit(ir2, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(3, I32), UTB_NONE);
+
+  int sra_ch = tcc_ir_opt_sra(ir2);
+  UT_ASSERT(sra_ch > 0);
+  UT_ASSERT(ir2->sra_var_hi > ir2->sra_var_lo);
+
+  tcc_state->ir = saved_ir;
+  tcc_state->optimize = saved_opt;
+  utb_free(ir2);
   utb_free(ir);
   return 0;
 }
