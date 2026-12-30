@@ -1,6 +1,6 @@
 # Plan: one SSA form per function, kept instead of rebuilt
 
-**Status (`2026-12-30`):** steps 0-3, 5, 6 done; steps 4, 7 open. Part of
+**Status (`2026-12-30`):** steps 0-6 done; step 7 open. Part of
 [opt_ssa_first_redesign.md](opt_ssa_first_redesign.md) (Phases 2.2 to 4): that file keeps the results, this one says what to do next.
 Each step has one or more tasks in [docs/tasks](../tasks/README.md), with exact interfaces and tests; where the two differ, the task is right.
 
@@ -253,6 +253,26 @@ and its rules about hidden entries (`tcc_ir_hidden_entry`) go, because the CFG h
   - **Correctness:** `test_qemu.py` (`11,054 passed`) and `test_gcc_torture_ir.py` (`11,309 passed`) with `TCC_TEST_FULL=1`, 4-seed
     `TCC_SHUFFLE_BLOCKS` (`1..4`), 3,000 O-level differential fuzz seeds (`0` divergent), `test_sanitize.py` (`41/41`), x86_64 gate, golden IR
     (`23/23`), all 12 unit suites (`704` in `ssaopt`), TIR verifier, frontend, asm, review cards, unity manifest, and selfhost suites all green.
+- **`ssa-unroll-late` (done, `2026-12-30`):** Ported `ssa:reroll` (`ssa_opt_reroll` in `source/opt/ssa/loop/reroll.c`, built on
+  `ssa_edit_reroll_run` in `cfg_edit.c` with open-addressed iteration-private `VAR` renaming and `count_op_repeats_live` bounding so 65,536-block
+  cleanup runs like `101_cleanup.c` reroll in linear time) and `ssa:loop_unroll_partial` (`ssa_opt_loop_unroll_partial` in
+  `source/opt/ssa/loop/loop_unroll_partial.c`, built on `ssa_edit_copy_block_body`, `ssa_edit_open_preheader`, `ssa_edit_jumpif`,
+  `ssa_edit_add_phi2`, `ssa_edit_add_phi_operand`, `ssa_edit_add_phi_edge_copy`, and post-commit `ssa_edit_repair` for top-tested 0-trip live-out
+  header PHIs, CFG-chain block-order invariant under `TCC_SHUFFLE_BLOCKS` and committing per unrolled loop across multi-loop functions) into
+  `run_early_ssa_finish_last`. Fixed `ssa_edit_begin` / `ssa_edit_abort` epilogue `JUMP` rollback on `RETURNVOID`-less functions, removed both
+  passes from `tcc_ir_opt_run_pre_ssa_passes` and `FLAT_MIDDLE`, and deleted `source/opt/flat/loop/reroll.c`, `source/opt/include/opt_reroll.h`,
+  and `tests/unit/arm/armv8m/test_opt_reroll.c`. Measured against `feat/ssa-iv-exits` (`170503df19`, 5,910 files / 23,372 compiles):
+  - **Allocated bytes:** `-O0` `+0 B`, `-O1` `+0 B`, `-O2` `-108 B`, `-Os` `-102 B` (`0` status changes, zero files growing by `> 100 B`; max
+    growth `+2 B`, `960513-1.c` `-100 B` at `-O2` / `-102 B` at `-Os`, `101_cleanup.c` `-20 B`; cumulative across first 14 tasks: `-O1`
+    `-22,661 B`, `-O2` `-44,820 B`, `-Os` `-36,928 B`).
+  - **Executed instructions (QEMU `-O2`, 1,873 IR tests, 3 differing):** `983,561 -> 983,541` (`-20` instructions, `-0.002%`; all 3 differing
+    programs faster, `0` slower; `960_loop_unroll_partial`, `963_unroll_countdown`, `964_unroll_pointer_walk` 18/18 green across `-O2 -funroll-loops`,
+    `TCC_UNROLL_FACTOR=4`, and 4 seeds of `TCC_SHUFFLE_BLOCKS`).
+  - **Compile cost (`perf stat instructions:u`, 300 IR tests, measured alone):** `-O0` `-0.00%`, `-O1` `+0.00%`, `-O2` `+0.07%`, `-Os` `+0.10%`.
+  - **Correctness:** `test_qemu.py` (`11,054 passed`) and `test_gcc_torture_ir.py` (`11,309 passed`) with `TCC_TEST_FULL=1`, 4-seed
+    `TCC_SHUFFLE_BLOCKS` (`1..4`), 3,000 O-level differential fuzz seeds (`0` divergent), `test_sanitize.py` (`41/41`), x86_64 gate (`+2` new,
+    `0` regressed), golden IR (`23/23`), all 12 unit suites (`712` in `ssaopt`, 8 dedicated `ssa_opt_unroll_late` tests), TIR verifier, frontend,
+    asm, review cards, unity manifest, and selfhost suites all green.
 
 ### Step 5: unroll without leaving SSA
 
