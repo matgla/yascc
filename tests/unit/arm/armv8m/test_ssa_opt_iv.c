@@ -571,6 +571,62 @@ UT_TEST(test_ssa_iv_strength_top_tested_reg_limit_live_out_phi)
   return 0;
 }
 
+/* Top-tested loop `for (off = 0; off + 4 <= n; off += 4)` where GVN hoisted/CSE'd
+ * `t_step = off + 4` into `header` (`header != latch`) and the header exit
+ * branch tests `t_step >U n` while the body loads `*(a + off)` using `off`:
+ * `t_step` in `header` is NOT a bottom-tested latch compare (`ptr_next` is
+ * defined at `latch` and does not dominate `header`), so counter elimination
+ * must decline and `ssa_edit_check` must pass with `0`. */
+UT_TEST(test_ssa_iv_strength_header_step_cmp_not_bottom_test)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 12;
+  IROperand t4_deref = ivt_tmp(4);
+  t4_deref.is_lval = 1;
+
+  /* B0 [0..1]: t0 = 0 (off0); t9 = 0 (s0)
+   * B1 [2..5] (header): t1 = phi(0:t0, 3:t8); t2 = phi(0:t9, 3:t6);
+   *                     t3 = t1 + 4; CMP t3, param1; JUMPIF >U(0x93) -> 11; JUMP -> 6
+   * B2 [6..8] (body):   t4 = param0 + t1; t5 = LOAD *t4; t6 = t2 + t5; JUMP -> 9
+   * B3 [9..10] (latch): t8 = t3; JUMP -> 2
+   * B4 [11..11] (exit): RETURNVALUE t2 */
+  ivt_add_raw(ir, TCCIR_OP_ASSIGN, ivt_tmp(0), ivt_imm(0), IROP_NONE);        /* 0 */
+  ivt_add_raw(ir, TCCIR_OP_ASSIGN, ivt_tmp(9), ivt_imm(0), IROP_NONE);        /* 1 */
+  ivt_add_raw(ir, TCCIR_OP_ADD, ivt_tmp(3), ivt_tmp(1), ivt_imm(4));          /* 2 */
+  ivt_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, ivt_tmp(3), utb_param(1, I32));    /* 3 */
+  ivt_add_raw(ir, TCCIR_OP_JUMPIF, ivt_imm(11), ivt_imm(0x93), IROP_NONE);    /* 4 (>U) */
+  ivt_add_raw(ir, TCCIR_OP_JUMP, ivt_imm(6), IROP_NONE, IROP_NONE);           /* 5 */
+  ivt_add_raw(ir, TCCIR_OP_ADD, ivt_tmp(4), utb_param(0, I32), ivt_tmp(1));   /* 6 */
+  ivt_add_raw(ir, TCCIR_OP_LOAD, ivt_tmp(5), t4_deref, IROP_NONE);            /* 7 */
+  ivt_add_raw(ir, TCCIR_OP_ADD, ivt_tmp(6), ivt_tmp(2), ivt_tmp(5));          /* 8 */
+  ivt_add_raw(ir, TCCIR_OP_ASSIGN, ivt_tmp(8), ivt_tmp(3), IROP_NONE);        /* 9 */
+  ivt_add_raw(ir, TCCIR_OP_JUMP, ivt_imm(2), IROP_NONE, IROP_NONE);           /* 10 */
+  ivt_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, ivt_tmp(2), IROP_NONE);    /* 11 */
+  ir->compact_instructions[2].is_jump_target = 1;
+  ir->compact_instructions[6].is_jump_target = 1;
+  ir->compact_instructions[9].is_jump_target = 1;
+  ir->compact_instructions[11].is_jump_target = 1;
+
+  IRCFG *cfg = tcc_ir_cfg_build(ir);
+  IRSSAState *ssa = tcc_mallocz(sizeof(IRSSAState));
+  ssa->cfg = cfg;
+  ssa->block_phis = tcc_mallocz(cfg->num_blocks * sizeof(IRPhiNode *));
+  ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+  int preds[2] = {0, 3};
+  int32_t v1[2] = {ivt_tvr(0), ivt_tvr(8)};
+  int32_t v2[2] = {ivt_tvr(9), ivt_tvr(6)};
+  ivt_add_phi(ssa, 1, ivt_tvr(2), I32, 1, v2, preds, 2);
+  ivt_add_phi(ssa, 1, ivt_tvr(1), I32, 1, v1, preds, 2);
+
+  IRSSAOptCtx *ctx = ivt_make_ctx(ir, ssa, cfg);
+  int ch = ssa_opt_iv_strength(ctx);
+  UT_ASSERT_EQ(ch, 0);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+
+  ivt_free_ctx(ctx, ir);
+  return 0;
+}
+
 UT_COVERS("ssa_iv_collect_loops");
 UT_COVERS("ssa_iv_find_counters");
 UT_COVERS("ssa_iv_find_derived");

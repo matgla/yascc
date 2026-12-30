@@ -34,6 +34,7 @@ typedef struct SsaLoop {
   int depth;
   int has_early_exit;  /* 1 when a block other than the main exit test leaves the loop */
   int writes_mem;      /* 1 when any in-loop op may write memory / call / inline-asm */
+  int has_call;        /* 1 when any in-loop op is a call or inline-asm */
   uint8_t *in_loop;    /* [0..cfg->num_blocks-1] membership bitmap */
 } SsaLoop;
 

@@ -59,7 +59,6 @@ SSA_OPT_SRC = \
 	source/opt/ssa/loop/loop_const_sim.c \
 	source/opt/ssa/loop/loop_unroll.c \
 	source/opt/ssa/loop/loop_unroll_partial.c \
-	source/opt/ssa/loop/iv_strength_reduction.c \
 	source/opt/ssa/loop/decrement_to_zero.c \
 	source/opt/ssa/loop/decrement_carry.c \
 	source/opt/ssa/loop/dead_loop.c \

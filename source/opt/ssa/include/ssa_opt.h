@@ -351,18 +351,6 @@ int ssa_opt_decrement_to_zero_ssa(IRSSAOptCtx *ctx);
  * TCC_DISABLE_PASS=ssa:decrement_to_carry. */
 int ssa_opt_decrement_to_carry_cfg(struct TCCIRState *ir, struct IRCFG *cfg);
 
-/* Induction-variable strength reduction (ssa:iv_strength_reduction).  Transforms
- * array-indexing recurrences base + i*stride into a maintained stride pointer
- * and optionally eliminates the counter IV against a hoisted end pointer.  Per
- * outermost dominance-verified natural loop, builds a synthetic contiguous
- * single-entry IRLoop with a dense body_instrs range and runs the retained
- * transform engine iv_strength_reduction_core (ir/opt_loop_utils.c) on a
- * 1-element IRLoops wrapper.  Flat IR, after ssa_opt_loop_unroll and before
- * ssa_opt_decrement_to_zero (preserving the legacy "consumers after IV-SR"
- * order).  Gated -O1+ (matches the legacy -fiv-strength-red at -O1+).
- * See docs/plan_legacy_loop_iv_strength_reduction_ssa.md. */
-int ssa_opt_iv_strength_reduction(struct TCCIRState *ir);
-
 /* Identical-block loop re-rolling (ssa:reroll).  Scans the linear stream for
  * runs of N>=4 structurally-identical blocks (period 3..32, internal vregs
  * renamed consistently) and re-rolls them into a counted loop.  Not a natural-

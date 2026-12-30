@@ -66,7 +66,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/dce/redundant_cmp.c \
 	source/opt/flat/loop/loop_ir_mutate.c \
 	source/opt/flat/loop/iv_analysis.c \
-	source/opt/flat/loop/iv_strength_reduction.c \
 	source/opt/flat/loop/loop_exit_analysis.c \
 	source/opt/flat/loop/loop_eliminate.c \
 	source/opt/flat/loop/loop_unroll.c \

@@ -91,7 +91,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/loop/loop_const_sim.c \
 	$(TOP)/source/opt/ssa/loop/loop_unroll.c \
 	$(TOP)/source/opt/ssa/loop/loop_unroll_partial.c \
-	$(TOP)/source/opt/ssa/loop/iv_strength_reduction.c \
 	$(TOP)/source/opt/ssa/loop/decrement_to_zero.c \
 	$(TOP)/source/opt/ssa/loop/decrement_carry.c \
 	$(TOP)/source/frontend/svalue.c \
@@ -195,7 +194,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/ir/regaccess.c \
 	$(TOP)/source/opt/flat/loop/loop_ir_mutate.c \
 	$(TOP)/source/opt/flat/loop/iv_analysis.c \
-	$(TOP)/source/opt/flat/loop/iv_strength_reduction.c \
 	$(TOP)/source/opt/flat/loop/loop_exit_analysis.c \
 	$(TOP)/source/opt/flat/loop/loop_eliminate.c \
 	$(TOP)/source/opt/flat/loop/loop_unroll.c \

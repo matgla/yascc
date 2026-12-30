@@ -22,6 +22,7 @@
 #include <limits.h>
 #include "loop/iv.h"
 #include "opt_loop_utils.h"
+#include "opt_range.h"
 #include "opt_utils.h"
 #include "opt_xform.h"
 
@@ -393,6 +394,35 @@ static int ivsr_transform_loop(IRSSAOptCtx *ctx, const SsaLoop *lp)
       guard_cond = swap_cond_token(exit_cond);
       if (guard_cond < 0)
         continue;
+      /* The pre-loop guard skips `lp->header` on zero-trip inputs, so `header`
+       * must contain no side effects/loads and define no instruction value read
+       * outside the loop. */
+      const IRBasicBlock *hbb = &cfg->blocks[lp->header];
+      int hdr_clean = 1;
+      for (int hk = hbb->start_idx; hk < hbb->end_idx; hk++) {
+        if (hk == cmp_idx || hk == jif_idx)
+          continue;
+        IRQuadCompact *hq = &ir->compact_instructions[hk];
+        if (hq->op == TCCIR_OP_NOP)
+          continue;
+        if (ir_q_hazards(ir, hq, IR_HZ_ALL & ~(IR_HZ_JOIN | IR_HZ_FLAGS_SET)) ||
+            hq->op == TCCIR_OP_DIV || hq->op == TCCIR_OP_UDIV ||
+            hq->op == TCCIR_OP_IMOD || hq->op == TCCIR_OP_UMOD) {
+          hdr_clean = 0;
+          break;
+        }
+        if (irop_config[hq->op].has_dest) {
+          IROperand hd = tcc_ir_op_get_dest(ir, hq);
+          int32_t hdvr = irop_dest_defines_vreg(hd) ? irop_get_vreg(hd) : -1;
+          if (hdvr >= 0 && (TCCIR_DECODE_VREG_TYPE(hdvr) != TCCIR_VREG_TYPE_TEMP ||
+                            ivsr_phi_has_out_of_loop_use(ctx, lp, hdvr))) {
+            hdr_clean = 0;
+            break;
+          }
+        }
+      }
+      if (!hdr_clean)
+        continue;
       need_pre_guard = 1;
     }
 
@@ -495,11 +525,62 @@ static int ivsr_transform_loop(IRSSAOptCtx *ctx, const SsaLoop *lp)
     eplan[ik].lim = lim_reg;
   }
 
-  /* Emit `ptr_init` for each primary DIV in `open_ph`. */
+  /* 1. Materialize loop-invariant `base_reg_op` in `open_ph` for each primary DIV. */
+  for (int di = 0; di < ndivs; di++) {
+    if (!dplan[di].active || divs[di].share_with >= 0)
+      continue;
+    dplan[di].base_reg_op = ivsr_emit_op_to_reg(ctx, divs[di].base_op);
+  }
+
+  /* 2. Emit `end_ptr` in `open_ph` from `base_reg_op` BEFORE `ptr_init` so
+   * `ptr_init` has a single use (the header PHI) and coalesces with zero copies. */
+  for (int ik = 0; ik < nivs; ik++) {
+    if (!eplan[ik].active)
+      continue;
+    int bdi = eplan[ik].best_di;
+    IROperand breg = dplan[bdi].base_reg_op;
+    int32_t end_vr = ssa_edit_alloc_temp(ctx, -1);
+    IROperand end_op = irop_make_vreg(end_vr, IROP_BTYPE_INT32);
+    eplan[ik].end_vr = end_vr;
+    int32_t bias = divs[bdi].origin + (divs[bdi].use_after_def ? divs[bdi].stride : 0);
+
+    if (!irop_is_immediate(eplan[ik].lim)) {
+      IROperand lreg = ivsr_emit_op_to_reg(ctx, eplan[ik].lim);
+      IROperand scaled = lreg;
+      if (eplan[ik].lim_shift > 0) {
+        int32_t svr = ssa_edit_alloc_temp(ctx, -1);
+        scaled = irop_make_vreg(svr, IROP_BTYPE_INT32);
+        ssa_edit_append(ctx, TCCIR_OP_SHL, scaled, lreg,
+                        irop_make_imm32(-1, eplan[ik].lim_shift, IROP_BTYPE_INT32));
+      }
+      if (bias == 0) {
+        ssa_edit_append(ctx, TCCIR_OP_ADD, end_op, breg, scaled);
+      } else {
+        int32_t mid_vr = ssa_edit_alloc_temp(ctx, -1);
+        IROperand mid_op = irop_make_vreg(mid_vr, IROP_BTYPE_INT32);
+        ssa_edit_append(ctx, TCCIR_OP_ADD, mid_op, breg, scaled);
+        ssa_edit_append(ctx, TCCIR_OP_ADD, end_op, mid_op,
+                        irop_make_imm32(-1, bias, IROP_BTYPE_INT32));
+      }
+    } else {
+      int64_t lval = irop_get_imm64_ex(ir, eplan[ik].lim);
+      int32_t end_raw = (int32_t)(lval * (int64_t)divs[bdi].elem_size + bias);
+      if (end_raw == 0) {
+        ssa_edit_append(ctx, TCCIR_OP_ASSIGN, end_op, breg, IROP_NONE);
+      } else {
+        ssa_edit_append(ctx, TCCIR_OP_ADD, end_op, breg,
+                        irop_make_imm32(-1, end_raw, IROP_BTYPE_INT32));
+      }
+    }
+  }
+
+  /* 3. Emit `ptr_init` LAST in `open_ph` so `breg` dies here and `ptr_init`
+   * flows solely into `ptr_phi` at `actual_hdr`. */
   for (int di = 0; di < ndivs; di++) {
     if (!dplan[di].active || divs[di].share_with >= 0)
       continue;
     const SsaIV *iv = &ivs[divs[di].iv_idx];
+    IROperand breg = dplan[di].base_reg_op;
     int32_t init_vr = ssa_edit_alloc_temp(ctx, -1);
     IROperand init_op = irop_make_vreg(init_vr, IROP_BTYPE_INT32);
     dplan[di].ptr_init_vr = init_vr;
@@ -509,21 +590,13 @@ static int ivsr_transform_loop(IRSSAOptCtx *ctx, const SsaLoop *lp)
                                divs[di].origin +
                                (divs[di].use_after_def ? divs[di].stride : 0));
       if (ioff == 0) {
-        if (divs[di].base_op.is_lval && !irop_is_vreg_value(divs[di].base_op))
-          ssa_edit_append(ctx, TCCIR_OP_LOAD, init_op, divs[di].base_op, IROP_NONE);
-        else
-          ssa_edit_append(ctx, TCCIR_OP_ASSIGN, init_op, divs[di].base_op, IROP_NONE);
-        dplan[di].base_reg_op = init_op;
+        ssa_edit_append(ctx, TCCIR_OP_ASSIGN, init_op, breg, IROP_NONE);
       } else {
-        IROperand breg = ivsr_emit_op_to_reg(ctx, divs[di].base_op);
-        dplan[di].base_reg_op = breg;
         ssa_edit_append(ctx, TCCIR_OP_ADD, init_op, breg,
                         irop_make_imm32(-1, ioff, IROP_BTYPE_INT32));
       }
     } else {
-      IROperand breg = ivsr_emit_op_to_reg(ctx, divs[di].base_op);
       IROperand ireg = ivsr_emit_op_to_reg(ctx, iv->init_op);
-      dplan[di].base_reg_op = breg;
       IROperand scaled = ireg;
       int esz = divs[di].elem_size;
       if (esz > 1) {
@@ -548,54 +621,6 @@ static int ivsr_transform_loop(IRSSAOptCtx *ctx, const SsaLoop *lp)
         ssa_edit_append(ctx, TCCIR_OP_ADD, mid_op, breg, scaled);
         ssa_edit_append(ctx, TCCIR_OP_ADD, init_op, mid_op,
                         irop_make_imm32(-1, extra, IROP_BTYPE_INT32));
-      }
-    }
-  }
-
-  /* Emit `end_ptr` in `open_ph` for each eliminated counter. */
-  for (int ik = 0; ik < nivs; ik++) {
-    if (!eplan[ik].active)
-      continue;
-    int bdi = eplan[ik].best_di;
-    IROperand ptr_init_op = irop_make_vreg(dplan[bdi].ptr_init_vr, IROP_BTYPE_INT32);
-    int32_t end_vr = ssa_edit_alloc_temp(ctx, -1);
-    IROperand end_op = irop_make_vreg(end_vr, IROP_BTYPE_INT32);
-    eplan[ik].end_vr = end_vr;
-
-    if (!irop_is_immediate(eplan[ik].lim)) {
-      IROperand lreg = ivsr_emit_op_to_reg(ctx, eplan[ik].lim);
-      IROperand scaled = lreg;
-      if (eplan[ik].lim_shift > 0) {
-        int32_t svr = ssa_edit_alloc_temp(ctx, -1);
-        scaled = irop_make_vreg(svr, IROP_BTYPE_INT32);
-        ssa_edit_append(ctx, TCCIR_OP_SHL, scaled, lreg,
-                        irop_make_imm32(-1, eplan[ik].lim_shift, IROP_BTYPE_INT32));
-      }
-      int32_t init_bytes = (int32_t)(ivs[ik].init_val * (int64_t)divs[bdi].elem_size);
-      if (init_bytes == 0) {
-        ssa_edit_append(ctx, TCCIR_OP_ADD, end_op, ptr_init_op, scaled);
-      } else if (divs[bdi].origin == 0 && !divs[bdi].use_after_def &&
-                 !irop_is_none(dplan[bdi].base_reg_op)) {
-        ssa_edit_append(ctx, TCCIR_OP_ADD, end_op, dplan[bdi].base_reg_op, scaled);
-      } else {
-        int32_t mid_vr = ssa_edit_alloc_temp(ctx, -1);
-        IROperand mid_op = irop_make_vreg(mid_vr, IROP_BTYPE_INT32);
-        ssa_edit_append(ctx, TCCIR_OP_ADD, mid_op, ptr_init_op, scaled);
-        ssa_edit_append(ctx, TCCIR_OP_ADD, end_op, mid_op,
-                        irop_make_imm32(-1, -init_bytes, IROP_BTYPE_INT32));
-      }
-    } else {
-      int64_t lval = irop_get_imm64_ex(ir, eplan[ik].lim);
-      int32_t delta = (int32_t)((lval - ivs[ik].init_val) * (int64_t)divs[bdi].elem_size);
-      int32_t end_raw = (int32_t)(lval * (int64_t)divs[bdi].elem_size + divs[bdi].origin +
-                                  (divs[bdi].use_after_def ? divs[bdi].stride : 0));
-      if (delta == 0) {
-        ssa_edit_append(ctx, TCCIR_OP_ASSIGN, end_op, ptr_init_op, IROP_NONE);
-      } else if (end_raw == 0 && !irop_is_none(dplan[bdi].base_reg_op)) {
-        ssa_edit_append(ctx, TCCIR_OP_ASSIGN, end_op, dplan[bdi].base_reg_op, IROP_NONE);
-      } else {
-        ssa_edit_append(ctx, TCCIR_OP_ADD, end_op, ptr_init_op,
-                        irop_make_imm32(-1, delta, IROP_BTYPE_INT32));
       }
     }
   }

@@ -29,8 +29,6 @@
 #include "../opt/ssa/loop/iv_strength.c"
 #undef SSA_IVSR_MAX_ROUNDS
 #undef USING_GLOBALS
-#include "../opt/ssa/loop/iv_strength_reduction.c"
-#undef SSA_IVSR_MAX_PASSES
 #include "../opt/ssa/loop/licm.c"
 #undef FPH_MAX_OCC
 #undef FPH_MAX_PER_LOOP

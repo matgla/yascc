@@ -4,8 +4,4 @@
 #include "../opt/flat/loop/iv_analysis.c"
 #undef IV_AFFINE_MAX
 #undef USING_GLOBALS
-#include "../opt/flat/loop/iv_strength_reduction.c"
-#undef APPLY_SHIFT
-#undef SR_TAINT_MAX
-#undef USING_GLOBALS
 #include "../opt/flat/loop/stack_param_promote.c"

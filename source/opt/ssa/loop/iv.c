@@ -122,6 +122,7 @@ int ssa_iv_collect_loops(IRSSAOptCtx *ctx, SsaLoop **out_loops)
 
     int irreducible = 0;
     int writes_mem = 0;
+    int has_call = 0;
     for (int b = 0; b < nb && !irreducible; b++) {
       if (!in_loop[b])
         continue;
@@ -139,13 +140,17 @@ int ssa_iv_collect_loops(IRSSAOptCtx *ctx, SsaLoop **out_loops)
           }
         }
       }
-      if (!writes_mem) {
+      if (!writes_mem || !has_call) {
         for (int i = bb->start_idx; i < bb->end_idx; i++) {
           IRQuadCompact *q = &ir->compact_instructions[i];
-          if (q->op != TCCIR_OP_NOP && ir_q_hazards(ir, q, write_hz)) {
+          if (q->op == TCCIR_OP_NOP)
+            continue;
+          if (!writes_mem && ir_q_hazards(ir, q, write_hz))
             writes_mem = 1;
+          if (!has_call && ir_q_hazards(ir, q, IR_HZ_CALL | IR_HZ_CALL_SEQ | IR_HZ_ASM))
+            has_call = 1;
+          if (writes_mem && has_call)
             break;
-          }
         }
       }
     }
@@ -209,6 +214,7 @@ int ssa_iv_collect_loops(IRSSAOptCtx *ctx, SsaLoop **out_loops)
     lp->depth = 1;
     lp->has_early_exit = has_early_exit;
     lp->writes_mem = writes_mem;
+    lp->has_call = has_call;
     lp->in_loop = in_loop;
   }
   tcc_free(wl);
@@ -626,15 +632,17 @@ int ssa_iv_base_invariant(IRSSAOptCtx *ctx, const SsaLoop *lp, IROperand base)
     return 0;
   TCCIRState *ir = ctx->ir;
   IRCFG *cfg = ctx->cfg;
-  if (tcc_ir_access_is_volatile(ir, base) || tcc_ir_operand_names_volatile_var(ir, base))
-    return 0;
-
+  int tag = irop_get_tag(base);
   int32_t vr = irop_get_vreg(base);
   int vty = vr >= 0 ? TCCIR_DECODE_VREG_TYPE(vr) : -1;
 
   if (!base.is_lval && !irop_is_llocal(base)) {
-    if (vr < 0)
-      return 1; /* GlobalSym, StackLoc address, or plain immediate */
+    /* A frame slot address (`&local`) or global symbol address (`&sym`) does
+     * not read memory and is loop-invariant even if the target object is volatile. */
+    if (tag == IROP_TAG_STACKOFF || tag == IROP_TAG_SYMREF || vr < 0)
+      return 1;
+    if (tcc_ir_access_is_volatile(ir, base) || tcc_ir_operand_names_volatile_var(ir, base))
+      return 0;
     if (vty == TCCIR_VREG_TYPE_TEMP) {
       IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
       if (!vi || ssa_opt_def_total(vi) != 1)
@@ -658,6 +666,9 @@ int ssa_iv_base_invariant(IRSSAOptCtx *ctx, const SsaLoop *lp, IROperand base)
       return 1;
     }
   }
+
+  if (tcc_ir_access_is_volatile(ir, base) || tcc_ir_operand_names_volatile_var(ir, base))
+    return 0;
 
   /* Own scalar slot (`V` / `P` with is_local && !is_llocal). */
   if (vr >= 0 && (vty == TCCIR_VREG_TYPE_VAR || vty == TCCIR_VREG_TYPE_PARAM) &&
@@ -786,8 +797,10 @@ int ssa_iv_find_exit_cmp(IRSSAOptCtx *ctx, const SsaLoop *lp, const SsaIV *iv,
     } else {
       continue;
     }
-    /* A pre-step compare only represents the loop test in the header before the step. */
-    if (!tests_step && b != lp->header)
+    /* A post-step compare only represents the bottom test in `lp->latch`, and
+     * a pre-step compare only represents the top test in `lp->header` when
+     * `lp->header != lp->latch` (a 1-block loop's branch sits at the bottom). */
+    if (tests_step ? (b != lp->latch) : (b != lp->header || lp->header == lp->latch))
       continue;
     if (!ssa_iv_limit_invariant(ctx, lp, lim))
       continue;
@@ -1120,6 +1133,8 @@ static int iv_scaled_deref_pure_walk_ssa(IRSSAOptCtx *ctx, const SsaLoop *lp,
 {
   if (tcc_ir_opt_pass_disabled("iv_scaled_deref"))
     return 0;
+  if (lp->has_early_exit)
+    return 0;
   if (dest_vr < 0 || TCCIR_DECODE_VREG_TYPE(dest_vr) != TCCIR_VREG_TYPE_TEMP ||
       stride < 1 || stride > 255)
     return 0;
@@ -1430,6 +1445,14 @@ int ssa_iv_find_derived(IRSSAOptCtx *ctx, const SsaLoop *lp,
       if (!is_deref) {
         if (!iv_div_stays_in_regs_ssa(ctx, dest_vr))
           continue;
+        /* Non-dereferenced arithmetic DIV (`i * c + base`) whose counter stays
+         * alive adds +1 loop-carried register: unprofitable across a call or
+         * on a constant integer base (`(i << 3) + 5`). */
+        int allow_ar[2] = {shl_idx, off_idx};
+        if (!ssa_iv_counter_eliminable(ctx, lp, &ivs[iv_idx], allow_ar, off_idx >= 0 ? 2 : 1)) {
+          if (lp->has_call || irop_is_immediate(base_op))
+            continue;
+        }
       } else {
         int allow_one[2] = {shl_idx, off_idx};
         int nallow_one = (off_idx >= 0) ? 2 : 1;
@@ -1584,8 +1607,13 @@ int ssa_iv_find_derived(IRSSAOptCtx *ctx, const SsaLoop *lp,
         if (!iv_scaled_deref_pure_walk_ssa(ctx, lp, i, dest_vr, stride) ||
             !ssa_iv_counter_eliminable(ctx, lp, &ivs[iv_idx], allow_one, 1))
           continue;
-      } else if (!iv_div_stays_in_regs_ssa(ctx, dest_vr)) {
-        continue;
+      } else {
+        if (!iv_div_stays_in_regs_ssa(ctx, dest_vr))
+          continue;
+        int allow_one[1] = {i};
+        if (!ssa_iv_counter_eliminable(ctx, lp, &ivs[iv_idx], allow_one, 1) &&
+            (lp->has_call || irop_is_immediate(accum)))
+          continue;
       }
 
       SsaDerivedIV *d = &divs[num_divs++];
@@ -1752,6 +1780,19 @@ int ssa_iv_find_derived(IRSSAOptCtx *ctx, const SsaLoop *lp,
 
       /* Collect all unscaled deref ADDs (+ affine offsets) on `iv_idx` so
        * multi-base byte copies (`d[j] = s[j]`) and `buf[j] + buf[j+1]` qualify. */
+      int has_aff_on_iv = (off_idx >= 0);
+      for (int a = 0; a < naff && !has_aff_on_iv; a++)
+        if (aff[a].iv_idx == iv_idx)
+          has_aff_on_iv = 1;
+      /* Without an affine group, an early-exit byte loop cannot post-increment
+       * and a register-based `-Os` byte loop is smaller in `[base, i]` form. */
+      if (!has_aff_on_iv) {
+        if (lp->has_early_exit)
+          continue;
+        if (tcc_state && TCC_OPT(tcc_state, optimize_size) &&
+            irop_get_tag(base_op) == IROP_TAG_VREG && !base_op.is_lval)
+          continue;
+      }
       int allow[32], nallow = 0;
       allow[nallow++] = i;
       if (off_idx >= 0)

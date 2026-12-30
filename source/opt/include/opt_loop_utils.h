@@ -88,18 +88,6 @@ int iv_read_reachable_outside(struct TCCIRState *ir, struct IRLoop *loop, int32_
  * through the temp, or vice versa). */
 int iv_same_base(struct TCCIRState *ir, IROperand a, IROperand b);
 
-int transform_derived_iv(struct TCCIRState *ir, struct IRLoop *loop,
-                         InductionVar *iv, DerivedIV *div,
-                         int *out_ptr_vreg, int *out_idx_shift,
-                         int *out_postnop_origpos, int *out_stride_pos,
-                         int shared_ptr_vreg);
-
-int iv_strength_reduction_core(struct TCCIRState *ir, struct IRLoops *loops);
-
-int try_eliminate_iv_counter(struct TCCIRState *ir, struct IRLoop *loop,
-                             InductionVar *iv, DerivedIV *div,
-                             int ptr_vreg, int idx_shift);
-
 /* Instruction insertion */
 int insert_instr_at(struct TCCIRState *ir, int pos, TccIrOp op,
                     IROperand dest, IROperand src1, IROperand src2);

@@ -308,7 +308,6 @@ UNITY_MEMBERS_opt_flat_loop = \
 UNITY_MEMBERS_opt_flat_loop_iv = \
 	source/opt/flat/loop/backedge_phi_hoist.c \
 	source/opt/flat/loop/iv_analysis.c \
-	source/opt/flat/loop/iv_strength_reduction.c \
 	source/opt/flat/loop/stack_param_promote.c
 UNITY_MEMBERS_opt_flat_memory = \
 	source/opt/flat/memory/block_copy_init.c \
@@ -399,7 +398,6 @@ UNITY_MEMBERS_opt_ssa_loop = \
 	source/opt/ssa/loop/first_iter_exit.c \
 	source/opt/ssa/loop/iv.c \
 	source/opt/ssa/loop/iv_strength.c \
-	source/opt/ssa/loop/iv_strength_reduction.c \
 	source/opt/ssa/loop/licm.c \
 	source/opt/ssa/loop/loop_cand.c \
 	source/opt/ssa/loop/loop_const_sim.c \
