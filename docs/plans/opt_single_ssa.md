@@ -313,6 +313,35 @@ later passes expose aggregates; it is retried here, when those passes run in SSA
     `TCC_SHUFFLE_BLOCKS`, 3,000 O-level differential fuzz seeds (`0` divergent), x86_64 gate (`+2`, `0` regressed), golden IR (`23/23`), all 12
     unit suites (`643` in `ssaopt`), frontend, asm, review cards, unity manifest, and selfhost suites all green.
 
+- **`ssa-mid-aggregates` (done, `2026-12-30`):** Moved all six aggregate and memory-init middle passes — `sret_nrvo`, `sra`, `param_home_fwd`,
+  and `ssa:mem_init` (`block_copy_init`, `small_memset_to_store`, `small_global_memset_to_store`) — ahead of `run_early_ssa_stage` (after
+  `tcc_ir_refresh_stale_var_addrtaken` + `tcc_ir_opt_stack_addr_simplify` so non-escaping local aggregates promote cleanly, running
+  `ssa:mem_init` right after `param_home_fwd` at `-O1+` so `sret_nrvo` and `sra` act on `memset + STOREs` first and right after
+  `run_ssa_prep_passes` at `-O0` for `+0 B` `-O0` parity), removing all six entries from `FLAT_MIDDLE` in `test_ssa_ratchet.py`. Taught
+  pre-SSA `sra`, `sret_nrvo` (`nrvo_arg_kind` / `nrvo_lower_fills`), `param_home_fwd` (`LOAD -> ASSIGN`), and `stack_addr_fold` pre-SSA
+  `VAR`/`STORE` forms, and hardened `sra` to record narrow field signedness on loads rather than stores (`950628-1`) and `block_copy_init` to
+  stop constant-store merging at unmarked backward `JUMPIF` loop targets. Taught `ssa:slot_const` + `stack_resolve` to read relocation-free
+  constant bytes out of `.rodata` `BLOCK_COPY` images and merge partial constant sub-word stores into earlier 32-bit word stores across both
+  frame and single-base pointer roots (`frame == 0` included); taught `const_local_table` (`clt_bci_copy`) to redirect address-read constant
+  local tables already lowered to `BLOCK_COPY` directly to `.rodata`; taught `ssa:load_cse` (`sstore_narrow_reload_at`) to forward narrow
+  8/16-bit pointer/global loads via `UBFX`/`SBFX` from available 32-bit word loads; taught `ssa:cprop` narrow-to-`INT32`-to-narrow truncation
+  elision and `ssa:fold` demanded-bits `BFI` simplifications; added isolated recorded frame-object 32-bit word slot tracking to
+  `ssa:loop_const_sim` (`SLCS_MAX_MEM = 16`); and fixed three latent bugs exposed on the corpus (`ssa:sccp` constant-PHI consumer folding,
+  `ssa_opt_needed_vinfo_cap` using `ssa->next_ssa_vreg`, and `ir_codegen_before_ret_peephole`'s missing `li->end != (uint32_t)j` / `phi_pinned`
+  guard when `ra:branch_thread` + `ra:return_sink` leave a multi-def return temp live inside a loop). Measured against `feat/ssa-early-unroll`
+  (5,910 files / 23,372 compiles):
+  - **Allocated bytes:** `-O0` `+0 B`, `-O1` `-611 B`, `-O2` `-3,670 B`, `-Os` `-4,482 B` (`0` status changes, `404` objects smaller vs `266`
+    larger; cumulative across first 9 tasks: `-O1` `-21,657 B`, `-O2` `-44,366 B`, `-Os` `-37,208 B`). Only 2 files grow by `> 100 B`:
+    `443_licm_invariant_slot_read.c-O2` (`+268 B`, `-O2` 8x unroll speedup `-279` QEMU insns / `-1.65%`, `+0 B` at `-O1`/`-Os`) and
+    `20040709-1.c` (`+528 / +452 / +472 B` across ~25 macro-instantiated `test*` struct-passing functions, ~`18 B/fn`).
+  - **Executed instructions (QEMU `-O2`, 1,873 IR tests, 322 differing):** `33,896,228 -> 33,741,228` (`-155,000` instructions, `-0.457%`;
+    `bug_kernel_slice_scan` `-46,762` / `-0.43%`, `bug_mem_eql_entry_shape` `-43,455` / `-3.44%`, `bug_kernel_eql_slice` `-36,423` / `-1.14%`,
+    `421_fp_conformance` `-10,390`, `504_sra_wide_doubleword_fields` `-3,563` / `-4.16%`, `263_fuzz` `-26.71%`, `395_fuzz` `-24.11%`).
+  - **Compile cost (`perf stat instructions:u`, 300 IR tests, measured alone):** `-O0` `-0.18%`, `-O1` `+0.17%`, `-O2` `+0.19%`, `-Os` `+0.18%`.
+  - **Correctness:** `test_qemu.py` (`11,054 passed`) and `test_gcc_torture_ir.py` (`11,309 passed`) with `TCC_TEST_FULL=1`, 4-seed
+    `TCC_SHUFFLE_BLOCKS` (`1..4` + `7`), 3,000 O-level differential fuzz seeds (`0` divergent), x86_64 gate, golden IR (`23/23`), all 12 unit
+    suites (`666` in `ssaopt`), frontend, asm, review cards, unity manifest, and selfhost suites all green.
+
 ### Step 7: drop the second construction
 
 `run_early_ssa_stage` hands its `cfg` and `ssa` to `tcc_ir_opt_run_ssa_pipeline`; the two schedules (`SM_EARLY`, `SM_MAIN`) become one. The fallback in
