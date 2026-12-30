@@ -443,6 +443,7 @@ void ra_eliminate_dead_reg_copies(TCCIRState *ir);
 int ra_phi_copy_is_identity(IRLiveInterval *dest_li, IRLiveInterval *src_li);
 void ra_resolve_phis(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
                             RAPhiStats *stats);
+void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict);
 void ra_build_live_regs_bitmap(TCCIRState *ir);
 void ra_co_ops(TCCIRState *ir, IRQuadCompact *q,
                       int32_t *out_def, int *has_def, int32_t uses[4], int *nuse);

@@ -212,3 +212,127 @@ UT_TEST(test_phi_dest_liveness)
   tcc_ir_free(ir);
   return 0;
 }
+
+/* Rotated Fibonacci shift-register loop (`a, b, i`, returning `a`, i.e. the
+ * previous `b` read after exit) keeps a single conditional back-edge branch
+ * with zero unconditional backward jumps after SSA regalloc at -O2. */
+UT_TEST(test_phi_shift_register_bottom_test_single_jump)
+{
+  TCCIRState *ir = tcc_ir_alloc();
+  int p_n = tcc_ir_vreg_alloc_param(ir);
+  int v_a = tcc_ir_vreg_alloc_var(ir);
+  int v_b = tcc_ir_vreg_alloc_var(ir);
+  int v_i = tcc_ir_vreg_alloc_var(ir);
+  int v_t = tcc_ir_vreg_alloc_var(ir);
+
+  SValue s_n = sv_var(p_n);
+  SValue s_a = sv_var(v_a);
+  SValue s_b = sv_var(v_b);
+  SValue s_i = sv_var(v_i);
+  SValue s_t = sv_var(v_t);
+  SValue s_zero = sv_const(0);
+  SValue s_one = sv_const(1);
+  SValue s_ge = sv_const(TOK_GE);
+  SValue s_lt = sv_const(TOK_LT);
+  SValue j_exit = sv_jump_target(11);
+  SValue j_loop = sv_jump_target(5);
+
+  /* 0: a = 0; 1: b = 1; 2: i = 0; 3: CMP i, n; 4: JUMPIF >= -> 11
+   * 5: t = a + b; 6: a = b; 7: b = t; 8: i = i + 1; 9: CMP i, n; 10: JUMPIF < -> 5
+   * 11: return a */
+  tcc_ir_put(ir, TCCIR_OP_ASSIGN, &s_zero, NULL, &s_a);
+  tcc_ir_put(ir, TCCIR_OP_ASSIGN, &s_one, NULL, &s_b);
+  tcc_ir_put(ir, TCCIR_OP_ASSIGN, &s_zero, NULL, &s_i);
+  tcc_ir_put(ir, TCCIR_OP_CMP, &s_i, &s_n, NULL);
+  tcc_ir_put(ir, TCCIR_OP_JUMPIF, &s_ge, NULL, &j_exit);
+  tcc_ir_put(ir, TCCIR_OP_ADD, &s_a, &s_b, &s_t);
+  tcc_ir_put(ir, TCCIR_OP_ASSIGN, &s_b, NULL, &s_a);
+  tcc_ir_put(ir, TCCIR_OP_ASSIGN, &s_t, NULL, &s_b);
+  tcc_ir_put(ir, TCCIR_OP_ADD, &s_i, &s_one, &s_i);
+  tcc_ir_put(ir, TCCIR_OP_CMP, &s_i, &s_n, NULL);
+  tcc_ir_put(ir, TCCIR_OP_JUMPIF, &s_lt, NULL, &j_loop);
+  tcc_ir_put(ir, TCCIR_OP_RETURNVALUE, &s_a, NULL, NULL);
+  ir->compact_instructions[5].is_jump_target = 1;
+  ir->compact_instructions[11].is_jump_target = 1;
+
+  setup_tcc_state();
+  tcc_state->optimize = 2;
+  tcc_ir_ssa_regalloc(ir, arm_get_regalloc_target(), 0);
+  tcc_state->optimize = 0;
+
+  int back_uncond = 0, back_cond = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_JUMP && (int)tcc_ir_op_dest_imm32(ir, q) <= i)
+      back_uncond++;
+    else if (q->op == TCCIR_OP_JUMPIF && (int)tcc_ir_op_dest_imm32(ir, q) <= i)
+      back_cond++;
+  }
+  UT_ASSERT_EQ(back_uncond, 0);
+  UT_ASSERT_EQ(back_cond, 1);
+
+  tcc_ir_free(ir);
+  return 0;
+}
+
+/* Rotated TEST_ZERO countdown shift-register loop (`while (--n)`) also keeps a
+ * single conditional back-edge branch with zero unconditional backward jumps. */
+UT_TEST(test_phi_test_zero_bottom_test_single_jump)
+{
+  TCCIRState *ir = tcc_ir_alloc();
+  int p_n = tcc_ir_vreg_alloc_param(ir);
+  int v_n = tcc_ir_vreg_alloc_var(ir);
+  int v_a = tcc_ir_vreg_alloc_var(ir);
+  int v_b = tcc_ir_vreg_alloc_var(ir);
+  int v_t = tcc_ir_vreg_alloc_var(ir);
+
+  SValue s_pn = sv_var(p_n);
+  SValue s_n = sv_var(v_n);
+  SValue s_a = sv_var(v_a);
+  SValue s_b = sv_var(v_b);
+  SValue s_t = sv_var(v_t);
+  SValue s_zero = sv_const(0);
+  SValue s_one = sv_const(1);
+  SValue s_m1 = sv_const(-1);
+  SValue s_eq = sv_const(TOK_EQ);
+  SValue s_ne = sv_const(TOK_NE);
+  SValue j_exit = sv_jump_target(11);
+  SValue j_loop = sv_jump_target(5);
+
+  /* 0: a = 0; 1: b = 1; 2: n = p_n; 3: TEST_ZERO n; 4: JUMPIF == -> 11
+   * 5: t = a + b; 6: a = b; 7: b = t; 8: n = n + (-1); 9: TEST_ZERO n; 10: JUMPIF != -> 5
+   * 11: return a */
+  tcc_ir_put(ir, TCCIR_OP_ASSIGN, &s_zero, NULL, &s_a);
+  tcc_ir_put(ir, TCCIR_OP_ASSIGN, &s_one, NULL, &s_b);
+  tcc_ir_put(ir, TCCIR_OP_ASSIGN, &s_pn, NULL, &s_n);
+  tcc_ir_put(ir, TCCIR_OP_TEST_ZERO, &s_n, NULL, NULL);
+  tcc_ir_put(ir, TCCIR_OP_JUMPIF, &s_eq, NULL, &j_exit);
+  tcc_ir_put(ir, TCCIR_OP_ADD, &s_a, &s_b, &s_t);
+  tcc_ir_put(ir, TCCIR_OP_ASSIGN, &s_b, NULL, &s_a);
+  tcc_ir_put(ir, TCCIR_OP_ASSIGN, &s_t, NULL, &s_b);
+  tcc_ir_put(ir, TCCIR_OP_ADD, &s_n, &s_m1, &s_n);
+  tcc_ir_put(ir, TCCIR_OP_TEST_ZERO, &s_n, NULL, NULL);
+  tcc_ir_put(ir, TCCIR_OP_JUMPIF, &s_ne, NULL, &j_loop);
+  tcc_ir_put(ir, TCCIR_OP_RETURNVALUE, &s_a, NULL, NULL);
+  ir->compact_instructions[5].is_jump_target = 1;
+  ir->compact_instructions[11].is_jump_target = 1;
+
+  setup_tcc_state();
+  tcc_state->optimize = 2;
+  tcc_ir_ssa_regalloc(ir, arm_get_regalloc_target(), 0);
+  tcc_state->optimize = 0;
+
+  int back_uncond = 0, back_cond = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_JUMP && (int)tcc_ir_op_dest_imm32(ir, q) <= i)
+      back_uncond++;
+    else if (q->op == TCCIR_OP_JUMPIF && (int)tcc_ir_op_dest_imm32(ir, q) <= i)
+      back_cond++;
+  }
+  UT_ASSERT_EQ(back_uncond, 0);
+  UT_ASSERT_EQ(back_cond, 1);
+
+  tcc_ir_free(ir);
+  return 0;
+}

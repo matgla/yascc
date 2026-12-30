@@ -186,4 +186,96 @@ UT_TEST(test_ssa_rotate_refuses_two_latches)
   return 0;
 }
 
+/* Rotate a 1-instruction pure-compute loop (`while (x > 1) x >>= 1`) so loops
+ * without any memory access take one jump per trip. */
+UT_TEST(test_ssa_rotate_single_op_pure_compute_loop)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 4;
+
+  /* B0 [0..1]: t0 = param0; NOP
+   * B1 [2..3]: t1 = phi(B0:t0, B2:t2); CMP t1, 1; JUMPIF <= -> 6
+   * B2 [4..5]: t2 = t1 >> 1; JUMP 2
+   * B3 [6..6]: RETURN t1 */
+  rot_add_raw(ir, TCCIR_OP_ASSIGN, rot_tmp(0), utb_param(0, I32), IROP_NONE);          /* 0 */
+  rot_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);                      /* 1 */
+  rot_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, rot_tmp(1), rot_imm(1));                    /* 2 (B1) */
+  rot_add_raw(ir, TCCIR_OP_JUMPIF, rot_imm(6), rot_imm(0x9f /* LE */), IROP_NONE);     /* 3 */
+  rot_add_raw(ir, TCCIR_OP_SHR, rot_tmp(2), rot_tmp(1), rot_imm(1));                   /* 4 (B2) */
+  rot_add_raw(ir, TCCIR_OP_JUMP, rot_imm(2), IROP_NONE, IROP_NONE);                    /* 5 */
+  rot_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, rot_tmp(1), IROP_NONE);             /* 6 (B3) */
+  ir->compact_instructions[2].is_jump_target = 1;
+  ir->compact_instructions[6].is_jump_target = 1;
+
+  IRCFG *cfg = tcc_ir_cfg_build(ir);
+  UT_ASSERT_EQ(cfg->num_blocks, 4);
+  IRSSAState *ssa = tcc_mallocz(sizeof(IRSSAState));
+  ssa->cfg = cfg;
+  ssa->block_phis = tcc_mallocz(cfg->num_blocks * sizeof(IRPhiNode *));
+  ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+
+  int preds[2] = {0, 2};
+  int32_t x_vrs[2] = {rot_tvr(0), rot_tvr(2)};
+  rot_add_phi(ssa, 1, rot_tvr(1), x_vrs, preds, 2);
+
+  IRSSAOptCtx *ctx = rot_make_ctx(ir, ssa, cfg);
+  UT_ASSERT_EQ(ssa_opt_rotate(ctx), 1);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+
+  rot_free_ctx(ctx, ir);
+  return 0;
+}
+
+/* A loop whose only memory read is hoisted by ssa:licm (`invariant_load`)
+ * rotates on a post-LICM pass into a single bottom-tested branch. */
+UT_TEST(test_ssa_rotate_after_licm_hoists_only_load)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 10;
+
+  IROperand ptr_deref = utb_param(0, I32);
+  ptr_deref.is_lval = 1;
+
+  /* B0 [0..2]: t0 = 0; t1 = 0; NOP
+   * B1 [3..4]: i = phi(B0:t0, B2:t7); r = phi(B0:t1, B2:t6); CMP i, param1; JUMPIF >= -> 10
+   * B2 [5..9]: t4 = LOAD *param0; t5 = t4 ^ i; t8 = r * 5; t6 = t8 + t5; t7 = i + 1; JUMP 3
+   * B3 [10..10]: RETURN r */
+  rot_add_raw(ir, TCCIR_OP_ASSIGN, rot_tmp(0), rot_imm(0), IROP_NONE);                 /* 0 */
+  rot_add_raw(ir, TCCIR_OP_ASSIGN, rot_tmp(1), rot_imm(0), IROP_NONE);                 /* 1 */
+  rot_add_raw(ir, TCCIR_OP_NOP, IROP_NONE, IROP_NONE, IROP_NONE);                      /* 2 */
+  rot_add_raw(ir, TCCIR_OP_CMP, IROP_NONE, rot_tmp(2), utb_param(1, I32));             /* 3 (B1) */
+  rot_add_raw(ir, TCCIR_OP_JUMPIF, rot_imm(11), rot_imm(UT_GE), IROP_NONE);            /* 4 */
+  rot_add_raw(ir, TCCIR_OP_LOAD, rot_tmp(4), ptr_deref, IROP_NONE);                    /* 5 (B2) */
+  rot_add_raw(ir, TCCIR_OP_XOR, rot_tmp(5), rot_tmp(4), rot_tmp(2));                   /* 6 */
+  rot_add_raw(ir, TCCIR_OP_MUL, rot_tmp(8), rot_tmp(3), rot_imm(5));                   /* 7 */
+  rot_add_raw(ir, TCCIR_OP_ADD, rot_tmp(6), rot_tmp(8), rot_tmp(5));                   /* 8 */
+  rot_add_raw(ir, TCCIR_OP_ADD, rot_tmp(7), rot_tmp(2), rot_imm(1));                   /* 9 */
+  rot_add_raw(ir, TCCIR_OP_JUMP, rot_imm(3), IROP_NONE, IROP_NONE);                    /* 10 */
+  rot_add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, rot_tmp(3), IROP_NONE);             /* 11 (B3) */
+  ir->compact_instructions[3].is_jump_target = 1;
+  ir->compact_instructions[11].is_jump_target = 1;
+
+  IRCFG *cfg = tcc_ir_cfg_build(ir);
+  UT_ASSERT_EQ(cfg->num_blocks, 4);
+  IRSSAState *ssa = tcc_mallocz(sizeof(IRSSAState));
+  ssa->cfg = cfg;
+  ssa->block_phis = tcc_mallocz(cfg->num_blocks * sizeof(IRPhiNode *));
+  ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+
+  int preds[2] = {0, 2};
+  int32_t i_vrs[2] = {rot_tvr(0), rot_tvr(7)};
+  int32_t r_vrs[2] = {rot_tvr(1), rot_tvr(6)};
+  rot_add_phi(ssa, 1, rot_tvr(2), i_vrs, preds, 2);
+  rot_add_phi(ssa, 1, rot_tvr(3), r_vrs, preds, 2);
+
+  IRSSAOptCtx *ctx = rot_make_ctx(ir, ssa, cfg);
+  UT_ASSERT_EQ(ssa_opt_rotate(ctx), 0);
+  UT_ASSERT(ssa_opt_licm(ctx) >= 1);
+  UT_ASSERT_EQ(ssa_opt_rotate(ctx), 1);
+  UT_ASSERT_EQ(ssa_edit_check(ctx), 0);
+
+  rot_free_ctx(ctx, ir);
+  return 0;
+}
+
 UT_COVERS("ssa_opt_rotate");

@@ -463,12 +463,12 @@ def test_control_branch_conditional_and_loop():
     funcs = _disassemble(obj)
 
     count = funcs["count"]
-    # `while (i < n) i++` keeps its top test: bottom-tested, the M33 ran such
-    # a counting loop at 5 cycles a trip against 4 (bench_conditionals at -O1),
-    # so ssa:loop_header_dup leaves a prefix-free straight-line body alone.
-    assert _count_mnem(count, "cmp") == 1, "count should test once, at the top"
-    assert _count_mnem_regex(count, r"^bge\.[wn]") == 1, "count missing its top exit test"
-    assert _count_mnem(count, "b.n") == 1, "count missing its back-edge"
+    # `while (i < n) i++` reads no memory and rotates to a bottom test at -O2:
+    # a forward zero-trip guard and a narrow conditional back-edge, no `b.n`.
+    assert _count_mnem(count, "cmp") >= 1, "count missing comparison"
+    assert _count_mnem_regex(count, r"^ble\.[wn]") >= 1, "count missing forward zero-trip guard"
+    assert _count_mnem(count, "blt.n") >= 1, "count missing narrow conditional back-edge"
+    assert _count_mnem(count, "b.n") == 0, f"count kept an unconditional back-edge: {count}"
 
     ifte = funcs["if_then_else"]
     # Chained if/else should use conditional execution or branches, not UDF.
@@ -3601,6 +3601,29 @@ def test_vrp_known_bits_folds(tmp_path):
     funcs = _disassemble(o_file)
     for fn in ("kb_direct", "kb_phi"):
         assert not [m for m, _ in funcs[fn] if m.startswith(("and", "lsl", "orr"))], (fn, funcs[fn])
+
+
+def test_pure_compute_loops_single_jump_per_trip(tmp_path):
+    """ssa-rotate-rest Step 1: loops that read no memory (including 1-op local
+    counting/shift loops, multi-phi shift-register loops, and loops whose sole
+    invariant load hoists out in ssa:licm) take one jump per trip at -O2."""
+    from test_ssa_ratchet import compile_c, innermost_loop
+
+    cases = {
+        "local_shr": "unsigned f(unsigned a) { unsigned x = a; while (x) x >>= 1; return x; }",
+        "count_i": "int f(int n) { int i = 0; while (i < n) i++; return i; }",
+        "fib_for": "unsigned f(unsigned n) { unsigned a = 0, b = 1; for (unsigned i = 0; i < n; i++) { unsigned t = a + b; a = b; b = t; } return a; }",
+        "fib_while": "unsigned f(unsigned n) { unsigned a = 0, b = 1; while (n--) { unsigned t = a + b; a = b; b = t; } return a; }",
+        "int_sqrt": "unsigned f(unsigned n) { unsigned x = 0; while ((x + 1) * (x + 1) <= n) x++; return x; }",
+        "inv_load": "struct S { int k; }; int f(const struct S *s, int n) { int r = 0; for (int i = 0; i < n; i++) r = r * 5 + (s->k ^ i); return r; }",
+    }
+    for name, src in cases.items():
+        d = tmp_path / name
+        d.mkdir()
+        compile_c(src, d, "-O2", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft")
+        insns, jumps = innermost_loop(d)
+        assert jumps == 1, f"{name}: expected 1 jump/trip at -O2, got ({insns}, {jumps})"
+
 
 
 

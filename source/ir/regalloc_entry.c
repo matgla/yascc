@@ -2579,6 +2579,8 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
   ra_resolve_phis(ir, cfg, ssa, &phi_stats);
   tcc_ir_check_ssa(NULL);
   ra_phi_resolve_pre_ra_mode = 0;
+  if (TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:backedge_phi_hoist"))
+    ssa_deconstruct_hoist_backedge_phis(ir, 1);
   /* Both arrays were rebuilt with the old ones still in place, so on a large
    * function they landed in slow memory, and fast memory has just come free. */
   tcc_ir_settle(ir);

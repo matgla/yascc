@@ -54,7 +54,7 @@ LOOPS = {
 }
 LOOP_LIMITS = {
     "hash": (6, 1), "sum": (4, 1), "strlen": (5, 1), "count": (5, 1), "gcd": (7, 1), "copy": (5, 1), "fill": (4, 1),
-    "invariant_load": (7, 2), "global_bound": (6, 1), "matrix": (4, 1), "do_while": (6, 1), "early_exit": (8, 3)}
+    "invariant_load": (6, 1), "global_bound": (6, 1), "matrix": (4, 1), "do_while": (6, 1), "early_exit": (8, 3)}
 
 
 def compile_c(text, path, *flags):

@@ -826,7 +826,6 @@ static int rot_try_one(IRSSAOptCtx *ctx, int header, int latch, uint8_t *in_loop
    * header prefix or a branching body without multi-branch extra exits). */
   int s_exit = taken_in ? s_ft : s_taken;
   int body_ins = 0;
-  int num_body_blocks = 0;
   int guard_folds = -1;
   int has_unfused_indirect = 0;
   int body_has_returning_call = 0;
@@ -835,7 +834,6 @@ static int rot_try_one(IRSSAOptCtx *ctx, int header, int latch, uint8_t *in_loop
   for (int b = 0; b < nb && !bad; b++) {
     if (!in_loop[b] || rot_in_hchain(b, h_chain, h_chain_len))
       continue;
-    num_body_blocks++;
     const IRBasicBlock *bb = &cfg->blocks[b];
     for (int i = 0; i < bb->num_preds; i++) {
       if (!in_loop[bb->preds[i]]) {
@@ -879,16 +877,6 @@ static int rot_try_one(IRSSAOptCtx *ctx, int header, int latch, uint8_t *in_loop
         has_unfused_indirect = 1;
       }
     }
-  }
-  /* Bare 1-instruction empty counting `while (i < n) i++` runs in 4 cycles/trip
-   * top-tested on Cortex-M33 against 5 bottom-tested; keep its top test. */
-  if (!bad && h_prefix_cost == 0 && num_body_blocks == 1 && body_ins <= 2) {
-    /* Latch block holds only `i++` and `JUMP header` (2 non-NOP instructions). */
-    const IRBasicBlock *lb = &cfg->blocks[latch];
-    int llast = rot_last_non_nop(ir, lb);
-    int non_jmp = body_ins - (llast >= 0 && ir->compact_instructions[llast].op == TCCIR_OP_JUMP ? 1 : 0);
-    if (non_jmp <= 1)
-      bad = 1;
   }
   if (!bad && has_unfused_indirect) {
     if (body_has_returning_call || h_instr_temp_escapes)
@@ -1079,8 +1067,10 @@ static int rot_try_one(IRSSAOptCtx *ctx, int header, int latch, uint8_t *in_loop
           last_body = b;
       }
     }
-    if (last_body >= 0)
+    if (last_body >= 0) {
+      ctx->ssa->block_after[latch] = -1;
       ctx->ssa->block_after[latch] = rot_tail_anchor(ctx->ssa, ctx->cfg->num_blocks, last_body);
+    }
   }
 
   /* Repair uses of values defined in H that are now also defined in H2.
