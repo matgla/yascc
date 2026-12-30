@@ -205,6 +205,31 @@ In this order: `iv_strength_reduction` (1,570 lines, with `iv_analysis.c`, 1,472
 no program of `tests/ir_tests`, and `test_sanitize.py` passes. A counter is a phi in the header with one step: `iv_analysis` becomes a walk of the phis,
 and its rules about hidden entries (`tcc_ir_hidden_entry`) go, because the CFG has those edges. x86_64's `sum_idiom` and `vectorize` follow.
 
+- **`ssa-iv-strength` (done, `2026-12-30`):** Built SSA counter and derived-address analysis in `source/opt/ssa/loop/iv.c` (`ssa_iv_collect_loops`,
+  `ssa_iv_find_counters`, `ssa_iv_find_derived`, `ssa_iv_find_exit_cmp`, `ssa_iv_counter_eliminable`) over header PHIs (32-bit, narrow 8/16-bit
+  masked/`ZEXT`/`SHL+SAR/SHR` wrapping counters, and 64-bit legalized repack counters, with no `tcc_ir_hidden_entry` heuristics) and SSA strength
+  reduction + counter elimination in `source/opt/ssa/loop/iv_strength.c` (`ssa_opt_iv_strength`, pass name `ssa:iv_strength_reduction`) running in
+  `run_early_ssa_finish_last` right after `ssa:licm`. Added `ssa_edit_open_before_term`, `ssa_edit_add_phi2`, and `ssa_edit_remove_phi` to
+  `cfg_edit.c`, ordered preheader emissions (`base_reg_op -> end_ptr -> ptr_init`) so single-use `ptr_init` coalesces without extra `mov` copies,
+  repaired live-out header PHIs on top-tested register-limit zero-trip pre-guards (`ssa_edit_stage_hdr_phi_copy` + `ssa_edit_repair`), and guarded
+  header-vs-latch step/phi exit compares (`bug_eqlbytes_stack_roundtrip.c`). Removed `ssa:iv_strength_reduction` from `tcc_ir_opt_run_pre_ssa_passes`
+  and `FLAT_MIDDLE`, and deleted `source/opt/flat/loop/iv_strength_reduction.c` (1,745 LOC) and `source/opt/ssa/loop/iv_strength_reduction.c`
+  (80 LOC). Measured against `feat/ssa-rotate-rest` (`e63c41e3c9`, 5,910 files / 23,372 compiles; physical RP2350 hardware board cycles not measured
+  in this session):
+  - **Allocated bytes:** `-O0` `+0 B`, `-O1` `+0 B`, `-O2` `+124 B` (`+0.00048%`), `-Os` `+628 B` (`0` status changes, zero files growing by
+    `> 100 B`; largest growths `+72 B` on `406_vector_elem_major_fusion.c-Os` and `+60 B` on `549_copy_stub_calls.c-O2`; cumulative across first
+    12 tasks: `-O1` `-22,633 B`, `-O2` `-44,696 B`, `-Os` `-36,802 B`).
+  - **Executed instructions (QEMU `-O2`, 1,873 IR tests, 211 differing):** `140,834,981 -> 138,555,131` (`-2,279,850` instructions, `-1.619%`;
+    `940_mem_helpers` `-2,181,770` / `-3.44%`, `mibench_sha` `-61,499` / `-9.24%`, `465_alive_share_regalloc` `-9,773` / `-4.28%`,
+    `bug_wyhash_pair_spills` `-8,479` / `-0.33%`, `test_mibench_sha` `-7,871` / `-7.57%`, `bench_strlen_scan` `-2,006` / `-0.39%`,
+    `bug_packed_copy_unaligned` `-1,412` / `-0.38%`, `bench_bubble_sort` `-386` / `-1.15%`, `524_sra_far_struct_arg` `-318`, `mibench_dijkstra`
+    `+0`, `mibench_stringsearch` `+0`, `mibench_crc32` `+0`).
+  - **Compile cost (`perf stat instructions:u`, 300 IR tests, measured alone):** `-O0` `+0.00%`, `-O1` `-0.02%`, `-O2` `-0.06%` (`-3.46M`
+    instructions), `-Os` `-0.02%`.
+  - **Correctness:** `test_qemu.py` (`11,054 passed`) and `test_gcc_torture_ir.py` (`11,309 passed`) with `TCC_TEST_FULL=1`, 4-seed
+    `TCC_SHUFFLE_BLOCKS` (`1..4`), 3,000 O-level differential fuzz seeds (`0` divergent), x86_64 gate, golden IR (`23/23`), all 12 unit suites
+    (`696` in `ssaopt`, 6 dedicated `ssa_opt_iv` tests), TIR verifier, frontend, asm, review cards, unity manifest, and selfhost suites all green.
+
 ### Step 5: unroll without leaving SSA
 
 `ssa:early_unroll` on `ssa_edit_copy_block`: up to seven early rounds become one construction. `swap_blocks` and its undo go. `const_sim`, `sra`,
