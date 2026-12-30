@@ -26,6 +26,9 @@
 #undef SSA_FIRST_ITER_EXIT_MAX_PASSES
 #include "../opt/ssa/loop/iv.c"
 #undef USING_GLOBALS
+#include "../opt/ssa/loop/iv_strength.c"
+#undef SSA_IVSR_MAX_ROUNDS
+#undef USING_GLOBALS
 #include "../opt/ssa/loop/iv_strength_reduction.c"
 #undef SSA_IVSR_MAX_PASSES
 #include "../opt/ssa/loop/licm.c"

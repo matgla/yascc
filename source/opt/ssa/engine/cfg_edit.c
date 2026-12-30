@@ -413,6 +413,8 @@ static int edit_fallthrough_target(IRSSAOptCtx *ctx, int b)
   IRSSAEdit *e = ctx->edit;
   if (b < e->orig_nb)
     return (b + 1 < e->orig_nb) ? b + 1 : -1;
+  if (b + 1 < e->cur_nb && e->block_start[b + 1] == e->block_end[b])
+    return b + 1;
   return -1;
 }
 
@@ -1481,6 +1483,238 @@ int ssa_edit_guard_preheader(IRSSAOptCtx *ctx, int open_ph, int actual_hdr,
   }
   edit_phi_rename_pred(e, actual_hdr, open_ph, guarded_ph);
   return guarded_ph;
+}
+
+int ssa_edit_add_phi2(IRSSAOptCtx *ctx, int blk, int32_t dest_vr, int btype,
+                      int is_unsigned, int pred0, int32_t vr0, int pred1, int32_t vr1)
+{
+  IRSSAEdit *e = ctx->edit;
+  if (!e || blk < 0 || blk >= e->cur_nb || dest_vr < 0)
+    return 0;
+  IRPhiNode *phi = tcc_mallocz(sizeof(IRPhiNode));
+  phi->dest_vreg = dest_vr;
+  phi->orig_vreg = dest_vr;
+  phi->btype = btype;
+  phi->is_unsigned = (uint8_t)is_unsigned;
+  phi->next = e->block_phis[blk];
+  e->block_phis[blk] = phi;
+  IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, dest_vr);
+  if (dvi)
+    dvi->def_phi_block = blk;
+  edit_phi_append_operand(ctx, phi, blk, pred0, vr0);
+  edit_phi_append_operand(ctx, phi, blk, pred1, vr1);
+  return 1;
+}
+
+void ssa_edit_remove_phi(IRSSAOptCtx *ctx, int blk, int32_t dest_vr)
+{
+  IRSSAEdit *e = ctx->edit;
+  if (!e || blk < 0 || blk >= e->cur_nb || dest_vr < 0)
+    return;
+  IRPhiNode **pp = &e->block_phis[blk];
+  while (*pp && (*pp)->dest_vreg != dest_vr)
+    pp = &(*pp)->next;
+  IRPhiNode *phi = *pp;
+  if (!phi)
+    return;
+  *pp = phi->next;
+  for (int k = 0; k < phi->num_operands; k++) {
+    IRSSAVregInfo *uvi = ssa_opt_vinfo(ctx, phi->operands[k].vreg);
+    if (uvi) {
+      for (int u = 0; u < uvi->use_count; u++) {
+        if (uvi->uses[u].kind == SSA_USE_PHI &&
+            uvi->uses[u].idx == blk && uvi->uses[u].slot == k) {
+          uvi->uses[u] = uvi->uses[--uvi->use_count];
+          break;
+        }
+      }
+    }
+  }
+  IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, dest_vr);
+  if (dvi && dvi->def_phi_block == blk)
+    dvi->def_phi_block = -1;
+  tcc_free(phi->operands);
+  tcc_free(phi);
+}
+
+static void edit_write_jump_slot(TCCIRState *ir, IRSSAEdit *e, int slot, int blk, int target_blk)
+{
+  IRQuadCompact *jq = &ir->compact_instructions[slot];
+  uint8_t keep_jt = (slot == e->block_start[blk]) ? jq->is_jump_target : 0;
+  memset(jq, 0, sizeof(*jq));
+  jq->op = TCCIR_OP_JUMP;
+  jq->is_jump_target = keep_jt;
+  jq->orig_index = tcc_ir_fresh_orig_index(ir);
+  if (ir->iroperand_pool_count + 1 > ir->iroperand_pool_capacity)
+    tcc_ir_pool_ensure(ir, 1);
+  jq->operand_base = tcc_ir_pool_add(ir, irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
+  edit_set_fixup(e, slot, target_blk);
+}
+
+int ssa_edit_open_before_term(IRSSAOptCtx *ctx, int blk, int *out_tail_blk,
+                              int *out_back_pred, int back_target,
+                              int *remap_idxs, int nremap)
+{
+  IRSSAEdit *e = ctx->edit;
+  TCCIRState *ir = ctx->ir;
+  if (!e || blk < 0 || blk >= e->cur_nb)
+    return -1;
+  int orig_cur_nb = e->cur_nb;
+  int last_i = edit_last_non_nop(ir, e, blk);
+  if (last_i < 0) {
+    int ft_blk = edit_fallthrough_target(ctx, blk);
+    if (ft_blk < 0 || e->block_end[blk] <= e->block_start[blk])
+      return -1;
+    int tail_blk = ssa_edit_new_block(ctx, -1);
+    ssa_edit_jump(ctx, ft_blk);
+    edit_phi_rename_pred(e, ft_blk, blk, tail_blk);
+    int ins_blk = ssa_edit_new_block(ctx, blk);
+    e->block_after[tail_blk] = ins_blk;
+    edit_write_jump_slot(ir, e, e->block_start[blk], blk, ins_blk);
+    for (int b = 0; b < orig_cur_nb; b++)
+      if (e->block_after[b] == blk)
+        e->block_after[b] = tail_blk;
+    if (out_tail_blk) *out_tail_blk = tail_blk;
+    if (out_back_pred) *out_back_pred = tail_blk;
+    return ins_blk;
+  }
+
+  IRQuadCompact *lq = &ir->compact_instructions[last_i];
+  if (lq->op == TCCIR_OP_JUMP) {
+    int tgt_blk = edit_jump_target_block(ctx, last_i);
+    if (tgt_blk < 0)
+      return -1;
+    IRQuadCompact jq = *lq;
+    ssa_opt_nop_instr(ctx, last_i);
+    int tail_blk = ssa_edit_new_block(ctx, -1);
+    int nj = ssa_edit_append(ctx, TCCIR_OP_JUMP,
+                             irop_make_imm32(-1, 0, IROP_BTYPE_INT32),
+                             IROP_NONE, IROP_NONE);
+    ir->compact_instructions[nj].line_num = jq.line_num;
+    tcc_ir_copy_orig_annotations(ir, jq.orig_index, ir->compact_instructions[nj].orig_index);
+    edit_set_fixup(e, nj, tgt_blk);
+    for (int rk = 0; rk < nremap; rk++)
+      if (remap_idxs[rk] == last_i)
+        remap_idxs[rk] = nj;
+    edit_phi_rename_pred(e, tgt_blk, blk, tail_blk);
+    int ins_blk = ssa_edit_new_block(ctx, blk);
+    e->block_after[tail_blk] = ins_blk;
+    edit_write_jump_slot(ir, e, last_i, blk, ins_blk);
+    for (int b = 0; b < orig_cur_nb; b++)
+      if (e->block_after[b] == blk)
+        e->block_after[b] = tail_blk;
+    if (out_tail_blk) *out_tail_blk = tail_blk;
+    if (out_back_pred) *out_back_pred = tail_blk;
+    return ins_blk;
+  }
+
+  if (lq->op == TCCIR_OP_JUMPIF) {
+    int tgt_taken = edit_jump_target_block(ctx, last_i);
+    int ft_blk = edit_fallthrough_target(ctx, blk);
+    if (tgt_taken < 0 || ft_blk < 0)
+      return -1;
+    int prev = last_i - 1;
+    while (prev >= e->block_start[blk]) {
+      TccIrOp pop = ir->compact_instructions[prev].op;
+      if (pop == TCCIR_OP_NOP ||
+          (pop == TCCIR_OP_ASSIGN && !tcc_ir_op_dest_is_lval(ir, &ir->compact_instructions[prev]))) {
+        prev--;
+        continue;
+      }
+      break;
+    }
+    int tail_start = last_i;
+    if (prev >= e->block_start[blk]) {
+      TccIrOp pop = ir->compact_instructions[prev].op;
+      if (pop == TCCIR_OP_INLINE_ASM || ir_op_has(pop, IR_HZ_CALL | IR_HZ_NONLOCAL))
+        return -1;
+      if (ir_op_has(pop, IR_HZ_FLAGS_SET))
+        tail_start = prev;
+    }
+
+    IRQuadCompact jq = *lq;
+    IROperand j_s1 = irop_config[jq.op].has_src1 ? tcc_ir_op_get_src1(ir, &jq) : IROP_NONE;
+    IROperand j_s2 = irop_config[jq.op].has_src2 ? tcc_ir_op_get_src2(ir, &jq) : IROP_NONE;
+
+    int tail_blk = ssa_edit_new_block(ctx, -1);
+    for (int k = tail_start; k < last_i; k++) {
+      if (ir->compact_instructions[k].op == TCCIR_OP_NOP)
+        continue;
+      int nidx = ssa_edit_move_instr(ctx, k);
+      for (int rk = 0; rk < nremap; rk++)
+        if (remap_idxs[rk] == k)
+          remap_idxs[rk] = nidx;
+    }
+    ssa_opt_nop_instr(ctx, last_i);
+    int nj = ssa_edit_append(ctx, TCCIR_OP_JUMPIF,
+                             irop_make_imm32(-1, 0, IROP_BTYPE_INT32),
+                             j_s1, j_s2);
+    ir->compact_instructions[nj].line_num = jq.line_num;
+    tcc_ir_copy_orig_annotations(ir, jq.orig_index, ir->compact_instructions[nj].orig_index);
+    edit_set_fixup(e, nj, tgt_taken);
+    for (int rk = 0; rk < nremap; rk++)
+      if (remap_idxs[rk] == last_i)
+        remap_idxs[rk] = nj;
+    edit_phi_rename_pred(e, tgt_taken, blk, tail_blk);
+
+    int ft_stub = ssa_edit_new_block(ctx, tail_blk);
+    ssa_edit_jump(ctx, ft_blk);
+    edit_phi_rename_pred(e, ft_blk, blk, ft_stub);
+
+    int ins_blk = ssa_edit_new_block(ctx, blk);
+    e->block_after[tail_blk] = ins_blk;
+    edit_write_jump_slot(ir, e, last_i, blk, ins_blk);
+    for (int b = 0; b < orig_cur_nb; b++)
+      if (e->block_after[b] == blk)
+        e->block_after[b] = ft_stub;
+    if (out_tail_blk) *out_tail_blk = tail_blk;
+    if (out_back_pred) *out_back_pred = (tgt_taken == back_target) ? tail_blk : ft_stub;
+    return ins_blk;
+  }
+
+  if (!edit_is_hard_terminator(ir, lq) && lq->op != TCCIR_OP_SWITCH_TABLE &&
+      lq->op != TCCIR_OP_INLINE_ASM && !ir_op_has(lq->op, IR_HZ_FLAGS_SET | IR_HZ_FLAGS_READ)) {
+    int ft_blk = edit_fallthrough_target(ctx, blk);
+    if (ft_blk < 0)
+      return -1;
+    int tail_slot = e->block_end[blk] - 1;
+    if (tail_slot > last_i && ir->compact_instructions[tail_slot].op == TCCIR_OP_NOP) {
+      int tail_blk = ssa_edit_new_block(ctx, -1);
+      ssa_edit_jump(ctx, ft_blk);
+      edit_phi_rename_pred(e, ft_blk, blk, tail_blk);
+      int ins_blk = ssa_edit_new_block(ctx, blk);
+      e->block_after[tail_blk] = ins_blk;
+      edit_write_jump_slot(ir, e, tail_slot, blk, ins_blk);
+      for (int b = 0; b < orig_cur_nb; b++)
+        if (e->block_after[b] == blk)
+          e->block_after[b] = tail_blk;
+      if (out_tail_blk) *out_tail_blk = tail_blk;
+      if (out_back_pred) *out_back_pred = tail_blk;
+      return ins_blk;
+    }
+    int pre_stub = ssa_edit_new_block(ctx, blk);
+    int nidx = ssa_edit_move_instr(ctx, last_i);
+    for (int rk = 0; rk < nremap; rk++)
+      if (remap_idxs[rk] == last_i)
+        remap_idxs[rk] = nidx;
+    ssa_edit_jump(ctx, -1); /* placeholder, fixed up to ins_blk below */
+    int pre_jmp_idx = ir->next_instruction_index - 1;
+    int tail_blk = ssa_edit_new_block(ctx, -1);
+    ssa_edit_jump(ctx, ft_blk);
+    edit_phi_rename_pred(e, ft_blk, blk, tail_blk);
+    int ins_blk = ssa_edit_new_block(ctx, pre_stub);
+    edit_set_fixup(e, pre_jmp_idx, ins_blk);
+    e->block_after[tail_blk] = ins_blk;
+    edit_write_jump_slot(ir, e, last_i, blk, pre_stub);
+    for (int b = 0; b < orig_cur_nb; b++)
+      if (e->block_after[b] == blk)
+        e->block_after[b] = tail_blk;
+    if (out_tail_blk) *out_tail_blk = tail_blk;
+    if (out_back_pred) *out_back_pred = tail_blk;
+    return ins_blk;
+  }
+
+  return -1;
 }
 
 void ssa_edit_commit(IRSSAOptCtx *ctx)

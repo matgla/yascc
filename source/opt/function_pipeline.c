@@ -353,6 +353,7 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
   TCCIRState *ir = ectx->ir;
   int did_rotate = 0;
   int did_licm = 0;
+  int did_ivsr = 0;
   ectx->is_early = 0;
   if (!tcc_ir_opt_pass_disabled("ssa:rotate")) {
     did_rotate = ssa_opt_rotate(ectx);
@@ -423,7 +424,27 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
     }
   }
   DUMP_IR_AFTER_PASS(ir, "ssa:licm");
-  if ((did_rotate || did_unroll || did_licm > 0) && !key)
+  if (TCC_OPT(tcc_state, opt_iv_strength_red) &&
+      !tcc_ir_opt_pass_disabled("ssa:iv_strength_reduction")) {
+    TCC_PASS_TIMED(did_ivsr, "ssa:iv_strength_reduction", ssa_opt_iv_strength(ectx));
+    if (did_ivsr > 0) {
+      if (TCC_OPT(tcc_state, opt_const_prop)) {
+        if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
+          ssa_opt_cprop(ectx);
+        if (!tcc_ir_opt_pass_disabled("ssa:fold"))
+          ssa_opt_fold(ectx);
+        if (!tcc_ir_opt_pass_disabled("ssa:phi_simplify"))
+          ssa_opt_phi_simplify(ectx);
+        if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
+          ssa_opt_cprop(ectx);
+      }
+      ssa_opt_dce_light(ectx);
+      if (!ssa_opt_refresh_cfg(ectx))
+        tcc_ir_ssa_opt_rebuild(ectx);
+    }
+  }
+  DUMP_IR_AFTER_PASS(ir, "ssa:iv_strength_reduction");
+  if ((did_rotate || did_unroll || did_licm > 0 || did_ivsr > 0) && !key)
     ssa_opt_lay_out_ssa(ectx);
   IRCFG *cfg = ectx->cfg;
   IRSSAState *ssa = ectx->ssa;
@@ -821,9 +842,6 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
     (void)vz_ch;
   }
 #endif
-
-  OPT_FLAT_PASS(ir, ra_ch, "ssa:iv_strength_reduction", TCC_OPT(tcc_state, opt_iv_strength_red),
-                ssa_opt_iv_strength_reduction(ir));
 
   OPT_FLAT_PASS(ir, ra_ch, "ssa:loop_unroll_partial",
                 TCC_OPT(tcc_state, opt_loop_unroll) && TCC_OPT(tcc_state, opt_unroll_loops) &&

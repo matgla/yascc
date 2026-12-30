@@ -33,7 +33,7 @@ FLAT_MIDDLE = set("""
 ssa:cfg_cleanup
 ssa:stack_addr_simplify ssa:reroll
 ssa:loop_guard_elim ssa:bounds_iv ssa:first_iter_exit ssa:ptr_iv_exit_subst
-ssa:iv_strength_reduction ssa:loop_unroll_partial
+ssa:loop_unroll_partial
 """.split())
 
 # instructions in the innermost loop at -O2, and jumps among them (one: the test is at the bottom, two: at the top, or an

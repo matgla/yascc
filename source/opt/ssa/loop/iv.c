@@ -890,7 +890,7 @@ static int iv_reg_limit_nonneg_on_entry(IRSSAOptCtx *ctx, const SsaLoop *lp, IRO
     return 0;
 
   int cur = lp->header;
-  for (int hop = 0; hop < 6 && cur >= 0 && cur < cfg->num_blocks; hop++) {
+  for (int hop = 0; hop < 12 && cur >= 0 && cur < cfg->num_blocks; hop++) {
     int g = cfg->blocks[cur].idom;
     if (g < 0 || g == cur || lp->in_loop[g])
       break;
@@ -1121,7 +1121,7 @@ static int iv_scaled_deref_pure_walk_ssa(IRSSAOptCtx *ctx, const SsaLoop *lp,
   if (tcc_ir_opt_pass_disabled("iv_scaled_deref"))
     return 0;
   if (dest_vr < 0 || TCCIR_DECODE_VREG_TYPE(dest_vr) != TCCIR_VREG_TYPE_TEMP ||
-      stride == 0 || stride < -255 || stride > 255)
+      stride < 1 || stride > 255)
     return 0;
   IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, dest_vr);
   if (!vi || vi->use_count < 1)
@@ -1417,7 +1417,7 @@ int ssa_iv_find_derived(IRSSAOptCtx *ctx, const SsaLoop *lp,
           continue;
       } else {
         int shift = (int)irop_get_imm64_ex(ir, imm_cand);
-        if (shift < 1 || shift > 3)
+        if (shift < 1 || shift > 20)
           continue;
         elem_size = 1 << shift;
       }

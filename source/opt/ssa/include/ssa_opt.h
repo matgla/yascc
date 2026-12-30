@@ -205,6 +205,12 @@ int  ssa_edit_split_edge(IRSSAOptCtx *ctx, int from, int to);
 int  ssa_edit_preheader(IRSSAOptCtx *ctx, int header);
 int  ssa_edit_move_instr(IRSSAOptCtx *ctx, int i);
 int  ssa_edit_open_preheader(IRSSAOptCtx *ctx, int header, int *out_header, int *remap_idxs, int nremap);
+int  ssa_edit_open_before_term(IRSSAOptCtx *ctx, int blk, int *out_tail_blk,
+                               int *out_back_pred, int back_target,
+                               int *remap_idxs, int nremap);
+int  ssa_edit_add_phi2(IRSSAOptCtx *ctx, int blk, int32_t dest_vr, int btype,
+                       int is_unsigned, int pred0, int32_t vr0, int pred1, int32_t vr1);
+void ssa_edit_remove_phi(IRSSAOptCtx *ctx, int blk, int32_t dest_vr);
 void ssa_edit_commit(IRSSAOptCtx *ctx);
 void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n);
 int  ssa_edit_check(IRSSAOptCtx *ctx);
@@ -268,6 +274,10 @@ int ssa_opt_rotate(IRSSAOptCtx *ctx);
 
 /* SSA loop-invariant code motion (ssa:licm, source/opt/ssa/loop/licm.c). */
 int ssa_opt_licm(IRSSAOptCtx *ctx);
+
+/* SSA induction-variable strength reduction (ssa:iv_strength_reduction,
+ * source/opt/ssa/loop/iv_strength.c). */
+int ssa_opt_iv_strength(IRSSAOptCtx *ctx);
 
 /* First-iteration-exit peeling (ssa:first_iter_exit).  Eliminates top-tested
  * natural loops whose header exit test is provably TRUE on first entry
