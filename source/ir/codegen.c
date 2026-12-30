@@ -2937,7 +2937,7 @@ static void ir_codegen_pre_patch_funcparam_allocations(TCCIRState *ir)
       continue;
 
     IRLiveInterval *li = tcc_ir_get_live_interval(ir, dest_vr);
-    if (!li || li->start != (uint32_t)i)
+    if (!li || li->start != (uint32_t)i || li->phi_pinned || li->addrtaken)
       continue;
 
     /* Find the CALL that consumes this parameter */
@@ -3097,8 +3097,13 @@ static bool ir_codegen_before_ret_peephole(TCCIRState *ir, int i, const IROperan
     if (next_vr != dest_vr)
       return false;
 
+    /* Like the ASSIGN/FUNCPARAMVAL branches below, dest_vr must be defined at i
+     * and die at j: if another path defines or reads dest_vr later (e.g. a join
+     * copy duplicated onto both an early-return arm and an in-loop arm by
+     * ra:branch_thread + ra:return_sink), li->end > j and patching the global
+     * allocation to R0 would clobber whatever occupies R0 on that later arm. */
     IRLiveInterval *li = tcc_ir_get_live_interval(ir, dest_vr);
-    if (!li || li->start != (uint32_t)i)
+    if (!li || li->start != (uint32_t)i || li->end != (uint32_t)j || li->phi_pinned || li->addrtaken)
       return false;
 
     li->allocation.r0 = REG_IRET;
@@ -3133,7 +3138,7 @@ static bool ir_codegen_before_ret_peephole(TCCIRState *ir, int i, const IROperan
      * (e.g. conditional set on an alternate path) also defines the vreg;
      * patching the global allocation would break that earlier instruction. */
     IRLiveInterval *li = tcc_ir_get_live_interval(ir, dest_vr);
-    if (!li || li->start != (uint32_t)i || li->end != (uint32_t)j)
+    if (!li || li->start != (uint32_t)i || li->end != (uint32_t)j || li->phi_pinned || li->addrtaken)
       return false;
 
     /* Get the ASSIGN's destination vreg and its register allocation */
@@ -3199,12 +3204,7 @@ static bool ir_codegen_before_ret_peephole(TCCIRState *ir, int i, const IROperan
     }
 
     IRLiveInterval *li = tcc_ir_get_live_interval(ir, dest_vr);
-    if (!li)
-    {
-      return false;
-    }
-
-    if (li->start != (uint32_t)i)
+    if (!li || li->start != (uint32_t)i || li->phi_pinned || li->addrtaken)
     {
       return false;
     }
