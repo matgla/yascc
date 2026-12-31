@@ -7498,10 +7498,11 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
 #undef DECODE
 #undef SCRATCH_WRAP
 
-      /* Track condition-flag liveness for the backend: after a CMP the flags
+      /* Track condition-flag liveness for the backend: after a compare the flags
        * are live until consumed by a JUMPIF.  Any control-flow instruction
        * (JUMP, IJUMP, SWITCH_TABLE) also kills the pending flags. */
-      if (cq->op == TCCIR_OP_CMP || cq->op == TCCIR_OP_TEST_ZERO || ir_codegen_call_returns_flags(ir, cq))
+      if (cq->op == TCCIR_OP_CMP || cq->op == TCCIR_OP_TEST_ZERO || cq->op == TCCIR_OP_FCMP ||
+          ir_codegen_call_returns_flags(ir, cq))
         ir->codegen_flags_live = 1;
       else if (cq->op == TCCIR_OP_JUMPIF || cq->op == TCCIR_OP_JUMP ||
                cq->op == TCCIR_OP_IJUMP || cq->op == TCCIR_OP_SWITCH_TABLE)
