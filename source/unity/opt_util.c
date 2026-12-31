@@ -19,6 +19,8 @@
 #undef USING_GLOBALS
 #include "../opt/util/ir_insert.c"
 #undef USING_GLOBALS
+#include "../opt/util/loop_ir_mutate.c"
+#undef USING_GLOBALS
 #include "../opt/util/pass_disable.c"
 #undef USING_GLOBALS
 #include "../opt/util/purity.c"

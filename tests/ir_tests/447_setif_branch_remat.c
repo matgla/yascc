@@ -1,5 +1,5 @@
 /* Rematerializing a comparison at a distant branch on its SETIF result
- * (source/opt/flat/scalar/branch.c, setif_branch_remat).
+ * (source/opt/late/scalar/branch.c, setif_branch_remat).
  *
  * `int p = (a == K); ... if (p) ...` is compiled by materializing a 0/1 with a
  * cmp/ite/moveq/movne quartet and then testing it against zero at every use.

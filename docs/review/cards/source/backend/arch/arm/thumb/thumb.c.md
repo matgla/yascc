@@ -32,7 +32,7 @@
 5. 701, 706; custom emitters do their own part (thop_mov.c: mov_reg_t1_shift_emit, mov_imm_t1_emit)
 6. 711, 716, only when the caller sets in_it_block (only th_mov_reg takes it)
 7. 725, 730
-8. NOTHING here; compiler callers bound it (opt/flat/fusion/barrel_shift.c refuses right shift 0 and >31; index scales are limited to 0..3 in gens_fusion.c, ssa_opt_arm.c, iv_analysis.c); the inline assembler does not: report
+8. NOTHING here; compiler callers bound it (opt/late/fusion/barrel_shift.c refuses right shift 0 and >31; index scales are limited to 0..3 in gens_fusion.c, ssa_opt_arm.c, iv_analysis.c); the inline assembler does not: report
 9. 746 for shapes with an immediate; NOTHING for IMM_NONE shapes; IMM_PACK_10_11_0 has no range test
 10. NOTHING (masked at 817-824)
 11. 754, 759, 764; bits outside the placed width are masked, NOTHING

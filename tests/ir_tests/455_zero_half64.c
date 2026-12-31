@@ -1,4 +1,4 @@
-/* Known-zero halves of 64-bit values (source/opt/flat/fusion/zero_half64.c).
+/* Known-zero halves of 64-bit values (source/opt/late/fusion/zero_half64.c).
  *
  * The pass tells codegen two things: that a 64-bit operand's low or high word
  * is provably the constant zero, so a bitwise op can skip reading it, and that

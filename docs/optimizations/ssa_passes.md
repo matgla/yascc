@@ -1,5 +1,8 @@
 # SSA-Phase Optimizations
 
+> Written before the single-SSA pipeline: many passes and drivers named here are gone.
+> The current stages and directories are in [architecture.md](architecture.md).
+
 After flat-IR loop transforms and CFG/SSA construction, the SSA optimization
 engine runs on the SSA-form IR with use-def chains.
 

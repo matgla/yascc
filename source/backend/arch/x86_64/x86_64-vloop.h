@@ -18,7 +18,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-/* The vectorizer (opt/flat/loop/vectorize.c) puts, in front of a counted
+/* The vectorizer (x86_64-vectorize.c) puts, in front of a counted
  * loop, a call to __tcc_vloop whose symbol addend indexes one of these;
  * the x86_64 call emitter expands it in place into an SSE2 loop over the
  * whole vectors of [i, bound), leaving the rest to the scalar loop.

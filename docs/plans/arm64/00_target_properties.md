@@ -28,11 +28,11 @@ By what they mean; the names are proposals, settled in the first commit.
 | hook `remat_imm_cheap` | rematerialising an immediate costs one insn | `ir/regalloc_entry.c:182` |
 | hook `has_postinc` | LOAD/STORE_POSTINC exist | `ir/regalloc_post.c:1572` |
 | hook `has_bitfield_extract` | UBFX/SBFX are one insn | `opt/ssa/scalar/narrow.c:227` |
-| `TCC_ABI_SYSV` | SysV classification (eightbytes, named_arg_fp_regs for va_start, declared alignment on the stack) | `ir/gen/params.c:80,212,266,442`, `ir/tccir.h:854`, `opt/flat/memory/struct_arg_split.c:470`, `machine/tccls.h:39` |
+| `TCC_ABI_SYSV` | SysV classification (eightbytes, named_arg_fp_regs for va_start, declared alignment on the stack) | `ir/gen/params.c:80,212,266,442`, `ir/tccir.h:854`, `opt/late/memory/struct_arg_split.c:470`, `machine/tccls.h:39` |
 | `TCC_LDOUBLE_IN_MEMORY` | `long double` wider than double, kept in memory (x87 now, binary128 next) | `ir/tccir_operand.c:482`, `opt/ssa/memory/slot_const.c:566,609`, `tcc.h` x87 block |
 | `TCC_COMPLEX_CONST_IN_RODATA` | complex constants named as memory | `ir/tccir_operand.c:523`, `ir/regalloc_scan.c:1893` (packed complex in a slot) |
 | hook `target_loop_passes` | backend-provided loop passes (sum idiom, vectorizer) | `opt/function_pipeline.c:794,819`, `opt/include/opt.h:397` |
-| tuning constants per target | unroll body limits, memcpy inline size, LICM of ZEXT / variable reads | `opt/ssa/loop/loop_unroll_partial.c:39`, `opt/flat/memory/mem_inline.c:256,660`, `opt/flat/loop/licm.c:813,2300`, `opt/flat/memory/sra.c:292,316`, `opt/ssa/memory/load_cse.c:474`, `frontend/gen/inline/analysis.c:69` |
+| tuning constants per target | unroll body limits, memcpy inline size, LICM of ZEXT / variable reads | `opt/ssa/loop/loop_unroll_partial.c:39`, `opt/ssa/memory/mem_inline.c:256,660`, `opt/flat/loop/licm.c:813,2300`, `opt/pre_ssa/memory/sra.c:292,316`, `opt/ssa/memory/load_cse.c:474`, `frontend/gen/inline/analysis.c:69` |
 | `TCC_ELF_LINUX_LAYOUT` | glibc executable layout (headers mapped, PT_INTERP, `.got` before `.bss`) | `obj/tccelf_layout.c:497,702,809,995`, `obj/tccelf_output.c:1402`, `obj/tccelf_load.c:568,585` |
 | per-target tables | relocations, DWARF register numbers / CFA, token lists, predefines | `obj/tccelf_reloc.c` (4), `obj/tccdbg.c` (8), `frontend/tcctok.h` (8), `frontend/tccpp.c:4150,4483`, `frontend/gen/core/state.c:247`, `frontend/gen/builtin/misc.c:525`, `frontend/tccasm.c:2301`, `driver/tcc.c` (3), `driver/libtcc.c` (2) |
 | host folding | `long double` folded in the host's type | `frontend/gen/core/predicates.c:123`, `frontend/gen/op/float.c:29` -- step 7 replaces it |

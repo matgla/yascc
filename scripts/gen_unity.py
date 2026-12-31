@@ -28,7 +28,7 @@ came from):
   * Groups stay within one library.
 
 Which sources share a group is decided by hand, not packed by size: every source
-joins the group of its directory (source/opt/flat/cfg/*.c -> opt_flat_cfg) unless
+joins the group of its directory (source/opt/late/cfg/*.c -> opt_late_cfg) unless
 source/unity/groups.txt names it for another group, which is how a directory too
 big for one TU is cut into logical pieces.  So a file growing or a new file
 arriving never moves any other file between groups.  A source the macro rules or

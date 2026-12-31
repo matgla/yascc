@@ -165,7 +165,7 @@ Nothing below can be validated without this. **Landed — results in §7.**
 
 | Item | Change | Files |
 |------|--------|-------|
-| 0.1 | Remove the duplicate `__timed` wrappers on the 8 double-counted passes, or rename them so the two layers are distinguishable | `flat/dce/dce.c`, `flat/memory/{dse,sl_forward,var_store_elim}.c`, `flat/scalar/{const_prop_tmp,const_var_prop,known_bits,value_tracking}.c`, `flat/loop/{licm,reroll}.c` |
+| 0.1 | Remove the duplicate `__timed` wrappers on the 8 double-counted passes, or rename them so the two layers are distinguishable | `late/dce/dce.c`, `flat/memory/{dse,sl_forward,var_store_elim}.c`, `flat/scalar/{const_prop_tmp,const_var_prop,known_bits,value_tracking}.c`, `flat/loop/{licm,reroll}.c` |
 | 0.2 | Unify the `redundant_assign` / `redundant_var_assign` name collision | `engine/pipeline_table.c:107,176` |
 | 0.3 | Wrap the SSA driver pass list and the `ir/regalloc.c:4393-4483` loop cluster in `tcc_pass_timing_add` | `ssa/engine/driver.c:41-117`, `ir/regalloc.c` |
 | 0.4 | Emit a productivity column directly: have the driver accumulate `(calls, productive_calls)` per pass so `-vv` cross-referencing is no longer needed | `engine/pass_timing.c`, `engine/pipeline_run.c` |
@@ -250,7 +250,7 @@ up to 10 fixpoint iterations — while `ctx->du` already answers all three in O(
   concentration: `flat/scalar/{cmp_expr_fold.c:202-257 (5 calls per CMP),
   bitfield.c:64-66,156,390,431,465,467, cmp_field_fuse.c:71,97,
   add_reassoc.c:94, var_tmp_fwd.c:166, value_tracking.c:283, branch.c:212}`,
-  `flat/memory/rmw_byte_clear.c:81,125,231,415`,
+  `ssa/memory/rmw_byte_clear.c:81,125,231,415`,
   `flat/fusion/{shift_pair_ubfx.c:78,94, shift64_dead_half.c:112}`. Mark those
   passes `IR_PASS_REQUIRES_DU`.
   **Correctness note**: `tcc_ir_vreg_has_single_use` ignores the MLA
@@ -261,7 +261,7 @@ up to 10 fixpoint iterations — while `ctx->du` already answers all three in O(
 
 - **2.2 — Two-line fix, large effect**: the four backward scans in
   `util/call_params.c:32,71,104,135` walk from `call_idx-1` all the way to 0
-  even after leaving the contiguous FUNCPARAM run. `flat/scalar/const_call_fold.c:1061`
+  even after leaving the contiguous FUNCPARAM run. `pre_ssa/scalar/const_call_fold.c:1061`
   shows the correct early `break`. `flat/scalar/self_copy.c:37-47` calls four of
   them per memcpy call.
 
@@ -273,17 +273,17 @@ up to 10 fixpoint iterations — while `ctx->du` already answers all three in O(
   iterations this is the single hottest pass body.
 
 - **2.4 — Named quadratic hot spots** (each independently fixable):
-  `flat/dce/body_essential.c:401-418` (`ir_opt_backward_jump_has_cond_exit`,
+  `late/dce/body_essential.c:401-418` (`ir_opt_backward_jump_has_cond_exit`,
   nests to O(n⁴), called per-instruction from `:514` — needs a def-index table +
   per-back-edge memoization); `flat/memory/local_copy_prop.c:158-190` (O(n³) —
   hoist the memset-call inventory out of the per-chain loop);
   `flat/scalar/call_result.c:137-166` (backward × forward nest);
   `flat/scalar/stack_bool_diamond.c:33,87,132` (two full scans per merge
   candidate, and the pass runs in **both** propagation and memory groups);
-  `flat/fusion/lea_rmw_fold.c:51-215` (O(n²·SITES));
-  `flat/fusion/lea_fold.c:109,224,264` (three full scans per LEA *despite having
-  built a DU at* `:56`); `flat/memory/rmw_byte_clear.c:147-192`;
-  `flat/memory/memmove_to_indexed_stores.c` (six whole-array walks per candidate
+  `late/fusion/lea_rmw_fold.c:51-215` (O(n²·SITES));
+  `late/fusion/lea_fold.c:109,224,264` (three full scans per LEA *despite having
+  built a DU at* `:56`); `ssa/memory/rmw_byte_clear.c:147-192`;
+  `late/memory/memmove_to_indexed_stores.c` (six whole-array walks per candidate
   call); `flat/scalar/const_aggregate.c:498-521`;
   `flat/loop/iv_analysis.c:319-354,467-484` (plus `getenv("TCC_DBG_MLAIV")`
   called from inside the per-instruction MLA scan at `:387`).
@@ -345,7 +345,7 @@ Pure hoists. Each is a delete-and-call-the-shared-one.
 | 4.2 | `max_tmp`/`max_var` prescans that duplicate `ir->next_temporary_variable` / `next_local_variable` | 14 | delete outright | 200 |
 | 4.3 | Address-taken VAR bitmap prescan | 5 | `ctx->var_addr_taken` | 150 |
 | 4.4 | "instruction touches a volatile sym" | 6 | `util/purity.c` | 110 |
-| 4.5 | "collapse body + reset codegen state" epilogue (canonical already at `flat/dce/body_essential.c:425`) | 6 | export it | 110 |
+| 4.5 | "collapse body + reset codegen state" epilogue (canonical already at `late/dce/body_essential.c:425`) | 6 | export it | 110 |
 | 4.6 | Integer const-fold binop table | 3 (`const_prop_tmp.c:234`, `known_bits.c:452`, `value_tracking.c:816`) | `util/const_eval.c` | 210 |
 | 4.7 | `int64 → IROperand` const materialization | 10 | `util/const_eval.c` | 70 |
 | 4.8 | Byte-width-from-btype switch | 4 flat + 4 SSA | one helper, **divergent defaults today** | 80 |
@@ -653,7 +653,7 @@ scripts/find_clones.py source/opt --window 10 --top 25
 
 `find_clones.py` on `source/opt` at `--window 10` reports **52 groups /
 ~930 removable lines**, and its top hits independently reproduce items 4.9
-(`util/cond_util.c:150` vs `flat/loop/loop_exit_analysis.c:28`) and 4.11
+(`util/cond_util.c:150` vs `ssa/loop/loop_exit_analysis.c:28`) and 4.11
 (`dead_addrvar_elim.c:35` vs `dead_trailing_addrvar_store.c:64`).
 
 ---

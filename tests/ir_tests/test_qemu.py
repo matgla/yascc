@@ -1078,7 +1078,7 @@ TEST_FILES = [
     ("445_postra_copy_prop_reload.c", 0),
 
     # shift64_dead_half's annotation is only valid against the FINAL
-    # instruction stream (source/opt/flat/fusion/shift64_dead_half.c).  It ran
+    # instruction stream (source/opt/late/fusion/shift64_dead_half.c).  It ran
     # before register allocation, so a later CSE could give the shift a second
     # reader after a half had been declared dead -- codegen then skipped
     # emitting that half and the consumer read an uninitialised register.  A
@@ -1329,7 +1329,7 @@ TEST_FILES = [
     ("926_vla_member_layout.c", 0),  # struct with VLA-of-VLA members: alignment, later members, sizeof, offset 0 member
     ("927_sum_idiom_reductions.c", 0),  # x86_64 ssa:sum_idiom: char/short/int reduction loops -> SSE2 helpers; non-matches stay loops
     ("928_memcpy_const_inline.c", 0),  # x86_64: constant memcpy 16..512 inlined as movdqu with an overlapping tail
-    ("929_vectorize_loops.c", 0),  # x86_64: loops vectorized into SSE2 loops (opt/flat/loop/vectorize.c), overlap checks
+    ("929_vectorize_loops.c", 0),  # x86_64: loops vectorized into SSE2 loops (x86_64-vectorize.c), overlap checks
     ("930_vectorize_shapes.c", 0),  # x86_64 vectorizer: body-local variables, cloned invariant arithmetic, stack-passed invariants
     ("931_vectorize_narrow.c", 0),  # x86_64 vectorizer: char/short loops in 16/8 lanes, scalar where the int values matter
     ("932_vectorize_select.c", 0),  # x86_64 vectorizer: if-converted loops (max/min/abs/clamp), guarded loads and conditional stores stay scalar
@@ -2486,7 +2486,7 @@ TEST_FILES = [
     ("844_load_cse_narrow_frame_forward.c", 0),
     # ssa:arm_fuse_shl_add_to_{load,store}_indexed read a redefined param at the memory op
     ("842_ssa_shl_add_indexed_param_redef.c", 0),
-    # loop passes (source/opt/flat/loop): exit condition, IV init reaching def, unsigned trip count, post-increment IV reads
+    # loop passes (source/opt/ssa/loop): exit condition, IV init reaching def, unsigned trip count, post-increment IV reads
     ("845_loop_eliminate_symbolic_exit_cond.c", 0),
     ("846_loop_iv_init_reaching_def.c", 0),
     ("847_loop_trip_count_unsigned_cond.c", 0),

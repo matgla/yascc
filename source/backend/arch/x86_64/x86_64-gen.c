@@ -4241,7 +4241,7 @@ static void copy_from_r10(int32_t dst_off, int size)
   }
 }
 
-/* ---- __tcc_vloop: the vectorizer's SSE2 loops (opt/flat/loop/vectorize.c) -- */
+/* ---- __tcc_vloop: the vectorizer's SSE2 loops (x86_64-vectorize.c) -- */
 
 #define VX_T0 13 /* xmm13-15: the vector ops' temporaries */
 #define VX_T1 14

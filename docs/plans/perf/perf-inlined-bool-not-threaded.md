@@ -24,7 +24,7 @@ A lower case letter there costs 23 instructions in tcc and 8 in gcc (this includ
 
 ## Root cause
 
-Not looked into. The passes meant for it are `source/opt/flat/cfg/jump_thread.c`, `bool_diamond_branch.c` and `source/opt/ssa/cfg/or_bool_diamond.c`; which check turns this shape away is to be found.
+Not looked into. The passes meant for it are `source/opt/late/cfg/jump_thread.c`, `bool_diamond_branch.c` and `source/opt/ssa/cfg/or_bool_diamond.c`; which check turns this shape away is to be found.
 
 ## Likely fix
 

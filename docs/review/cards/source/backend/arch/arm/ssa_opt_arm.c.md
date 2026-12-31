@@ -246,7 +246,7 @@ a deref.  Returns 1 when it rewrote, 0 otherwise.
     `source/backend/arch/arm/thumb/arm-thumb-mem.c:801`,
     `source/backend/arch/arm/thumb/arm-thumb-emit.c: load_from_base`.
 13. NOTHING for struct, `is_complex` and `is_ldouble`; 1102-1104 refuse only INT64/FLOAT64.
-    `source/opt/flat/fusion/add_deref_fold.c:196-198` and
+    `source/opt/late/fusion/add_deref_fold.c:196-198` and
     `source/opt/ssa/memory/deref_indexed.c:132` refuse them.
 14. 1131-1134 bound it to +-4095; correctness inside that range is the backend's:
     `arm-thumb-mem.c:791-802` calls `load_from_base`, which falls back to a register
@@ -351,7 +351,7 @@ into `t3 = LOAD_INDEXED(base, idx, #scale)` and NOPing the SHL and the ADD; retu
 **Tried.**
 
 8. Reported: `shl-add-load-indexed-moves-index-read.md` (`out/x4_minimal.c`, `out/r1_gsym_base_gsym_idx.c`, `out/r4_gsym_idx_nobranch.c`, `out/w3_gsym_idx_call.c`, `out/w4_ptr_temp_idx.c`, all judged hit); the store twin in `shl-add-store-indexed-moves-index-read.md` (`out/w2_store_twin.c`, hit).
-14. No program: the flat barrel-shift fusion (`source/opt/flat/fusion/barrel_shift.c`:180-190) declines a SHL #1..3 on the src2 of an ADD whose result has one use, and the builder keeps the shifted operand in src2, so the ADD of this pattern could carry an annotation only if its base were a shift result — an integer address made by a pointer-to-integer cast, which cannot be written without depending on the size of a pointer.
+14. No program: the flat barrel-shift fusion (`source/opt/late/fusion/barrel_shift.c`:180-190) declines a SHL #1..3 on the src2 of an ADD whose result has one use, and the builder keeps the shifted operand in src2, so the ADD of this pattern could carry an annotation only if its base were a shift result — an integer address made by a pointer-to-integer cast, which cannot be written without depending on the size of a pointer.
 15. No program: a 64-bit index that differs from its low half cannot be judged without depending on the size of a pointer.
 Attacked and held, all `same`: 10 and 11 in `out/t1_narrow.c` (short and signed char, scale 1, fused), `out/x2_scale3_byte.c`, `out/u4_ll64.c` (64-bit dest), `out/v2_float_load.c`, `out/v3_memcpy_idx0.c` (the `LOAD_INDEXED #0` input), `out/t3_volatile_gsym.c` (volatile element).
 Attacked, no rewrite reached: `out/s1_phidef.c` (9), `out/q4_baseparam.c` and `out/s4_addrtaken_param.c` (7), `out/x1_indexed_nonzero_off.c` (6), `out/u2_struct.c`, `out/v1_deref_idx_temp.c`, `out/v4_volatile_local_idx.c`, `out/w1_var_idx_call.c`, `out/x3_loop_backedge.c`.

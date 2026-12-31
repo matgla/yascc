@@ -484,8 +484,8 @@ endef
 # Module build configurations.  Order matters: a rule's prerequisite list is
 # expanded when the rule is read, so a module has to be included after
 # everything whose variables it names.  That is why each gen/ precedes its
-# parent, and why source/opt/Makefile -- which collects the ssa/ and flat/ pass
-# lists into one library -- comes last of the opt group.
+# parent, and why source/opt/Makefile -- which collects the pre_ssa/, ssa/ and
+# late/ pass lists into one library -- comes last of the opt group.
 include source/include/Makefile
 include source/utils/Makefile
 include source/memory/Makefile
@@ -499,7 +499,8 @@ include source/frontend/gen/Makefile
 include source/frontend/Makefile
 include source/opt/framework/Makefile
 include source/opt/ssa/Makefile
-include source/opt/flat/Makefile
+include source/opt/pre_ssa/Makefile
+include source/opt/late/Makefile
 include source/opt/Makefile
 include source/backend/generators/Makefile
 
@@ -624,7 +625,7 @@ $(GEN_DIR)/tccdefs_table_.h : tccdefs_.h gen_predef_table.c FORCE
 DEFINES += -D_GNU_SOURCE -D_DARWIN_C_SOURCE
 DEFINES += -I$(TOP)/$(GEN_DIR) -I$(TOP) $(CORE_INC) $(DRIVER_INC) $(FRONTEND_INC) $(IR_INC) \
 	$(MACHINE_INC) $(OBJ_INC) $(SUPPORT_INC) -I$(TOP)/source/opt/include \
-	$(OPT_DSL_INC) $(SSA_OPT_INC) $(FLAT_OPT_INC) $(MEMORY_INC) $(UTILS_INC) \
+	$(OPT_DSL_INC) $(OPT_INC) $(SSA_OPT_INC) $(PRE_SSA_OPT_INC) $(LATE_OPT_INC) $(MEMORY_INC) $(UTILS_INC) \
 	$(GEN_INC) -I$(TOP)/source/backend/arch/arm -I$(TOP)/source/backend/arch/arm/thumb
 
 # No git on YasOS, where a build has no repository to ask either.

@@ -1,4 +1,4 @@
-/* Small constant-size mem* inline expansion (source/opt/flat/memory/mem_inline.c).
+/* Small constant-size mem* inline expansion (source/opt/ssa/memory/mem_inline.c).
  *
  * Strict static-win policy: only single-piece memcpy (n in {1,2,4}) and
  * <=2-piece memset expand; larger sizes keep the runtime call (measured:

@@ -179,7 +179,7 @@ both SSA stages, uses dominance instead of "the entry block", and shares the add
 (`ssa_opt_resolve_frame_addr`).
 
 - **Retired (source deleted):** `entry_store` (about 1,650 LOC), the `entry_store_prop` group with `esp_cleanup`, and `redundant_loop_check`.
-  `param_home_fwd`, which shared the file, is now `flat/memory/param_home_fwd.c`.
+  `param_home_fwd`, which shared the file, is now `pre_ssa/memory/param_home_fwd.c`.
 - **Wrong code this removed or fixed:** the three open `entry_store` reports that still reproduced (a computed goto, an asm output, a long
   chain of pointer copies), and `dse` deleting stores through `&t[2]` with a negative run-time index. An address one past the end of an
   object also belongs to that object: `tcc_ir_frame_addr_extent` gives both, and `dse`, `sccp` and `dead_local_slot` use it.

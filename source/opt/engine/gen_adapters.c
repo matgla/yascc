@@ -23,7 +23,7 @@
 #include "ir.h"
 #include "opt_pipeline.h"
 #include "opt_gens_fusion.h"
-#include "opt/flat/bool.h"
+#include "opt/late/bool.h"
 
 int tcc_ir_opt_gens_fusion_ex(IROptCtx *ctx)
 {

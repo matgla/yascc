@@ -170,7 +170,7 @@ seen only through their calls to `ssa_drop_phi_edge` and rebuild.
 
 **Checked by.**
 1. tcc_ir_barrel_shift_at bounds-checks orig_index (tccir_operand.c:1299); table fill order vs. SSA not audited: NOTHING.
-2. Line 99-102 assumes it; fusion in opt/flat/fusion/barrel_shift.c places shifts on src2.
+2. Line 99-102 assumes it; fusion in opt/late/fusion/barrel_shift.c places shifts on src2.
 
 **Tried.**  out/t1.c ran 6 of 8 lines: same. No program with a fused shift reaching SSA built.
 

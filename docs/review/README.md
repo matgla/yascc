@@ -101,5 +101,5 @@ own Needs / Checked by. Its status is the worst of them, and `ok` needs all of t
 
 ## Order
 
-Memory and loops first (`ssa-memory`, `flat-memory`, `flat-loop`, `ssa-loop`), then `ssa-cfg`, `flat-dce`, `ir` (the CFG
+Memory and loops first (`ssa-memory`, `pre-ssa`, `late-memory`, `ssa-loop`), then `ssa-cfg`, `late-dce`, `ir` (the CFG
 and SSA construction every pass trusts), `opt-analysis`, `lifetime`. A fact function comes before the rewrites using it.

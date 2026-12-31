@@ -36,7 +36,7 @@
 **Checked by.**  1. tok_str_add_tok / begin_macro(str,1) / tok = ident (lines 594-599).
 2. line 592: the follow-token whitelist, level==0 test.
 3. lines 559-567: tok must be a function or function-pointer identifier.
-4. NOTHING here; tcc_ir_sret_dealias (opt/flat/memory/sret_nrvo.c) per the comment at 554-556.
+4. NOTHING here; tcc_ir_sret_dealias (opt/pre_ssa/memory/sret_nrvo.c) per the comment at 554-556.
 
 **Tried.**  Programs p1.c, p2.c (judge: same). p1: `x = f(base)` where f reads x through a global pointer after writing its result, `t.in = g()`, `x = h(x, k)` with a 40-byte struct passed by value. p2: the same through a function pointer, through `h->fn(b)`, in a comma `(c++, x = fp(b), x)`, in both arms of `?:`, and `*p = fp(b)`. All agree at every level. Condition 4 only reached through the IR pass, not in this function.
 

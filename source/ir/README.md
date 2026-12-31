@@ -61,9 +61,11 @@ source/opt/include/     opt.h, opt_utils.h, opt_du.h, opt_alias.h, opt_engine.h,
 source/opt/util/        shared helpers (const eval, cond tokens, purity, ...)
 source/opt/analysis/    def-use chains, stack-slot aliasing
 source/opt/engine/      pass context, gen drivers, pipeline tables, registry
-source/opt/flat/        pre-SSA passes  (scalar/cfg/fusion/memory/dce/loop/ipa)
+source/opt/ipa/         whole-TU interprocedural summaries (purity, writes, noreturn, dead statics)
+source/opt/pre_ssa/     pre-SSA aggregate & frame preparation (cfg/dce/memory/scalar)
 source/opt/ssa/         SSA passes + engine/, include/ssa_opt.h
-source/opt/ra/          pre-RA cleanup passes
+source/opt/late/        post-SSA / post-RA fusions & cleanups (cfg/dce/fusion/memory/scalar)
+source/opt/ra/          pre-RA / around-RA cleanup passes
 source/opt/framework/   the OPT_GEN DSL
 ```
 

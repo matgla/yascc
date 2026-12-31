@@ -20,7 +20,7 @@ $(X)source/backend/generators/function.o: \
 	source/backend/generators/regalloc.h \
 	source/opt/function_pipeline.h \
 	source/include/tcc.h source/ir/tccir.h source/opt/include/opt.h source/opt/include/opt_utils.h source/opt/include/opt_engine.h \
-	source/opt/include/opt_pipeline.h source/opt/include/opt_gens_fusion.h source/opt/flat/include/opt/flat/bool.h \
+	source/opt/include/opt_pipeline.h source/opt/include/opt_gens_fusion.h source/opt/late/include/opt/late/bool.h \
 	source/ir/regalloc.h source/ir/ssa.h \
 	source/ir/cfg.h source/ir/codegen.h source/ir/core.h source/opt/include/licm.h \
 	source/backend/arch/arm/arm_regalloc.h \

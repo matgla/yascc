@@ -35,7 +35,7 @@ three-lane 48-byte rounds, carry boundaries, and byte offsets 0–7.
 
 Candidate interaction between pair-producing UMAAL fusion, PACK64/extract
 canonicalization, and register allocation. Inspect `source/opt/ra/umaal_fusion.c`,
-`source/opt/flat/fusion/pack64.c`, and the allocator's surviving intervals.
+`source/opt/late/fusion/pack64.c`, and the allocator's surviving intervals.
 Existing pack64 tautology handling does not establish elimination of all
 PACK64-to-half extraction chains. The first missed transform is not isolated.
 

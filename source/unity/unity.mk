@@ -225,10 +225,11 @@ UNITY_MEMBERS_obj_s1 = \
 	source/obj/tccdbg.c \
 	source/obj/tccld.c
 
-UNITY_GROUPS_opt = opt_analysis opt_engine opt_flat_cfg opt_flat_dce opt_flat_fusion opt_flat_ipa opt_flat_loop opt_flat_memory opt_flat_memory_cse opt_flat_memory_dse opt_flat_memory_fwd opt_flat_scalar opt_flat_scalar_const opt_ra opt_ssa_cfg opt_ssa_dce opt_ssa_engine opt_ssa_loop opt_ssa_memory opt_ssa_scalar opt_ssa_scalar_prop opt_util
+UNITY_GROUPS_opt = opt_analysis opt_engine opt_ipa opt_late_cfg opt_late_dce opt_late_fusion opt_late_memory opt_late_memory_cse opt_late_memory_dse opt_late_scalar opt_pre_ssa_dce opt_pre_ssa_memory opt_pre_ssa_memory_fwd opt_pre_ssa_scalar opt_ra opt_ssa_cfg opt_ssa_dce opt_ssa_engine opt_ssa_loop opt_ssa_loop_region opt_ssa_memory opt_ssa_memory_expose opt_ssa_scalar opt_ssa_scalar_prop opt_util
 UNITY_MEMBERS_opt_analysis = \
 	source/opt/analysis/alias.c \
 	source/opt/analysis/du_chains.c \
+	source/opt/analysis/loop_detect.c \
 	source/opt/analysis/mem_ssa.c \
 	source/opt/analysis/memref.c
 UNITY_MEMBERS_opt_engine = \
@@ -238,107 +239,95 @@ UNITY_MEMBERS_opt_engine = \
 	source/opt/engine/pipeline_run.c \
 	source/opt/engine/pipeline_table.c \
 	source/opt/engine/run_gens.c
-UNITY_MEMBERS_opt_flat_cfg = \
-	source/opt/flat/cfg/abort_tail_merge.c \
-	source/opt/flat/cfg/bool_diamond_branch.c \
-	source/opt/flat/cfg/if_convert.c \
-	source/opt/flat/cfg/jump_thread.c \
-	source/opt/flat/cfg/jumpif_invert.c \
-	source/opt/flat/cfg/returnvalue_merge.c \
-	source/opt/flat/cfg/switch_head.c \
-	source/opt/flat/cfg/switch_to_data.c
-UNITY_MEMBERS_opt_flat_dce = \
-	source/opt/flat/dce/body_essential.c \
-	source/opt/flat/dce/compact_nops.c \
-	source/opt/flat/dce/const_return_uninit_elide.c \
-	source/opt/flat/dce/dce.c \
-	source/opt/flat/dce/infinite_self_recursion.c \
-	source/opt/flat/dce/noreturn_call_epilogue.c \
-	source/opt/flat/dce/noreturn_collapse.c \
-	source/opt/flat/dce/null_store_dom_return.c \
-	source/opt/flat/dce/orphan_cmp_elim.c \
-	source/opt/flat/dce/redundant_cmp.c \
-	source/opt/flat/dce/trap_only_body_suppress.c \
-	source/opt/flat/dce/ub_only_body_elide.c \
-	source/opt/flat/dce/uninit_ub.c
-UNITY_MEMBERS_opt_flat_fusion = \
-	source/opt/flat/fusion/add_deref_fold.c \
-	source/opt/flat/fusion/and64_narrow.c \
-	source/opt/flat/fusion/assign_fuse.c \
-	source/opt/flat/fusion/barrel_shift.c \
-	source/opt/flat/fusion/call_chain_rename.c \
-	source/opt/flat/fusion/cmp_hi_only.c \
-	source/opt/flat/fusion/cmp_imm_swap.c \
-	source/opt/flat/fusion/cmp_narrow_64.c \
-	source/opt/flat/fusion/disp.c \
-	source/opt/flat/fusion/gens_fusion.c \
-	source/opt/flat/fusion/indexed_chain.c \
-	source/opt/flat/fusion/lea_fold.c \
-	source/opt/flat/fusion/lea_rmw_fold.c \
-	source/opt/flat/fusion/pack64.c \
-	source/opt/flat/fusion/pack64_tautology.c \
-	source/opt/flat/fusion/pair_reorder.c \
-	source/opt/flat/fusion/shift64_dead_half.c \
-	source/opt/flat/fusion/shift64_extract_ubfx.c \
-	source/opt/flat/fusion/shift_pair_ubfx.c \
-	source/opt/flat/fusion/shl32_or_chain.c \
-	source/opt/flat/fusion/stackoff_addr_cse.c \
-	source/opt/flat/fusion/zero_half64.c
-UNITY_MEMBERS_opt_flat_ipa = \
-	source/opt/flat/ipa/func_write_summary.c \
-	source/opt/flat/ipa/pure_via_sret.c \
-	source/opt/flat/ipa/tu_dead_statics.c \
-	source/opt/flat/ipa/tu_func_summary.c \
-	source/opt/flat/ipa/tu_noreturn.c
-UNITY_MEMBERS_opt_flat_loop = \
-	source/opt/flat/loop/backedge_phi_hoist.c \
-	source/opt/flat/loop/decrement_carry.c \
-	source/opt/flat/loop/func_purity.c \
-	source/opt/flat/loop/loop_detect.c \
-	source/opt/flat/loop/loop_exit_analysis.c \
-	source/opt/flat/loop/loop_ir_mutate.c \
-	source/opt/flat/loop/stack_param_promote.c
-UNITY_MEMBERS_opt_flat_memory = \
-	source/opt/flat/memory/block_copy_init.c \
-	source/opt/flat/memory/const_local_table.c \
-	source/opt/flat/memory/escape_copy_call.c \
-	source/opt/flat/memory/mem_init.c \
-	source/opt/flat/memory/mem_inline.c \
-	source/opt/flat/memory/memmove_to_indexed_stores.c \
-	source/opt/flat/memory/small_global_memset_to_store.c \
-	source/opt/flat/memory/small_memset_to_store.c \
-	source/opt/flat/memory/sra.c \
-	source/opt/flat/memory/sret_nrvo.c \
-	source/opt/flat/memory/struct_arg_split.c \
-	source/opt/flat/memory/struct_copy_roundtrip_elim.c
-UNITY_MEMBERS_opt_flat_memory_cse = \
-	source/opt/flat/memory/deref_operand_cse.c \
-	source/opt/flat/memory/global_base_share.c \
-	source/opt/flat/memory/global_deref_cse.c \
-	source/opt/flat/memory/stack_addr_cse.c
-UNITY_MEMBERS_opt_flat_memory_dse = \
-	source/opt/flat/memory/bitfield_unit_narrow.c \
-	source/opt/flat/memory/byte_store_merge.c \
-	source/opt/flat/memory/rmw_byte_clear.c \
-	source/opt/flat/memory/store_inplace_arith.c
-UNITY_MEMBERS_opt_flat_memory_fwd = \
-	source/opt/flat/memory/param_copy_alias.c \
-	source/opt/flat/memory/param_home_fwd.c \
-	source/opt/flat/memory/ptr_local_fwd.c \
-	source/opt/flat/memory/yf_promote.c
-UNITY_MEMBERS_opt_flat_scalar = \
-	source/opt/flat/scalar/bitfield.c \
-	source/opt/flat/scalar/bool.c \
-	source/opt/flat/scalar/branch.c \
-	source/opt/flat/scalar/narrow_store.c \
-	source/opt/flat/scalar/var_tmp_fwd.c
-UNITY_MEMBERS_opt_flat_scalar_const = \
-	source/opt/flat/scalar/const_call_fold.c \
-	source/opt/flat/scalar/const_prop_tmp.c \
-	source/opt/flat/scalar/const_string_calls.c \
-	source/opt/flat/scalar/const_var_prop.c \
-	source/opt/flat/scalar/stack_addr_fold.c
+UNITY_MEMBERS_opt_ipa = \
+	source/opt/ipa/func_purity.c \
+	source/opt/ipa/func_write_summary.c \
+	source/opt/ipa/pure_via_sret.c \
+	source/opt/ipa/tu_dead_statics.c \
+	source/opt/ipa/tu_func_summary.c \
+	source/opt/ipa/tu_noreturn.c
+UNITY_MEMBERS_opt_late_cfg = \
+	source/opt/late/cfg/abort_tail_merge.c \
+	source/opt/late/cfg/bool_diamond_branch.c \
+	source/opt/late/cfg/if_convert.c \
+	source/opt/late/cfg/jump_thread.c \
+	source/opt/late/cfg/jumpif_invert.c \
+	source/opt/late/cfg/returnvalue_merge.c \
+	source/opt/late/cfg/switch_to_data.c
+UNITY_MEMBERS_opt_late_dce = \
+	source/opt/late/dce/body_essential.c \
+	source/opt/late/dce/compact_nops.c \
+	source/opt/late/dce/const_return_uninit_elide.c \
+	source/opt/late/dce/dce.c \
+	source/opt/late/dce/noreturn_call_epilogue.c \
+	source/opt/late/dce/noreturn_collapse.c \
+	source/opt/late/dce/null_store_dom_return.c \
+	source/opt/late/dce/orphan_cmp_elim.c \
+	source/opt/late/dce/redundant_cmp.c \
+	source/opt/late/dce/trap_only_body_suppress.c \
+	source/opt/late/dce/ub_only_body_elide.c
+UNITY_MEMBERS_opt_late_fusion = \
+	source/opt/late/fusion/add_deref_fold.c \
+	source/opt/late/fusion/and64_narrow.c \
+	source/opt/late/fusion/assign_fuse.c \
+	source/opt/late/fusion/barrel_shift.c \
+	source/opt/late/fusion/call_chain_rename.c \
+	source/opt/late/fusion/cmp_hi_only.c \
+	source/opt/late/fusion/cmp_imm_swap.c \
+	source/opt/late/fusion/cmp_narrow_64.c \
+	source/opt/late/fusion/disp.c \
+	source/opt/late/fusion/gens_fusion.c \
+	source/opt/late/fusion/indexed_chain.c \
+	source/opt/late/fusion/lea_fold.c \
+	source/opt/late/fusion/lea_rmw_fold.c \
+	source/opt/late/fusion/pack64.c \
+	source/opt/late/fusion/pack64_tautology.c \
+	source/opt/late/fusion/pair_reorder.c \
+	source/opt/late/fusion/shift64_dead_half.c \
+	source/opt/late/fusion/shift64_extract_ubfx.c \
+	source/opt/late/fusion/shift_pair_ubfx.c \
+	source/opt/late/fusion/shl32_or_chain.c \
+	source/opt/late/fusion/stackoff_addr_cse.c \
+	source/opt/late/fusion/zero_half64.c
+UNITY_MEMBERS_opt_late_memory = \
+	source/opt/late/memory/escape_copy_call.c \
+	source/opt/late/memory/memmove_to_indexed_stores.c \
+	source/opt/late/memory/struct_arg_split.c
+UNITY_MEMBERS_opt_late_memory_cse = \
+	source/opt/late/memory/deref_operand_cse.c \
+	source/opt/late/memory/global_base_share.c \
+	source/opt/late/memory/stack_addr_cse.c
+UNITY_MEMBERS_opt_late_memory_dse = \
+	source/opt/late/memory/byte_store_merge.c \
+	source/opt/late/memory/store_inplace_arith.c
+UNITY_MEMBERS_opt_late_scalar = \
+	source/opt/late/scalar/bitfield.c \
+	source/opt/late/scalar/bool.c \
+	source/opt/late/scalar/branch.c \
+	source/opt/late/scalar/narrow_store.c \
+	source/opt/late/scalar/var_tmp_fwd.c
+UNITY_MEMBERS_opt_pre_ssa_dce = \
+	source/opt/pre_ssa/dce/infinite_self_recursion.c \
+	source/opt/pre_ssa/dce/uninit_ub.c
+UNITY_MEMBERS_opt_pre_ssa_memory = \
+	source/opt/pre_ssa/memory/block_copy_init.c \
+	source/opt/pre_ssa/memory/mem_init.c \
+	source/opt/pre_ssa/memory/small_global_memset_to_store.c \
+	source/opt/pre_ssa/memory/small_memset_to_store.c \
+	source/opt/pre_ssa/memory/sra.c \
+	source/opt/pre_ssa/memory/sret_nrvo.c
+UNITY_MEMBERS_opt_pre_ssa_memory_fwd = \
+	source/opt/pre_ssa/memory/param_copy_alias.c \
+	source/opt/pre_ssa/memory/param_home_fwd.c \
+	source/opt/pre_ssa/memory/ptr_local_fwd.c \
+	source/opt/pre_ssa/memory/yf_promote.c
+UNITY_MEMBERS_opt_pre_ssa_scalar = \
+	source/opt/pre_ssa/scalar/const_call_fold.c \
+	source/opt/pre_ssa/scalar/const_string_calls.c \
+	source/opt/pre_ssa/scalar/const_var_prop.c \
+	source/opt/pre_ssa/scalar/stack_addr_fold.c
 UNITY_MEMBERS_opt_ra = \
+	source/opt/ra/backedge_phi_hoist.c \
 	source/opt/ra/branch_thread.c \
 	source/opt/ra/const_branch_fold.c \
 	source/opt/ra/exit_sink.c \
@@ -349,6 +338,7 @@ UNITY_MEMBERS_opt_ra = \
 	source/opt/ra/phi_const_chain.c \
 	source/opt/ra/return_sink.c \
 	source/opt/ra/smulxy_fusion.c \
+	source/opt/ra/stack_param_promote.c \
 	source/opt/ra/umaal_fusion.c
 UNITY_MEMBERS_opt_ssa_cfg = \
 	source/opt/ssa/cfg/branch.c \
@@ -388,6 +378,9 @@ UNITY_MEMBERS_opt_ssa_loop = \
 	source/opt/ssa/loop/loop_unroll_partial.c \
 	source/opt/ssa/loop/reroll.c \
 	source/opt/ssa/loop/rotate.c
+UNITY_MEMBERS_opt_ssa_loop_region = \
+	source/opt/ssa/loop/decrement_carry_region.c \
+	source/opt/ssa/loop/loop_exit_analysis.c
 UNITY_MEMBERS_opt_ssa_memory = \
 	source/opt/ssa/memory/addr_reassoc.c \
 	source/opt/ssa/memory/copy_fwd.c \
@@ -399,6 +392,13 @@ UNITY_MEMBERS_opt_ssa_memory = \
 	source/opt/ssa/memory/load_cse.c \
 	source/opt/ssa/memory/ptr_store_dse.c \
 	source/opt/ssa/memory/slot_const.c
+UNITY_MEMBERS_opt_ssa_memory_expose = \
+	source/opt/ssa/memory/bitfield_unit_narrow.c \
+	source/opt/ssa/memory/const_local_table.c \
+	source/opt/ssa/memory/global_deref_cse.c \
+	source/opt/ssa/memory/mem_inline.c \
+	source/opt/ssa/memory/memmove_global_fwd.c \
+	source/opt/ssa/memory/rmw_byte_clear.c
 UNITY_MEMBERS_opt_ssa_scalar = \
 	source/opt/ssa/scalar/bitop_const_fold.c \
 	source/opt/ssa/scalar/bool_norm.c \
@@ -411,6 +411,7 @@ UNITY_MEMBERS_opt_ssa_scalar = \
 	source/opt/ssa/scalar/strength.c \
 	source/opt/ssa/scalar/tmp_block_const.c
 UNITY_MEMBERS_opt_ssa_scalar_prop = \
+	source/opt/ssa/scalar/const_prop_tmp.c \
 	source/opt/ssa/scalar/cprop.c \
 	source/opt/ssa/scalar/sccp.c
 UNITY_MEMBERS_opt_util = \
@@ -422,6 +423,7 @@ UNITY_MEMBERS_opt_util = \
 	source/opt/util/expr_equal.c \
 	source/opt/util/helper_eval.c \
 	source/opt/util/ir_insert.c \
+	source/opt/util/loop_ir_mutate.c \
 	source/opt/util/pass_disable.c \
 	source/opt/util/purity.c \
 	source/opt/util/range.c \

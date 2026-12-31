@@ -1,7 +1,7 @@
 /*
  *  test_opt_fusion.c - suite for the Phase 3 fusion family (docs/plan_ut_next_steps.md
  *  Phase 3): bool_simplify, fusion_mla, deref_indexed, disp_fusion, chain_fold,
- *  pair_reorder (source/opt/flat/scalar/bool.c, ir/opt_gens_fusion.c, driven through their
+ *  pair_reorder (source/opt/late/scalar/bool.c, ir/opt_gens_fusion.c, driven through their
  *  non-static `_ex(IROptCtx*)` pipeline adapters in ir/opt_pipeline.c).
  *
  *  Each `_ex` adapter is a thin, non-static wrapper around

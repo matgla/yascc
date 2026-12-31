@@ -134,7 +134,7 @@
 2. JUMP, JUMPIF, SWITCH_TABLE, RETURNVALUE/RETURNVOID/TRAP, default fall-through.
 3. IJUMP scan, func_has_asm_goto check; a label whose address was taken and that no IJUMP here names: NOTHING.
 4. source/ir/op_props.c:105-142: the ops with IROP_A_NO_FALLTHROUGH are JUMP, IJUMP, SWITCH_TABLE, RETURNVOID, RETURNVALUE, TRAP, LONGJMP, NL_LONGJMP, BUILTIN_RETURN. The last three are walked as fall-through, which only keeps more code.
-5. through `tcc_ir_callee_is_noreturn` (source/opt/flat/dce/dce.c:24-37). **This does not hold**: see Tried.
+5. through `tcc_ir_callee_is_noreturn` (source/opt/late/dce/dce.c:24-37). **This does not hold**: see Tried.
 6. tid bounds check. `targets` non-NULL: NOTHING (frame.c:377 and switch_head.c:161 test it). The target indices are kept current by compact_nops.c, sra.c, switch_head.c, if_convert.c, bool_diamond_branch.c, loop_relayout.c, branch_thread.c, regalloc_phi.c, regalloc_entry.c.
 7. through `ssa_opt_nop_instr` (source/opt/ssa/engine/rewrite.c:22-53), which drops the instruction's use edges and leaves `def_instr`, `def_total` and every phi operand.
 8. reach/wl allocations and `ir_opt_reach_mark` (source/opt/util/block_scan.c:240-247).
@@ -150,11 +150,11 @@
 - Coverage: `out/b28_final.c` and `out/b19_stress.c` run 51 of 54 lines; 26-28 run in b26, 30-31 in b25, 42-57 and 63-69 and 80-83 across b19/b20/b28. Only 23 never runs.
 
 **Open.**
-- Condition 5 is broken, see the report. The same wrong answer also reaches source/ir/cfg.c:52-58 and source/opt/flat/dce/dce.c:127, so at -O0 the CFG loses the edge too.
+- Condition 5 is broken, see the report. The same wrong answer also reaches source/ir/cfg.c:52-58 and source/opt/late/dce/dce.c:127, so at -O0 the CFG loses the edge too.
 - Why the deletion stops at -O1 is not established: the tail survives there, so `tcc_ir_callee_is_noreturn` answers 0 at every -O1 point, but I did not find what makes `elfsym()` differ.
 - Line 23 (`n == 0`) never ran, even for `void e0(void) { }` in `out/b27_empty.c`.
 - `ir->func_has_asm_goto` is set in source/ir/gen/asm.c:58 and is not among the fields the per-function reset in source/ir/gen/state.c:111-114 clears (it clears `func_has_label_addr`); if the state is reused the flag outlives the function, which only makes the pass bail more.
-- Not looked at: the other sub-passes of source/opt/ssa/dce/dce.c, and whether the flat sweep in source/opt/flat/dce/dce.c removes the same code at -O1 and up (it shares the helper).
+- Not looked at: the other sub-passes of source/opt/ssa/dce/dce.c, and whether the flat sweep in source/opt/late/dce/dce.c removes the same code at -O1 and up (it shares the helper).
 - 2026-12-04 (Claude Opus 5.5): `noreturn-name-match-static-defined-later.md` closed: fixed by cece2109f6; its test bug_libc_name_own_function.c fails on the 12-03 base compiler (wt-base-20261203) at -O1/-O2/-Os and passes now at every level; the change covers the report's missing condition.
 
 ## `dce_orphan_params`

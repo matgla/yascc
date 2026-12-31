@@ -90,7 +90,7 @@ libraries into `armv8m-yasc`. The repo root holds only build inputs
 | `source/driver/` | `libtccdriver.a` | `tcc.c` (CLI main), `tcctools.c` (ar/tool dispatch, `#include`d by `tcc.c`), `libtcc.c` (TCCState, options, compile/link driver), `libtcc.h` |
 | `source/frontend/` | `libfrontend.a` | `tccpp.c` (preprocessor/tokenizer), `tccasm.c` (GAS asm frontend), `svalue.c`, `tcctok.h`, and `gen/` — the parser / type checker / IR emission |
 | `source/ir/` | `libir.a` | Target-independent IR: pool, CFG, SSA, codegen dispatch, SSA regalloc, `tccir_operand.c`, and `gen/` (instruction emission) |
-| `source/opt/` | `libopt.a` | The whole optimizer: `include/`, `util/`, `analysis/`, `engine/`, `flat/`, `ssa/`, `ra/`, `framework/` |
+| `source/opt/` | `libopt.a` | The whole optimizer: `include/`, `util/`, `analysis/`, `engine/`, `ipa/`, `pre_ssa/`, `ssa/`, `late/`, `ra/`, `framework/` |
 | `source/machine/` | `libmachine.a` | The generic backend boundary: `tccls.c` (linear scan), `tccmachine.c`, `tcc_target.h`, `tccabi.h` |
 | `source/obj/` | `libobj.a` | `tccelf.c`, `tccld.c` (linker scripts), `tccyaff.c` (YAFF flat format), `tccdbg.c` (DWARF/STABS), `elf.h`, `dwarf.h`, `stab.h` |
 | `source/support/` | `libsupport.a` | `tccdebug.c` (SValue/Sym printers for gdb), `log.h`, `tcc-chained-hash.h`, `tccdbgenv.h` |

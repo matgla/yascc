@@ -611,7 +611,7 @@ The actual costs, in order:
    `long long` switch (`:25044`), even when all values fit in 32 bits.
 5. **`switch_to_data` misses the commonest shape.** It only matches case bodies
    of the form `ASSIGN dst <- const; JMP merge`
-   ([switch_to_data.c:19-97](../../source/opt/flat/cfg/switch_to_data.c#L19)),
+   ([switch_to_data.c:19-97](../../source/opt/late/cfg/switch_to_data.c#L19)),
    so `return K` bodies (`RETURNVALUE`) never reach it — which is why the
    `return K` variant costs 98 B and the `r=K; break;` variant costs 36 B for
    the same switch. Its data table is also hard-coded to 4 bytes/entry
@@ -643,7 +643,7 @@ area has historically broken; gate on `diff_olevels.py` and `make test-all`.
 | signed `x/8`, `x%8` | `sdiv`+`mul`+`sub` (2–12 cyc) | `cmp`/`addlt`/`asrs` | `source/opt/ssa/scalar/strength.c` |
 | `x/C`, `x%C` for constant C | hardware `sdiv`/`udiv` (327 sites vs GCC's 59) | multiply-high reciprocal | strength reduction |
 | saturating clamp | branchy `cmp`/`b.w`/`mov` | `ssat` / `usat` | new peephole |
-| nested `?:` max/min | 9 instr, two `b.w`, a join `mov` | 6 instr, flat IT chain | `source/opt/flat/cfg/if_convert.c` |
+| nested `?:` max/min | 9 instr, two `b.w`, a join `mov` | 6 instr, flat IT chain | `source/opt/late/cfg/if_convert.c` |
 | `for(i)p[i]=0` | open-coded loop | `memset` call | loop idiom recognition |
 
 The division row is a **speed** lever with a **size** cost (the reciprocal
@@ -1051,7 +1051,7 @@ of `cmp; blt body`, one branch per iteration instead of two:
 | `.text`, 385 torture tests | 128,004 | 127,998 |
 
 **A latent correctness bug found and fixed on the way.**
-`write_instr_at_nop` ([loop_ir_mutate.c](../../source/opt/flat/loop/loop_ir_mutate.c#L94))
+`write_instr_at_nop` ([loop_ir_mutate.c](../../source/opt/util/loop_ir_mutate.c#L94))
 sets `op`, `operand_base` and `is_jump_target` but **not `orig_index`** — and
 `barrel_shifts`, `shift64_dead_half` and `bfi_params` are all keyed by exactly
 that field. So an instruction relocated by loop rotation inherited the
@@ -1265,7 +1265,7 @@ isolated by single-variable probes:
 
 1. **A global/static array base never fused into `LOAD_INDEXED` at scale 0.**
    The unscaled path of `ir_gen_indexed_memory_fusion`
-   ([gens_fusion.c](../../source/opt/flat/fusion/gens_fusion.c)) required both
+   ([gens_fusion.c](../../source/opt/late/fusion/gens_fusion.c)) required both
    ADD operands to be vregs, so `T2 <- GlobalSym ADD V1; T3 <- *T2` stayed a
    raw ADD+DEREF — costing one instruction per access (`adds`+`ldrb` where GCC
    emits `ldrb [rb, ri]`) *and* tripping rotation's indirect-lvalue guard, which
@@ -1487,7 +1487,7 @@ fell back to hint-based in-scan transfer, which fails whenever the blob
 interval model reports a false overlap.
 
 Three changes ([regalloc.c](../../ir/regalloc.c),
-[backedge_phi_hoist.c](../../source/opt/flat/loop/backedge_phi_hoist.c)):
+[backedge_phi_hoist.c](../../source/opt/ra/backedge_phi_hoist.c)):
 
 1. **Latch admission** — a copy in a block with a back edge to a dominating
    header is a loop phi; admit it and let the accurate interference graph
@@ -1534,7 +1534,7 @@ first, then relax the bail.
 ### Small-const mem* inline expansion (`mem_inline`) — landed, deliberately narrow
 
 **Corpus 663,871 → 663,663 (−208); 80 fns improved (−263) / 3 regressed (+55).**
-New pass [mem_inline.c](../../source/opt/flat/memory/mem_inline.c) in the
+New pass [mem_inline.c](../../source/opt/ssa/memory/mem_inline.c) in the
 propagation group: memcpy/memset/`__aeabi_mem{cpy,set,clr}[48]` calls with a
 small constant size become LOAD_INDEXED/STORE_INDEXED quads.
 
@@ -1615,7 +1615,7 @@ its own lever (checkf standalone shows the same shape).
 The residue the mem_inline/inline investigation exposed in 20141107-1 (`bl f;
 cmp #1; ite; movne/moveq; cmp #0; beq` per inlined bool-check site, 11+
 instructions vs gcc's 3) is three missing folds in
-[branch.c](../../source/opt/flat/scalar/branch.c), all now in `branch_gens`:
+[branch.c](../../source/opt/late/scalar/branch.c), all now in `branch_gens`:
 
 1. **`bool_call_norm`** — `c = f(...)` where `f`'s declared return type is
    `_Bool` skips the frontend's defensive `CMP T,#0; SETIF(!=)`
@@ -2037,7 +2037,7 @@ rooted in how promoted-var slot STOREs were modeled:
 
 (1) `cpt_propagate_src2` /
 `cpt_try_fold_binop` in
-[const_prop_tmp.c](../../source/opt/flat/scalar/const_prop_tmp.c)
+[const_prop_tmp.c](../../source/opt/ssa/scalar/const_prop_tmp.c)
 substituted constants into a barrel-shift-annotated src2 and folded the
 UN-shifted value (csmix's `h >> 2` fused into `add ..., lsr #2`; 269/281
 wrong checksums once more values became constants). Both sites now check

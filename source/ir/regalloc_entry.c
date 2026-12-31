@@ -2652,7 +2652,7 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
    * just stored (the Zig C backend's `[]T` arguments) becomes one scalar PARAM
    * per word, so the stores, the slot, and the tail-call blocker go.  After
    * phi resolution so the stores' values are plain vregs; needs the CFG rebuilt
-   * as it inserts the extra PARAMs (opt/flat/memory/struct_arg_split.c). */
+   * as it inserts the extra PARAMs (opt/late/memory/struct_arg_split.c). */
   if (TCC_OPT(tcc_state, optimize) >= 1 && tcc_ir_opt_struct_arg_split(ir) > 0) {
     ra_rebuild_cfg(ir, &cfg, ssa);
   }
@@ -2689,7 +2689,7 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
      * (which carry IROP_AUX_NONVOLATILE) rather than bases synthesized by a
      * pass.  Here rather than in the flat pipeline because the two reads it
      * collapses only name the same address temp once GVN has run — see the
-     * header of source/opt/flat/memory/deref_operand_cse.c. */
+     * header of source/opt/late/memory/deref_operand_cse.c. */
     if (park)
       addr_changes += tcc_ir_opt_deref_operand_cse(ir);
     if (park && !tcc_ir_opt_pass_disabled("ssa:global_addr_hoist"))

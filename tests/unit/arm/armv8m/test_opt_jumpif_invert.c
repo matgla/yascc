@@ -23,7 +23,7 @@
 
 #include "ut.h"
 
-/* Pass entry point (defined in source/opt/flat/cfg/jumpif_invert.c; forward-
+/* Pass entry point (defined in source/opt/late/cfg/jumpif_invert.c; forward-
  * declared to avoid pulling in the optimizer engine headers). */
 int tcc_ir_opt_jumpif_invert(TCCIRState *ir, int allow_backward);
 

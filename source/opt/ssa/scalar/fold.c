@@ -1569,7 +1569,7 @@ OPT_GEN_SSA(fold_ubfx, TCCIR_OP_UBFX) {
   BIND(src1);
   BIND_IMM(src2);
   /* fold_bfx_value extracts from the source's LOW word; UBFX_HI_HALF does not
-   * name that word.  See source/opt/flat/fusion/shift64_extract_ubfx.c. */
+   * name that word.  See source/opt/late/fusion/shift64_extract_ubfx.c. */
   GUARD(when(!(is_imm32(src2) && ((int32_t)imm(src2) & UBFX_HI_HALF))));
   /* A field starting at bit 0 that covers every bit the source can hold. */
   {
@@ -1694,7 +1694,7 @@ OPT_GEN_SSA(fold_rev64, TCCIR_OP_REV64) {
  * which keeps the low word, like the backend's copy -- and by `SHR #32`.  The
  * Zig C backend's zig_u128 is a struct of two uint64_t, so every one of its
  * helpers repacks, and SRA splits each such doubleword into word VARs
- * (source/opt/flat/memory/sra.c): the chains below are all that is left once
+ * (source/opt/pre_ssa/memory/sra.c): the chains below are all that is left once
  * SSA has renamed them, and they cancel. */
 
 /* The single dominating def of `op` at instruction `at` if it is `op_want`. */

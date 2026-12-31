@@ -751,7 +751,7 @@ NOPs, no new JUMPIF. Item 2 for regreg: no shape known, not proven impossible.
 5. For SHR the range is monotone in the unsigned reading of the int32 domain.
 
 **Checked by.**
-1. NOTHING in vrp.c.  `source/opt/flat/fusion/barrel_shift.c: tcc_ir_barrel_shift_fusion` writes src2 = the shift's source register and src1 = the other operand before it sets `ir->barrel_shifts[q->orig_index]`, and every pass that rewrites an annotated instruction refuses it (`source/opt/ssa/scalar/reassoc.c` `and_not(tcc_ir_barrel_shift_at(...))`, `source/opt/ssa/scalar/gvn.c:1025`, `source/opt/ssa/loop/*`).  The callers read src1 unshifted (`vrp.c:2000`).
+1. NOTHING in vrp.c.  `source/opt/late/fusion/barrel_shift.c: tcc_ir_barrel_shift_fusion` writes src2 = the shift's source register and src1 = the other operand before it sets `ir->barrel_shifts[q->orig_index]`, and every pass that rewrites an annotated instruction refuses it (`source/opt/ssa/scalar/reassoc.c` `and_not(tcc_ir_barrel_shift_at(...))`, `source/opt/ssa/scalar/gvn.c:1025`, `source/opt/ssa/loop/*`).  The callers read src1 unshifted (`vrp.c:2000`).
 2. The fusion refuses amount > 31 and amount 0 for anything but SHL; `sv_shift_range` answers 0 for kind 4 (ROR) at `vrp.c:1544`.
 3. `vrp.c:1555`.
 4. `sv_shift_range` case 1 returns 0 unless the shifted range fits int32 (`vrp.c:1527`).
@@ -1768,7 +1768,7 @@ NOPs, no new JUMPIF. Item 2 for regreg: no shape known, not proven impossible.
 3. The consumer uses the shifted register as a 32-bit word.
 
 **Checked by.**
-1. `source/opt/flat/fusion/barrel_shift.c: tcc_ir_barrel_shift_fusion` (nothing in this function).
+1. `source/opt/late/fusion/barrel_shift.c: tcc_ir_barrel_shift_fusion` (nothing in this function).
 2. `vrp.c: sv_src2_range` (INT32 register, its own range).
 3. Same file: only ADD/SUB/CMP consumers get an encoding.
 

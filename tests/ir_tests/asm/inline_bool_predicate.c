@@ -1,4 +1,4 @@
-/* Branching on an inlined predicate (source/opt/flat/cfg/bool_diamond_branch.c).
+/* Branching on an inlined predicate (source/opt/late/cfg/bool_diamond_branch.c).
  *
  * `if (a && b)` written in the `if` compiles to two branches, but the same
  * test behind a `static inline` has to MATERIALIZE a 0/1, so inlining leaves a

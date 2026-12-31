@@ -178,7 +178,7 @@ OPT_GEN_SSA(narrow_and, TCCIR_OP_AND) {
      * leaves 36 of them, not 4.  Without this the mask was dropped outright --
      * `(u64 >> 28) & 0xFF` returned the whole 36-bit shift result.  The 64-bit
      * form with a count of 32 or more is a high-word field and belongs to
-     * source/opt/flat/fusion/shift64_extract_ubfx.c. */
+     * source/opt/late/fusion/shift64_extract_ubfx.c. */
     if (irop_is_64bit(pdest) || irop_is_64bit(psrc1) || irop_is_64bit(dest) || irop_is_64bit(src1))
       return 0;
     int32_t shift = (int32_t)imm(psrc2);
@@ -289,7 +289,7 @@ static int narrow_bfx_shift(IRSSAOptCtx *ctx, int i, int bfx_op)
   int lsb = param & 31, width = (param >> 5) & 63, n = (int)imm(psrc2);
   /* UBFX_HI_HALF reads the high word of a 64-bit source, so its lsb is an
    * offset within that word and adding a shift count to it names a different
-   * field.  See source/opt/flat/fusion/shift64_extract_ubfx.c. */
+   * field.  See source/opt/late/fusion/shift64_extract_ubfx.c. */
   GUARD(
     when(!(param & UBFX_HI_HALF));
     and(width > 0);

@@ -290,14 +290,14 @@ int load_ubyte_from_base(int ir, int base, int fc, int sign);
 typedef struct ImmCacheEntry { int64_t value; Sym *sym; uint8_t valid; } ImmCacheEntry;
 
 /* Bit layout of tcc_ir_zero_half64_at's byte, as it arrives in bits 18-23 of
- * `barrel_shift`.  Mirrors source/opt/flat/fusion/zero_half64.c. */
+ * `barrel_shift`.  Mirrors source/opt/late/fusion/zero_half64.c. */
 #define ZH64_S1_LO 0x01u
 #define ZH64_S1_HI 0x02u
 #define ZH64_S2_LO 0x04u
 #define ZH64_S2_HI 0x08u
 #define ZH64_D_LO 0x10u
 #define ZH64_D_HI 0x20u
-/* Bit 6 does not come from zero_half64 -- it is source/opt/flat/fusion/
+/* Bit 6 does not come from zero_half64 -- it is source/opt/late/fusion/
  * cmp_hi_only.c's verdict, sharing the same side table and the same journey
  * through `barrel_shift`: this 64-bit CMP is against a constant whose low half
  * is zero and every reader of its flags is a strict order test, so the low

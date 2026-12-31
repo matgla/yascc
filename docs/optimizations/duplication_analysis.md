@@ -1,5 +1,8 @@
 # Duplication Analysis: Legacy (Pre-SSA) vs SSA Optimizations
 
+> Written before the single-SSA pipeline: many passes and drivers named here are gone.
+> The current stages and directories are in [architecture.md](architecture.md).
+
 This document catalogs where the same or similar optimization goals are
 pursued in both the legacy flat-IR phase and the SSA phase, and explains
 why the duplication exists.
@@ -24,7 +27,7 @@ but runs later in the pipeline.
 
 | Legacy | SSA |
 |--------|-----|
-| `tcc_ir_opt_dce()` in `source/opt/flat/dce/dce.c` | `ssa_opt_dce()` in `source/opt/ssa/dce/dce.c` |
+| `tcc_ir_opt_dce()` in `source/opt/late/dce/dce.c` | `ssa_opt_dce()` in `source/opt/ssa/dce/dce.c` |
 | Operates on flat IR, uses DU chains (live analysis) | Operates on SSA IR, uses vreg def_count + use lists |
 | Gated by `opt_dce` flag | Always runs at -O1+ (no flag gate) |
 | Present in: propagation, fusion, late_cleanup, kb_cascade, const_cascade, entry_store | Present in: main SSA driver, guard_collapse, cfg_cleanup |

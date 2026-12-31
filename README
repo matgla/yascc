@@ -24,9 +24,9 @@ Public interface: `source/ir/tccir.h`; construction in `source/ir/gen/`.
 
 **3. Optimizer**
 Upstream TCC does not optimize. This fork carries a full optimizer under
-`source/opt/`, driven by a pass pipeline table (`source/opt/engine/`) with two
-phases — flat-IR peepholes/fusion (`opt/flat/`) and SSA passes (`opt/ssa/`) —
-plus alias and def-use analysis, pre/post-RA passes, and a declarative pass DSL
+`source/opt/`, driven by a pass pipeline table (`source/opt/engine/`) with three
+phases — preparation before SSA (`opt/pre_ssa/`), SSA passes (`opt/ssa/`) and
+target-shape fusion after it (`opt/late/`) — plus alias and def-use analysis, pre/post-RA passes, and a declarative pass DSL
 (`opt/framework/`). `-O1` does scalar cleanup, ARM addressing-mode fusion,
 constant/range propagation, loop rotation and light inlining; `-O2` adds the
 heavy tier (loop unrolling, IV strength reduction, LICM, re-rolling, MUL+ADD→MLA
@@ -101,8 +101,10 @@ holds only build inputs, generated headers and project metadata.
 │   │   └── vreg.c stack.c   # Virtual registers, stack frame layout
 │   ├── opt/                 # Optimizer
 │   │   ├── engine/          # Pass registry, pipeline table, pass timing
-│   │   ├── flat/            # Flat-IR passes (cfg, dce, fusion, loop, memory, scalar, ipa)
+│   │   ├── ipa/             # Whole-unit summaries (purity, writes, noreturn, dead statics)
+│   │   ├── pre_ssa/         # Preparation before SSA (cfg, dce, memory, scalar)
 │   │   ├── ssa/             # SSA passes (cfg, dce, loop, memory, scalar, string)
+│   │   ├── late/            # Fusion and cleanup after SSA (cfg, dce, fusion, memory, scalar)
 │   │   ├── analysis/        # Alias analysis, def-use chains, memory SSA
 │   │   ├── ra/              # Pre/post register-allocation passes
 │   │   └── framework/       # Declarative pass DSL

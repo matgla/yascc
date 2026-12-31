@@ -1,5 +1,5 @@
 /* A 64-bit compare against a constant whose LOW half is zero
- * (source/opt/flat/fusion/cmp_hi_only.c).
+ * (source/opt/late/fusion/cmp_hi_only.c).
  *
  * The pass annotates such a compare as high-words-only, and codegen then drops
  * the `cmp rlo, #0` and turns the borrow-folding `sbcs rt, rhi, #imm_hi` into a

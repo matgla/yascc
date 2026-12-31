@@ -15,7 +15,7 @@ From `nm --size-sort --reverse-sort armv8m-yasc` and source inspection:
 |---|---:|---|---:|---|
 | `tcc_ir_codegen_generate` | `53,637 B` (`0xd185`) | `source/ir/codegen.c:4200–7688` | ~3,489 | Entire codegen pipeline (pre-scan, frame layout, dry-run gate, 3-pass loop, ~2,000-line `switch (cq->op)`, backpatch, cleanup) in one body |
 | `tcc_ir_opt_sl_forward__timed` | `46,805 B` (`0xb6d5`) | `source/opt/flat/memory/sl_forward.c:995–4129` | ~3,135 | CFG/predecessor scan, `addrtaken` / `LEA` alias analysis, massive forward instruction walk, and forwarded-store DSE sharing dozens of locals |
-| `sra_objects` | `35,614 B` (`0x8b1e`) | `source/opt/flat/memory/sra.c:1932–3293` | ~1,362 | Frame-unit discovery, address-TEMP provenance (`round < 8`), alias/struct-param validation, scalar promotion & IR rewrite |
+| `sra_objects` | `35,614 B` (`0x8b1e`) | `source/opt/pre_ssa/memory/sra.c:1932–3293` | ~1,362 | Frame-unit discovery, address-TEMP provenance (`round < 8`), alias/struct-param validation, scalar promotion & IR rewrite |
 | `lt_instr` | `29,550 B` (`0x736e`) | `source/ir/lifetime.c:4164–5270` | ~1,107 | Single-instruction flow-sensitive lifetime transfer function (read-only, inout, borrows, call/return rules) |
 | `ssa_opt_load_cse` | `26,278 B` (`0x66a6`) | `source/opt/ssa/memory/load_cse.c:2486–2522` (+ inlined) | ~1,130 | Wrapper itself is 36 lines, but GCC inlines single-caller `static gload_process_block` (`L1480–2484`) and `lcse_linear_narrow_reloads` (`L1204–1295`) |
 
@@ -122,7 +122,7 @@ Separates cleanly into four phases over a `SlFwdCtx` state struct (`hash_table[1
    - helper for `STORE` insertion & invalidation on `STORE` / `CALL` / `INLINE_ASM`.
 4. **`sl_fwd_dse_forwarded_stores(SlFwdCtx *ctx)`** *(L3995–4129)* — eliminates dead forwarded stores tracked in `fwd_stores[]` and frees snapshots.
 
-### 3.2. `sra_objects` (`source/opt/flat/memory/sra.c:1932–3293`, `35,614 B`)
+### 3.2. `sra_objects` (`source/opt/pre_ssa/memory/sra.c:1932–3293`, `35,614 B`)
 
 Splits into 4 phases operating on a shared `SraCtx` (`SraUnit *u`, `nu`, `defs`/`def_idx`/`toff`/`tfrom`/`troot`/`tbad`, `smask`, `whole[]`):
 1. **`sra_collect_addr_temps(SraCtx *ctx)`** *(L1960–2075)* — counts TEMP definitions and iterates `LEA`/`ASSIGN`/`ADD` offset propagation (`round < 8`).

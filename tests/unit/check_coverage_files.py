@@ -48,7 +48,7 @@ def get_coverage_files(report_path):
 
     with open(report_path, 'r') as f:
         for line in f:
-            # Match lines like: "source/opt/flat/dce/dce.c  338  186  55%".
+            # Match lines like: "source/opt/late/dce/dce.c  338  186  55%".
             # gcovr wraps long filenames onto a line of their own, with the
             # stats following on the next line — accept that form too.
             match = re.match(r'^(\S+\.c)(?:\s+\d+\s+\d+\s+\d+%|\s*$)', line)

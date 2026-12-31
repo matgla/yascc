@@ -1,6 +1,6 @@
 /*
  * Bug: tcc_ir_opt_cmp_expr_fold (source/opt/flat/scalar/cmp_expr_fold.c) and
- * cpt_try_cmp_setif_fold (source/opt/flat/scalar/const_prop_tmp.c) fold
+ * cpt_try_cmp_setif_fold (source/opt/ssa/scalar/const_prop_tmp.c) fold
  * `CMP; SETIF; SETIF` and leave the second SETIF without its CMP.
  *
  * `j && <64-bit value>` lowers to a TEST_ZERO of j and then

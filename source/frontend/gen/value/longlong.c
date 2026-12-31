@@ -666,7 +666,7 @@ static int try_emit_const_udiv64(int op)
 }
 
 /* Signed long long / and % by +-2^n inline, as the 32-bit ones are
- * (opt/flat/scalar/sdiv_pow2.c, where the bias is explained): a shift
+ * (the bias rounds a negative x towards zero): a shift
  * sequence on the pair in place of a __divdi3 / __moddi3 call.
  *     q = (x + ((x >> 63) >>u (64 - n))) >> n,  negated for a negative divisor
  *     r = x - ((x + bias) & -2^n) */

@@ -3,6 +3,8 @@
 #undef USING_GLOBALS
 #include "../opt/analysis/du_chains.c"
 #undef USING_GLOBALS
+#include "../opt/analysis/loop_detect.c"
+#undef WINDOW_SIZE
 #include "../opt/analysis/mem_ssa.c"
 #undef USING_GLOBALS
 #include "../opt/analysis/memref.c"
