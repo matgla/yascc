@@ -13,6 +13,7 @@
 #include "../opt/ssa/engine/rewrite.c"
 #undef USING_GLOBALS
 #include "../opt/ssa/engine/stack_resolve.c"
+#undef ADDR_ROOT_HOPS
 #undef USING_GLOBALS
 #include "../opt/ssa/engine/use_def.c"
 #undef SSA_USE_FIRST_CAP
