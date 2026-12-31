@@ -2271,7 +2271,7 @@ void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n)
       if (irop_config[dq->op].has_dest) {
         IROperand dop = tcc_ir_op_get_dest(ir, dq);
         rs.orig_btype = irop_get_btype(dop);
-        rs.orig_ldbl = dop.ldbl;
+        rs.orig_ldbl = irop_ldouble_kind(dop);
         rs.orig_unsigned = dop.is_unsigned;
         rs.orig_complex = dop.is_complex;
         got_type = 1;

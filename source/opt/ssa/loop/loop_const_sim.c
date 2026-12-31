@@ -493,7 +493,7 @@ static int slcs_resolve_ext_temp(IRSSAOptCtx *ctx, const uint8_t *member,
     return 0;
   IROperand d = tcc_ir_op_get_dest(ir, dq);
   IROperand s = tcc_ir_op_get_src1(ir, dq);
-  if (d.is_lval || irop_is_llocal(d) || d.is_complex || d.ldbl ||
+  if (d.is_lval || irop_is_llocal(d) || d.is_complex || irop_is_ldouble(d) ||
       tcc_ir_operand_names_volatile_var(ir, d))
     return 0;
   int dbt = irop_get_btype(d);
@@ -506,7 +506,7 @@ static int slcs_resolve_ext_temp(IRSSAOptCtx *ctx, const uint8_t *member,
     return 1;
   }
   if (!s.is_lval && irop_get_tag(s) == IROP_TAG_VREG && !irop_is_llocal(s) &&
-      !irop_is_sym(s) && !s.is_complex && !s.ldbl) {
+      !irop_is_sym(s) && !s.is_complex && !irop_is_ldouble(s)) {
     int64_t sv = 0;
     if (!slcs_resolve_ext_temp(ctx, member, irop_get_vreg(s), &sv, depth + 1))
       return 0;
@@ -555,7 +555,7 @@ static int slcs_is_word_frame_slot(const TCCIRState *ir, IROperand op, int *out_
 {
   if (irop_get_tag(op) != IROP_TAG_STACKOFF || irop_get_vreg(op) >= 0 ||
       !irop_is_local(op) || !op.is_lval || irop_is_llocal(op) || op.is_param ||
-      op.is_complex || op.ldbl || irop_get_btype(op) != IROP_BTYPE_INT32 ||
+      op.is_complex || irop_is_ldouble(op) || irop_get_btype(op) != IROP_BTYPE_INT32 ||
       tcc_ir_access_is_volatile(ir, op))
     return 0;
   *out_off = irop_get_stack_offset(op);
@@ -620,7 +620,7 @@ static int slcs_check_isolated_frame_slot(IRSSAOptCtx *ctx, int off)
           if (sz <= 0)
             return 0;
           shi = soff + sz;
-        } else if (o.is_complex || o.ldbl || irop_get_btype(o) == IROP_BTYPE_STRUCT) {
+        } else if (o.is_complex || irop_is_ldouble(o) || irop_get_btype(o) == IROP_BTYPE_STRUCT) {
           if (soff < ohi && olo < soff + 16)
             return 0;
           continue;
@@ -631,7 +631,7 @@ static int slcs_check_isolated_frame_slot(IRSSAOptCtx *ctx, int off)
           shi = soff + w;
         }
         if (slo < off + 4 && off < shi) {
-          if (slo != off || shi != off + 4 || o.is_complex || o.ldbl ||
+          if (slo != off || shi != off + 4 || o.is_complex || irop_is_ldouble(o) ||
               irop_get_btype(o) != IROP_BTYPE_INT32 ||
               tcc_ir_instr_access_is_volatile(ir, q) ||
               q->op == TCCIR_OP_BLOCK_COPY ||
@@ -685,7 +685,7 @@ static int slcs_read_operand(IRSSAOptCtx *ctx, const uint8_t *member, const Slcs
     }
     return 0;
   }
-  if (irop_is_sym(op) || irop_is_llocal(op) || op.is_complex || op.ldbl)
+  if (irop_is_sym(op) || irop_is_llocal(op) || op.is_complex || irop_is_ldouble(op))
     return 0;
   if (!irop_is_vreg_value(op) || tcc_ir_operand_names_volatile_var(ir, op))
     return 0;
@@ -901,7 +901,7 @@ static int slcs_eval_ext_const_op(IRSSAOptCtx *ctx, const uint8_t *member,
     return 1;
   }
   if (!s.is_lval && irop_get_tag(s) == IROP_TAG_VREG && !irop_is_llocal(s) &&
-      !irop_is_sym(s) && !s.is_complex && !s.ldbl) {
+      !irop_is_sym(s) && !s.is_complex && !irop_is_ldouble(s)) {
     int64_t v = 0;
     if (!slcs_resolve_ext_temp(ctx, member, irop_get_vreg(s), &v, 0))
       return 0;
@@ -1030,7 +1030,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
       if (irop_config[q->op].has_dest && q->op != TCCIR_OP_JUMP && q->op != TCCIR_OP_JUMPIF &&
           q->op != TCCIR_OP_FUNCCALLVOID && q->op != TCCIR_OP_FUNCPARAMVOID) {
         IROperand d = tcc_ir_op_get_dest(ir, q);
-        if (d.is_complex || d.ldbl || irop_get_btype(d) == IROP_BTYPE_STRUCT ||
+        if (d.is_complex || irop_is_ldouble(d) || irop_get_btype(d) == IROP_BTYPE_STRUCT ||
             lcs_operand_is_volatile(ir, d))
           return 0;
         if (lcs_operand_is_memory(d)) {
@@ -1072,7 +1072,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
           if (q->op == TCCIR_OP_SETIF)
             continue;
           IROperand so = tcc_ir_op_get_src1_or_2(ir, q, s != 0);
-          if (so.is_complex || so.ldbl || irop_get_btype(so) == IROP_BTYPE_STRUCT ||
+          if (so.is_complex || irop_is_ldouble(so) || irop_get_btype(so) == IROP_BTYPE_STRUCT ||
               lcs_operand_is_volatile(ir, so))
             return 0;
           if (lcs_operand_is_memory(so)) {

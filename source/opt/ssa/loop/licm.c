@@ -421,7 +421,7 @@ typedef struct SsaGLHWrites
 static int slicm_operand_is_global_value(IROperand op)
 {
   return op.is_lval && irop_is_sym(op) && !irop_is_llocal(op) && !irop_is_local(op) &&
-         irop_get_btype(op) != IROP_BTYPE_STRUCT && !op.ldbl && !op.is_complex;
+         irop_get_btype(op) != IROP_BTYPE_STRUCT && !irop_is_ldouble(op) && !op.is_complex;
 }
 
 static int slicm_dest_is_local_slot(IROperand d)
@@ -798,7 +798,7 @@ typedef struct SsaLicmSlotCtx
 static int slicm_is_direct_slot_read(TCCIRState *ir, IROperand op)
 {
   return irop_get_tag(op) == IROP_TAG_STACKOFF && op.is_lval && irop_is_local(op) &&
-         !irop_is_llocal(op) && irop_get_vreg(op) == -1 && !op.ldbl && !op.is_complex &&
+         !irop_is_llocal(op) && irop_get_vreg(op) == -1 && !irop_is_ldouble(op) && !op.is_complex &&
          !tcc_ir_access_is_volatile(ir, op);
 }
 
@@ -1568,7 +1568,7 @@ static int slicm_find_field_ptr_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
         if (irop_get_tag(base) != IROP_TAG_VREG || base.is_lval || irop_get_vreg(base) < 0 ||
             irop_is_local(base) || irop_is_llocal(base) || irop_is_sym(base))
           continue;
-        if (dest.is_lval || dest.ldbl || dest.is_complex ||
+        if (dest.is_lval || irop_is_ldouble(dest) || dest.is_complex ||
             irop_get_tag(dest) != IROP_TAG_VREG || irop_get_vreg(dest) < 0 ||
             irop_get_btype(dest) == IROP_BTYPE_STRUCT)
           continue;
@@ -1635,7 +1635,7 @@ static int slicm_find_field_ptr_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
           if (irop_get_tag(s) != IROP_TAG_VREG || !s.is_lval || irop_is_local(s) ||
               irop_is_llocal(s) || irop_is_sym(s))
             continue;
-          if (irop_get_btype(s) == IROP_BTYPE_STRUCT || s.ldbl || s.is_complex ||
+          if (irop_get_btype(s) == IROP_BTYPE_STRUCT || irop_is_ldouble(s) || s.is_complex ||
               tcc_ir_access_is_volatile(ir, s))
             continue;
           int32_t root;
@@ -1983,11 +1983,11 @@ static int slicm_q_is_hoistable_general_load(IRSSAOptCtx *ctx, const SsaNaturalL
   if (tcc_ir_instr_access_is_volatile(ir, q))
     return 0;
   IROperand d = tcc_ir_op_get_dest(ir, q);
-  if (!slicm_is_plain_reg(d) || irop_get_btype(d) == IROP_BTYPE_STRUCT || d.ldbl)
+  if (!slicm_is_plain_reg(d) || irop_get_btype(d) == IROP_BTYPE_STRUCT || irop_is_ldouble(d))
     return 0;
 
   IROperand s1 = tcc_ir_op_get_src1(ir, q);
-  if (tcc_ir_access_is_volatile(ir, s1) || s1.is_complex || s1.ldbl ||
+  if (tcc_ir_access_is_volatile(ir, s1) || s1.is_complex || irop_is_ldouble(s1) ||
       irop_is_local(s1) || irop_is_llocal(s1))
     return 0;
 
