@@ -1053,4 +1053,65 @@ static IROperand utb_imm64(TCCIRState *ir, int64_t val, int btype)
   return irop_make_i64(-1, pool_idx, btype);
 }
 
+UT_TEST(test_cprop_symref_cse_skips_redefined_temp)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/4);
+  utb_pools_init(c.ir);
+  static Sym arr;
+  memset(&arr, 0, sizeof(arr));
+  arr.v = 1;
+
+  /* t0 = &arr; t0 = t0 + 252; t1 = &arr; t2 = *&arr — t0 was redefined (as in
+   * backward IV strength reduction), so neither t1 nor t2 may reuse t0. */
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(0, I32),
+                utb_symref(c.ir, &arr, 0, 0, 0, I32));
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(0, I32), utb_temp(0, I32),
+                 utb_imm(252, I32));
+  int second_assign = ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(1, I32),
+                                    utb_symref(c.ir, &arr, 0, 0, 0, I32));
+  int load_i = ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(2, I32),
+                             utb_symref(c.ir, &arr, 1, 0, 0, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  ssa_opt_cprop(c.ctx);
+  UT_ASSERT_EQ(irop_get_tag(utb_src1(c.ir, second_assign)), IROP_TAG_SYMREF);
+  /* load_i MAY reuse single-def t1 (second_assign), never multi-def t0. */
+  ssa_opt_symref_operand_cse(c.ctx);
+  if (irop_get_tag(utb_src1(c.ir, load_i)) == IROP_TAG_VREG)
+    UT_ASSERT_EQ(irop_get_vreg(utb_src1(c.ir, load_i)),
+                 irop_get_vreg(utb_dest(c.ir, second_assign)));
+
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+UT_TEST(test_cprop_assign_narrow_roundtrip)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/5);
+  IROperand t0_u16 = utb_temp(0, IROP_BTYPE_INT16);
+  t0_u16.is_unsigned = 1;
+  IROperand t2_u16 = utb_temp(2, IROP_BTYPE_INT16);
+  t2_u16.is_unsigned = 1;
+
+  /* t0(u16) = *P0; t1(i32) = t0(u16); t2(u16) = t1(i32); t3 = t2(u16) & #1 -> t3 = t0 & #1 */
+  ssa_add_instr(&c, TCCIR_OP_LOAD, t0_u16, utb_lval(utb_param(0, IROP_BTYPE_INT16)));
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(1, I32), t0_u16);
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, t2_u16, utb_temp(1, I32));
+  int use_i = ssa_add_instr3(&c, TCCIR_OP_AND, utb_temp(3, I32), t2_u16, utb_imm(1, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_cprop(c.ctx);
+  UT_ASSERT(changed > 0);
+  UT_ASSERT_EQ(irop_get_vreg(utb_src1(c.ir, use_i)), irop_get_vreg(t0_u16));
+
+  ssa_ctx_free(&c);
+  return 0;
+}
+
 UT_COVERS("ssa:cprop");

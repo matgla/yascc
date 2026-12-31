@@ -26,21 +26,10 @@ FUNCS = {
                     " for (int i = 0; i < 4; i++) s = s * 3 + u[i]; return s; }",
 }
 LEVELS = ("-O1", "-O2", "-Os")
-CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "unroll1": (2, 3, 2), "unroll2": (2, 4, 2), "unroll3": (2, 6, 2), "unroll_slots": (2, 3, 3)}
+CONSTRUCTIONS = {"straight": (1, 1, 1), "sum": (1, 1, 1), "hash": (1, 1, 1), "unroll1": (1, 1, 1), "unroll2": (1, 1, 1), "unroll3": (1, 1, 1), "unroll_slots": (1, 1, 1)}
 
 # passes on flat IR between the first SSA form and the last, as -dump-ir-passes=all names them (ZZ*: a group's marker)
-FLAT_MIDDLE = set("""
-const_call_replace uninit_ub const_local_table yf_promote ptr_local_fwd const_var_prop symref_prop global_init
-known_bits string_calls mem_inline switch_collapse setif_fuse propagation_group compact_nops_pre_jthread
-compact_nops_pre_slfwd ZZ_csfwd ZZ_padrof ZZ_ladrof ZZ_gslfwd ZZ_iglh ZZ_dead_init_via_call escape_copy_call
-dead_vla_struct alloca_load_fwd zero_vla byte_store_merge slot_const_store_fold dse dead_static_store
-dead_local_slot dead_lea_store dead_temp_local inplace_arith global_base_share dead_pre_inf ZZ_late_cleanup_1
-memmove_to_indexed_stores ZZ2_shl32 ZZ2_paf ZZ2_dle1 ZZ2_vtf ZZ2_p64t ZZ2_lge ZZ2_a64n ZZ2_af ZZ2_sel sret_nrvo
-block_copy_init small_memset_to_store small_global_memset_to_store ssa:mem_init ssa:cfg_cleanup
-ssa:stack_addr_simplify ssa:reroll ssa:licm ssa:loop_rotate ssa:licm_global_load ssa:licm_field_ptr
-ssa:loop_guard_elim ssa:bounds_iv ssa:first_iter_exit ssa:ptr_iv_exit_subst ssa:loop_const_sim
-ssa:iv_strength_reduction ssa:loop_unroll_partial ssa:loop_bottom_test ssa:loop_header_dup sra param_home_fwd
-""".split())
+FLAT_MIDDLE = set()
 
 # instructions in the innermost loop at -O2, and jumps among them (one: the test is at the bottom, two: at the top, or an
 # early exit)
@@ -59,8 +48,8 @@ LOOPS = {
     "early_exit": "int f(const int *a, int n, int w) { for (int i = 0; i < n; i++) if (a[i] == w) return i; return -1; }",
 }
 LOOP_LIMITS = {
-    "hash": (6, 1), "sum": (4, 1), "strlen": (6, 2), "count": (5, 2), "gcd": (7, 2), "copy": (6, 1), "fill": (4, 1),
-    "invariant_load": (7, 2), "global_bound": (6, 1), "matrix": (4, 1), "do_while": (6, 1), "early_exit": (8, 3)}
+    "hash": (6, 1), "sum": (4, 1), "strlen": (5, 1), "count": (5, 1), "gcd": (7, 1), "copy": (5, 1), "fill": (4, 1),
+    "invariant_load": (6, 1), "global_bound": (6, 1), "matrix": (4, 1), "do_while": (6, 1), "early_exit": (8, 3)}
 
 
 def compile_c(text, path, *flags):
@@ -134,17 +123,47 @@ def test_innermost_loop(name, tmp_path):
 
 # A test program per loop pass that changes when the pass is off.  Without one a rewrite of the pass is tested by nothing.
 # A pass that is replaced takes its row along (the new pass's name); one that is deleted drops it.
-# Not here: ssa:bounds_iv and ssa:ptr_iv_exit_subst.  Switched off, they change no program of this directory, and
-# test_sanitize.py and 345_ptr_iv_exit_subst.c still pass.
 FIRES = [
-    ("ssa:loop_rotate", "loop_shapes_entry.c", ()), ("ssa:loop_bottom_test", "485_frame_colour_struct_far.c", ()),
-    ("ssa:loop_header_dup", "loop_shapes_s11.c", ()), ("ssa:licm", "loop_shapes_entry.c", ()),
-    ("ssa:licm_global_load", "429_ssa_lea_dest_phi.c", ()), ("ssa:licm_field_ptr", "loop_shapes_entry.c", ()),
-    ("ssa:iv_strength_reduction", "374_postinc_sum.c", ()), ("ssa:loop_guard_elim", "848_loop_unroll_iv_read_after_increment.c", ()),
+    ("ssa:rotate", "loop_shapes_entry.c", ()), ("ssa:licm", "loop_shapes_entry.c", ()),
+    ("ssa:iv_strength_reduction", "374_postinc_sum.c", ()),
+    ("ssa:loop_guard_elim", "loop_shapes_entry.c", ()),
     ("ssa:first_iter_exit", "344_first_iter_exit.c", ()),
     ("ssa:reroll", "350_reroll_ssa.c", ()), ("ssa:loop_const_sim", "225_fuzz_phi_simplify_barrel_shift_dangling_use.c", ()),
     ("ssa:early_unroll", "loop_shapes_entry.c", ()), ("ssa:loop_unroll_partial", "960_loop_unroll_partial.c", ("-funroll-loops",)),
 ]
+
+
+def test_rotate_disabled_keeps_top_test(tmp_path, monkeypatch):
+    loop_c = "unsigned f(unsigned n) { unsigned i = 0, s = 0; while (i < n) { s = s * 31 + i; i++; } return s; }"
+    compile_c(loop_c, tmp_path, "-O2", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft")
+    _, jumps_on = innermost_loop(tmp_path)
+    assert jumps_on == 1
+    monkeypatch.setenv("TCC_DISABLE_PASS", "ssa:rotate")
+    compile_c(loop_c, tmp_path, "-O2", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft")
+    _, jumps_off = innermost_loop(tmp_path)
+    assert jumps_off == 2, f"expected top-tested loop (2 jumps/trip) with ssa:rotate disabled, got {jumps_off}"
+
+
+def test_fallback_ssa_construction_paths(tmp_path, monkeypatch):
+    # Computed goto and asm goto join the single-SSA path (1 construction at -O1/-O2/-Os).
+    cgoto_c = (
+        "int f(const int *ops, int n) { static const void *t[] = { &&L0, &&L1 }; int s = 0, i = 0;"
+        " goto *t[ops[0] & 1]; L0: s += 3; if (++i < n) goto *t[ops[i] & 1]; return s;"
+        " L1: s ^= 7; if (++i < n) goto *t[ops[i] & 1]; return s; }"
+    )
+    asmgoto_c = (
+        'int f(int x) { __asm__ goto("cmp %0, #0\\n\\tbeq %l[zero]" : : "r"(x) : "cc" : zero);'
+        " return x * 3 + 1; zero: return 0; }"
+    )
+    for lvl in LEVELS:
+        assert constructions(cgoto_c, tmp_path, lvl) == 1
+        assert constructions(asmgoto_c, tmp_path, lvl) == 1
+    # -O0 with inline asm still builds SSA via regalloc's fallback path.
+    asm_c = 'int f(int x) { int y; __asm__ volatile("mov %0, %1" : "=r"(y) : "r"(x)); return y + 1; }'
+    assert constructions(asm_c, tmp_path, "-O0") == 1
+    # Disabling ssa:early at -O2 still builds SSA once through tcc_ir_opt_run_ssa_stage's fallback.
+    monkeypatch.setenv("TCC_DISABLE_PASS", "ssa:early")
+    assert constructions(FUNCS["sum"], tmp_path, "-O2") == 1
 
 
 @pytest.mark.parametrize("name,file,flags", FIRES, ids=[f[0] for f in FIRES])

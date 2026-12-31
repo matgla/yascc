@@ -40,33 +40,41 @@ OPT_GEN_SSA(cprop_assign, TCCIR_OP_ASSIGN) {
     and_not(src1.is_lval || irop_is_llocal(src1) || irop_is_local(src1));
     and(vreg(dest) >= 0 && vreg(src1) >= 0);
     and(TCCIR_DECODE_VREG_TYPE(vreg(dest)) == TCCIR_VREG_TYPE_TEMP);
-    and(TCCIR_DECODE_VREG_TYPE(vreg(src1)) == TCCIR_VREG_TYPE_TEMP);
-    and(irop_get_btype(dest) == irop_get_btype(src1)));
+    and(TCCIR_DECODE_VREG_TYPE(vreg(src1)) == TCCIR_VREG_TYPE_TEMP));
 
   int32_t dest_vr = vreg(dest);
   int32_t src_vr = vreg(src1);
+  int dbt = irop_get_btype(dest);
+  int sbt = irop_get_btype(src1);
 
   IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, dest_vr);
   if (ssa_opt_def_total(vi) > 1)
     return 0;
 
-  /* The SOURCE must be single-def too.  A TEMP is not automatically SSA: an
-   * in-place `T <-- x [STORE]` (what a register-promoted local's assignment
-   * lowers to) is a second def under the SAME name, so forwarding src into a
-   * use that sits AFTER that store hands out the new value where the old one
-   * was copied.  ptr fuzz seed 2513:
-   *     T17 <-- #a [ASSIGN]      u5 = a
-   *     T3  <-- T17 [ASSIGN]     u4 = u5      (copy of the OLD value)
-   *     T17 <-- #b [STORE]       u5 = b
-   *     PARAM1 T3                            -> rewritten to T17, i.e. #b.
-   *
-   * Both tests go through ssa_opt_def_total, not def_count: when the first def
-   * is a PHI (the same local written on one arm of an if) def_count is 1 even
-   * though the STORE makes two, and the plain check let exactly this shape
-   * through a second time. */
   IRSSAVregInfo *svi = ssa_opt_vinfo(ctx, src_vr);
   if (ssa_opt_def_total(svi) > 1)
     return 0;
+
+  if (dbt != sbt) {
+    /* Narrow-to-INT32-to-narrow round-trip (e.g. an SRA-promoted 8/16-bit
+     * struct or field): T_wide(INT32) <- T_orig(bt, u); dest(bt, u) <- T_wide
+     * holds the exact value and width of T_orig on both 32- and 64-bit targets. */
+    if ((dbt != IROP_BTYPE_INT8 && dbt != IROP_BTYPE_INT16) || sbt != IROP_BTYPE_INT32 ||
+        !svi || svi->def_instr < 0)
+      return 0;
+    IRQuadCompact *dq = &ctx->ir->compact_instructions[svi->def_instr];
+    if (dq->op != TCCIR_OP_ASSIGN)
+      return 0;
+    IROperand orig = tcc_ir_op_get_src1(ctx->ir, dq);
+    int32_t ovr = irop_get_vreg(orig);
+    if (orig.tag != IROP_TAG_VREG || orig.is_lval || irop_is_local(orig) || irop_is_llocal(orig) ||
+        ovr < 0 || TCCIR_DECODE_VREG_TYPE(ovr) != TCCIR_VREG_TYPE_TEMP ||
+        irop_get_btype(orig) != dbt || orig.is_unsigned != dest.is_unsigned)
+      return 0;
+    if (ssa_opt_def_total(ssa_opt_vinfo(ctx, ovr)) > 1)
+      return 0;
+    src_vr = ovr;
+  }
 
   /* dest feeding a phi: folding it away reintroduces the lost-copy problem at
    * out-of-SSA resolution (fuzz seed 2698). */
@@ -408,6 +416,29 @@ OPT_GEN_SSA(cprop_load_redundant, TCCIR_OP_LOAD) {
   REWRITE(set_op(TCCIR_OP_ASSIGN), set_src1(new_src));
 }
 
+static int cprop_temp_overwritten_between(TCCIRState *ir, IRSSAOptCtx *ctx,
+                                          int32_t vr, int from_excl, int to_excl)
+{
+  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
+  if (vi && ssa_opt_def_total(vi) > 1)
+    return 1;
+  for (int m = from_excl + 1; m < to_excl; m++) {
+    IRQuadCompact *mq = &ir->compact_instructions[m];
+    if (mq->op == TCCIR_OP_NOP)
+      continue;
+    if (mq->op == TCCIR_OP_LOAD_POSTINC && tcc_ir_op_src1_vreg(ir, mq) == vr)
+      return 1;
+    if (mq->op == TCCIR_OP_STORE_POSTINC && tcc_ir_op_dest_vreg(ir, mq) == vr)
+      return 1;
+    if (irop_config[mq->op].has_dest && mq->op != TCCIR_OP_STORE_INDEXED) {
+      IROperand md = tcc_ir_op_get_dest(ir, mq);
+      if (!md.is_lval && irop_get_vreg(md) == vr)
+        return 1;
+    }
+  }
+  return 0;
+}
+
 /* Symref CSE: T2 <- &sym where a prior same-block ASSIGN of the same symref
  * produced T1 -> rewrite to T2 <- T1, dropping the duplicate literal load.
  * Only plain address materializations (not lval/local/llocal symrefs). */
@@ -418,9 +449,14 @@ OPT_GEN_SSA(cprop_symref_cse, TCCIR_OP_ASSIGN) {
   BIND(src1);
   GUARD(
     when(cfg != NULL);
+    and_not(dest.is_lval || irop_is_llocal(dest));
     and(src1.tag == IROP_TAG_SYMREF);
     and_not(src1.is_lval || irop_is_local(src1) || irop_is_llocal(src1));
     and(vreg(dest) >= 0 && TCCIR_DECODE_VREG_TYPE(vreg(dest)) == TCCIR_VREG_TYPE_TEMP));
+
+  IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, vreg(dest));
+  if (dvi && ssa_opt_def_total(dvi) > 1)
+    return 0;
 
   IRPoolSymref *cur_sr = irop_get_symref_ex(ir, src1);
   if (!cur_sr)
@@ -453,7 +489,9 @@ OPT_GEN_SSA(cprop_symref_cse, TCCIR_OP_ASSIGN) {
       continue;
     IROperand pd = tcc_ir_op_get_dest(ir, pq);
     int32_t pd_vr = irop_get_vreg(pd);
-    if (pd_vr < 0 || TCCIR_DECODE_VREG_TYPE(pd_vr) != TCCIR_VREG_TYPE_TEMP)
+    if (pd.is_lval || pd_vr < 0 || TCCIR_DECODE_VREG_TYPE(pd_vr) != TCCIR_VREG_TYPE_TEMP)
+      continue;
+    if (cprop_temp_overwritten_between(ir, ctx, pd_vr, k, i))
       continue;
     prior_dest_vr = pd_vr;
     break;
@@ -798,6 +836,80 @@ static int ssa_gen_cprop_copy_var_stackoff(IRSSAOptCtx *ctx, int idx)
   return 1;
 }
 
+/* Single-use `T <- &sym+addend [ASSIGN]`: substitute `&sym+addend` directly
+ * into `T`'s lone use (preserving use-site lval/STRUCT/complex/nonvolatile
+ * marks) when `T` is not shared across multiple consumers.  Never touch inline
+ * asm memory markers ("m"), which must keep the register address so objects
+ * past +/-4 KB stay reachable. */
+static int ssa_gen_cprop_symref_single_use(IRSSAOptCtx *ctx, int idx)
+{
+  TCCIRState *ir = ctx->ir;
+  if (tcc_state && !TCC_OPT(tcc_state, opt_const_prop))
+    return 0;
+  if (tcc_ir_opt_pass_disabled("symref_prop"))
+    return 0;
+  IRQuadCompact *q = &ir->compact_instructions[idx];
+  IROperand dest = tcc_ir_op_get_dest(ir, q);
+  IROperand src1 = tcc_ir_op_get_src1(ir, q);
+  if (dest.is_lval || irop_is_llocal(dest) ||
+      src1.is_lval || irop_is_local(src1) || irop_is_llocal(src1) ||
+      src1.tag != IROP_TAG_SYMREF)
+    return 0;
+  int32_t dvr = irop_get_vreg(dest);
+  if (dvr < 0 || TCCIR_DECODE_VREG_TYPE(dvr) != TCCIR_VREG_TYPE_TEMP)
+    return 0;
+  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, dvr);
+  if (!vi || vi->def_phi_block >= 0 || vi->def_count != 1 || vi->use_count != 1 ||
+      vi->uses[0].kind != SSA_USE_INSTR)
+    return 0;
+
+  int ui = vi->uses[0].idx;
+  IRQuadCompact *uq = &ir->compact_instructions[ui];
+  if (uq->op == TCCIR_OP_ASM_INPUT || uq->op == TCCIR_OP_ASM_OUTPUT ||
+      tcc_ir_barrel_shift_at(ir, uq))
+    return 0;
+  if ((uq->op == TCCIR_OP_STORE || uq->op == TCCIR_OP_STORE_INDEXED ||
+       uq->op == TCCIR_OP_STORE_POSTINC) &&
+      irop_get_vreg(tcc_ir_op_get_dest(ir, uq)) == dvr)
+    return 0;
+
+  uint32_t pool_idx = irop_get_btype(src1) == IROP_BTYPE_STRUCT
+                          ? (uint32_t)(uint16_t)src1.u.s.aux_data
+                          : (uint32_t)src1.u.pool_idx;
+  int call_op = (uq->op == TCCIR_OP_FUNCCALLVAL || uq->op == TCCIR_OP_FUNCCALLVOID);
+  for (int slot = 0; slot < 2; slot++)
+  {
+    if (slot == 0 && call_op)
+      continue;
+    int has = (slot == 0) ? irop_config[uq->op].has_src1 : irop_config[uq->op].has_src2;
+    if (!has)
+      continue;
+    IROperand opnd = tcc_ir_op_get_src1_or_2(ir, uq, slot != 0);
+    if (irop_is_sym(opnd) || irop_get_vreg(opnd) != dvr)
+      continue;
+    const int use_btype = irop_get_btype(opnd);
+    if (use_btype == IROP_BTYPE_STRUCT && pool_idx > INT16_MAX)
+      return 0;
+    IROperand new_opnd = irop_make_symref(-1, pool_idx, opnd.is_lval, use_btype);
+    if (use_btype == IROP_BTYPE_STRUCT)
+    {
+      new_opnd.u.s.ctype_idx = opnd.u.s.ctype_idx;
+      new_opnd.u.s.aux_data = (int16_t)pool_idx;
+    }
+    new_opnd.is_unsigned = opnd.is_unsigned;
+    new_opnd.is_complex = opnd.is_complex;
+    if (opnd.is_lval)
+      new_opnd.aux = opnd.aux;
+    if (slot == 0)
+      tcc_ir_set_src1(ir, ui, new_opnd);
+    else
+      tcc_ir_set_src2(ir, ui, new_opnd);
+    ssa_opt_remove_use_instr(vi, ui);
+    return 1;
+  }
+  return 0;
+}
+
 /* Chain dispatcher: ssa_opt_run_gens breaks after the first table entry per op,
  * so one wrapper per op picks the right leaf by src tag. */
 static OPT_WALK_NOINLINE int ssa_gen_cprop_assign_any(IRSSAOptCtx *ctx, int idx)
@@ -814,8 +926,10 @@ static OPT_WALK_NOINLINE int ssa_gen_cprop_assign_any(IRSSAOptCtx *ctx, int idx)
   }
   if (src.tag == IROP_TAG_STACKOFF)
     return ssa_gen_cprop_copy_var_stackoff(ctx, idx);
-  if (src.tag == IROP_TAG_SYMREF)
-    return opt_dsl_dispatch_cprop_symref_cse(ctx, idx);
+  if (src.tag == IROP_TAG_SYMREF) {
+    int r = opt_dsl_dispatch_cprop_symref_cse(ctx, idx);
+    return r ? r : ssa_gen_cprop_symref_single_use(ctx, idx);
+  }
   if (src.tag == IROP_TAG_IMM32 || src.tag == IROP_TAG_F32)
     return ssa_gen_cprop_imm(ctx, idx);
   return 0;
@@ -916,7 +1030,9 @@ static int ssa_opt_symref_operand_cse_rewrite_one(TCCIRState *ir, IRSSAOptCtx *c
       continue;
     IROperand pd = tcc_ir_op_get_dest(ir, pq);
     int32_t pd_vr = irop_get_vreg(pd);
-    if (pd_vr < 0 || TCCIR_DECODE_VREG_TYPE(pd_vr) != TCCIR_VREG_TYPE_TEMP)
+    if (pd.is_lval || pd_vr < 0 || TCCIR_DECODE_VREG_TYPE(pd_vr) != TCCIR_VREG_TYPE_TEMP)
+      continue;
+    if (cprop_temp_overwritten_between(ir, ctx, pd_vr, k, instr_idx))
       continue;
 
     /* Rewrite the operand: change tag to VREG, point at pd_vr, keep
@@ -926,8 +1042,11 @@ static int ssa_opt_symref_operand_cse_rewrite_one(TCCIRState *ir, IRSSAOptCtx *c
     opnd_io->tag = IROP_TAG_VREG;
     opnd_io->is_lval = 1;
     opnd_io->btype = orig.btype;
+    if (orig.btype == IROP_BTYPE_STRUCT)
+      opnd_io->u.s.ctype_idx = orig.u.s.ctype_idx;
     opnd_io->is_unsigned = orig.is_unsigned;
     opnd_io->is_complex = orig.is_complex;
+    irop_copy_ldouble(opnd_io, orig);
     irop_carry_access_marks(opnd_io, orig);
     irop_set_vreg(opnd_io, pd_vr);
 
@@ -1288,6 +1407,64 @@ int ssa_opt_var_to_param_forward(IRSSAOptCtx *ctx)
  * dominated by its def -> rewrite to `Ty <- stored_val [ASSIGN]`, making inline-
  * expansion VAR values visible to load_cse and SCCP. */
 
+static int var_forward_path_has_call(TCCIRState *ir, IRCFG *cfg, int def_blk, int def_idx, int use_blk, int use_idx)
+{
+  if (def_blk == use_blk) {
+    for (int k = def_idx + 1; k < use_idx; k++) {
+      int op = ir->compact_instructions[k].op;
+      if (op == TCCIR_OP_FUNCCALLVOID || op == TCCIR_OP_FUNCCALLVAL)
+        return 1;
+    }
+    return 0;
+  }
+  /* Check tail of def_blk. */
+  for (int k = def_idx + 1; k < cfg->blocks[def_blk].end_idx; k++) {
+    int op = ir->compact_instructions[k].op;
+    if (op == TCCIR_OP_FUNCCALLVOID || op == TCCIR_OP_FUNCCALLVAL)
+      return 1;
+  }
+  /* Check head of use_blk. */
+  for (int k = cfg->blocks[use_blk].start_idx; k < use_idx; k++) {
+    int op = ir->compact_instructions[k].op;
+    if (op == TCCIR_OP_FUNCCALLVOID || op == TCCIR_OP_FUNCCALLVAL)
+      return 1;
+  }
+  /* Walk predecessors backward from use_blk stopping at def_blk. */
+  int nb = cfg->num_blocks;
+  uint8_t *seen = tcc_mallocz(nb);
+  int *stack = tcc_malloc(sizeof(int) * nb);
+  int sp = 0, has_call = 0;
+  seen[def_blk] = 1;
+  seen[use_blk] = 1;
+  for (int i = 0; i < cfg->blocks[use_blk].num_preds; i++) {
+    int p = cfg->blocks[use_blk].preds[i];
+    if (!seen[p]) {
+      seen[p] = 1;
+      stack[sp++] = p;
+    }
+  }
+  while (sp > 0 && !has_call) {
+    int b = stack[--sp];
+    for (int k = cfg->blocks[b].start_idx; k < cfg->blocks[b].end_idx; k++) {
+      int op = ir->compact_instructions[k].op;
+      if (op == TCCIR_OP_FUNCCALLVOID || op == TCCIR_OP_FUNCCALLVAL) {
+        has_call = 1;
+        break;
+      }
+    }
+    for (int i = 0; i < cfg->blocks[b].num_preds && !has_call; i++) {
+      int p = cfg->blocks[b].preds[i];
+      if (!seen[p]) {
+        seen[p] = 1;
+        stack[sp++] = p;
+      }
+    }
+  }
+  tcc_free(stack);
+  tcc_free(seen);
+  return has_call;
+}
+
 int ssa_opt_var_forward(IRSSAOptCtx *ctx)
 {
   TCCIRState *ir = ctx->ir;
@@ -1337,39 +1514,32 @@ int ssa_opt_var_forward(IRSSAOptCtx *ctx)
       continue;
 
     int def_idx = var_def_instr[var_pos];
-    if (def_idx < 0 || def_idx >= i)
+    if (def_idx < 0 || def_idx >= cfg->num_instrs || def_idx == i)
       continue;
 
-    /* Def must dominate use. Same-block is always safe; cross-block
-     * requires the def's block to dominate the use's block. */
-    {
-      int def_blk = cfg->instr_to_block[def_idx];
-      int use_blk = cfg->instr_to_block[i];
-      if (def_blk != use_blk) {
-        int dominated = 0;
-        IRBasicBlock *ub = &cfg->blocks[use_blk];
-        int d = ub->idom;
-        while (d >= 0) {
-          if (d == def_blk) { dominated = 1; break; }
-          if (d == cfg->blocks[d].idom) break;
-          d = cfg->blocks[d].idom;
-        }
-        if (!dominated)
-          continue;
+    /* Def must dominate use. Same-block checks index order; cross-block
+     * checks dominator tree (block indices are arbitrary in SSA form). */
+    int def_blk = cfg->instr_to_block[def_idx];
+    int use_blk = cfg->instr_to_block[i];
+    if (def_blk == use_blk) {
+      if (def_idx >= i)
+        continue;
+    } else {
+      int dominated = 0;
+      IRBasicBlock *ub = &cfg->blocks[use_blk];
+      int d = ub->idom;
+      while (d >= 0) {
+        if (d == def_blk) { dominated = 1; break; }
+        if (d == cfg->blocks[d].idom) break;
+        d = cfg->blocks[d].idom;
       }
+      if (!dominated)
+        continue;
     }
 
     /* A call between def and use may modify the VAR via a closure chain. */
-    {
-      int has_call = 0;
-      for (int k = def_idx + 1; k < i && !has_call; k++) {
-        int op = ir->compact_instructions[k].op;
-        if (op == TCCIR_OP_FUNCCALLVOID || op == TCCIR_OP_FUNCCALLVAL)
-          has_call = 1;
-      }
-      if (has_call)
-        continue;
-    }
+    if (var_forward_path_has_call(ir, cfg, def_blk, def_idx, use_blk, i))
+      continue;
 
     IRQuadCompact *def_q = &ir->compact_instructions[def_idx];
     if (def_q->op != TCCIR_OP_STORE && def_q->op != TCCIR_OP_ASSIGN)

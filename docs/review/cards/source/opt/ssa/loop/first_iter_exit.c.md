@@ -45,54 +45,6 @@
 
 **Open.**  Conditions 5, 9 and 10 are attacked weakly or not at all. Lines 146-150 (call or setjmp dest) and 182-183 never ran. `ld_eval_branch` (width and signedness of compared constants) was not reviewed.
 
-## `fie_try_candidate`
-
-- hash: 403445fd06
-- status: draft
-- report: fie-exit-test-not-the-one-the-branch-reads.md, fie-setjmp-reentry-loses-loop.md, fie-call-ignores-static-chain-write.md, fie-lea-into-untracked-temp-not-marked-address-taken.md, fie-narrow-store-through-pointer-replaces-whole-local.md
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-08
-- kind: rewrites
-
-**Says.**  If the walk from instruction 0 proves the header's exit branch taken on first entry, it makes that `JUMPIF` a
-`JUMP`, NOPs the compare and the rest of the loop, and returns 1.
-
-**Needs.**
-1. The header is entered from outside only by fall-through from the walked code.
-2. No other loop block is entered from outside the loop.
-3. Computed gotos and other hidden label entries do not reach the loop.
-4. No returns-twice call lets execution resume before the header with other values.
-5. The walked instructions 0..jumpif are one straight path.
-6. `test_idx` is the instruction whose flags the `JUMPIF` reads.
-7. No other instruction (kept header code, exit path) reads the flags of the deleted compare.
-8. The tested operands do not change between the compare and the `JUMPIF` (the state is taken at `jumpif_idx`).
-9. The walk's values are right: calls, stores, address-taken locals, widths, volatile.
-10. The `JUMPIF` target is outside the loop.
-11. Header code before the `JUMPIF` is kept.
-
-**Checked by.**
-1. 384-388
-2. 390-398
-3. loop_cand.c: fie_collect_cands (`tcc_ir_cfg_loop_has_label_block`)
-4. NOTHING (report: setjmp)
-5. 317-321 with 122-128
-6. NOTHING (report: exit test)
-7. NOTHING (report: exit test)
-8. NOTHING (holds if 6 is fixed by requiring adjacency)
-9. `ld_step`, partly: the three older reports; volatile is NOTHING (setjmp report)
-10. 416-419
-11. 444
-
-**Tried.**
-- 4: out/a.c, h.c (setjmp before the loop, longjmp back with a changed volatile local): hit, report fie-setjmp-reentry-loses-loop.md.
-- 6, 7: out/e.c, f.c (float compare between the loop's `CMP` and its `JUMPIF`, soft and hard float ABI): hit, report fie-exit-test-not-the-one-the-branch-reads.md.
-- 7, exit path reading the compare's flags: no program built for it.
-- 8: `i++ != 0` and `j-- == 5` loop tests (d.c): same.
-- 9, `&x` passed to a call, stored in a global or a struct, or chosen by `?:` (c.c, i.c): same, but the pass did not fire.
-- 9, narrowing and union or 64-bit punning (g.c): same, the pass did not fire.
-
-**Open.**  Asm goto as the entry block's terminator, and `__builtin_setjmp`, were not run. 7 on the exit path is
-unattacked. `ld_step` was not reviewed beyond what the programs above touch.
-
 ## `ld_clear_all_addrtaken`
 
 - hash: a81ebde7cf
@@ -200,74 +152,6 @@ unattacked. `ld_step` was not reviewed beyond what the programs above touch.
 **Tried.**  Only the known report's form considered; a5.c ran lines 303-305 with the right result.
 
 **Open.**  32-bit unsigned compare of a zero-extended and a sign-extended constant.
-
-## `ld_walk_linear_to`
-
-- hash: b2dc610514
-- status: draft
-- report: fie-setjmp-reentry-loses-loop.md
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Runs ld_step over instructions 0..stop_at-1; 0 if any is a branch, return or switch.
-
-**Needs.**
-1. The code 0..stop_at is the only way to reach stop_at on first entry (no hidden entry, no jump from outside).
-2. Each instruction's effects are modelled by ld_step.
-
-**Checked by.**
-1. Caller fie_try_candidate requires header preds {block starting at 0, latch}; any JUMP/JUMPIF/IJUMP/SWITCH_TABLE in the prefix makes ld_step return 0. A returns-twice re-entry is not checked (open report fie-setjmp-reentry-loses-loop).
-2. See ld_step (not in this group).
-
-**Tried.**  a1-a5 all walked straight-line prefixes; no new failure.
-
-**Open.**  ASM goto prefix: INLINE_ASM clears addrtaken but is not a bail.
-
-## `ld_first_iter_prove`
-
-- hash: 957fd74e86
-- status: draft
-- report: fie-exit-test-not-the-one-the-branch-reads.md
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Returns 1 only if the linear walk succeeds and the exit branch evaluates as taken.
-
-**Needs.**
-1. Indices are valid and test precedes jumpif.
-2. State is zeroed (everything unknown) at function entry.
-3. The walk's facts hold at the first execution of the header test.
-
-**Checked by.**
-1. Line 328-329.
-2. memset line 334; parameters are PARAM vregs and never tracked, so unknown.
-3. See ld_walk_linear_to.
-
-**Tried.**  a1-a5.
-
-**Open.**  nothing beyond the callee notes.
-
-## `ld_nop_fallthrough_jumps`
-
-- hash: 6632d36fdd
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: rewrites
-
-**Says.**  Turns into NOP every unconditional JUMP whose target is the next non-NOP instruction.
-
-**Needs.**
-1. The jump's target index equals the first live instruction after it, so removal falls through to the same place.
-2. No other instruction depends on the jump being present (labels/asm goto/table entries refer to the index, not to the JUMP).
-
-**Checked by.**
-1. Line 363 compares target with next_live (a target on a NOP stays and is merely redundant).
-2. NOTHING needed: removing a JUMP does not change indices; a branch to the JUMP's own index still lands on the next live instruction.
-
-**Tried.**  Not reached by Sonnet's programs. a6.c (verification: `*p = 10; while (i < 10) {...}` and similar, the exit proven through the store to &i) fires the elimination; all 14 lines ran, judged same.
-
-**Open.**  A rewrite that leaves a JUMP-to-next inside a flag-sensitive CMP/JUMPIF pair was not considered (JUMP is unconditional and flags are not read after it unless the target block relies on them, same either way).
 
 ## `ssa_opt_first_iter_exit`
 

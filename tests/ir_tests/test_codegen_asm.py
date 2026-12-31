@@ -289,14 +289,19 @@ def _funcs_with_env(case, env_extra):
 
 
 def test_loop_header_dup_profitability():
-    """ssa:loop_header_dup leaves alone the loops whose bottom test the board
-    measured slower -- a call in the body, a straight-line body, a second exit
-    -- and still rewrites a body that branches onto the back-edge."""
+    """ssa:rotate leaves alone the loops whose bottom test the board measured
+    slower -- a call in the body, a second exit -- while bottom-testing the
+    fused pointer walk and the body that branches onto the back-edge."""
+    def has_uncond_backedge(fn):
+        return any(m in ("b", "b.n", "b.w") for m, _ in fn[:-1])
+
     on = _funcs_with_env("header_dup_policy", {})
-    off = _funcs_with_env("header_dup_policy", {"TCC_DISABLE_PASS": "ssa:loop_header_dup"})
-    for name in ("dispatch", "expand", "search"):
-        assert on[name] == off[name], f"{name} was rewritten: {on[name]}"
-    assert on["relax"] != off["relax"], "relax lost its bottom test"
+    off = _funcs_with_env("header_dup_policy", {"TCC_DISABLE_PASS": "ssa:rotate"})
+    assert on["search"] == off["search"], f"search was rewritten: {on['search']}"
+    assert has_uncond_backedge(on["dispatch"]), f"dispatch was bottom-tested: {on['dispatch']}"
+    for name in ("expand", "relax"):
+        assert not has_uncond_backedge(on[name]), f"{name} lost its bottom test: {on[name]}"
+        assert on[name] != off[name], f"{name} unchanged when ssa:rotate disabled"
 
 
 def test_struct_packed_9byte_by_value():
@@ -458,12 +463,12 @@ def test_control_branch_conditional_and_loop():
     funcs = _disassemble(obj)
 
     count = funcs["count"]
-    # `while (i < n) i++` keeps its top test: bottom-tested, the M33 ran such
-    # a counting loop at 5 cycles a trip against 4 (bench_conditionals at -O1),
-    # so ssa:loop_header_dup leaves a prefix-free straight-line body alone.
-    assert _count_mnem(count, "cmp") == 1, "count should test once, at the top"
-    assert _count_mnem_regex(count, r"^bge\.[wn]") == 1, "count missing its top exit test"
-    assert _count_mnem(count, "b.n") == 1, "count missing its back-edge"
+    # `while (i < n) i++` reads no memory and rotates to a bottom test at -O2:
+    # a forward zero-trip guard and a narrow conditional back-edge, no `b.n`.
+    assert _count_mnem(count, "cmp") >= 1, "count missing comparison"
+    assert _count_mnem_regex(count, r"^ble\.[wn]") >= 1, "count missing forward zero-trip guard"
+    assert _count_mnem(count, "blt.n") >= 1, "count missing narrow conditional back-edge"
+    assert _count_mnem(count, "b.n") == 0, f"count kept an unconditional back-edge: {count}"
 
     ifte = funcs["if_then_else"]
     # Chained if/else should use conditional execution or branches, not UDF.
@@ -3490,3 +3495,135 @@ def test_waiting_sums_sink_to_their_stores():
     insns = _disassemble(_compile("live_through_loops", ("-O2",)))["sums"]
     assert _count_mnem_regex(insns, r"^str(\.w)?\s|^strd") >= 8
     assert not [i for i in insns if "[sp" in i[1]], f"spills in {insns}"
+
+
+@pytest.mark.parametrize("opt", ["-O1", "-O2", "-Os"])
+def test_global_store_forwarded_to_read(opt):
+    """`G = x * 3; return G + 1;` reads G back from the register it was stored
+    from: ssa:load_cse forwards the store (flat global_sl_fwd is gone)."""
+    src = "int G;\nint f(int x) { G = x * 3; return G + 1; }\n"
+    rc, err, obj = _compile_regpair_src(src, opt)
+    assert rc == 0, err
+    fn = _disassemble(obj)["f"]
+    st = [k for k, (m, _) in enumerate(fn) if m.startswith("str")]
+    assert st, fn
+    reloads = [i for i in fn[st[0] + 1:] if i[0].startswith("ldr")]
+    assert not reloads, f"{opt}: G re-read after its store: {fn}"
+
+
+@pytest.mark.parametrize("opt", ["-O1", "-O2", "-Os"])
+def test_target_fusions_behind_ssa(opt, tmp_path):
+    """Target fusions (addresses, select, 64-bit halves) run behind the last
+    SSA form without lengthening `a < b ? a : b`, `(x >> 32) + (unsigned)x`
+    or `a[i + 4]`."""
+    src = (
+        "int sel(int a, int b) { return a < b ? a : b; }\n"
+        "unsigned halves(unsigned long long x) { return (x >> 32) + (unsigned)x; }\n"
+        "int idx(int *a, int i) { return a[i + 4]; }\n"
+    )
+    c_file = tmp_path / "target_shapes.c"
+    o_file = tmp_path / "target_shapes.o"
+    c_file.write_text(src)
+    r = subprocess.run(
+        [str(TCC), "-w", "-ccompat", opt, "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft",
+         "-dump-ir-passes=all", "-c", str(c_file), "-o", str(o_file)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    funcs = _disassemble(o_file)
+    assert len(funcs["sel"]) <= 4, f"{opt} sel grew: {funcs['sel']}"
+    assert len(funcs["halves"]) <= 8, f"{opt} halves grew: {funcs['halves']}"
+    assert len(funcs["idx"]) <= 3, f"{opt} idx grew: {funcs['idx']}"
+
+    names = re.findall(r"^=== AFTER (\S+?)(?:: \S+)? ===$", r.stdout, re.M)
+    if names:
+        # Check on the first function's dump block (`sel`): two ssa_rename markers.
+        sel_blocks = re.findall(r"^=== AFTER (\S+?)(?:: sel)? ===$",
+                                r.stdout.split("=== IR BEFORE OPTIMIZATIONS: halves ===")[0], re.M)
+        if sel_blocks.count("ssa_rename") >= 2:
+            first = sel_blocks.index("ssa_rename")
+            last = len(sel_blocks) - 1 - sel_blocks[::-1].index("ssa_rename")
+            middle = sel_blocks[first:last]
+            after_last = sel_blocks[last:]
+            forbidden = {
+                n for n in middle
+                if n in {"byte_store_merge", "inplace_arith", "global_base_share", "memmove_to_indexed_stores"}
+                or n.startswith("compact_nops_pre_")
+                or n.startswith("ZZ2_")
+            }
+            assert not forbidden, f"{opt}: target passes still between SSA forms: {sorted(forbidden)}"
+            assert "ZZ2_sel" in after_last, f"{opt}: ZZ2_sel not dumped behind last SSA form: {after_last}"
+
+
+def test_unrolled_static_const_table_folds(tmp_path):
+    """ssa-mid-propagation Step 2: every word of a `static const` table folds
+    to its constant value after unrolling (not only element 0)."""
+    src = (
+        "static const int tbl[4] = { 10, 20, 30, 40 };\n"
+        "int unrolled_const_table(void) {\n"
+        "  int s = 0;\n"
+        "  for (int i = 0; i < 4; i++) s += tbl[i];\n"
+        "  return s;\n"
+        "}\n"
+    )
+    c_file = tmp_path / "ssa_mid_prop_tbl.c"
+    o_file = tmp_path / "ssa_mid_prop_tbl.o"
+    c_file.write_text(src)
+    r = subprocess.run(
+        [str(TCC), "-w", "-ccompat", "-O2", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft",
+         "-c", str(c_file), "-o", str(o_file)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    funcs = _disassemble(o_file)
+    assert not [m for m, _ in funcs["unrolled_const_table"] if m.startswith("ldr")], funcs["unrolled_const_table"]
+
+
+def test_vrp_known_bits_folds(tmp_path):
+    """ssa-mid-propagation Step 3: ((x << 4) | 3) & 12 and a diamond phi
+    joining ((x << 4) | 3) with ((y << 5) | 1) masked by 12 fold to 0 in ssa:vrp."""
+    src = (
+        "int kb_direct(int x) { return ((x << 4) | 3) & 12; }\n"
+        "int kb_phi(int c, int x, int y) {\n"
+        "  int v = c ? ((x << 4) | 3) : ((y << 5) | 1);\n"
+        "  return v & 12;\n"
+        "}\n"
+    )
+    c_file = tmp_path / "ssa_mid_prop_kb.c"
+    o_file = tmp_path / "ssa_mid_prop_kb.o"
+    c_file.write_text(src)
+    r = subprocess.run(
+        [str(TCC), "-w", "-ccompat", "-O2", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft",
+         "-c", str(c_file), "-o", str(o_file)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    funcs = _disassemble(o_file)
+    for fn in ("kb_direct", "kb_phi"):
+        assert not [m for m, _ in funcs[fn] if m.startswith(("and", "lsl", "orr"))], (fn, funcs[fn])
+
+
+def test_pure_compute_loops_single_jump_per_trip(tmp_path):
+    """ssa-rotate-rest Step 1: loops that read no memory (including 1-op local
+    counting/shift loops, multi-phi shift-register loops, and loops whose sole
+    invariant load hoists out in ssa:licm) take one jump per trip at -O2."""
+    from test_ssa_ratchet import compile_c, innermost_loop
+
+    cases = {
+        "local_shr": "unsigned f(unsigned a) { unsigned x = a; while (x) x >>= 1; return x; }",
+        "count_i": "int f(int n) { int i = 0; while (i < n) i++; return i; }",
+        "fib_for": "unsigned f(unsigned n) { unsigned a = 0, b = 1; for (unsigned i = 0; i < n; i++) { unsigned t = a + b; a = b; b = t; } return a; }",
+        "fib_while": "unsigned f(unsigned n) { unsigned a = 0, b = 1; while (n--) { unsigned t = a + b; a = b; b = t; } return a; }",
+        "int_sqrt": "unsigned f(unsigned n) { unsigned x = 0; while ((x + 1) * (x + 1) <= n) x++; return x; }",
+        "inv_load": "struct S { int k; }; int f(const struct S *s, int n) { int r = 0; for (int i = 0; i < n; i++) r = r * 5 + (s->k ^ i); return r; }",
+    }
+    for name, src in cases.items():
+        d = tmp_path / name
+        d.mkdir()
+        compile_c(src, d, "-O2", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft")
+        insns, jumps = innermost_loop(d)
+        assert jumps == 1, f"{name}: expected 1 jump/trip at -O2, got ({insns}, {jumps})"
+
+
+
+

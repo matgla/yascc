@@ -22,7 +22,6 @@
 
 #include "ir.h"
 #include "opt_pipeline.h"
-#include "opt/flat/self_arith.h"
 #include "opt/flat/var_tmp_fwd.h"
 #include "opt_xform.h"
 #include "const_string_fold.h"
@@ -74,57 +73,14 @@ static const IROptPass ssa_prep_passes[] = {
   PASS_GATED("ptr_local_fwd", tcc_ir_opt_ptr_local_fwd, FLAG(opt_store_load_fwd)),
   /* A local filled by a whole copy of a by-value struct parameter becomes the parameter's own memory. */
   PASS_GATED("param_copy_alias", tcc_ir_opt_param_copy_alias, FLAG(opt_store_load_fwd)),
-  /* Last: clears stale `addrtaken` flags on VARs whose LEA the passes above made dead. */
+  PASS_GATED("string_calls", tcc_ir_opt_const_string_calls, FLAG(opt_const_prop)),
+  PASS("mem_inline", tcc_ir_opt_mem_inline),
   PASS_GATED("const_var_prop", tcc_ir_opt_const_var_prop, FLAG(opt_const_prop)),
-};
-
-/* What the early SSA stage does not cover. */
-static const IROptPass propagation_passes[] = {
-  /* Runs first so later passes don't work on a body that is about to collapse. */
-  PASS_GATED("uninit_ub", tcc_ir_opt_uninit_local_ub, FLAG(opt_dce)),
-  /* A constant local table only read through its address is read from .rodata instead. */
-  PASS_GATED_CTX("const_local_table", tcc_ir_opt_const_local_table_ex, FLAG(opt_const_prop)),
   /* -fyasc-facts: `int x; get(&x);` with a no-escape parameter -- x gets a register, its slot is used around the calls. */
   PASS_GATED("yf_promote", tcc_ir_opt_yf_promote, FLAG(opt_store_load_fwd)),
-  /* Again: SSA splits an inlined `p = &v; ... p++`, so each load through it names one local now. */
   PASS_GATED("ptr_local_fwd", tcc_ir_opt_ptr_local_fwd, FLAG(opt_store_load_fwd)),
   PASS_GATED("const_var_prop", tcc_ir_opt_const_var_prop, FLAG(opt_const_prop)),
-  /* After SSA, when an inlined `p = &g` is a temp of its own: the load through it becomes one by name... */
-  PASS_GATED("symref_prop", tcc_ir_opt_symref_const_prop, FLAG(opt_const_prop)),
-  /* ...and a word of a const global becomes its value. */
-  PASS_GATED("global_init", tcc_ir_opt_global_init_prop, FLAG(opt_const_prop)),
-  PASS_GATED_CTX("known_bits", tcc_ir_opt_known_bits_ex, FLAG(opt_const_prop)),
-  PASS_GATED("string_calls", tcc_ir_opt_const_string_calls, FLAG(opt_const_prop)),
-  /* After the string folds (a folded call can shrink below the inline
-   * threshold) and before ssa:slot_const/fusion so they see the expanded
-   * loads/stores.  Inserts instructions -> ALL. */
-  PASS("mem_inline", tcc_ir_opt_mem_inline),
-  PASS_GATED("switch_collapse", tcc_ir_opt_switch_collapse, FLAG(opt_const_prop)),
-  PASS_GATED("setif_fuse", tcc_ir_opt_setif_branch_fuse, FLAG(opt_const_prop)),
-};
-
-static const IROptPass late_cleanup_passes[] = {
-  /* A chunked by-value copy that survived forwarding, into a slot whose address escapes, becomes one
-   * helper call instead of 2W scalar quads. */
-  PASS("escape_copy_call", tcc_ir_opt_escape_copy_call),
-  /* Must precede zero_vla so the orphaned outer SP_SAVE/RESTORE pair collapses in the same round. */
-  PASS_GATED("dead_vla_struct", tcc_ir_opt_dead_vla_struct_elim, FLAG(opt_dead_store)),
-  PASS_GATED("alloca_load_fwd", tcc_ir_opt_alloca_load_fwd, FLAG(opt_dead_store)),
-  /* VLA_ALLOC(size=0) -> NOP, so dead_lea_store (which bails on any VLA_ALLOC) can clean the stack scaffolding. */
-  PASS_GATED("zero_vla", tcc_ir_opt_zero_vla_elim, FLAG(opt_dead_store)),
-  PASS_GATED("byte_store_merge", tcc_ir_opt_byte_store_merge, FLAG(opt_redundant_store)),
-  /* Byte/halfword field stores over a zero-filled local word fold into its word store. */
-  PASS_GATED("slot_const_store_fold", tcc_ir_opt_slot_const_store_fold, FLAG(opt_redundant_store)),
-  PASS_GATED("dse", tcc_ir_opt_dse, FLAG(opt_dead_store)),
-  /* Only fires with ir_late_reopt_phase + sym->a.tu_no_readers; must precede the DCE cascade that frees its RHS. */
-  PASS_GATED("dead_static_store", tcc_ir_opt_dead_static_store_elim, FLAG(opt_dead_store)),
-  PASS_GATED("dead_local_slot", tcc_ir_opt_dead_local_slot_elim, FLAG(opt_dead_store)),
-  PASS_GATED("dead_lea_store", tcc_ir_opt_dead_lea_store_elim, FLAG(opt_dead_store)),
-  PASS_GATED("dead_temp_local", tcc_ir_opt_dead_temp_local_elim, FLAG(opt_dead_store)),
-  PASS_GATED("inplace_arith", tcc_ir_opt_store_inplace_arith, FLAG(opt_redundant_store)),
-  PASS_GATED("global_base_share", tcc_ir_opt_global_base_share, FLAG(opt_indexed_memory)),
-  /* NOPs the unobservable work preceding a never-returning self-jump. */
-  PASS_GATED("dead_pre_inf", tcc_ir_opt_dead_before_infinite_loop, FLAG(opt_dce)),
+  PASS_GATED("uninit_ub", tcc_ir_opt_uninit_local_ub, FLAG(opt_dce)),
 };
 
 #undef PASS
@@ -136,12 +92,4 @@ static const IROptPass late_cleanup_passes[] = {
 
 const IRPassGroup ssa_prep_group = {
   "ssa_prep", ssa_prep_passes, COUNTOF(ssa_prep_passes), 1, 0, -1
-};
-
-const IRPassGroup propagation_group = {
-  "propagation", propagation_passes, COUNTOF(propagation_passes), 10, 0, -1
-};
-
-const IRPassGroup late_cleanup_group = {
-  "late_cleanup", late_cleanup_passes, COUNTOF(late_cleanup_passes), 2, 1, -1
 };

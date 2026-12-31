@@ -29,11 +29,6 @@
 
 
 /* Const-guard chains fold one guard per round, so iterate until branch folding runs dry. */
-int tcc_ir_ssa_opt_guard_collapse(IRSSAOptCtx *ctx)
-{
-  return tcc_ir_ssa_opt_guard_collapse_ex(ctx, 0, 0);
-}
-
 int tcc_ir_ssa_opt_guard_collapse_ex(IRSSAOptCtx *ctx, int idle_cleanup, int known_clean)
 {
   if (tcc_ir_opt_pass_disabled("ssa:guard_collapse"))

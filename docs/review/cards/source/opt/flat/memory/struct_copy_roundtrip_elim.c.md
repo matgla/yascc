@@ -41,67 +41,6 @@ Not tried: the 64-bit bitfield value-read path (749-765) and src2 forwarding; SE
 and MGLF_MAX overflow; switch-table edges; volatile global as source; a global that aliases D's pointer (copy from an
 address-taken global written via a pointer inside the window is excluded by the no-store rule only).
 
-## `tcc_ir_opt_struct_copy_roundtrip_elim`
-
-- hash: eef424061d
-- status: draft
-- report: struct-copy-roundtrip-ignores-inline-asm-write.md, struct-copy-roundtrip-ignores-setjmp-reentry.md
-- by: Claude Sonnet 5.5 (high), 2026-12-04
-- kind: rewrites
-
-**Says.**  Replaces the pair `memcpy(B, A, n); memcpy(A, B, n)` (two local stack slots, constant n) by NOPs, together with the PARAM
-ops of both calls, when A is unchanged between them and B is a private buffer; it returns the number of pairs removed.
-
-**Needs.**
-1. C1 and C2 are memcpy/memmove-family calls with a constant size, and each pointer argument resolves to a local frame slot
-   (the resolution through a temp is right only if the temp has exactly one def).
-2. C2 is the exact reverse of C1 (same two offsets, same size) and the regions A and B are disjoint and different.
-3. Nothing writes A between C1 and C2: (3a) no store, (3b) no other writer of memory (inline asm output, the buffer of a
-   `SETJMP`, a `BLOCK_COPY`, ...).
-4. No other call lies between C1 and C2.
-5. C2 is entered only from C1: (5a) no flagged jump target, switch case or asm-goto label in between, (5b) no entry the flag does
-   not show (a label reached only by `goto *p`, the second return of `__builtin_setjmp`).
-6. The results of both calls (the destination pointer) are dead.
-7. Nothing else touches B: no read, write or address use other than the PARAMs of C1 and C2 (also not an access wider than 4 bytes
-   that starts below B, and not through a frame shared with a nested function).
-8. The temps that carry B's address are read only by the PARAM ops of C1 and C2.
-
-**Checked by.**
-1. 296 (`scre_is_memcpy_like`; names in util/purity.c), 300 / `scre_get_copy` 193-200, def count 155 (single def).
-2. 302, 305, 352.
-3a. 324-329.
-3b. NOTHING (report: struct-copy-roundtrip-ignores-inline-asm-write.md; setjmp buffer and BLOCK_COPY by the same gap).
-4. 317-321.
-5a. 333 and 345.
-5b. NOTHING (report: struct-copy-roundtrip-ignores-computed-goto-label.md and struct-copy-roundtrip-ignores-setjmp-reentry.md).
-6. 356-386.
-7. 393-414 with `scre_touches_region` 204-231; the 4-byte footprint (221) is doubtful for a wide access that starts below B, and
-   NOTHING looks at a nested function's use of B.
-8. 244-283 (`scre_is_copy_plumbing`).
-
-**Tried.**
-- 3a: stores between the copies (p5.c): `ok = 0`, no change.
-- 4: `memset`/second `memcpy`/`strcpy` between (p6.c, p7.c, p8.c): the first call is not C2, no change.
-- 5a: plain `goto` loop back to a label before C2 (p19.c, with a self-assign after the label that becomes a NOP), a `switch` case label
-  between (p14.c), an asm-goto label (p13.c): not removed, outputs equal.
-- 1/8: `p = cond ? &b1 : &b2` as an argument (p17.c, p18.c): the phi temp has two defs, rejected; the guard at 155 is hit only
-  through a failed resolve (the pass line count is tiny).
-- 6: the result of C1 or of C2 used after the pair (p15.c, p16.c): `dead_result` = 0, not removed.
-- 7: any read of B or a second reference: none of my programs could write one that is valid and still passes line 407; the region
-  gate fires on the first touching op.
-- Positive control: the `retme` idiom (p1.c) is removed and gives the right value.
-
-**Open.**
-- Weak: the best program ran 60 of the 92 lines; lines 301-303 (equal offsets, overlap), 316 and 344-346 never ran.
-- With named locals `struct S a, b;` (b at the lower address, -200 against -100) the pass did not fire at all (p3c.c, p3d.c,
-  w16/w30/w40.c); with `struct S b, a;` it does.  The op that fails the `b_ok` scan there was not found (no debug build, and
-  `make` is not allowed): an unexplained missed optimisation, or a hidden condition.
-- Condition 7: an access wider than 4 bytes that starts below B would escape the footprint; B's address must be a plain
-  `Addr[StackLoc]` (no ADD is followed, line 125-), and I found no valid program where such an access exists.  A nested function
-  that reads B through the static chain was not tried (clang rejects nested functions, so the judge cannot give a verdict).
-- Not tried: volatile A or B (the copies are observable accesses), `__builtin_apply`, `NL_SETJMP`.
-- No retry of `-O0` against `-Os` beyond what the judge does; programs judged: about 26.
-
 ## `scre_counts_as_def`
 
 - hash: 69ebc6f825
@@ -231,50 +170,6 @@ ops of both calls, when A is unchanged between them and B is a private buffer; i
 
 **Open.**  Callee reached through a pointer or via an alias symbol of memcpy is not tested; 'no' is safe.
 
-## `scre_get_copy`
-
-- hash: fed84ecbe5
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Extracts dst slot, src slot and constant size of the memcpy at call_idx; 1 only when both are local stack slots and size > 0.
-
-**Needs.**  1. Params 0-2 belong to this call.
-2. Size is an immediate; both addresses are local slots.
-3. Returned size positive.
-
-**Checked by.**  1. ir_opt_get_call_param_operand (util/call_params.c).
-2. Lines 193-198 (dl, sl).
-3. Line 200.
-
-**Tried.**  p3.c: runs lines 185-191, 193, 195, 197, 199-200 with real copies; not-local and non-immediate size paths (`memcpy(&b, p, n)` with a variable) skipped.
-
-**Open.**  Size larger than the actual slot object is not checked here; the rewrite only removes the copies, so only the region [off, off+size) matters.
-
-## `scre_touches_region`
-
-- hash: e72a85c113
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Returns 1 when any local StackLoc operand of q lies in (or within 4 bytes before the end of) [lo, lo+sz); is_write set only for an lval dest of a STORE variant.
-
-**Needs.**  1. Every instruction that reads, writes or takes the address of a byte of B is reported.
-2. Operands in the 4th slot (SLOT3: scale, accumulator, SELECT cond) are inspected too.
-3. An access wider than 4 bytes that starts before lo and overlaps B is reported.
-
-**Checked by.**  1. Lines 212-221 for dest/src1/src2 StackLoc operands; an address of B copied into a temp is reported at the LEA/ASSIGN itself.
-2. NOTHING: the 4th operand is not scanned. It can only be a vreg, scale or immediate in the pre-SSA IR (a StackLoc there would need a MLA accumulator or SELECT condition that is a frame address), so no program.
-3. Footprint check is `off + 4 > lo`: a 64-bit access at lo-4 would be missed, but it would have to be an access to another object overlapping B, which needs UB.
-
-**Tried.**  p3.c f1-f3: direct loads of B (f3 `b.x[1]`) and an address-of B in a VAR (f2) were reported and the pair kept; `same`. 2: not run.
-
-**Open.**  SLOT3 operand being a StackLoc; ops with a 64-bit access ending inside B.
-
 ## `scre_call_id`
 
 - hash: 35e5f39516
@@ -292,30 +187,6 @@ ops of both calls, when A is unchanged between them and B is a private buffer; i
 **Tried.**  n/a (trivial)
 
 **Open.**  nothing
-
-## `scre_is_copy_plumbing`
-
-- hash: bc6c98c4e2
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Given an instruction k that touches B, true when it is a FUNCPARAM of C1/C2, or a non-lval LEA/ASSIGN of a StackLoc into a TEMP that only FUNCPARAMs of C1/C2 use.
-
-**Needs.**  1. A FUNCPARAM of C1/C2 touching B is the dst/src param of those copies (and no third param).
-2. A TEMP holding &B is not read, stored through or redefined anywhere but C1/C2 params.
-3. Call ids identify exactly the two calls (not reused by a duplicated call).
-4. A non-TEMP vreg holding &B is refused.
-
-**Checked by.**  1. Lines 247-250.
-2. Scan 262-281 including 'dest is dv' as a use (line 272).
-3. NOTHING: ids come from the front end; loop unrolling or inlining copies of the same call could duplicate an id.
-4. Line 260.
-
-**Tried.**  p3.c f2 (B's address in a VAR) and f3 (direct B load) rejected the elimination; plain f1 accepted. Duplicate call ids: not reached (a pair surviving unrolling needs both copies after C1/C2 adjacent).
-
-**Open.**  Duplicated call ids after inlining/unrolling not tested. Known reports (inline asm, setjmp, computed goto) concern the caller's window, not this function.
 
 ## `mglf_btype_width`
 

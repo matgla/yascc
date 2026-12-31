@@ -770,27 +770,3 @@ Conditions 3 and 7 were not attacked. Line 398 never ran in the judged programs.
 - 9: multi.c (several cases to one block with a swap), swap.c (64-bit phi cycles): same.
 
 **Open.**  Condition 10 for SWITCH_TABLE is attacked, not guarded: it would need a table target that dominates the switch block (a pass that retargets table entries, e.g. if_convert.c or bool_diamond_branch.c, was not driven there). It is not shown that any program put copies before a SWITCH_TABLE. Line 316 (no candidates) never ran. Library setjmp (returns_twice calls) was not tried.
-
-## `tcc_ir_ssa_deconstruct`
-
-- hash: 9e3ee2a7ab
-- status: draft
-- report: none
-- by: Antigravity, 2026-12-18
-- kind: rewrites
-
-**Says.**  Lowers out of SSA form before register allocation by resolving phis into predecessor copies (`ra_resolve_phis` with `ra_phi_resolve_pre_ra_mode = 1`), promoting multi-def TEMPs to VARs, coalescing single-block TEMP copies and disjoint VAR copies (`ssa_deconstruct_coalesce_copies`, `ssa_deconstruct_coalesce_disjoint_vars`), and settling IR invariants.
-
-**Needs.**
-1. Pre-RA phi resolution mode creates explicit block-end copies without physical register assignments and leaves `ssa->block_phis` cleared.
-2. Multi-def TEMPs produced by phi resolution or copy splitting are promoted back to VARs before subsequent flat/SSA stages run (`tcc_ir_ssa_promote_multidef`).
-3. `ssa_deconstruct_coalesce_copies` and `ssa_deconstruct_coalesce_disjoint_vars` remove redundant TEMP/VAR copies while preserving widths, signedness, and non-interference.
-
-**Checked by.**
-1. `regalloc_phi.c:2792-2795`: sets `ra_phi_resolve_pre_ra_mode = 1`, calls `ra_resolve_phis`, resets flag to `0`.
-2. `regalloc_phi.c:2796`: calls `tcc_ir_ssa_promote_multidef(ir)`.
-3. `regalloc_phi.c:2797-2799`: runs `ssa_deconstruct_coalesce_copies`, `ssa_deconstruct_coalesce_disjoint_vars`, and `tcc_ir_settle`.
-
-**Tried.**  Verified across `test_qemu.py` (`6957 passed, 1 skipped, 4 xfailed`) and `test_codegen_asm.py` (`304 passed`) with `ssa:early` active.
-
-**Open.**  Nothing.

@@ -43,12 +43,12 @@ fi
 # High-value culprit knobs (curated from prior root causes — covers most).  Add
 # more -fno-* flags here for a wider net; see `armv8m-yasc -fno-help`-style list
 # in libtcc.c (dce/cse/const-prop/.../loop-unroll/reroll-blocks).  Loop rotation
-# is now the SSA pass ssa:loop_rotate — disable it with the pass-name knob
-# below (ENV:TCC_DISABLE_PASS=ssa:loop_rotate), not a -f flag.
+# is now the SSA pass ssa:rotate — disable it with the pass-name knob
+# below (ENV:TCC_DISABLE_PASS=ssa:rotate), not a -f flag.
 KNOBS=(
   "-fno-const-prop" "-fno-copy-prop" "-fno-cse" "-fno-store-load-fwd"
   "-fno-dead-store-elim" "-fno-mla-fusion" "-fno-disp-fusion" "-fno-lea-fold"
-  "-fno-jump-threading" "-fno-loop-unroll" "ENV:TCC_DISABLE_PASS=ssa:loop_rotate"
+  "-fno-jump-threading" "-fno-loop-unroll" "ENV:TCC_DISABLE_PASS=ssa:rotate"
   "-fno-inline-functions|-fno-inline-small-functions"   # both: csmix inlining
   "ENV:TCC_DISABLE_PASS=ra:licm"
   "ENV:TCC_NO_COALESCE=1"                                # graph coalescing

@@ -225,17 +225,14 @@ UNITY_MEMBERS_obj_s1 = \
 	source/obj/tccdbg.c \
 	source/obj/tccld.c
 
-UNITY_GROUPS_opt = opt_analysis opt_engine opt_flat_cfg opt_flat_dce opt_flat_fusion opt_flat_ipa opt_flat_loop opt_flat_loop_iv opt_flat_memory opt_flat_memory_cse opt_flat_memory_dse opt_flat_memory_fwd opt_flat_scalar opt_flat_scalar_const opt_ra opt_ssa_cfg opt_ssa_dce opt_ssa_engine opt_ssa_loop opt_ssa_memory opt_ssa_scalar opt_ssa_scalar_prop opt_util
+UNITY_GROUPS_opt = opt_analysis opt_engine opt_flat_cfg opt_flat_dce opt_flat_fusion opt_flat_ipa opt_flat_loop opt_flat_memory opt_flat_memory_cse opt_flat_memory_dse opt_flat_memory_fwd opt_flat_scalar opt_flat_scalar_const opt_ra opt_ssa_cfg opt_ssa_dce opt_ssa_engine opt_ssa_loop opt_ssa_memory opt_ssa_scalar opt_ssa_scalar_prop opt_util
 UNITY_MEMBERS_opt_analysis = \
 	source/opt/analysis/alias.c \
 	source/opt/analysis/du_chains.c \
-	source/opt/analysis/frame_ptr.c \
 	source/opt/analysis/mem_ssa.c \
 	source/opt/analysis/memref.c
 UNITY_MEMBERS_opt_engine = \
 	source/opt/engine/ctx.c \
-	source/opt/engine/fp_cache_shim.c \
-	source/opt/engine/fp_mat_cache.c \
 	source/opt/engine/gen_adapters.c \
 	source/opt/engine/pass_timing.c \
 	source/opt/engine/pipeline_run.c \
@@ -255,7 +252,6 @@ UNITY_MEMBERS_opt_flat_dce = \
 	source/opt/flat/dce/compact_nops.c \
 	source/opt/flat/dce/const_return_uninit_elide.c \
 	source/opt/flat/dce/dce.c \
-	source/opt/flat/dce/dead_vla.c \
 	source/opt/flat/dce/infinite_self_recursion.c \
 	source/opt/flat/dce/noreturn_call_epilogue.c \
 	source/opt/flat/dce/noreturn_collapse.c \
@@ -264,8 +260,7 @@ UNITY_MEMBERS_opt_flat_dce = \
 	source/opt/flat/dce/redundant_cmp.c \
 	source/opt/flat/dce/trap_only_body_suppress.c \
 	source/opt/flat/dce/ub_only_body_elide.c \
-	source/opt/flat/dce/uninit_ub.c \
-	source/opt/flat/dce/zero_vla_elim.c
+	source/opt/flat/dce/uninit_ub.c
 UNITY_MEMBERS_opt_flat_fusion = \
 	source/opt/flat/fusion/add_deref_fold.c \
 	source/opt/flat/fusion/and64_narrow.c \
@@ -296,24 +291,12 @@ UNITY_MEMBERS_opt_flat_ipa = \
 	source/opt/flat/ipa/tu_func_summary.c \
 	source/opt/flat/ipa/tu_noreturn.c
 UNITY_MEMBERS_opt_flat_loop = \
-	source/opt/flat/loop/bounds_iv.c \
-	source/opt/flat/loop/const_sim.c \
+	source/opt/flat/loop/backedge_phi_hoist.c \
 	source/opt/flat/loop/decrement_carry.c \
 	source/opt/flat/loop/func_purity.c \
 	source/opt/flat/loop/loop_detect.c \
-	source/opt/flat/loop/loop_eliminate.c \
 	source/opt/flat/loop/loop_exit_analysis.c \
 	source/opt/flat/loop/loop_ir_mutate.c \
-	source/opt/flat/loop/loop_relayout.c \
-	source/opt/flat/loop/loop_rotate.c \
-	source/opt/flat/loop/loop_unroll.c \
-	source/opt/flat/loop/reroll.c \
-	source/opt/flat/loop/seq_guard_elim.c
-UNITY_MEMBERS_opt_flat_loop_iv = \
-	source/opt/flat/loop/backedge_phi_hoist.c \
-	source/opt/flat/loop/iv_analysis.c \
-	source/opt/flat/loop/iv_strength_reduction.c \
-	source/opt/flat/loop/licm.c \
 	source/opt/flat/loop/stack_param_promote.c
 UNITY_MEMBERS_opt_flat_memory = \
 	source/opt/flat/memory/block_copy_init.c \
@@ -332,24 +315,13 @@ UNITY_MEMBERS_opt_flat_memory_cse = \
 	source/opt/flat/memory/deref_operand_cse.c \
 	source/opt/flat/memory/global_base_share.c \
 	source/opt/flat/memory/global_deref_cse.c \
-	source/opt/flat/memory/invariant_global_load_hoist.c \
-	source/opt/flat/memory/stack_addr_cse.c \
-	source/opt/flat/memory/symaddr_cse.c
+	source/opt/flat/memory/stack_addr_cse.c
 UNITY_MEMBERS_opt_flat_memory_dse = \
 	source/opt/flat/memory/bitfield_unit_narrow.c \
 	source/opt/flat/memory/byte_store_merge.c \
-	source/opt/flat/memory/dead_init_via_call.c \
-	source/opt/flat/memory/dead_lea_store.c \
-	source/opt/flat/memory/dead_local_slot.c \
-	source/opt/flat/memory/dead_static_store.c \
-	source/opt/flat/memory/dead_temp_local.c \
-	source/opt/flat/memory/dse.c \
 	source/opt/flat/memory/rmw_byte_clear.c \
-	source/opt/flat/memory/slot_const_store_fold.c \
 	source/opt/flat/memory/store_inplace_arith.c
 UNITY_MEMBERS_opt_flat_memory_fwd = \
-	source/opt/flat/memory/copy_source_load_fwd.c \
-	source/opt/flat/memory/global_sl_fwd.c \
 	source/opt/flat/memory/param_copy_alias.c \
 	source/opt/flat/memory/param_home_fwd.c \
 	source/opt/flat/memory/ptr_local_fwd.c \
@@ -358,29 +330,21 @@ UNITY_MEMBERS_opt_flat_scalar = \
 	source/opt/flat/scalar/bitfield.c \
 	source/opt/flat/scalar/bool.c \
 	source/opt/flat/scalar/branch.c \
-	source/opt/flat/scalar/call_result.c \
 	source/opt/flat/scalar/narrow_store.c \
-	source/opt/flat/scalar/sdiv_pow2.c \
-	source/opt/flat/scalar/self_arith.c \
-	source/opt/flat/scalar/self_copy.c \
-	source/opt/flat/scalar/var_tmp_fwd.c \
-	source/opt/flat/scalar/var_to_tmp.c
+	source/opt/flat/scalar/var_tmp_fwd.c
 UNITY_MEMBERS_opt_flat_scalar_const = \
-	source/opt/flat/scalar/addrof_const_fold.c \
 	source/opt/flat/scalar/const_call_fold.c \
 	source/opt/flat/scalar/const_prop_tmp.c \
 	source/opt/flat/scalar/const_string_calls.c \
 	source/opt/flat/scalar/const_var_prop.c \
-	source/opt/flat/scalar/global_init_prop.c \
-	source/opt/flat/scalar/stack_addr_fold.c \
-	source/opt/flat/scalar/switch_collapse.c \
-	source/opt/flat/scalar/symref_const_prop.c
+	source/opt/flat/scalar/stack_addr_fold.c
 UNITY_MEMBERS_opt_ra = \
 	source/opt/ra/branch_thread.c \
 	source/opt/ra/const_branch_fold.c \
 	source/opt/ra/exit_sink.c \
 	source/opt/ra/fma_fusion.c \
 	source/opt/ra/incomplete_calls.c \
+	source/opt/ra/licm_late.c \
 	source/opt/ra/load_sink.c \
 	source/opt/ra/phi_const_chain.c \
 	source/opt/ra/return_sink.c \
@@ -398,10 +362,13 @@ UNITY_MEMBERS_opt_ssa_dce = \
 	source/opt/ssa/dce/dead_global_stores.c \
 	source/opt/ssa/dce/dead_overwrite_stores.c \
 	source/opt/ssa/dce/dead_phi_cycles.c \
+	source/opt/ssa/dce/dead_stores.c \
 	source/opt/ssa/dce/stackloc_stores.c \
-	source/opt/ssa/dce/var_liveness.c
+	source/opt/ssa/dce/var_liveness.c \
+	source/opt/ssa/dce/vla_inf_dce.c
 UNITY_MEMBERS_opt_ssa_engine = \
 	source/opt/ssa/engine/block_layout.c \
+	source/opt/ssa/engine/cfg_edit.c \
 	source/opt/ssa/engine/driver.c \
 	source/opt/ssa/engine/rewrite.c \
 	source/opt/ssa/engine/stack_resolve.c \
@@ -412,14 +379,15 @@ UNITY_MEMBERS_opt_ssa_loop = \
 	source/opt/ssa/loop/decrement_to_zero.c \
 	source/opt/ssa/loop/early_unroll.c \
 	source/opt/ssa/loop/first_iter_exit.c \
-	source/opt/ssa/loop/iv_strength_reduction.c \
-	source/opt/ssa/loop/loop_bottom_test.c \
+	source/opt/ssa/loop/guard_elim.c \
+	source/opt/ssa/loop/iv.c \
+	source/opt/ssa/loop/iv_strength.c \
+	source/opt/ssa/loop/licm.c \
 	source/opt/ssa/loop/loop_cand.c \
 	source/opt/ssa/loop/loop_const_sim.c \
-	source/opt/ssa/loop/loop_rotate.c \
-	source/opt/ssa/loop/loop_unroll.c \
 	source/opt/ssa/loop/loop_unroll_partial.c \
-	source/opt/ssa/loop/ptr_iv_exit_subst.c
+	source/opt/ssa/loop/reroll.c \
+	source/opt/ssa/loop/rotate.c
 UNITY_MEMBERS_opt_ssa_memory = \
 	source/opt/ssa/memory/addr_reassoc.c \
 	source/opt/ssa/memory/copy_fwd.c \

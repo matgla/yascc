@@ -232,7 +232,7 @@ int tcc_ir_cfg_has_cycle(TCCIRState *ir)
   return has_cycle;
 }
 
-IRCFG *tcc_ir_cfg_build(TCCIRState *ir)
+IRCFG *tcc_ir_cfg_build_keep(TCCIRState *ir, const int *keep_starts, int keep_count)
 {
   int n = ir->next_instruction_index;
   if (n == 0)
@@ -244,6 +244,9 @@ IRCFG *tcc_ir_cfg_build(TCCIRState *ir)
   /* Recompute jump targets from scratch — don't trust stale flags. */
   uint8_t *is_leader = tcc_mallocz(n);
   is_leader[0] = 1;
+  for (int k = 0; k < keep_count; k++)
+    if (keep_starts[k] >= 0 && keep_starts[k] < n)
+      is_leader[keep_starts[k]] = 1;
   int has_ijump = 0;
   for (int i = 0; i < n; i++) {
     IRQuadCompact *q = &ir->compact_instructions[i];
@@ -366,6 +369,11 @@ IRCFG *tcc_ir_cfg_build(TCCIRState *ir)
   tcc_free(lbl);
 
   return cfg;
+}
+
+IRCFG *tcc_ir_cfg_build(TCCIRState *ir)
+{
+  return tcc_ir_cfg_build_keep(ir, NULL, 0);
 }
 
 void tcc_ir_cfg_note_insert(IRCFG *cfg, int pos)
@@ -650,6 +658,35 @@ void tcc_ir_cfg_compute_dominators(IRCFG *cfg)
           cfg->dom_tout[b] = clock++;
           sp--;
         }
+      }
+    }
+
+    /* Populate dominator-tree children slices in ascending block order so every
+     * dominator-tree walk works immediately without computing dom_frontier. */
+    tcc_free(cfg->dom_children_store);
+    for (int b = 0; b < nb; b++)
+      cfg->blocks[b].num_dom_children = 0;
+    int total_dc = 0;
+    for (int b = 1; b < nb; b++) {
+      int idom = cfg->blocks[b].idom;
+      if (idom >= 0 && idom != b) {
+        cfg->blocks[idom].num_dom_children++;
+        total_dc++;
+      }
+    }
+    cfg->dom_children_store = total_dc ? tcc_malloc((size_t)total_dc * sizeof(int)) : NULL;
+    int *dslot = cfg->dom_children_store;
+    for (int b = 0; b < nb; b++) {
+      IRBasicBlock *bb = &cfg->blocks[b];
+      bb->dom_children = bb->num_dom_children ? dslot : NULL;
+      dslot += bb->num_dom_children;
+      bb->num_dom_children = 0;
+    }
+    for (int b = 1; b < nb; b++) {
+      int idom = cfg->blocks[b].idom;
+      if (idom >= 0 && idom != b) {
+        IRBasicBlock *ib = &cfg->blocks[idom];
+        ib->dom_children[ib->num_dom_children++] = b;
       }
     }
   }

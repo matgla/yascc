@@ -26,9 +26,6 @@
 /* Pass entry points (defined in ir/opt_memory.c; forward-declared here to
  * avoid pulling in the optimizer engine headers). */
 int tcc_ir_opt_byte_store_merge(TCCIRState *ir);
-int tcc_ir_opt_dead_static_store_elim(TCCIRState *ir);
-int tcc_ir_opt_dead_local_slot_elim(TCCIRState *ir);
-int tcc_ir_opt_dead_temp_local_elim(TCCIRState *ir);
 int tcc_ir_opt_global_base_share(TCCIRState *ir);
 
 #define I32 IROP_BTYPE_INT32
@@ -140,138 +137,6 @@ UT_TEST(test_byte_store_merge_incomplete_group_kept)
   return 0;
 }
 
-/* =============================================================== dead_static_store */
-
-/* POSITIVE: during the end-of-TU late-reopt phase, a STORE to a static global
- * that end-of-TU analysis proved has no readers is dead. */
-UT_TEST(test_dead_static_store_unread_global_removed)
-{
-  TCCIRState *ir = utb_new();
-  utb_pools_init(ir);
-  tcc_state->ir_late_reopt_phase = 1;
-
-  Sym sym_g;
-  memset(&sym_g, 0, sizeof(sym_g));
-  sym_g.a.tu_no_readers = 1;
-
-  int store = utb_emit(ir, TCCIR_OP_STORE, utb_global(ir, &sym_g, 1, I32), utb_imm(5, I32), UTB_NONE);
-  utb_emit(ir, TCCIR_OP_RETURNVOID, UTB_NONE, UTB_NONE, UTB_NONE);
-
-  int changes = tcc_ir_opt_dead_static_store_elim(ir);
-
-  UT_ASSERT_EQ(changes, 1);
-  UT_ASSERT_EQ(utb_op(ir, store), TCCIR_OP_NOP);
-
-  tcc_state->ir_late_reopt_phase = 0;
-  utb_free(ir);
-  return 0;
-}
-
-/* NEGATIVE (guard): the end-of-TU analysis did NOT prove "no readers" for this
- * global (tu_no_readers unset) -- the store must survive. */
-UT_TEST(test_dead_static_store_possibly_read_global_kept)
-{
-  TCCIRState *ir = utb_new();
-  utb_pools_init(ir);
-  tcc_state->ir_late_reopt_phase = 1;
-
-  Sym sym_g;
-  memset(&sym_g, 0, sizeof(sym_g));
-  /* sym_g.a.tu_no_readers left 0: some function may still read this global. */
-
-  int store = utb_emit(ir, TCCIR_OP_STORE, utb_global(ir, &sym_g, 1, I32), utb_imm(5, I32), UTB_NONE);
-  utb_emit(ir, TCCIR_OP_RETURNVOID, UTB_NONE, UTB_NONE, UTB_NONE);
-
-  int changes = tcc_ir_opt_dead_static_store_elim(ir);
-
-  UT_ASSERT_EQ(changes, 0);
-  UT_ASSERT_EQ(utb_op(ir, store), TCCIR_OP_STORE);
-
-  tcc_state->ir_late_reopt_phase = 0;
-  utb_free(ir);
-  return 0;
-}
-
-/* =============================================================== dead_local_slot */
-
-/* POSITIVE: a direct write to a plain stack slot that is never read anywhere
- * in the function is dead. */
-UT_TEST(test_dead_local_slot_unread_store_removed)
-{
-  TCCIRState *ir = utb_new();
-
-  int dead = utb_emit(ir, TCCIR_OP_STORE, utb_slot_lval(-8, I32), utb_imm(5, I32), UTB_NONE);
-  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(0, I32), UTB_NONE);
-
-  int changes = tcc_ir_opt_dead_local_slot_elim(ir);
-
-  UT_ASSERT_EQ(changes, 1);
-  UT_ASSERT_EQ(utb_op(ir, dead), TCCIR_OP_NOP);
-
-  utb_free(ir);
-  return 0;
-}
-
-/* NEGATIVE (guard): a later direct LOAD of the same slot keeps the store
- * alive. */
-UT_TEST(test_dead_local_slot_read_store_kept)
-{
-  TCCIRState *ir = utb_new();
-
-  int store = utb_emit(ir, TCCIR_OP_STORE, utb_slot_lval(-8, I32), utb_imm(5, I32), UTB_NONE);
-  int load = utb_emit(ir, TCCIR_OP_LOAD, utb_temp(0, I32), utb_slot_lval(-8, I32), UTB_NONE);
-  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(0, I32), UTB_NONE);
-
-  int changes = tcc_ir_opt_dead_local_slot_elim(ir);
-
-  UT_ASSERT_EQ(changes, 0);
-  UT_ASSERT_EQ(utb_op(ir, store), TCCIR_OP_STORE);
-  UT_ASSERT_EQ(utb_op(ir, load), TCCIR_OP_LOAD);
-
-  utb_free(ir);
-  return 0;
-}
-
-/* =============================================================== dead_temp_local */
-
-/* POSITIVE: a write to an anonymous TEMP_LOCAL slot (vreg in [-9,-2]) that is
- * never read afterward is dead. */
-UT_TEST(test_dead_temp_local_unread_store_removed)
-{
-  TCCIRState *ir = utb_new();
-
-  int dead = utb_emit(ir, TCCIR_OP_STORE, utb_templocal(-2, 0, 1, I32), utb_imm(5, I32), UTB_NONE);
-  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(0, I32), UTB_NONE);
-
-  int changes = tcc_ir_opt_dead_temp_local_elim(ir);
-
-  UT_ASSERT_EQ(changes, 1);
-  UT_ASSERT_EQ(utb_op(ir, dead), TCCIR_OP_NOP);
-
-  utb_free(ir);
-  return 0;
-}
-
-/* NEGATIVE (guard): a later LOAD of the same TEMP_LOCAL slot keeps the store
- * alive. */
-UT_TEST(test_dead_temp_local_read_store_kept)
-{
-  TCCIRState *ir = utb_new();
-
-  int store = utb_emit(ir, TCCIR_OP_STORE, utb_templocal(-2, 0, 1, I32), utb_imm(5, I32), UTB_NONE);
-  int load = utb_emit(ir, TCCIR_OP_LOAD, utb_temp(0, I32), utb_templocal(-2, 0, 1, I32), UTB_NONE);
-  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(0, I32), UTB_NONE);
-
-  int changes = tcc_ir_opt_dead_temp_local_elim(ir);
-
-  UT_ASSERT_EQ(changes, 0);
-  UT_ASSERT_EQ(utb_op(ir, store), TCCIR_OP_STORE);
-  UT_ASSERT_EQ(utb_op(ir, load), TCCIR_OP_LOAD);
-
-  utb_free(ir);
-  return 0;
-}
-
 /* =============================================================== global_base_share */
 
 /* GUARD ONLY (documented gap; see file header): without real ELF section
@@ -307,7 +172,4 @@ UT_TEST(test_global_base_share_no_elf_state_never_fires)
 }
 
 UT_COVERS("byte_store_merge");
-UT_COVERS("dead_static_store");
-UT_COVERS("dead_local_slot");
-UT_COVERS("dead_temp_local");
 UT_COVERS("global_base_share");

@@ -139,34 +139,6 @@ lowers to the self-back-edge of probe C; every insertion done while an `IRLoops`
 
 **Open.**  nothing.
 
-## `tcc_ir_loops_shift_bodies`
-
-- hash: 45651eac41
-- status: draft
-- report: none
-- by: GLM-5.4 (low), 2026-12-05
-- kind: fact
-
-**Says.**  After `delta` instructions were inserted (or removed) at `pos`, adds `delta` to every body entry `>= pos` of the loops `first..num_loops-1` except `skip`; entries that nested loops share through the ramp move once.
-
-**Needs.**
-1. Every non-NULL `body_instrs` is a window of `ramp` that ends inside `ramp_len`, or lies outside the ramp entirely (then it must be privately owned).
-2. `pos` and `delta` are exactly those of the insertion the caller just made with `tcc_ir_insert_instruction_before` (jump targets moved by the same rule, line 368).
-3. The loops below `first` and the `skip`ped loop are never read again with their body entries, or are fixed by the caller itself.
-4. A shared entry gets `delta` once, whatever the order of the loops and whatever `first` cuts (the owner of the shared entry may lie below `first`).
-5. `first` in `[-1, num_loops]`, `delta != 0` (else the caller wanted a shift that did not happen), no integer overflow of `pos + delta`.
-
-**Checked by.**
-1. loop_detect.c: `tcc_ir_detect_loops` lines 188-195 (window `ramp + target`, length `max_idx - target + 1`), 236-237 (NULL for a dropped loop), 162 (`ramp_len` = instruction count); lines 314 and 320 here only guard, they do not make it true.
-2. licm.c: `glh_shift_after` 399 (its own header/start/end/preheader loop uses the same `>= pos`), loop_unroll.c: 425 (`orig_end + 1`, `extra`); line 304 only drops `delta == 0`.
-3. licm.c: `glh_shift_after` is called with `li` after loop `li` was finished (`tcc_ir_hoist_invariant_global_loads` 538, `glh_shift_after` callers 2026 and 2116). loop_unroll.c: the skipped loop keeps a body that ends at `orig_end`, below the insertion point, so it needs no shift. NOTHING for the other `insert_instr_at` / NOP-out sites in licm.c that run while a `IRLoops` is alive (e.g. `fph_emit_guard` 1816-1818, covered only if `ng + k` at 2116 counts them).
-4. Lines 306 and 317-323 (`done` marks ramp offsets, not loops). NOTHING for a ramp entry shared with a loop whose window starts below `first` and that was shifted by its caller by hand: the caller of 2 must not do that (`glh_shift_after` never shifts the body of the loop it just processed).
-5. NOTHING: callers only (licm.c 538, 2026, 2116; loop_unroll.c 425).
-
-**Tried.**  (3) p8_field.c: three nested loops over struct fields plus a trailing loop, 17 of 20 lines ran incl. the `done[k]` branch, same. p9_seq.c: three sequential loops each with an inner one, 17 of 20 lines, same. p3_three.c: three nested loops with globals, 17 of 20, same. (4) p6_three2.c, p7_spp2.c: same. (5) p2_nest.c: same.
-
-**Open.**  The call at loop_unroll.c:425 cannot shift anything: the growth branch it sits in is taken only when `loops->num_loops == 1` (line 389) and then the only loop is the skipped one; it is dead code that would only matter if the single-loop restriction is lifted. Whether `fph_emit_guard`'s two insertions are always counted in the `ng + k` of licm.c:2116 was not checked. Lines 305 (delta 0) and 313 (NULL body inside the range) never ran.
-
 ## `tcc_ir_is_in_loop`
 
 - hash: 1ce27aa1e9

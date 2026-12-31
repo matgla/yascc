@@ -103,26 +103,6 @@ operands were equal and NOPs the CMP; returns the number of folds.
 The SELECT path (418-432) was not seen to run in any program: it is unreviewed by test. The resolver's other callers in the file were
 not reviewed.
 
-## `ir_has_backward_control_flow`
-
-- hash: 3fa93c07d1
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Returns 1 if the function has a JUMP/JUMPIF whose target index is <= its own index, or any IJUMP; else 0. tcc_ir_opt_stack_addr_simplify bails on 1.
-
-**Needs.**  1. every loop back edge is a JUMP/JUMPIF with a dest-imm target or an IJUMP (SWITCH_TABLE, asm goto, setjmp re-entry are not looked at).
-2. a 'no' only has to mean what the caller assumes: no loop-carried value.
-
-**Checked by.**  1. NOTHING for SWITCH_TABLE/asm goto, but a switch table case reaching backwards needs a JUMP to a lower label which this sees; asm goto lowers to jumps (not verified).
-2. stack_addr_fold.c:280 is the only user; the unique-def shortcut (line 183-211) only needs 'def reaches use or uninit', which holds with loops too. tcc_ir_opt_cmp_stack_addr_fold does not call it at all (only IR_FN_IJUMP check, line 373).
-
-**Tried.**  t1.c (post-increment pointer in loops compared to base), t2.c (merge and unique-def shortcuts): same, no miscompile.
-
-**Open.**  Did not check whether asm goto targets are marked is_jump_target; the predicate is conservative-only so a miss shows up only if some later rule relied on forward-only flow, which the code does not.
-
 ## `ir_resolve_stack_addr_value`
 
 - hash: bb7a65eeca

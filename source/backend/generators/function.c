@@ -29,7 +29,6 @@
 #include "source/opt/include/opt_pipeline.h"
 #include "source/opt/include/opt_gens_fusion.h"
 #include "opt/flat/bool.h"
-#include "opt/flat/call_result.h"
 #include "source/ir/regalloc.h"
 #include "source/ir/ssa.h"
 #include "tccir.h"
@@ -1127,9 +1126,6 @@ static void gen_function_body(Sym *sym)
     ir->needs_chain_save = nf->needs_chain_save;
   }
 
-  if (TCC_OPT(tcc_state, opt_fp_offset_cache))
-    tcc_ir_opt_fp_cache_init(ir);
-
   local_scope = 1;
   int nb_knr_conv;
   KnrConv *knr_conv = knr_params_arrive(sym, &nb_knr_conv);
@@ -1396,6 +1392,8 @@ static void gen_function_body(Sym *sym)
     IRSSAState *ssa_state = NULL;
     tcc_ir_backend_prepare_ssa(ir);
     tcc_ir_opt_run_ssa_stage(ir, &ssa_cfg, &ssa_state);
+    if (TCC_OPT(tcc_state, optimize) == 0 && TCC_OPT(tcc_state, opt_dead_store))
+      tcc_ir_analyze_pure_via_sret(ir, sym);
 
     tcc_ir_backend_fold_pure_forward(ir, sym);
     tcc_ir_backend_analyze_leaf_and_tail_calls(ir, func_var);
@@ -1547,6 +1545,25 @@ static void gen_function_body(Sym *sym)
    * sites is as safe as the static case; external callers keep the symbol.
    * Non-static sret helpers keep frame setup around the hidden pointer and
    * stay out of line unless trivial (slots <= 8). */
+  if (nonstatic_global_copier && ir)
+  {
+    int still_aggr_copy = 0;
+    for (int ii = 0; ii < ir->next_instruction_index; ii++)
+    {
+      IRQuadCompact *q = &ir->compact_instructions[ii];
+      if (q->op != TCCIR_OP_FUNCCALLVAL && q->op != TCCIR_OP_FUNCCALLVOID)
+        continue;
+      Sym *cs = tcc_ir_op_src1_sym(ir, q);
+      const char *cn = cs ? get_tok_str(cs->v, NULL) : NULL;
+      if (cn && (strstr(cn, "memmove") || strstr(cn, "memcpy")))
+      {
+        still_aggr_copy = 1;
+        break;
+      }
+    }
+    if (!still_aggr_copy)
+      nonstatic_global_copier = 0;
+  }
   const int nonstatic_sret = sym && !(sym->type.t & VT_STATIC) && func_vc != 0 && !ir->vfp_ret_words;
   if (ir && body_is_final && sym->type.ref->f.func_auto_inline &&
       !sym->type.ref->f.func_inl_wrapper && wrappers_on && !sym->a.nested_func &&

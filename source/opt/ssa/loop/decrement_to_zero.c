@@ -215,9 +215,10 @@ int ssa_opt_decrement_to_zero_ssa(IRSSAOptCtx *ctx)
     return 0;
   TCCIRState *ir = ctx->ir;
   IRCFG *cfg = ctx->cfg;
-  if (ir->next_instruction_index == 0 || cfg->num_blocks <= 1)
+  if (ir->next_instruction_index == 0 || cfg->num_blocks <= 1 ||
+      ir->func_has_asm_goto || ir->func_has_label_addr || cfg->label_block)
     return 0;
-  if (!tcc_ir_cfg_flat_has_backedge(ir))
+  if (!ssa_opt_cfg_has_loop(cfg))
     return 0;
 
   int nb = cfg->num_blocks;

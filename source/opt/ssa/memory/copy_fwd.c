@@ -1155,7 +1155,9 @@ static int cfw_copy_src_clash(Cfw *c, int j, const CfwSrc *src, int k)
     /* A frame destination: its bytes and S's (a frame object or a symbol) are
      * known; a pointer S may point into it only where it escaped. */
     if (src->is_frame)
-      return off < src->off + k + len && src->off + k < off + len;
+      return (off == src->off + k && cfw_result_unused(c, j))
+                 ? 0
+                 : (off < src->off + k + len && src->off + k < off + len);
     if (src->is_sym)
       return 0;
     return cfw_escaped(c, off, off + len);
@@ -1745,6 +1747,40 @@ static int cfw_relay_slot(Cfw *c, const CfwAcc *x, int from, int to, IROperand *
   return 0;
 }
 
+/* A trivial self-copy `memmove(X, X, N)` -- either originally emitted or left
+ * behind when `memmove(&B, &A, N); memmove(&A, &B, N)` forwarded the first
+ * copy into the second -- is a no-op once its return value is unused and its
+ * operands are non-volatile. */
+static int cfw_self_copy(Cfw *c, int ci)
+{
+  TCCIRState *ir = c->ir;
+  const int len = c->copy_len[ci];
+  const int p0 = c->copy_param[3 * ci], p1 = c->copy_param[3 * ci + 1];
+  if (len <= 0 || p0 < 0 || p1 < 0 || c->copy_param[3 * ci + 2] < 0 || !cfw_result_unused(c, ci))
+    return 0;
+  IROperand dop = tcc_ir_op_get_src1(ir, &ir->compact_instructions[p0]);
+  IROperand sop = tcc_ir_op_get_src1(ir, &ir->compact_instructions[p1]);
+  if (ir->func_has_volatile_access && (!(dop.aux & IROP_AUX_NONVOLATILE) || !(sop.aux & IROP_AUX_NONVOLATILE)))
+    return 0;
+  int d, s, same = 0;
+  if (cfw_frame_addr(c, dop, &d) && cfw_frame_addr(c, sop, &s) && d == s)
+    same = 1;
+  else if (irop_is_sym(dop) && !dop.is_lval && irop_is_sym(sop) && !sop.is_lval)
+  {
+    IRPoolSymref *r0 = irop_get_symref_ex(ir, dop), *r1 = irop_get_symref_ex(ir, sop);
+    if (r0 && r1 && r0->sym && r0->sym == r1->sym && r0->addend == r1->addend && !(r0->sym->type.t & VT_VOLATILE))
+      same = 1;
+  }
+  if (!same)
+    return 0;
+  ir_opt_nop_call_params(ir, ci);
+  ir->compact_instructions[ci].op = TCCIR_OP_NOP;
+  for (int a = 0; a < c->nacc; a++)
+    if (c->acc[a].at == ci && (c->acc[a].kind == CFA_WRITE || c->acc[a].kind == CFA_COPY_SRC))
+      c->acc[a].kind = CFA_READ, c->acc[a].lo = c->acc[a].hi = 0;
+  return 1;
+}
+
 #define CFW_RELAY_MAX 16
 
 /* A relay: `D = S` where every byte of S the copy reads was stored just
@@ -2087,10 +2123,15 @@ int ssa_opt_copy_fwd(IRSSAOptCtx *ctx)
   for (int i = 0; i < n; i++)
     if (c.copy_len[i] > 0 && ir->compact_instructions[i].op != TCCIR_OP_NOP)
     {
-      changes += cfw_copy(&c, i);
+      changes += cfw_self_copy(&c, i);
+      if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
+        changes += cfw_copy(&c, i);
       if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
         changes += cfw_relay(&c, i);
     }
+  for (int i = 0; i < n; i++)
+    if (c.copy_len[i] > 0 && ir->compact_instructions[i].op != TCCIR_OP_NOP)
+      changes += cfw_self_copy(&c, i);
   if (changes)
     tcc_ir_ssa_opt_rebuild(ctx);
   /* -fyasc-facts counters: TCC_YF_STATS=1 says how often a fact was used */

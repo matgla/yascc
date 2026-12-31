@@ -2937,7 +2937,7 @@ static void ir_codegen_pre_patch_funcparam_allocations(TCCIRState *ir)
       continue;
 
     IRLiveInterval *li = tcc_ir_get_live_interval(ir, dest_vr);
-    if (!li || li->start != (uint32_t)i)
+    if (!li || li->start != (uint32_t)i || li->phi_pinned || li->addrtaken)
       continue;
 
     /* Find the CALL that consumes this parameter */
@@ -3097,8 +3097,13 @@ static bool ir_codegen_before_ret_peephole(TCCIRState *ir, int i, const IROperan
     if (next_vr != dest_vr)
       return false;
 
+    /* Like the ASSIGN/FUNCPARAMVAL branches below, dest_vr must be defined at i
+     * and die at j: if another path defines or reads dest_vr later (e.g. a join
+     * copy duplicated onto both an early-return arm and an in-loop arm by
+     * ra:branch_thread + ra:return_sink), li->end > j and patching the global
+     * allocation to R0 would clobber whatever occupies R0 on that later arm. */
     IRLiveInterval *li = tcc_ir_get_live_interval(ir, dest_vr);
-    if (!li || li->start != (uint32_t)i)
+    if (!li || li->start != (uint32_t)i || li->end != (uint32_t)j || li->phi_pinned || li->addrtaken)
       return false;
 
     li->allocation.r0 = REG_IRET;
@@ -3133,7 +3138,7 @@ static bool ir_codegen_before_ret_peephole(TCCIRState *ir, int i, const IROperan
      * (e.g. conditional set on an alternate path) also defines the vreg;
      * patching the global allocation would break that earlier instruction. */
     IRLiveInterval *li = tcc_ir_get_live_interval(ir, dest_vr);
-    if (!li || li->start != (uint32_t)i || li->end != (uint32_t)j)
+    if (!li || li->start != (uint32_t)i || li->end != (uint32_t)j || li->phi_pinned || li->addrtaken)
       return false;
 
     /* Get the ASSIGN's destination vreg and its register allocation */
@@ -3199,12 +3204,7 @@ static bool ir_codegen_before_ret_peephole(TCCIRState *ir, int i, const IROperan
     }
 
     IRLiveInterval *li = tcc_ir_get_live_interval(ir, dest_vr);
-    if (!li)
-    {
-      return false;
-    }
-
-    if (li->start != (uint32_t)i)
+    if (!li || li->start != (uint32_t)i || li->phi_pinned || li->addrtaken)
     {
       return false;
     }
@@ -3419,7 +3419,7 @@ static int ir_codegen_flag_window_end(TCCIRState *ir, int i, int32_t vreg, int a
   for (int steps = 0; j < n && steps < 8; j++, steps++)
   {
     IRQuadCompact *q = &ir->compact_instructions[j];
-    if (q->op == TCCIR_OP_CMP)
+    if (q->op == TCCIR_OP_CMP || q->op == TCCIR_OP_TEST_ZERO)
       break;
     if (q->is_jump_target)
       break;
@@ -3628,7 +3628,30 @@ static int ir_codegen_cmp0_fuses(TCCIRState *ir, const uint8_t *branch_target_re
     if (!irop_is_immediate(cmp_s2) || irop_get_imm64_ex(ir, cmp_s2) != 0)
       return 0;
   }
-  if (!irop_has_vreg(cmp_s1) || irop_get_vreg(cmp_s1) != irop_get_vreg(dest_ir))
+  int32_t target_vreg = irop_get_vreg(dest_ir);
+  for (int tj = i + 1; tj < cmp_idx; tj++)
+  {
+    IRQuadCompact *tq = &ir->compact_instructions[tj];
+    if (tq->op == TCCIR_OP_ASSIGN && !tcc_ir_barrel_shift_at(ir, tq) &&
+        ir_codegen_is_identity_move(ir, tj))
+    {
+      IROperand ts = tcc_ir_op_get_src1(ir, tq);
+      IROperand td = tcc_ir_op_get_dest(ir, tq);
+      if (!ts.is_lval && !td.is_lval &&
+          irop_get_btype(ts) == IROP_BTYPE_INT32 &&
+          irop_get_btype(td) == IROP_BTYPE_INT32 &&
+          irop_get_vreg(ts) == target_vreg)
+        target_vreg = irop_get_vreg(td);
+    }
+    else if (tq->op != TCCIR_OP_NOP && irop_config[tq->op].has_dest &&
+             tcc_ir_op_dest_vreg(ir, tq) == target_vreg)
+    {
+      return 0;
+    }
+  }
+  if (!irop_has_vreg(cmp_s1) ||
+      (irop_get_vreg(cmp_s1) != irop_get_vreg(dest_ir) &&
+       irop_get_vreg(cmp_s1) != target_vreg))
     return 0;
   *cmp_idx_out = cmp_idx;
   return 1;
@@ -5296,7 +5319,6 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
       tcc_gen_machine_reset_scratch_state();
       tcc_gen_machine_chain_reset();
       tcc_ir_spill_cache_clear(&ir->spill_cache);
-      tcc_ir_opt_fp_cache_clear(ir);
       /* Pre-patch allocations for FUNCPARAMVAL fusion, then trim ghost
        * callee-saved registers from dirty_registers before prologue. */
       ir_codegen_pre_patch_funcparam_allocations(ir);
@@ -7476,10 +7498,11 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
 #undef DECODE
 #undef SCRATCH_WRAP
 
-      /* Track condition-flag liveness for the backend: after a CMP the flags
+      /* Track condition-flag liveness for the backend: after a compare the flags
        * are live until consumed by a JUMPIF.  Any control-flow instruction
        * (JUMP, IJUMP, SWITCH_TABLE) also kills the pending flags. */
-      if (cq->op == TCCIR_OP_CMP || cq->op == TCCIR_OP_TEST_ZERO || ir_codegen_call_returns_flags(ir, cq))
+      if (cq->op == TCCIR_OP_CMP || cq->op == TCCIR_OP_TEST_ZERO || cq->op == TCCIR_OP_FCMP ||
+          ir_codegen_call_returns_flags(ir, cq))
         ir->codegen_flags_live = 1;
       else if (cq->op == TCCIR_OP_JUMPIF || cq->op == TCCIR_OP_JUMP ||
                cq->op == TCCIR_OP_IJUMP || cq->op == TCCIR_OP_SWITCH_TABLE)
@@ -7547,7 +7570,6 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
       tcc_gen_machine_reset_scratch_state();
       tcc_gen_machine_chain_reset();
       tcc_ir_spill_cache_clear(&ir->spill_cache);
-      tcc_ir_opt_fp_cache_clear(ir);
       /* Both passes must START from the same backend cache state or the
        * rehearsal is not a model of the real pass.  dry_run_init/start reset
        * the MOV-equivalence and STR->LDR caches before each dry pass; nothing
@@ -7894,7 +7916,6 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
       tcc_gen_machine_reset_scratch_state();
       tcc_gen_machine_chain_reset();
       tcc_ir_spill_cache_clear(&ir->spill_cache);
-      tcc_ir_opt_fp_cache_clear(ir);
 
       /* Emit prologue before real pass.
        * The dry-run peephole already patched some allocations, but re-run

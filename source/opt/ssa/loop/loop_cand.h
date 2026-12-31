@@ -23,19 +23,6 @@
 #include <stdint.h>
 
 struct IRCFG;
-struct IRBasicBlock;
-
-typedef struct {
-  int header_b;
-  int latch_b;
-  int size; /* flat instruction span, for smallest-first ordering */
-} FieCand;
-
-int fie_cand_cmp(const void *a, const void *b);
-
-FieCand *fie_collect_cands(struct IRCFG *cfg, int *out_nc);
-
-int fie_entry_pred(struct IRBasicBlock *hb, int latch_b, const uint8_t *member);
 
 void fie_collect_members(struct IRCFG *cfg, int header_b, int latch_b,
                          uint8_t *member);
@@ -64,21 +51,5 @@ void lcs_mark_inner_headers(struct IRCFG *cfg, const uint8_t *is_header,
 int lcs_cand_span(struct TCCIRState *ir, struct IRCFG *cfg, int header_b,
                   uint8_t *member, uint8_t *scratch, int max_span, LcsSpan *out);
 
-int lcs_run_outermost(struct TCCIRState *ir, int max_passes, int stop_first,
-                      LcsCandFn fn);
-
 int lcs_run_outermost_cfg(struct TCCIRState *ir, struct IRCFG *cfg,
                           int max_passes, int stop_first, LcsCandFn fn);
-
-int lcs_run_leaf(struct TCCIRState *ir, int max_passes, int stop_first,
-                 LcsCandFn fn);
-
-int lcs_run_innermost_first(struct TCCIRState *ir, int max_passes,
-                            int stop_first, LcsCandFn fn);
-
-typedef int (*FieCandFn)(struct TCCIRState *ir, struct IRCFG *cfg,
-                         const FieCand *cand, uint8_t *member,
-                         int *out_stop_pass, int *out_repeat);
-
-int fie_run_cands(struct TCCIRState *ir, int max_passes, FieCandFn fn,
-                  void (*post_pass)(struct TCCIRState *ir));

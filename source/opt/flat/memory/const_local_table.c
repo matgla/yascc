@@ -70,6 +70,8 @@ typedef struct
   uint8_t has_addr;     /* an instruction puts this object's address in a TEMP */
   int zcall;          /* memset(obj, 0, size) the run starts with; -1 when none */
   int zfirst;         /* its earliest PARAM */
+  int bci_call;       /* pre-SSA BLOCK_COPY from a const image; -1 when none */
+  Sym *bci_sym;       /* its .rodata/.data constant image symbol */
 } CltObj;
 
 static int clt_find(const CltObj *objs, int nobj, int off)
@@ -214,6 +216,29 @@ static int clt_addr_operand(TCCIRState *ir, IRQuadCompact *q, IROperand *addr)
   return 0;
 }
 
+/* Peel single-def SSA `T <- const_or_symref [ASSIGN]` on a STORE's source so
+ * 64-bit / link-time-address stores still count as constant inside SSA. */
+static IROperand clt_resolve_store_src(TCCIRState *ir, IROperand s, int *out_def_idx)
+{
+  if (out_def_idx)
+    *out_def_idx = -1;
+  for (int depth = 0; depth < 4; depth++)
+  {
+    int32_t vr = irop_get_vreg(s);
+    if (s.is_lval || irop_is_local(s) || irop_is_llocal(s) || irop_is_sym(s) || !clt_is_temp(vr))
+      break;
+    if (!tcc_ir_vreg_has_single_def(ir, vr))
+      break;
+    int di = tcc_ir_find_defining_instruction(ir, vr, ir->next_instruction_index);
+    if (di < 0 || ir->compact_instructions[di].op != TCCIR_OP_ASSIGN)
+      break;
+    if (out_def_idx && *out_def_idx < 0)
+      *out_def_idx = di;
+    s = tcc_ir_op_get_src1(ir, &ir->compact_instructions[di]);
+  }
+  return s;
+}
+
 /* A constant STORE into a frame object: returns the object, else -1.  A
  * non-lval SYMREF source is a link-time constant (a function or object
  * address) like the block-copy initializer's image: it contributes a
@@ -222,7 +247,7 @@ static int clt_const_store(TCCIRState *ir, IRQuadCompact *q, const CltObj *objs,
 {
   if (q->op != TCCIR_OP_STORE)
     return -1;
-  IROperand d = tcc_ir_op_get_dest(ir, q), s = tcc_ir_op_get_src1(ir, q);
+  IROperand d = tcc_ir_op_get_dest(ir, q), s = clt_resolve_store_src(ir, tcc_ir_op_get_src1(ir, q), NULL);
   if (!clt_direct_frame(d) || !d.is_lval || tcc_ir_access_is_volatile(ir, d))
     return -1;
   int k = clt_find(objs, nobj, irop_get_stack_offset(d));
@@ -244,6 +269,36 @@ static int clt_const_store(TCCIRState *ir, IRQuadCompact *q, const CltObj *objs,
   }
   if (tag != IROP_TAG_IMM32 && tag != IROP_TAG_I64 && tag != IROP_TAG_F32 && tag != IROP_TAG_F64)
     return -1;
+  return k;
+}
+
+/* A BLOCK_COPY covering an entire frame object from a constant image symbol
+ * (emitted when block_copy_init runs pre-SSA): returns the object, else -1. */
+static int clt_bci_copy(TCCIRState *ir, IRQuadCompact *q, const CltObj *objs, int nobj, Sym **out_sym)
+{
+  if (q->op != TCCIR_OP_BLOCK_COPY)
+    return -1;
+  IROperand d = tcc_ir_op_get_dest(ir, q);
+  IROperand s1 = tcc_ir_op_get_src1(ir, q);
+  IROperand s2 = tcc_ir_op_get_src2(ir, q);
+  if (!clt_direct_frame(d) || !d.is_lval || tcc_ir_access_is_volatile(ir, d))
+    return -1;
+  int k = clt_find(objs, nobj, irop_get_stack_offset(d));
+  if (k < 0 || irop_get_stack_offset(d) != objs[k].lo)
+    return -1;
+  if (irop_get_tag(s2) != IROP_TAG_IMM32 || s2.is_lval ||
+      irop_get_imm64_ex(ir, s2) != objs[k].hi - objs[k].lo)
+    return -1;
+  if (irop_get_tag(s1) != IROP_TAG_SYMREF || s1.is_lval || irop_is_local(s1) ||
+      irop_is_llocal(s1) || irop_get_vreg(s1) >= 0)
+    return -1;
+  const IRPoolSymref *sr = irop_get_symref_ex(ir, s1);
+  if (!sr || !sr->sym || sr->addend != 0 || sr->sym->a.weak || sr->sym->a.tentative ||
+      sr->sym->a.possibly_written || !(sr->sym->type.t & VT_CONSTANT) ||
+      (sr->sym->type.t & VT_VOLATILE))
+    return -1;
+  if (out_sym)
+    *out_sym = sr->sym;
   return k;
 }
 
@@ -314,15 +369,15 @@ static int clt_store_for_load(TCCIRState *ir, const CltObj *objs, int nobj, int 
       continue;
     /* A narrower access extends what it loads: only a value both extensions
      * agree on can be copied. */
+    IROperand sv = clt_resolve_store_src(ir, tcc_ir_op_get_src1(ir, sq), NULL);
     if (lw < 4)
     {
-      IROperand sv = tcc_ir_op_get_src1(ir, sq);
       if (irop_get_tag(sv) != IROP_TAG_IMM32 ||
           (uint64_t)irop_get_imm64_ex(ir, sv) >= (1ull << (8 * lw - 1)))
         continue;
     }
     found_j = j;
-    found_v = tcc_ir_op_get_src1(ir, sq);
+    found_v = sv;
   }
   if (found_j < 0)
     return 0;
@@ -384,6 +439,7 @@ static int clt_fold_reads(TCCIRState *ir, int n, const CltObj *objs, int nobj, i
     tcc_ir_iroperand_pool_add(ir, val);
     if (has_src2)
       tcc_ir_iroperand_pool_add(ir, s2);
+    q->op = TCCIR_OP_ASSIGN;
     q->operand_base = base;
     done++;
   }
@@ -392,7 +448,7 @@ static int clt_fold_reads(TCCIRState *ir, int n, const CltObj *objs, int nobj, i
 
 /* With `ask` pointing at a frame offset nothing changes: the result is whether
  * the object there is a constant table that is read through its address. */
-static int clt_run(TCCIRState *ir, const int *ask)
+static int clt_run(TCCIRState *ir, const IRSSAState *ssa, const int *ask)
 {
   const int n = ir->next_instruction_index;
   if (n == 0 || ir->frame_relaid || !ir->frame_obj_count || ir->inline_asm_count || tcc_ir_calls_returns_twice(ir) ||
@@ -431,7 +487,8 @@ static int clt_run(TCCIRState *ir, const int *ask)
       objs_cap *= 2;
       objs = tcc_realloc(objs, sizeof(CltObj) * objs_cap);
     }
-    objs[nobj++] = (CltObj){.lo = lo, .hi = hi, .first = -1, .last = -1, .zcall = -1, .zfirst = -1};
+    objs[nobj++] = (CltObj){.lo = lo, .hi = hi, .first = -1, .last = -1, .zcall = -1, .zfirst = -1,
+                            .bci_call = -1, .bci_sym = NULL};
   }
   if (!nobj)
   {
@@ -447,6 +504,8 @@ static int clt_run(TCCIRState *ir, const int *ask)
     for (int i = 0; i < n; i++)
     {
       int k = clt_const_store(ir, &ir->compact_instructions[i], objs, nobj);
+      if (k < 0)
+        k = clt_bci_copy(ir, &ir->compact_instructions[i], objs, nobj, NULL);
       if (k >= 0)
         objs[k].nstores++;
     }
@@ -511,7 +570,11 @@ static int clt_run(TCCIRState *ir, const int *ask)
     zmark[i] = 1;
   }
 
-  const int tn = ir->next_temporary_variable + 1;
+  const int ssa_tvr = (ssa && TCCIR_DECODE_VREG_TYPE(ssa->next_ssa_vreg) == TCCIR_VREG_TYPE_TEMP)
+                        ? TCCIR_DECODE_VREG_POSITION(ssa->next_ssa_vreg)
+                        : (ssa ? ssa->next_ssa_vreg : 0);
+  const int max_tvr = ssa_tvr > ir->next_temporary_variable ? ssa_tvr : ir->next_temporary_variable;
+  const int tn = max_tvr + 1;
   CltTemps temps;
   temps.n = tn;
   temps.obj = tcc_malloc(sizeof(int) * tn);
@@ -558,6 +621,35 @@ static int clt_run(TCCIRState *ir, const int *ask)
       }
       changed |= r > 0;
     }
+    if (ssa && ssa->cfg && ssa->block_phis)
+    {
+      for (int b = 0; b < ssa->cfg->num_blocks; b++)
+      {
+        for (const IRPhiNode *p = ssa->block_phis[b]; p; p = p->next)
+        {
+          for (int m = 0; m < p->num_operands; m++)
+          {
+            int k = clt_temp_obj(&temps, p->operands[m].vreg);
+            if (k < 0)
+              continue;
+            if (!clt_is_temp(p->dest_vreg))
+            {
+              objs[k].bad = 1;
+              continue;
+            }
+            int r = clt_temp_add(&temps, p->dest_vreg, k);
+            if (r < 0)
+            {
+              int other = clt_temp_obj(&temps, p->dest_vreg);
+              objs[k].bad = 1;
+              if (other >= 0)
+                objs[other].bad = 1;
+            }
+            changed |= r > 0;
+          }
+        }
+      }
+    }
   }
 
   if (changed)
@@ -575,10 +667,27 @@ static int clt_run(TCCIRState *ir, const int *ask)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP || zmark[i])
       continue;
+    Sym *bsym = NULL;
+    int bk = clt_bci_copy(ir, q, objs, nobj, &bsym);
+    if (bk >= 0)
+    {
+      CltObj *o = &objs[bk];
+      if (o->bci_call >= 0 || o->nstores > 0 || o->zcall >= 0)
+        o->bad = 1;
+      else
+      {
+        o->bci_call = i;
+        o->bci_sym = bsym;
+        o->first = o->last = i;
+      }
+      continue;
+    }
     int sk = clt_const_store(ir, q, objs, nobj);
     if (sk >= 0)
     {
       CltObj *o = &objs[sk];
+      if (o->bci_call >= 0)
+        o->bad = 1;
       if (o->first < 0)
         o->first = i;
       o->last = i;
@@ -640,6 +749,31 @@ static int clt_run(TCCIRState *ir, const int *ask)
       objs[ob].bad = 1; /* the address escapes, or is compared or stored */
     }
   }
+  if (ssa && ssa->cfg && ssa->block_phis)
+  {
+    for (int b = 0; b < ssa->cfg->num_blocks; b++)
+    {
+      for (const IRPhiNode *p = ssa->block_phis[b]; p; p = p->next)
+      {
+        int dob = clt_temp_obj(&temps, p->dest_vreg);
+        int all_same = (dob >= 0);
+        for (int m = 0; all_same && m < p->num_operands; m++)
+          if (clt_temp_obj(&temps, p->operands[m].vreg) != dob)
+            all_same = 0;
+        if (!all_same)
+        {
+          for (int m = 0; m < p->num_operands; m++)
+          {
+            int ob = clt_temp_obj(&temps, p->operands[m].vreg);
+            if (ob >= 0)
+              objs[ob].bad = 1;
+          }
+          if (dob >= 0)
+            objs[dob].bad = 1;
+        }
+      }
+    }
+  }
 
   int changes = 0;
   /* Sized for the largest object that can still become a table rather than
@@ -664,6 +798,49 @@ static int clt_run(TCCIRState *ir, const int *ask)
     CltObj *o = &objs[ob];
     if (o->bad || o->first < 0 || (ask && (!o->has_addr || *ask < o->lo || *ask >= o->hi)))
       continue;
+    if (o->bci_call >= 0)
+    {
+      if (!o->has_addr || o->direct_read || !o->bci_sym)
+        continue;
+      int has_direct_load = 0;
+      for (int i = 0; i < n && !has_direct_load; i++)
+      {
+        IROperand ls;
+        if (clt_load_operand(ir, &ir->compact_instructions[i], &ls) &&
+            clt_find(objs, nobj, irop_get_stack_offset(ls)) == ob)
+          has_direct_load = 1;
+      }
+      if (has_direct_load)
+        continue;
+      if (ask)
+      {
+        changes = 1;
+        break;
+      }
+      for (int i = 0; i < n; i++)
+      {
+        IRQuadCompact *q = &ir->compact_instructions[i];
+        IROperand s;
+        int slot = clt_addr_operand(ir, q, &s);
+        if (!slot || clt_find(objs, nobj, irop_get_stack_offset(s)) != ob)
+          continue;
+        uint32_t pidx = tcc_ir_pool_add_symref(ir, o->bci_sym, irop_get_stack_offset(s) - o->lo, 0);
+        IROperand sref = irop_make_symref(-1, pidx, 0, IROP_BTYPE_INT32);
+        IROperand d = tcc_ir_op_get_dest(ir, q), s1 = tcc_ir_op_get_src1(ir, q);
+        const int has_src2 = q->op != TCCIR_OP_LEA && irop_config[q->op].has_src2;
+        IROperand s2 = has_src2 ? tcc_ir_op_get_src2(ir, q) : s1;
+        int base = tcc_ir_iroperand_pool_add(ir, d);
+        tcc_ir_iroperand_pool_add(ir, slot == 1 ? sref : s1);
+        if (has_src2)
+          tcc_ir_iroperand_pool_add(ir, slot == 2 ? sref : s2);
+        if (q->op == TCCIR_OP_LEA)
+          q->op = TCCIR_OP_ASSIGN;
+        q->operand_base = base;
+        changes++;
+      }
+      ir->compact_instructions[o->bci_call].op = TCCIR_OP_NOP;
+      continue;
+    }
     /* Can every load of the object's own bytes take the value of the store
      * that writes exactly those bytes?  If so the run is dead. */
     int fold = !o->direct_read && clt_fold_reads(ir, n, objs, nobj, ob, 0) >= 0;
@@ -715,10 +892,26 @@ static int clt_run(TCCIRState *ir, const int *ask)
       }
       if (clt_const_store(ir, q, objs, nobj) != ob)
       {
+        /* Allow the single-def ASSIGN feeding one of this object's constant
+         * stores to sit inside the run when SSA has not inlined it (I64 / SYMREF). */
+        int ok_feeder = 0;
+        if (q->op == TCCIR_OP_ASSIGN && !tcc_ir_op_dest_is_lval(ir, q))
+        {
+          int32_t fvr = tcc_ir_op_dest_vreg(ir, q);
+          IROperand fs = tcc_ir_op_get_src1(ir, q);
+          int ftag = irop_get_tag(fs);
+          if (clt_is_temp(fvr) && !fs.is_lval && !irop_is_local(fs) && !irop_is_llocal(fs) &&
+              irop_get_vreg(fs) < 0 &&
+              (ftag == IROP_TAG_IMM32 || ftag == IROP_TAG_I64 ||
+               ftag == IROP_TAG_F32 || ftag == IROP_TAG_F64 || ftag == IROP_TAG_SYMREF))
+            ok_feeder = 1;
+        }
+        if (ok_feeder)
+          continue;
         ok = 0;
         break;
       }
-      IROperand d = tcc_ir_op_get_dest(ir, q), s = tcc_ir_op_get_src1(ir, q);
+      IROperand d = tcc_ir_op_get_dest(ir, q), s = clt_resolve_store_src(ir, tcc_ir_op_get_src1(ir, q), NULL);
       int rel = irop_get_stack_offset(d) - o->lo, w = clt_store_width(d);
       for (int b = 0; b < w && ok; b++)
         ok = !relocated[rel + b];
@@ -790,7 +983,8 @@ static int clt_run(TCCIRState *ir, const int *ask)
     {
       clt_fold_reads(ir, n, objs, nobj, ob, 1);
       for (int i = o->first; i <= o->last; i++)
-        ir->compact_instructions[i].op = TCCIR_OP_NOP;
+        if (clt_const_store(ir, &ir->compact_instructions[i], objs, nobj) == ob)
+          ir->compact_instructions[i].op = TCCIR_OP_NOP;
       if (o->zcall >= 0)
       {
         ir_opt_nop_call_params(ir, o->zcall);
@@ -808,21 +1002,12 @@ static int clt_run(TCCIRState *ir, const int *ask)
   return changes;
 }
 
-int tcc_ir_opt_const_local_table(TCCIRState *ir)
+int tcc_ir_opt_const_local_table_ssa(TCCIRState *ir, const IRSSAState *ssa)
 {
-  return clt_run(ir, NULL);
+  return clt_run(ir, ssa, NULL);
 }
 
 int tcc_ir_is_const_local_table(TCCIRState *ir, int frame_off)
 {
-  return clt_run(ir, &frame_off);
-}
-
-TCC_DBG_ENV_FLAG(clt_disabled, "TCC_NO_CONST_LOCAL_TABLE")
-
-int tcc_ir_opt_const_local_table_ex(IROptCtx *ctx)
-{
-  if (clt_disabled())
-    return 0;
-  return tcc_ir_opt_const_local_table(ctx->ir);
+  return clt_run(ir, NULL, &frame_off);
 }

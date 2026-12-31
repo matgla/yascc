@@ -333,3 +333,25 @@ UT_TEST(test_ssa_rename_slot_store_deref_to_load_and_float_to_assign)
   tcc_ir_free(ir);
   return 0;
 }
+
+UT_TEST(test_ssa_held_state_freed_on_ir_free)
+{
+  TCCIRState *ir = tcc_ir_alloc();
+  int v0 = tcc_ir_vreg_alloc_var(ir);
+  SValue s_seven = sv_const(7);
+  SValue s_v0 = sv_var(v0);
+  tcc_ir_put(ir, TCCIR_OP_ASSIGN, &s_seven, NULL, &s_v0);
+  tcc_ir_put(ir, TCCIR_OP_RETURNVALUE, &s_v0, NULL, NULL);
+
+  IRCFG *cfg = NULL;
+  IRSSAState *ssa = NULL;
+  UT_ASSERT_EQ(tcc_ir_ssa_prepare(ir, &cfg, &ssa), 1);
+  ir->held_ssa_cfg = cfg;
+  ir->held_ssa = ssa;
+  ir->held_shuffle_key = tcc_malloc(sizeof(int) * 4);
+  ir->held_shuffle_key_n = 4;
+
+  /* Early exit before regalloc must release held SSA structures cleanly. */
+  tcc_ir_free(ir);
+  return 0;
+}

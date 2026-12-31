@@ -15,30 +15,15 @@ FLAT_OPT_SRC = \
 	source/opt/flat/scalar/branch.c \
 	source/opt/flat/scalar/const_string_calls.c \
 	source/opt/flat/scalar/const_call_fold.c \
-	source/opt/flat/scalar/addrof_const_fold.c \
-	source/opt/flat/scalar/global_init_prop.c \
-	source/opt/flat/scalar/symref_const_prop.c \
 	source/opt/flat/scalar/stack_addr_fold.c \
-	source/opt/flat/scalar/call_result.c \
-	source/opt/flat/scalar/self_arith.c \
 	source/opt/flat/scalar/narrow_store.c \
-	source/opt/flat/scalar/self_copy.c \
 	source/opt/flat/scalar/var_tmp_fwd.c \
-	source/opt/flat/scalar/known_bits.c \
 	source/opt/flat/scalar/const_prop_tmp.c \
 	source/opt/flat/scalar/const_var_prop.c \
-	source/opt/flat/scalar/switch_collapse.c \
 	source/opt/flat/scalar/bitfield.c \
-	source/opt/flat/memory/symaddr_cse.c \
-	source/opt/flat/memory/dse.c \
 	source/opt/flat/memory/param_home_fwd.c \
 	source/opt/flat/memory/sret_nrvo.c \
-	source/opt/flat/memory/global_sl_fwd.c \
 	source/opt/flat/memory/yf_promote.c \
-	source/opt/flat/memory/copy_source_load_fwd.c \
-	source/opt/flat/memory/dead_local_slot.c \
-	source/opt/flat/memory/dead_temp_local.c \
-	source/opt/flat/memory/dead_static_store.c \
 	source/opt/flat/memory/global_base_share.c \
 	source/opt/flat/memory/byte_store_merge.c \
 	source/opt/flat/memory/mem_inline.c \
@@ -59,8 +44,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/fusion/cmp_imm_swap.c \
 	source/opt/flat/fusion/and64_narrow.c \
 	source/opt/flat/fusion/shl32_or_chain.c \
-	source/opt/flat/scalar/sdiv_pow2.c \
-	source/opt/flat/memory/dead_lea_store.c \
 	source/opt/flat/memory/store_inplace_arith.c \
 	source/opt/flat/cfg/if_convert.c \
 	source/opt/flat/dce/body_essential.c \
@@ -76,35 +59,20 @@ FLAT_OPT_SRC = \
 	source/opt/flat/dce/compact_nops.c \
 	source/opt/flat/dce/orphan_cmp_elim.c \
 	source/opt/flat/dce/redundant_cmp.c \
-	source/opt/flat/dce/zero_vla_elim.c \
 	source/opt/flat/loop/loop_ir_mutate.c \
-	source/opt/flat/loop/iv_analysis.c \
-	source/opt/flat/loop/iv_strength_reduction.c \
 	source/opt/flat/loop/loop_exit_analysis.c \
-	source/opt/flat/loop/loop_eliminate.c \
-	source/opt/flat/loop/loop_unroll.c \
-	source/opt/flat/loop/loop_rotate.c \
-	source/opt/flat/loop/loop_relayout.c \
-	source/opt/flat/loop/seq_guard_elim.c \
-	source/opt/flat/loop/bounds_iv.c \
 	source/opt/flat/loop/decrement_carry.c \
-	source/opt/flat/loop/const_sim.c \
-	source/opt/flat/loop/reroll.c \
 	source/opt/flat/cfg/switch_to_data.c \
-	source/opt/flat/dce/dead_vla.c \
 	source/opt/flat/cfg/jump_thread.c \
 	source/opt/flat/cfg/bool_diamond_branch.c \
 	source/opt/flat/cfg/jumpif_invert.c \
 	source/opt/flat/cfg/switch_head.c \
-	source/opt/flat/scalar/var_to_tmp.c \
 	source/opt/flat/cfg/returnvalue_merge.c \
 	source/opt/flat/loop/backedge_phi_hoist.c \
 	source/opt/flat/cfg/abort_tail_merge.c \
 	source/opt/flat/loop/loop_detect.c \
 	source/opt/flat/loop/func_purity.c \
-	source/opt/flat/loop/licm.c \
 	source/opt/flat/loop/stack_param_promote.c \
-	source/opt/flat/memory/invariant_global_load_hoist.c \
 	source/opt/flat/memory/global_deref_cse.c \
 	source/opt/flat/memory/deref_operand_cse.c \
 	source/opt/flat/memory/bitfield_unit_narrow.c \
@@ -120,7 +88,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/ipa/tu_func_summary.c \
 	source/opt/flat/ipa/tu_noreturn.c \
 	source/opt/flat/ipa/tu_dead_statics.c \
-	source/opt/flat/memory/dead_init_via_call.c \
 	source/opt/flat/memory/stack_addr_cse.c \
 	source/opt/flat/memory/block_copy_init.c \
 	source/opt/flat/memory/const_local_table.c \
@@ -130,7 +97,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/memory/ptr_local_fwd.c \
 	source/opt/flat/memory/param_copy_alias.c \
 	source/opt/flat/memory/struct_arg_split.c \
-	source/opt/flat/memory/slot_const_store_fold.c \
 	source/opt/flat/memory/sra.c \
 	source/opt/flat/memory/memmove_to_indexed_stores.c \
 	source/opt/flat/memory/escape_copy_call.c
@@ -140,14 +106,8 @@ FLAT_OPT_HDRS = \
 	source/opt/flat/ipa/func_write_summary.h \
 	source/opt/flat/ipa/tu_summary.h \
 	source/opt/flat/include/opt/flat/bool.h \
-	source/opt/flat/include/opt/flat/branch.h \
-	source/opt/flat/include/opt/flat/call_result.h \
-	source/opt/flat/include/opt/flat/self_arith.h \
 	source/opt/flat/include/opt/flat/narrow_store.h \
-	source/opt/flat/include/opt/flat/self_copy.h \
 	source/opt/flat/include/opt/flat/var_tmp_fwd.h \
-	source/opt/flat/include/opt/flat/known_bits.h \
-	source/opt/flat/include/opt/flat/symaddr_cse.h \
 	source/opt/flat/include/opt/flat/indexed_chain.h \
 	source/opt/flat/include/opt/flat/pair_reorder.h \
 	source/opt/flat/include/opt/flat/disp.h \

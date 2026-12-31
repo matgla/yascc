@@ -167,7 +167,7 @@ int tcc_ir_opt_backedge_phi_hoist(TCCIRState *ir)
           tcc_ir_op_src2_imm(ir, cmp_q) != tcc_ir_op_src2_imm(ir, sub_q))
         continue;
     }
-    else if (cmp_q->op != TCCIR_OP_CMP)
+    else if (cmp_q->op != TCCIR_OP_CMP && cmp_q->op != TCCIR_OP_TEST_ZERO)
       continue;
 
     /* spilled operands lower to load/store sequences that disturb pending flags */
@@ -203,7 +203,7 @@ int tcc_ir_opt_backedge_phi_hoist(TCCIRState *ir)
 
     /* an ASSIGN dest feeding the CMP would change the flags it already set */
     int32_t cmp_vr1 = tcc_ir_op_src1_vreg(ir, cmp_q);
-    int32_t cmp_vr2 = tcc_ir_op_src2_vreg(ir, cmp_q);
+    int32_t cmp_vr2 = irop_config[cmp_q->op].has_src2 ? tcc_ir_op_src2_vreg(ir, cmp_q) : -1;
     for (int j = 0; j < num_assigns && safe; j++) {
       IRQuadCompact *aq = &ir->compact_instructions[i + 1 + j];
       int32_t adst_vr = tcc_ir_op_dest_vreg(ir, aq);

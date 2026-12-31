@@ -1110,3 +1110,67 @@ UT_TEST(test_regalloc_threads_error_tag_after_dead_frame_stores)
   UT_ASSERT_EQ(tests, 1);
   return 0;
 }
+
+UT_TEST(test_before_ret_peephole_skips_multi_def_temp)
+{
+  cgstub_reset();
+  setup_tcc_state_two_pass();
+  TCCIRState *ir = tcc_ir_alloc();
+  int end_vr = tcc_ir_vreg_alloc_param(ir);
+  tcc_ir_get_live_interval(ir, end_vr)->incoming_reg0 = 0; /* P0 in R0 */
+  int idx_vr = tcc_ir_vreg_alloc_temp(ir);
+  int acc_vr = tcc_ir_vreg_alloc_temp(ir);
+  int carrier_vr = tcc_ir_vreg_alloc_temp(ir);
+  IROperand p0 = irop_make_vreg(end_vr, IROP_BTYPE_INT32);
+  IROperand idx = irop_make_vreg(idx_vr, IROP_BTYPE_INT32);
+  IROperand acc = irop_make_vreg(acc_vr, IROP_BTYPE_INT32);
+  IROperand carrier = irop_make_vreg(carrier_vr, IROP_BTYPE_INT32);
+  IROperand zero = utb_imm(0, IROP_BTYPE_INT32);
+  IROperand one = utb_imm(1, IROP_BTYPE_INT32);
+
+  /* 0: idx = 0; 1: acc = 0 */
+  utb_emit(ir, TCCIR_OP_ASSIGN, idx, zero, UTB_NONE);
+  utb_emit(ir, TCCIR_OP_ASSIGN, acc, zero, UTB_NONE);
+  /* 2: loop header: if (idx >= end) goto 6 (exit arm) */
+  utb_emit(ir, TCCIR_OP_CMP, UTB_NONE, idx, p0);
+  utb_emit(ir, TCCIR_OP_JUMPIF, utb_imm(6, IROP_BTYPE_INT32), utb_imm(TOK_UGE, IROP_BTYPE_INT32), UTB_NONE);
+  /* 4: if (idx != 0) goto 8 (latch arm); 5: goto 8 */
+  utb_emit(ir, TCCIR_OP_CMP, UTB_NONE, idx, zero);
+  utb_emit(ir, TCCIR_OP_JUMP, utb_imm(8, IROP_BTYPE_INT32), UTB_NONE, UTB_NONE);
+  /* 6: exit arm: carrier = acc; 7: return carrier */
+  utb_emit(ir, TCCIR_OP_ASSIGN, carrier, acc, UTB_NONE);
+  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, carrier, UTB_NONE);
+  /* 8: latch arm: second def of carrier inside the loop where P0 (R0) is live! */
+  utb_emit(ir, TCCIR_OP_ASSIGN, carrier, acc, UTB_NONE);
+  utb_emit(ir, TCCIR_OP_ADD, acc, carrier, one);
+  utb_emit(ir, TCCIR_OP_ADD, idx, idx, one);
+  utb_emit(ir, TCCIR_OP_JUMP, utb_imm(2, IROP_BTYPE_INT32), UTB_NONE, UTB_NONE);
+
+  /* Post-RA state after ra:branch_thread + ra:return_sink duplicated J's
+   * `carrier = acc` copy onto both the sunken early-return arm (6..7) and the
+   * in-loop latch arm (8..9): carrier's live interval spans [6, 9], while P0
+   * owns R0 across [0, 11]. */
+  tcc_ls_clear_live_intervals(&ir->ls);
+  tcc_ir_stack_reg_assign(ir, end_vr, 0, 0, -1);
+  tcc_ir_get_live_interval(ir, end_vr)->start = 0;
+  tcc_ir_get_live_interval(ir, end_vr)->end = 11;
+  tcc_ir_stack_reg_assign(ir, acc_vr, 0, 1, -1);
+  tcc_ir_get_live_interval(ir, acc_vr)->start = 1;
+  tcc_ir_get_live_interval(ir, acc_vr)->end = 9;
+  tcc_ir_stack_reg_assign(ir, idx_vr, 0, 2, -1);
+  tcc_ir_get_live_interval(ir, idx_vr)->start = 0;
+  tcc_ir_get_live_interval(ir, idx_vr)->end = 10;
+  tcc_ir_stack_reg_assign(ir, carrier_vr, 0, 3, -1);
+  tcc_ir_get_live_interval(ir, carrier_vr)->start = 6;
+  tcc_ir_get_live_interval(ir, carrier_vr)->end = 9;
+  ir->leaffunc = 1;
+  tcc_ir_codegen_generate(ir);
+
+  /* Codegen's before-return peephole at instruction 6 must NOT rewrite
+   * carrier's global allocation to R0 while carrier is also defined/read at
+   * instructions 8..9 inside the loop where P0 occupies R0. */
+  UT_ASSERT_EQ(tcc_ir_get_live_interval(ir, carrier_vr)->allocation.r0, 3);
+
+  tcc_ir_free(ir);
+  return 0;
+}

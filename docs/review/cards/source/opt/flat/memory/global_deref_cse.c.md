@@ -181,29 +181,3 @@ declined (the first use is a jump target, or no temp could be allocated).
 **Tried.**  p2.c, p3.c, p1.c: flushes with several entries, jump-target, switch, loops: same. Lines 263-265 (two pending entries shifting) reached only in p3.
 
 **Open.**  The first-use-is-jump-target case (gdcse_apply declines, whole entry lost) costs only an optimisation.
-
-## `tcc_ir_opt_global_deref_cse`
-
-- hash: fcb2ce4a91
-- status: draft
-- report: none
-- by: Antigravity, 2026-12-16
-- kind: fact
-
-**Says.**  Materializes repeated non-volatile global `SYMREF` integer reads within straight-line clobber-free regions into a shared `TEMP` `ASSIGN`.
-
-**Needs.**
-1. Bails if `n < 2` or pass disabled; flushes before `NOP` skip on any control-flow entry (`is_jump_target`, `JUMP`/`JUMPIF`/`SWITCH_TABLE`/`IJUMP`/`asm goto`).
-2. Flushes on any instruction that may clobber global memory (`gdcse_clobbers`).
-3. Only records non-volatile integer `SYMREF` lvalue reads in value-read positions (`gdcse_op_reads_values`).
-4. Flushes after recording on `gdcse_ends_region` and shifts indices in `gdcse_flush`.
-
-**Checked by.**
-1. `global_deref_cse.c:276-277, 293-297` (checks `q->is_jump_target` only; NOTHING for computed-goto labels — `gdcse-computed-goto-label.md`, or stale `is_jump_target`)
-2. `global_deref_cse.c:303-307`
-3. `global_deref_cse.c:309-315`
-4. `global_deref_cse.c:317-321, 251-271`
-
-**Tried.**  `out/test_docse_gdcse.c`, `out/test_docse_gdcse2.c` (`switch`, `asm goto`, `int64_t`, narrow signed/unsigned, bitfield RMW — 24/25 lines, `same`).
-
-**Open.**  `gdcse-computed-goto-label.md` already tracks computed-goto label entries.

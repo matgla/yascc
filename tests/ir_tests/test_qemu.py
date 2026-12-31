@@ -187,6 +187,7 @@ TEST_FILES = [
     ("bug_orphan_jump_spans_empty.c", 0),
     ("bug_struct_arg_split_join_param.c", 0),
     ("bug_signed_truncate_identity.c", 0),
+    ("bug_fcmp_flags_live_across_alu.c", 0),
     ("901_ra_spill_swap.c", 0),
     ("900_loop_param_homes.c", 0),
     ("902_escape_copy_call.c", 0),

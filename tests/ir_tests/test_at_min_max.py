@@ -132,6 +132,23 @@ def test_integer_is_cmp_it_mov(tmp_path, level, body, func):
     assert insns[0].startswith("cmp") and insns[1] == "it" and insns[2].startswith("mov") and insns[3] == "bx", insns
 
 
+@pytest.mark.parametrize("level", ["-O1", "-O2", "-Os"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "int f(int a, int b) { return a > b ? a : b; }",
+        "int f(int c, int a, int b) { return c ? a : b; }",
+    ],
+)
+def test_ternary_of_registers_has_no_branch(tmp_path, level, body):
+    """An arm that only copies a register is one move once its phi is lowered."""
+    proc, obj = _compile(tmp_path, body, level)
+    assert proc.returncode == 0, proc.stderr
+    insns = _insns(obj, "f")
+    assert insns[0].startswith("cmp") and insns[1] in ("it", "ite") and insns[-1] == "bx", insns
+    assert not [m for m in insns if m.startswith("b") and m != "bx"], insns
+
+
 @pytest.mark.parametrize("level", LEVELS)
 @pytest.mark.parametrize("fpu", ["-mfpu=fpv5-sp-d16", "-mfpu=rp2350"])
 def test_float_is_vminnm(tmp_path, level, fpu):

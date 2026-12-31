@@ -24,6 +24,8 @@
 #include "opt.h"
 #include "opt_utils.h"
 #include "tccir_operand.h"
+#include "cfg.h"
+#include "ssa.h"
 
 
 /* ============================================================================
@@ -187,9 +189,37 @@ static int bfun_reads(TCCIRState *ir, int i, int32_t vr)
   return n;
 }
 
-/* Sole use of `vr` across the whole function, or -1 if not exactly one. */
-static int bfun_sole_use(TCCIRState *ir, int32_t vr)
+/* Count PHI operand reads of `vr` across SSA blocks. */
+static int bfun_phi_uses(const IRSSAState *ssa, int32_t vr)
 {
+  if (!ssa || !ssa->cfg || !ssa->block_phis)
+    return 0;
+  int c = 0;
+  for (int b = 0; b < ssa->cfg->num_blocks; b++)
+    for (const IRPhiNode *phi = ssa->block_phis[b]; phi; phi = phi->next)
+      for (int k = 0; k < phi->num_operands; k++)
+        if (phi->operands[k].vreg == vr)
+          c++;
+  return c;
+}
+
+/* Non-zero if `vr` is defined as the destination of any SSA PHI node. */
+static int bfun_has_phi_def(const IRSSAState *ssa, int32_t vr)
+{
+  if (!ssa || !ssa->cfg || !ssa->block_phis)
+    return 0;
+  for (int b = 0; b < ssa->cfg->num_blocks; b++)
+    for (const IRPhiNode *phi = ssa->block_phis[b]; phi; phi = phi->next)
+      if (phi->dest_vreg == vr)
+        return 1;
+  return 0;
+}
+
+/* Sole use of `vr` across the whole function, or -1 if not exactly one. */
+static int bfun_sole_use(TCCIRState *ir, const IRSSAState *ssa, int32_t vr)
+{
+  if (bfun_phi_uses(ssa, vr) > 0)
+    return -1;
   int found = -1;
   for (int i = 0; i < ir->next_instruction_index; i++)
   {
@@ -208,8 +238,10 @@ static int bfun_sole_use(TCCIRState *ir, int32_t vr)
 /* Sole non-lvalue definition of `vr`, or -1 if it is not defined exactly once.
  * Every temp this pass rewrites or deletes must be single-def, otherwise the
  * value reaching the use it matched is not the one it inspected. */
-static int bfun_sole_def(TCCIRState *ir, int32_t vr)
+static int bfun_sole_def(TCCIRState *ir, const IRSSAState *ssa, int32_t vr)
 {
+  if (bfun_has_phi_def(ssa, vr))
+    return -1;
   int found = -1;
   for (int i = 0; i < ir->next_instruction_index; i++)
   {
@@ -252,7 +284,7 @@ static int32_t bfun_match_op_imm(TCCIRState *ir, int idx, TccIrOp op, int32_t sr
  * merge would have placed any higher bit OUTSIDE the unit, changing a
  * neighbouring field.  Conservative and depth-limited - an unproven value just
  * keeps the wide form. */
-static int bfun_fits_in_width(TCCIRState *ir, IROperand op, int width, int depth)
+static int bfun_fits_in_width(TCCIRState *ir, const IRSSAState *ssa, IROperand op, int width, int depth)
 {
   if (depth > 6)
     return 0;
@@ -269,7 +301,7 @@ static int bfun_fits_in_width(TCCIRState *ir, IROperand op, int width, int depth
   int32_t vr = irop_get_vreg(op);
   if (vr < 0 || op.is_lval)
     return 0;
-  int d = bfun_sole_def(ir, vr);
+  int d = bfun_sole_def(ir, ssa, vr);
   if (d < 0)
     return 0;
   IRQuadCompact *q = &ir->compact_instructions[d];
@@ -280,13 +312,13 @@ static int bfun_fits_in_width(TCCIRState *ir, IROperand op, int width, int depth
   switch (q->op)
   {
     case TCCIR_OP_ASSIGN:
-      return bfun_fits_in_width(ir, s1, width, depth + 1);
+      return bfun_fits_in_width(ir, ssa, s1, width, depth + 1);
     case TCCIR_OP_AND:
       /* Masking with anything in range bounds the result. */
-      return bfun_fits_in_width(ir, s1, width, depth + 1) || bfun_fits_in_width(ir, s2, width, depth + 1);
+      return bfun_fits_in_width(ir, ssa, s1, width, depth + 1) || bfun_fits_in_width(ir, ssa, s2, width, depth + 1);
     case TCCIR_OP_OR:
     case TCCIR_OP_XOR:
-      return bfun_fits_in_width(ir, s1, width, depth + 1) && bfun_fits_in_width(ir, s2, width, depth + 1);
+      return bfun_fits_in_width(ir, ssa, s1, width, depth + 1) && bfun_fits_in_width(ir, ssa, s2, width, depth + 1);
     case TCCIR_OP_SHR:
     {
       int ok = 1;
@@ -342,7 +374,24 @@ static IROperand bfun_unit_operand(TCCIRState *ir, IROperand word, int lsb, int 
   return op;
 }
 
-static int bfun_try_one(TCCIRState *ir, int li)
+static int bfun_def_dominates_idx(IRCFG *cfg, int def_idx, int use_idx)
+{
+  if (def_idx < 0)
+    return 0;
+  if (!cfg)
+    return def_idx < use_idx;
+  int db = cfg->instr_to_block[def_idx];
+  int ub = cfg->instr_to_block[use_idx];
+  if (db < 0 || ub < 0)
+    return 0;
+  if (db == ub)
+    return def_idx < use_idx;
+  if (!cfg->dom_tin)
+    tcc_ir_cfg_compute_dominators(cfg);
+  return tcc_ir_cfg_dominates(cfg, db, ub);
+}
+
+static int bfun_try_one(TCCIRState *ir, IRCFG *cfg, const IRSSAState *ssa, int li)
 {
   IRQuadCompact *lq = &ir->compact_instructions[li];
   if (lq->op != TCCIR_OP_ASSIGN)
@@ -356,16 +405,18 @@ static int bfun_try_one(TCCIRState *ir, int li)
   if (!wr || !wr->sym || (wr->sym->type.t & VT_VOLATILE))
     return 0;
   int32_t tv = irop_get_vreg(ldest);
-  if (!bfun_is_temp(tv) || bfun_sole_def(ir, tv) != li)
+  if (!bfun_is_temp(tv) || bfun_sole_def(ir, ssa, tv) != li || bfun_phi_uses(ssa, tv) > 0)
     return 0;
 
   /* Locate the write-back store, staying inside one clobber-free region. */
   int si = -1;
   int n = ir->next_instruction_index;
-  for (int i = li + 1; i < n; i++)
+  int blk = cfg ? cfg->instr_to_block[li] : -1;
+  int scan_end = (cfg && blk >= 0) ? cfg->blocks[blk].end_idx : n;
+  for (int i = li + 1; i < scan_end; i++)
   {
     IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->is_jump_target) /* before the NOP skip: a NOP can be the join */
+    if (!cfg && q->is_jump_target) /* before the NOP skip: a NOP can be the join */
       return 0;
     if (q->op == TCCIR_OP_NOP)
       continue;
@@ -424,10 +475,10 @@ static int bfun_try_one(TCCIRState *ir, int li)
 
   /* clear -> merge */
   int32_t tm = tcc_ir_op_dest_vreg(ir, cq);
-  if (!bfun_is_temp(tm) || bfun_sole_def(ir, tm) != clear_idx)
+  if (!bfun_is_temp(tm) || bfun_sole_def(ir, ssa, tm) != clear_idx)
     return 0;
-  int or_idx = bfun_sole_use(ir, tm);
-  if (or_idx < 0 || or_idx > si)
+  int or_idx = bfun_sole_use(ir, ssa, tm);
+  if (or_idx < 0 || or_idx > si || or_idx < li)
     return 0;
   IRQuadCompact *oq = &ir->compact_instructions[or_idx];
   if (oq->op != TCCIR_OP_OR || tcc_ir_barrel_shift_at(ir, oq))
@@ -444,7 +495,7 @@ static int bfun_try_one(TCCIRState *ir, int li)
 
   /* merge -> store, and nothing else. */
   int32_t tr = tcc_ir_op_dest_vreg(ir, oq);
-  if (!bfun_is_temp(tr) || bfun_sole_def(ir, tr) != or_idx || bfun_sole_use(ir, tr) != si)
+  if (!bfun_is_temp(tr) || bfun_sole_def(ir, ssa, tr) != or_idx || bfun_sole_use(ir, ssa, tr) != si)
     return 0;
   IRQuadCompact *sq = &ir->compact_instructions[si];
   IROperand ss1 = tcc_ir_op_get_src1(ir, sq);
@@ -458,8 +509,8 @@ static int bfun_try_one(TCCIRState *ir, int li)
   int32_t masked = positioned;
   if (lsb > 0)
   {
-    shl_idx = bfun_sole_def(ir, positioned);
-    if (shl_idx < 0 || shl_idx <= li || shl_idx >= or_idx)
+    shl_idx = bfun_sole_def(ir, ssa, positioned);
+    if (!bfun_def_dominates_idx(cfg, shl_idx, or_idx))
       return 0;
     IROperand hs1 = tcc_ir_op_get_src1(ir, &ir->compact_instructions[shl_idx]);
     if (!irop_is_vreg_value(hs1))
@@ -467,7 +518,7 @@ static int bfun_try_one(TCCIRState *ir, int li)
     int32_t src = irop_get_vreg(hs1);
     if (bfun_match_op_imm(ir, shl_idx, TCCIR_OP_SHL, src, lsb) != positioned)
       return 0;
-    if (bfun_sole_use(ir, positioned) != or_idx)
+    if (bfun_sole_use(ir, ssa, positioned) != or_idx)
       return 0;
     masked = src;
     if (!bfun_is_temp(masked))
@@ -477,19 +528,21 @@ static int bfun_try_one(TCCIRState *ir, int li)
   /* Preferred: the value reaches the merge through an explicit `AND #fmask`,
    * which the narrow store subsumes - store the AND's source and drop the AND.
    * Otherwise the value must be provably in range on its own. */
-  int value_def = bfun_sole_def(ir, masked);
+  int value_def = bfun_sole_def(ir, ssa, masked);
   int mask_idx = value_def;
+  int mask_consumer = (lsb > 0 ? shl_idx : or_idx);
   IROperand masked_op = irop_make_vreg(masked, IROP_BTYPE_INT32);
   IROperand stored_op = masked_op;
-  if (mask_idx >= 0 && mask_idx < or_idx &&
-      bfun_sole_use(ir, masked) == (lsb > 0 ? shl_idx : or_idx) &&
+  if (bfun_def_dominates_idx(cfg, mask_idx, mask_consumer) &&
+      bfun_sole_use(ir, ssa, masked) == mask_consumer &&
       bfun_match_op_imm(ir, mask_idx, TCCIR_OP_AND,
                         tcc_ir_op_src1_vreg(ir, &ir->compact_instructions[mask_idx]),
                         (int64_t)fmask) == masked)
   {
     stored_op = tcc_ir_op_get_src1(ir, &ir->compact_instructions[mask_idx]);
   }
-  else if (mask_idx >= 0 && mask_idx < or_idx && bfun_fits_in_width(ir, masked_op, width, 0))
+  else if (bfun_def_dominates_idx(cfg, mask_idx, mask_consumer) &&
+           bfun_fits_in_width(ir, ssa, masked_op, width, 0))
   {
     mask_idx = -1; /* nothing to elide; store the value as it stands */
   }
@@ -501,19 +554,39 @@ static int bfun_try_one(TCCIRState *ir, int li)
   if (stored_op.is_lval || (irop_get_tag(stored_op) == IROP_TAG_SYMREF && !irop_is_immediate(stored_op)))
     return 0;
   {
-    /* Last point the value is known live: the AND we are eliding, or its own
-     * (single) definition when there is no AND. */
     int live_from = (mask_idx >= 0) ? mask_idx : value_def;
     int32_t sv = irop_get_vreg(stored_op);
     if (sv >= 0)
-      for (int i = live_from + 1; i <= si; i++)
+    {
+      if (cfg)
       {
-        IRQuadCompact *q = &ir->compact_instructions[i];
-        if (q->op == TCCIR_OP_NOP || !irop_config[q->op].has_dest)
-          continue;
-        if (tcc_ir_op_dest_vreg(ir, q) == sv)
+        /* In SSA form a single-def TEMP or unmutated PARAM is never redefined;
+         * otherwise check all definitions in the function. */
+        int defs = bfun_has_phi_def(ssa, sv) ? 1 : 0;
+        for (int i = 0; i < n && defs <= 1; i++)
+        {
+          IRQuadCompact *q = &ir->compact_instructions[i];
+          if (q->op == TCCIR_OP_NOP || !irop_config[q->op].has_dest || q->op == TCCIR_OP_STORE_INDEXED)
+            continue;
+          IROperand d = tcc_ir_op_get_dest(ir, q);
+          if (irop_get_vreg(d) == sv && irop_dest_defines_vreg(d))
+            defs++;
+        }
+        if (defs > 1)
           return 0;
       }
+      else
+      {
+        for (int i = live_from + 1; i <= si; i++)
+        {
+          IRQuadCompact *q = &ir->compact_instructions[i];
+          if (q->op == TCCIR_OP_NOP || !irop_config[q->op].has_dest)
+            continue;
+          if (tcc_ir_op_dest_vreg(ir, q) == sv)
+            return 0;
+        }
+      }
+    }
   }
 
   /* Each remaining read of Tv must extract exactly this field, so that the
@@ -530,8 +603,8 @@ static int bfun_try_one(TCCIRState *ir, int li)
     int32_t ta = bfun_match_op_imm(ir, i, TCCIR_OP_SHL, tv, 32 - lsb - width);
     if (ta < 0)
       return 0;
-    int j = bfun_sole_use(ir, ta);
-    if (j < 0 || j > si || bfun_match_op_imm(ir, j, TCCIR_OP_SHR, ta, 32 - width) < 0)
+    int j = bfun_sole_use(ir, ssa, ta);
+    if (j < 0 || j > si || j < li || bfun_match_op_imm(ir, j, TCCIR_OP_SHR, ta, 32 - width) < 0)
       return 0;
     ext[e].shl_idx = i;
     ext[e].shr_idx = j;
@@ -566,12 +639,12 @@ static int bfun_try_one(TCCIRState *ir, int li)
   return 1;
 }
 
-int tcc_ir_opt_bitfield_unit_narrow(TCCIRState *ir)
+int tcc_ir_opt_bitfield_unit_narrow_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
 {
   if (tcc_ir_opt_pass_disabled("bitfield_unit_narrow"))
     return 0;
   int changes = 0;
   for (int i = 0; i < ir->next_instruction_index; i++)
-    changes += bfun_try_one(ir, i);
+    changes += bfun_try_one(ir, cfg, ssa, i);
   return changes;
 }

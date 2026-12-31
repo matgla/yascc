@@ -284,22 +284,3 @@ int tcc_ir_opt_run_group(IROptCtx *ctx, const IRPassGroup *group)
   pipeline_trace_group(group, iter, total_changes);
   return total_changes;
 }
-
-int tcc_ir_opt_run_pipeline(TCCIRState *ir, const IRPassGroup *groups,
-                            int group_count)
-{
-  IROptCtx ctx;
-  tcc_ir_opt_ctx_init(&ctx, ir);
-
-  int total_changes = 0;
-
-  for (int g = 0; g < group_count; g++) {
-    total_changes += tcc_ir_opt_run_group(&ctx, &groups[g]);
-
-    if (groups[g].compact_after)
-      tcc_ir_opt_ctx_invalidate(&ctx);
-  }
-
-  tcc_ir_opt_ctx_free(&ctx);
-  return total_changes;
-}

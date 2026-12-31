@@ -123,8 +123,18 @@ void tcc_ir_barrel_shift_fusion(TCCIRState *ir)
   if (n == 0)
     return;
 
-  ir->barrel_shifts = tcc_mallocz(ir->max_orig_index + 1);
-  ir->barrel_shifts_len = ir->max_orig_index + 1;
+  int need = ir->max_orig_index + 1;
+  if (!ir->barrel_shifts)
+  {
+    ir->barrel_shifts = tcc_mallocz((size_t)need);
+    ir->barrel_shifts_len = need;
+  }
+  else if (need > ir->barrel_shifts_len)
+  {
+    ir->barrel_shifts = tcc_realloc(ir->barrel_shifts, (size_t)need);
+    memset(ir->barrel_shifts + ir->barrel_shifts_len, 0, (size_t)(need - ir->barrel_shifts_len));
+    ir->barrel_shifts_len = need;
+  }
 
   IROptDU du;
   ir_opt_du_build(ir, &du);
@@ -174,6 +184,8 @@ void tcc_ir_barrel_shift_fusion(TCCIRState *ir)
   for (int i = 0; i < n; i++)
   {
     IRQuadCompact *q = &ir->compact_instructions[i];
+    if (tcc_ir_barrel_shift_at(ir, q))
+      continue;
 
     int commutative = 0;
     switch (q->op)
@@ -207,6 +219,8 @@ void tcc_ir_barrel_shift_fusion(TCCIRState *ir)
         continue;
 
       IRQuadCompact *sq = &ir->compact_instructions[shift_idx];
+      if (tcc_ir_barrel_shift_at(ir, sq))
+        continue;
       int stype;
       switch (sq->op) {
       case TCCIR_OP_SHL:

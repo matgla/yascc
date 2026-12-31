@@ -2415,35 +2415,24 @@ static void ra_rebuild_cfg(TCCIRState *ir, IRCFG **cfg, IRSSAState *ssa)
 {
   tcc_ir_cfg_free(*cfg);
   *cfg = tcc_ir_cfg_build(ir);
+  if (!*cfg) {
+    *cfg = tcc_mallocz(sizeof(IRCFG));
+    ssa->cfg = *cfg;
+    tcc_free(ssa->block_phis);
+    ssa->block_phis = NULL;
+    return;
+  }
   tcc_ir_cfg_compute_dominators(*cfg);
   ssa->cfg = *cfg;
   ssa->block_phis = tcc_realloc(ssa->block_phis, (*cfg)->num_blocks * sizeof(IRPhiNode *));
   memset(ssa->block_phis, 0, (*cfg)->num_blocks * sizeof(IRPhiNode *));
 }
 
-void tcc_ir_ssa_regalloc(TCCIRState *ir, const RegAllocTarget *target, int spill_base)
+/* Set types from operand btypes (same as tcc_ir_live_analysis).
+ * Skip lvalue operands: when is_lval=1 the vreg holds a pointer (32-bit)
+ * and the btype describes the pointed-to value, not the pointer itself. */
+static void ra_stamp_vreg_types_from_operands(TCCIRState *ir)
 {
-  IRCFG *cfg = NULL;
-  IRSSAState *ssa = NULL;
-  if (!ir || !target) return;
-  if (!tcc_ir_ssa_prepare(ir, &cfg, &ssa))
-    return;
-  tcc_ir_ssa_regalloc_ssa(ir, cfg, ssa, target, spill_base);
-}
-
-void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
-                             const RegAllocTarget *target, int spill_base)
-{
-  if (!ir || !cfg || !ssa || !target) return;
-  int ra_ch;
-  TCCPassTimer ra2_pt;
-  RAPhiStats phi_stats = {0};
-
-  tcc_ir_restamp_ldouble(ir);
-
-  /* Set types from operand btypes (same as tcc_ir_live_analysis).
-   * Skip lvalue operands: when is_lval=1 the vreg holds a pointer (32-bit)
-   * and the btype describes the pointed-to value, not the pointer itself. */
   for (int i = 0; i < ir->next_instruction_index; i++) {
     IRQuadCompact *q = &ir->compact_instructions[i];
     IROperand dest = tcc_ir_op_get_dest(ir, q);
@@ -2505,6 +2494,37 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
       tcc_ir_vreg_type_set_64bit(ir, irop_get_vreg(src2));
 #endif
   }
+}
+
+void tcc_ir_ssa_regalloc(TCCIRState *ir, const RegAllocTarget *target, int spill_base)
+{
+  IRCFG *cfg = NULL;
+  IRSSAState *ssa = NULL;
+  if (!ir || !target) return;
+  if (ir->held_ssa_cfg && ir->held_ssa) {
+    cfg = ir->held_ssa_cfg;
+    ssa = ir->held_ssa;
+    ir->held_ssa_cfg = NULL;
+    ir->held_ssa = NULL;
+    tcc_free(ir->held_shuffle_key);
+    ir->held_shuffle_key = NULL;
+    ir->held_shuffle_key_n = 0;
+  } else if (!tcc_ir_ssa_prepare(ir, &cfg, &ssa)) {
+    return;
+  }
+  tcc_ir_ssa_regalloc_ssa(ir, cfg, ssa, target, spill_base);
+}
+
+void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
+                             const RegAllocTarget *target, int spill_base)
+{
+  if (!ir || !cfg || !ssa || !target) return;
+  int ra_ch;
+  TCCPassTimer ra2_pt;
+  RAPhiStats phi_stats = {0};
+
+  tcc_ir_restamp_ldouble(ir);
+  ra_stamp_vreg_types_from_operands(ir);
 
   /* Propagate types from phi nodes to their dest AND operand vregs.
    * SSA rename creates new TEMPs that may only appear with INT32 btype
@@ -2575,9 +2595,15 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
   ra_resolve_phis(ir, cfg, ssa, &phi_stats);
   tcc_ir_check_ssa(NULL);
   ra_phi_resolve_pre_ra_mode = 0;
+  if (TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:backedge_phi_hoist"))
+    ssa_deconstruct_hoist_backedge_phis(ir, 0);
   /* Both arrays were rebuilt with the old ones still in place, so on a large
    * function they landed in slow memory, and fast memory has just come free. */
   tcc_ir_settle(ir);
+  if (TCC_OPT(tcc_state, optimize) > 0) {
+    tcc_ir_compact_temps(ir);
+    tcc_ir_compact_vars(ir);
+  }
   /* The one edit that makes a phi disappear: every dump before this one can
    * have phis in it (with -dump-ir-passes=ssa_phi to see them) and no dump
    * after it can, because there is no phi left to show. */
@@ -2631,6 +2657,18 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
     ra_rebuild_cfg(ir, &cfg, ssa);
   }
   tcc_ir_dump_after_pass(ir, "ra:struct_arg_split");
+
+  if (TCC_OPT(tcc_state, optimize) >= 1) {
+    tcc_ir_opt_run_post_ssa_passes(ir);
+    tcc_ir_restamp_ldouble(ir);
+    ra_stamp_vreg_types_from_operands(ir);
+    ra_rebuild_cfg(ir, &cfg, ssa);
+    if (!tcc_ir_opt_pass_disabled("ra:known_ext")) {
+      int ke_post = tcc_ir_known_ext(ir, ssa);
+      if (ke_post)
+        tcc_ir_dump_after_pass(ir, "ra:known_ext");
+    }
+  }
 
   /* Park a global address reloaded across calls in a callee-saved register for
    * its whole live range instead of reloading it from the literal pool at each

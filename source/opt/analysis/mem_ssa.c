@@ -141,6 +141,8 @@ MemSSAState *tcc_ir_mem_ssa_build(TCCIRState *ir, IRCFG *cfg)
   }
 
   /* 2. Place MemoryPhis at the iterated dominance frontier of def-blocks. */
+  if (!cfg->df_store)
+    tcc_ir_cfg_compute_dom_frontiers(cfg);
   uint8_t *has_phi = tcc_mallocz((size_t)bbytes);
   uint8_t *in_wl = tcc_mallocz((size_t)bbytes);
   int *wl = tcc_malloc((size_t)nb * sizeof(int));

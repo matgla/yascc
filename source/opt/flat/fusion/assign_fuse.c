@@ -113,6 +113,10 @@ int tcc_ir_opt_assign_fuse(TCCIRState *ir)
       continue;
     if (asn_dest.is_lval)
       continue;
+    int32_t dst_vr = irop_get_vreg(asn_dest);
+    if (TCCIR_DECODE_VREG_TYPE(dst_vr) == TCCIR_VREG_TYPE_TEMP &&
+        !ir_opt_du_is_single_def(&du, dst_vr))
+      continue;
 
     LOG_IR_GEN("OPTIMIZE: assign_fuse def_i=%d asn_i=%d (T%d → T%d)", def_i, i,
                TCCIR_DECODE_VREG_POSITION(src_vr), TCCIR_DECODE_VREG_POSITION(irop_get_vreg(asn_dest)));

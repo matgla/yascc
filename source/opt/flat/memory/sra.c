@@ -352,7 +352,7 @@ static void sra_note_field(SraUnit *u, int off, int bytes, int is_unsigned, int 
     return;
   }
   SB(u)->acc[at] |= bytes << (is_store ? 3 : 0);
-  if (bytes < 4)
+  if (!is_store && bytes < 4)
     SB(u)->sgn[at] |= (is_unsigned ? 2 : 1) << (bytes == 1 ? 0 : 2);
   if (!is_store)
     u->nloads++;
@@ -489,7 +489,7 @@ static void sra_resolve_fields(SraUnit *u, int whole)
         sra_why(u, "narrow-sign-mix", 0);
         return;
       }
-      SB(u)->sign[at] = sg;
+      SB(u)->sign[at] = sg ? sg : 2;
       /* A narrow field's own-width store is its definition and must fit
        * (sra_store_as_def); a partial one is masked. */
       if (SB(u)->nofit[at] & w)
@@ -1742,6 +1742,13 @@ static int sra_is_copy_op(TCCIRState *ir, IRQuadCompact *q, int nvar)
     IROperand a = tcc_ir_op_get_src1(ir, q);
     return sra_var_pos(a, nvar) >= 0 && !irop_is_llocal(a);
   }
+  if (q->op == TCCIR_OP_STORE)
+  {
+    if (sra_var_def(ir, q, nvar) < 0)
+      return 0;
+    IROperand a = tcc_ir_op_get_src1(ir, q);
+    return !a.is_lval || (sra_var_pos(a, nvar) >= 0 && !irop_is_llocal(a));
+  }
   return q->op == TCCIR_OP_LEA || q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB;
 }
 
@@ -2296,7 +2303,8 @@ static int sra_objects(TCCIRState *ir)
         td = -1;
       /* What the instruction's destination holds. */
       int32_t val = SRA_NOT_ADDR, root = -1;
-      int src_var = -1; /* the VAR a followed copy reads */
+      int src_var = -1;  /* the VAR a followed copy reads */
+      int src_temp = -1; /* the TEMP a followed copy or offset reads */
       if ((vd >= 0 || td >= 0) && sra_is_copy_op(ir, q, nvar))
       {
         IROperand a = tcc_ir_op_get_src1(ir, q);
@@ -2306,7 +2314,7 @@ static int sra_objects(TCCIRState *ir)
             q->op != TCCIR_OP_SUB && q->op != TCCIR_OP_LOAD)
           base = off, broot = sra_find_unit(u, nu, off);
         else if (!a.is_lval && (at = sra_temp_pos(a, ntemp)) >= 0 && toff[at] != SRA_NO_ADDR)
-          base = toff[at], broot = troot[at];
+          base = toff[at], broot = troot[at], src_temp = at;
         else if (!a.is_lval && (at = sra_temp_pos(a, ntemp)) >= 0 && tmay[at])
           base = SRA_UNKNOWN; /* may hold an address the walk did not resolve */
         else if (!irop_is_llocal(a) && (w = sra_var_pos(a, nvar)) >= 0)
@@ -2367,7 +2375,7 @@ static int sra_objects(TCCIRState *ir)
         }
       }
       else if (td >= 0 && toff[td] == SRA_NO_ADDR && val >= SRA_FIRST_ADDR)
-        toff[td] = val, troot[td] = root, tfrom[td] = -1;
+        toff[td] = val, troot[td] = root, tfrom[td] = src_temp;
     }
     tcc_free(bs);
     tcc_free(tmay);

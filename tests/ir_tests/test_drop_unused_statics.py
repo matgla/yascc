@@ -54,11 +54,13 @@ static const struct pair dead_fwd_const = {1, 2};
 /* Live: reached from the exported function, directly or through data. */
 __attribute__((noinline)) static int live_callee(int x) { return x * 3; }
 static int live_via_table(int x) { return x - 1; }
-static int (*const live_table[])(int) = {live_via_table};
+static int live_via_table_too(int x) { return x - 2; }
+/* Indexed by a variable: a constant index folds to the function itself. */
+static int (*const live_table[])(int) = {live_via_table, live_via_table_too};
 static int live_counter = 2;
 __attribute__((used)) static int kept_by_used = 3;
 
-int exported(int x) { return live_callee(x) + live_table[0](x) + live_counter++; }
+int exported(int x) { return live_callee(x) + live_table[x & 1](x) + live_counter++; }
 """
 
 DEAD = [
@@ -74,7 +76,7 @@ DEAD = [
     "dead_libcall_wrapper",
     "dead_fwd_const",
 ]
-LIVE = ["exported", "live_callee", "live_via_table", "live_table", "live_counter", "kept_by_used"]
+LIVE = ["exported", "live_callee", "live_via_table", "live_via_table_too", "live_table", "live_counter", "kept_by_used"]
 
 
 def _defined_symbols(tmp_path, *flags):

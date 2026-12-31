@@ -603,9 +603,6 @@ typedef struct IRRegistersConfig
 
 extern const IRRegistersConfig irop_config[];
 
-/* Forward declaration for FP materialization cache */
-typedef struct TCCFPMatCache TCCFPMatCache;
-
 /* How a parameter reaches the function body (pure-forwarder detection). */
 typedef struct IRParamForm
 {
@@ -962,9 +959,9 @@ typedef struct TCCIRState
   /* ssa:loop_unroll copied loads from a const table with the IV as index:
    * the constant-index loads it left fold (ssa:unroll_cascade). */
   uint8_t unrolled_table_loads;
-
-  /* Optimization module data - opaque pointer to keep IR arch-independent */
-  TCCFPMatCache *opt_fp_mat_cache;
+  /* ssa:slot_const ran const_local_table on this function (once, before
+   * stack-deref folding turns pointer writes into direct slot stores). */
+  uint8_t clt_done;
 
   /* IROperand separate pools for cache efficiency */
   int64_t *pool_i64; /* 64-bit integer constants */
@@ -1287,9 +1284,6 @@ typedef struct TCCIRState
    * clears it after, so passes it runs share one scan per generation and
    * every other caller scans afresh. */
   uint32_t fn_features, fn_features_gen, opt_generation;
-  /* ir_opt_frame_ptr (opt_alias.h): the points-to facts, same validity rule. */
-  void *frame_ptr;
-  uint32_t frame_ptr_gen;
 
   LSLiveIntervalState ls;
 
@@ -1402,6 +1396,15 @@ typedef struct TCCIRState
   void *objsize_vreg_facts;
   int objsize_vreg_fact_count;
   int objsize_vreg_fact_capacity;
+
+  /* Live SSA form handed from tcc_ir_opt_run_function_pipeline to
+   * tcc_ir_opt_run_ssa_stage (single SSA construction per function); freed by
+   * tcc_ir_free if compilation aborts before register allocation consumes it. */
+  struct IRCFG *held_ssa_cfg;
+  struct IRSSAState *held_ssa;
+  int *held_shuffle_key;
+  int held_shuffle_key_n;
+  int held_ssa_unopt;
 } TCCIRState;
 
 #define IR_TEMP_INTERVAL_CHUNK_BITS 5
@@ -1480,9 +1483,6 @@ static inline int tcc_ir_opt_pass_disabled(const char *name)
   return 0;
 }
 #endif
-
-/* analysis/frame_ptr.c: drops the cached points-to facts (opt_alias.h). */
-void ir_opt_frame_ptr_free(TCCIRState *ir);
 
 TCCIRState *tcc_ir_allocate_block();
 

@@ -1755,5 +1755,574 @@ UT_TEST(test_load_cse_skips_subword_funcparamval)
   return 0;
 }
 
+UT_TEST(test_gload_cse_assign_symref_lval)
+{
+  setup_tcc_state();
+  ssa_ctx c = ssa_ctx_new_full(2, 6);
+  static Sym gp;
+  ssa_init_sym(&gp, 301, 0);
+
+  /* T0 <- gp***DEREF*** [ASSIGN]; CMP T0,#0; JUMPIF 4; T1 <- gp***DEREF*** [ASSIGN] */
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(0, I32), ssa_symref_lval(&c, &gp, 0, I32));
+  ssa_add_instr3(&c, TCCIR_OP_CMP, UTB_NONE, utb_temp(0, I32), utb_imm(0, I32));
+  ssa_add_instr(&c, TCCIR_OP_JUMPIF, utb_imm(4, I32), utb_imm(TOK_EQ, I32));
+  int second = ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(1, I32), ssa_symref_lval(&c, &gp, 0, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(1, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  UT_ASSERT(ssa_opt_load_cse(c.ctx) >= 1);
+  UT_ASSERT_EQ(utb_op(c.ir, second), TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ(utb_src1(c.ir, second).is_lval, 0);
+  UT_ASSERT_EQ(utb_vreg(utb_src1(c.ir, second)), VR_TMP(0));
+
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+  return 0;
+}
+
+UT_TEST(test_gstore_fwd_across_pure_call)
+{
+  setup_tcc_state();
+  ssa_ctx c = ssa_ctx_new_full(1, 8);
+  static Sym g, pure_fn;
+  ssa_init_sym(&g, 302, 0);
+  memset(&pure_fn, 0, sizeof(pure_fn));
+  pure_fn.v = tok_alloc_const("pure_helper_302");
+  pure_fn.type.t = VT_FUNC;
+  pure_fn.f.func_pure = 1;
+  uint32_t cidx = tcc_ir_pool_add_symref(c.ir, &pure_fn, 0, 0);
+  IROperand callee = irop_make_symref(0, cidx, 0, I32);
+
+  /* T0 = P0 * 3; G = T0; T2 = pure_fn(); T1 = G + 1 -> T1 = T0 + 1 (no load) */
+  ssa_add_instr3(&c, TCCIR_OP_MUL, utb_temp(0, I32), utb_param(0, I32), utb_imm(3, I32));
+  ssa_add_instr(&c, TCCIR_OP_STORE, ssa_symref_lval(&c, &g, 0, I32), utb_temp(0, I32));
+  ssa_add_instr3(&c, TCCIR_OP_FUNCCALLVAL, utb_temp(2, I32), callee,
+                 utb_imm((int32_t)TCCIR_ENCODE_CALL(0, 0), I32));
+  int add_i = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(1, I32),
+                             ssa_symref_lval(&c, &g, 0, I32), utb_imm(1, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(1, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  UT_ASSERT(ssa_opt_load_cse(c.ctx) >= 1);
+  UT_ASSERT_EQ(utb_src1(c.ir, add_i).is_lval, 0);
+  UT_ASSERT_EQ(utb_vreg(utb_src1(c.ir, add_i)), VR_TMP(0));
+
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+  return 0;
+}
+
+UT_TEST(test_copy_source_load_fwd_in_ssa)
+{
+  setup_tcc_state();
+  ssa_ctx c = ssa_ctx_new_full(1, 8);
+  static Sym g, pure_fn;
+  ssa_init_sym(&g, 303, 0);
+  memset(&pure_fn, 0, sizeof(pure_fn));
+  pure_fn.v = tok_alloc_const("pure_helper_303");
+  pure_fn.type.t = VT_FUNC;
+  pure_fn.f.func_pure = 1;
+  uint32_t cidx = tcc_ir_pool_add_symref(c.ir, &pure_fn, 0, 0);
+  IROperand callee = irop_make_symref(0, cidx, 0, I32);
+
+  /* T0 = LOAD G; StackLoc[-4] = T0; CALL pure_fn(); T1 = LOAD StackLoc[-4]; CMP T1, G***DEREF*** */
+  ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(0, I32), ssa_symref_lval(&c, &g, 0, I32));
+  ssa_add_instr(&c, TCCIR_OP_STORE, utb_stackoff(-4, 1, 0, 0, I32), utb_temp(0, I32));
+  ssa_add_instr3(&c, TCCIR_OP_FUNCCALLVOID, UTB_NONE, callee,
+                 utb_imm((int32_t)TCCIR_ENCODE_CALL(0, 0), I32));
+  int ld_local = ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(1, I32), utb_stackoff(-4, 1, 0, 0, I32));
+  int cmp_i = ssa_add_instr3(&c, TCCIR_OP_CMP, UTB_NONE, utb_temp(1, I32),
+                             ssa_symref_lval(&c, &g, 0, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(1, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  UT_ASSERT(ssa_opt_load_cse(c.ctx) >= 1);
+  /* ld_local forwarded to G and CSEd with T0 across pure_fn, and cmp_i src2 CSEd with T0! */
+  UT_ASSERT_EQ(utb_op(c.ir, ld_local), TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ(utb_vreg(utb_src1(c.ir, ld_local)), VR_TMP(0));
+  UT_ASSERT_EQ(utb_vreg(utb_src2(c.ir, cmp_i)), VR_TMP(0));
+
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+  return 0;
+}
+
+UT_TEST(test_copy_fwd_eliminates_roundtrip_copies)
+{
+  setup_tcc_state();
+  ssa_ctx c = ssa_ctx_new_full(1, 8);
+  static Sym mc;
+  memset(&mc, 0, sizeof(mc));
+  mc.v = tok_alloc_const("__aeabi_memcpy4");
+  mc.type.t = VT_FUNC;
+  uint32_t cidx = tcc_ir_pool_add_symref(c.ir, &mc, 0, 0);
+  IROperand callee = irop_make_symref(0, cidx, 0, I32);
+
+  tcc_state->ir = c.ir;
+  int off_a = tcc_ir_frame_alloc(0, 8, -4);
+  int off_b = tcc_ir_frame_alloc(off_a, 8, -4);
+  IROperand addr_a = irop_make_stackoff(-1, off_a, 0, 0, I32);
+  IROperand addr_b = irop_make_stackoff(-1, off_b, 0, 0, I32);
+
+  /* C1 (call_id 1): memcpy4(&B, &A, 8) */
+  ssa_add_instr3(&c, TCCIR_OP_FUNCPARAMVAL, UTB_NONE, addr_b,
+                 utb_imm((int32_t)TCCIR_ENCODE_PARAM(1, 0), I32));
+  ssa_add_instr3(&c, TCCIR_OP_FUNCPARAMVAL, UTB_NONE, addr_a,
+                 utb_imm((int32_t)TCCIR_ENCODE_PARAM(1, 1), I32));
+  ssa_add_instr3(&c, TCCIR_OP_FUNCPARAMVAL, UTB_NONE, utb_imm(8, I32),
+                 utb_imm((int32_t)TCCIR_ENCODE_PARAM(1, 2), I32));
+  int c1 = ssa_add_instr3(&c, TCCIR_OP_FUNCCALLVOID, UTB_NONE, callee,
+                          utb_imm((int32_t)TCCIR_ENCODE_CALL(1, 3), I32));
+
+  /* C2 (call_id 2): memcpy4(&A, &B, 8) */
+  ssa_add_instr3(&c, TCCIR_OP_FUNCPARAMVAL, UTB_NONE, addr_a,
+                 utb_imm((int32_t)TCCIR_ENCODE_PARAM(2, 0), I32));
+  ssa_add_instr3(&c, TCCIR_OP_FUNCPARAMVAL, UTB_NONE, addr_b,
+                 utb_imm((int32_t)TCCIR_ENCODE_PARAM(2, 1), I32));
+  ssa_add_instr3(&c, TCCIR_OP_FUNCPARAMVAL, UTB_NONE, utb_imm(8, I32),
+                 utb_imm((int32_t)TCCIR_ENCODE_PARAM(2, 2), I32));
+  int c2 = ssa_add_instr3(&c, TCCIR_OP_FUNCCALLVOID, UTB_NONE, callee,
+                          utb_imm((int32_t)TCCIR_ENCODE_CALL(2, 3), I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(0, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  UT_ASSERT(ssa_opt_copy_fwd(c.ctx) >= 2);
+  UT_ASSERT_EQ(utb_op(c.ir, c1), TCCIR_OP_NOP);
+  UT_ASSERT_EQ(utb_op(c.ir, c2), TCCIR_OP_NOP);
+
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+  return 0;
+}
+
+UT_TEST(test_slot_const_forwards_addrof_param_store)
+{
+  setup_tcc_state();
+  ssa_ctx c = ssa_ctx_new_full(1, 6);
+  c.ir->next_parameter = 1;
+  c.ir->parameters_live_intervals[0].addrtaken = 1;
+
+  IROperand addr_p0 = utb_stackoff(0, /*is_lval*/ 0, /*is_llocal*/ 0, /*is_param*/ 1, I32);
+  irop_set_vreg(&addr_p0, irop_get_vreg(utb_param(0, I32)));
+
+  /* T0 = &P0; *T0 = 42; return P0 -> return 42, then DCE drops &P0 + *T0 */
+  int lea_i = ssa_add_instr(&c, TCCIR_OP_LEA, utb_temp(0, I32), addr_p0);
+  int st_i = ssa_add_instr(&c, TCCIR_OP_STORE, utb_lval(utb_temp(0, I32)), utb_imm(42, I32));
+  int ret_i = ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_param(0, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  int sc_ch = ssa_opt_slot_const(c.ctx);
+  int ret_is_imm = irop_is_immediate(utb_src1(c.ir, ret_i));
+  int ret_imm = ret_is_imm ? (int)irop_get_imm64_ex(c.ir, utb_src1(c.ir, ret_i)) : -1;
+  int dce_ch = ssa_opt_dce(c.ctx);
+  TccIrOp op_lea = utb_op(c.ir, lea_i);
+  TccIrOp op_st = utb_op(c.ir, st_i);
+  int at_after = c.ir->parameters_live_intervals[0].addrtaken;
+
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+
+  UT_ASSERT(sc_ch >= 1);
+  UT_ASSERT(ret_is_imm);
+  UT_ASSERT_EQ(ret_imm, 42);
+  UT_ASSERT(dce_ch >= 2);
+  UT_ASSERT_EQ(op_lea, TCCIR_OP_NOP);
+  UT_ASSERT_EQ(op_st, TCCIR_OP_NOP);
+  UT_ASSERT_EQ(at_after, 0);
+  return 0;
+}
+
+UT_TEST(test_copy_source_load_fwd_preserves_ldouble_flags)
+{
+  setup_tcc_state();
+  ssa_ctx c = ssa_ctx_new_full(1, 6);
+  static Sym g, mc;
+  ssa_init_sym(&g, 306, 0);
+  memset(&mc, 0, sizeof(mc));
+  mc.v = tok_alloc_const("memcpy");
+  mc.type.t = VT_FUNC;
+  uint32_t cidx = tcc_ir_pool_add_symref(c.ir, &mc, 0, 0);
+  IROperand callee = irop_make_symref(0, cidx, 0, I32);
+
+  /* memcpy(&StackLoc[-24], &G, 20); FCMP StackLoc[-24]:ld, G***DEREF***:ld */
+  IROperand dst_ptr = irop_make_stackoff(-1, -24, 0, 0, I32);
+  uint32_t gptr_idx = tcc_ir_pool_add_symref(c.ir, &g, 0, 0);
+  IROperand src_ptr = irop_make_symref(-1, gptr_idx, 0, I32);
+  ssa_add_instr3(&c, TCCIR_OP_FUNCPARAMVAL, UTB_NONE, dst_ptr,
+                 utb_imm((int32_t)TCCIR_ENCODE_PARAM(1, 0), I32));
+  ssa_add_instr3(&c, TCCIR_OP_FUNCPARAMVAL, UTB_NONE, src_ptr,
+                 utb_imm((int32_t)TCCIR_ENCODE_PARAM(1, 1), I32));
+  ssa_add_instr3(&c, TCCIR_OP_FUNCPARAMVAL, UTB_NONE, utb_imm(20, I32),
+                 utb_imm((int32_t)TCCIR_ENCODE_PARAM(1, 2), I32));
+  ssa_add_instr3(&c, TCCIR_OP_FUNCCALLVOID, UTB_NONE, callee,
+                 utb_imm((int32_t)TCCIR_ENCODE_CALL(1, 3), I32));
+
+  IROperand loc_ld = irop_make_stackoff(-1, -24, 1, 0, IROP_BTYPE_FLOAT64);
+  loc_ld.is_complex = 1;
+  irop_set_ldouble_kind(&loc_ld, 1);
+  loc_ld.aux |= IROP_AUX_NONVOLATILE;
+  IROperand glb_ld = ssa_symref_lval(&c, &g, 0, IROP_BTYPE_FLOAT64);
+  glb_ld.is_complex = 1;
+  irop_set_ldouble_kind(&glb_ld, 1);
+  glb_ld.aux |= IROP_AUX_NONVOLATILE;
+
+  int fcmp_i = ssa_add_instr3(&c, TCCIR_OP_FCMP, UTB_NONE, loc_ld, glb_ld);
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(0, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  UT_ASSERT(ssa_opt_load_cse(c.ctx) >= 1);
+  IROperand rew = utb_src1(c.ir, fcmp_i);
+  UT_ASSERT(irop_is_sym(rew) && rew.is_lval);
+  UT_ASSERT_EQ(rew.is_complex, 1);
+  UT_ASSERT_EQ(irop_ldouble_kind(rew), irop_ldouble_kind(loc_ld));
+
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+  return 0;
+}
+
+UT_TEST(test_slot_const_partial_store_fold)
+{
+  setup_tcc_state();
+  tcc_state->opt_redundant_store = 1;
+  ssa_ctx c = ssa_ctx_new(1, 2);
+  int s_word = ssa_add_instr(&c, TCCIR_OP_STORE,
+                             utb_stackoff(-16, 1, 0, 0, I32),
+                             utb_imm(0, I32));
+  int s_b0 = ssa_add_instr(&c, TCCIR_OP_STORE,
+                           utb_stackoff(-16, 1, 0, 0, I8),
+                           utb_imm(2, I8));
+  int s_b1 = ssa_add_instr(&c, TCCIR_OP_STORE,
+                           utb_stackoff(-15, 1, 0, 0, I8),
+                           utb_imm(0x20, I8));
+  int ld = ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(0, I32),
+                         utb_stackoff(-16, 1, 0, 0, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(0, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_slot_const(c.ctx);
+  int op_b0 = utb_op(c.ir, s_b0);
+  int op_b1 = utb_op(c.ir, s_b1);
+  int word_imm = (int)irop_get_imm64_ex(c.ir, utb_src1(c.ir, s_word));
+  int op_ld = utb_op(c.ir, ld);
+  int ld_imm = (int)irop_get_imm64_ex(c.ir, utb_src1(c.ir, ld));
+
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+
+  UT_ASSERT(changed >= 2);
+  UT_ASSERT_EQ(op_b0, TCCIR_OP_NOP);
+  UT_ASSERT_EQ(op_b1, TCCIR_OP_NOP);
+  UT_ASSERT_EQ(word_imm, 0x2002);
+  UT_ASSERT_EQ(op_ld, TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ(ld_imm, 0x2002);
+  return 0;
+}
+
+/* After ssa:early_unroll appends unrolled iteration blocks at the end of
+ * compact_instructions, fresh SSA address/index TEMPs have positions above
+ * ir->next_temporary_variable, w->instr can exceed the reader's index i while
+ * dominating i in the CFG (B0 -> B2 -> B1), and LOAD_INDEXED may hold a
+ * single-def constant TEMP index before cprop runs. */
+UT_TEST(test_slot_const_unrolled_fresh_ssa_temps_and_const_temp_index)
+{
+  setup_tcc_state();
+  ssa_ctx c = ssa_ctx_new_full(4, 10);
+  c.ir->next_parameter = 1;
+  tcc_state->ir = c.ir;
+  int off_t = tcc_ir_frame_alloc(0, 8, -4);
+  IROperand addr_t = irop_make_stackoff(-1, off_t, 0, 0, I32);
+
+  /* B0: t[0] = 77; jump to appended unrolled block B2. */
+  ssa_add_instr(&c, TCCIR_OP_STORE, irop_make_stackoff(-1, off_t, 1, 0, I32),
+                utb_imm(77, I32));
+  int b0_jmp = ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(0, I32), UTB_NONE);
+
+  /* B1 (reader block, lower linear indices than B2):
+   * T3 = #1; T4 = LOAD_INDEXED(addr_t, T3, scale=2); return T4. */
+  int b1_start = c.num_instrs;
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(3, I32), utb_imm(1, I32));
+  int ld_idx = ssa_add_instr4(&c, TCCIR_OP_LOAD_INDEXED, utb_temp(4, I32),
+                              addr_t, utb_temp(3, I32), utb_imm(2, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(4, I32));
+
+  /* B2 (appended unrolled copy, higher linear indices than B1):
+   * T6 = addr_t + #4 (fresh SSA temp >= ir->next_temporary_variable);
+   * *T6 = P0; jump back to B1. */
+  int b2_start = c.num_instrs;
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(6, I32), addr_t, utb_imm(4, I32));
+  ssa_add_instr(&c, TCCIR_OP_STORE, utb_lval(utb_temp(6, I32)), utb_param(0, I32));
+  ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(b1_start, I32), UTB_NONE);
+
+  tcc_ir_set_dest(c.ir, b0_jmp, utb_imm(b2_start, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  c.ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, 8);
+  /* Simulate cfg_edit allocating T3..T6 without bumping ir->next_temporary_variable. */
+  c.ir->next_temporary_variable = 2;
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_slot_const(c.ctx);
+  TccIrOp op_after = utb_op(c.ir, ld_idx);
+  int32_t vr_after = utb_vreg(utb_src1(c.ir, ld_idx));
+
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+
+  UT_ASSERT(changed >= 1);
+  UT_ASSERT_EQ(op_after, TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ(vr_after, utb_vreg(utb_param(0, I32)));
+  return 0;
+}
+
+/* After sra scalarizes a whole struct copy into 32-bit word loads (`ldr r2, [p, #0]`),
+ * a subsequent narrow 8/16-bit read inside the same 32-bit word (`ldrh [p, #2]`,
+ * `ldrb [g + 1]`) forwards via UBFX/SBFX from the already-loaded word temp. */
+UT_TEST(test_load_cse_narrow_load_from_earlier_word_load)
+{
+  setup_tcc_state();
+  ssa_ctx c = ssa_ctx_new_full(1, 8);
+  c.ir->next_parameter = 1;
+  static Sym g;
+  ssa_init_sym(&g, 199, VT_STATIC);
+
+  /* 1. Pointer deref: T0 = LOAD *(P0 + 0) [I32]; T1 = P0 + #2; T2 = LOAD *T1 [U16] */
+  IROperand p0_deref = utb_lval(utb_param(0, I32));
+  ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(0, I32), p0_deref);
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(1, I32), utb_param(0, I32), utb_imm(2, I32));
+  IROperand t1_u16 = utb_unsigned(utb_lval(utb_temp(1, IROP_BTYPE_INT16)));
+  int ld_ptr_u16 = ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(2, I32), t1_u16);
+
+  /* 2. Global symref: T3 = LOAD g+0 [I32]; T4 = LOAD g+1 [S8] */
+  ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(3, I32), ssa_symref_lval(&c, &g, 0, I32));
+  int ld_g_s8 = ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(4, I32), ssa_symref_lval(&c, &g, 1, I8));
+
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(5, I32), utb_temp(2, I32), utb_temp(4, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(5, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_load_cse(c.ctx);
+  TccIrOp op_u16 = utb_op(c.ir, ld_ptr_u16);
+  int32_t arg_u16 = (int32_t)tcc_ir_op_src2_imm(c.ir, &c.ir->compact_instructions[ld_ptr_u16]);
+  TccIrOp op_s8 = utb_op(c.ir, ld_g_s8);
+  int32_t arg_s8 = (int32_t)tcc_ir_op_src2_imm(c.ir, &c.ir->compact_instructions[ld_g_s8]);
+
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+
+  UT_ASSERT(changed >= 2);
+  UT_ASSERT_EQ(op_u16, TCCIR_OP_UBFX);
+  UT_ASSERT_EQ(arg_u16, 16 | (16 << 5));
+  UT_ASSERT_EQ(op_s8, TCCIR_OP_SBFX);
+  UT_ASSERT_EQ(arg_s8, 8 | (8 << 5));
+  return 0;
+}
+
+/* When block_copy_init runs pre-SSA, a constant local array/struct initializer
+ * arrives in SSA as `BLOCK_COPY StackLoc[off], .rodata_img, size`; ssa:slot_const
+ * folds constant-offset reads out of the read-only image bytes. */
+UT_TEST(test_slot_const_reads_rodata_block_copy_image)
+{
+  setup_tcc_state();
+  ssa_ctx c = ssa_ctx_new_full(1, 6);
+  tcc_state->ir = c.ir;
+  int off_t = tcc_ir_frame_alloc(0, 16, -4);
+
+  static ElfSym esyms[2];
+  static Section symsec, rosec;
+  static Section *secs[2];
+  uint32_t words[4] = {0x11111111u, 0x22222222u, 0x12345678u, 0x44444444u};
+  memset(esyms, 0, sizeof(esyms));
+  memset(&symsec, 0, sizeof(symsec));
+  memset(&rosec, 0, sizeof(rosec));
+  symsec.data = (unsigned char *)esyms;
+  symsec.data_offset = sizeof(esyms);
+  rosec.sh_type = SHT_PROGBITS;
+  rosec.sh_flags = SHF_ALLOC;
+  rosec.data = (unsigned char *)words;
+  rosec.data_offset = sizeof(words);
+  secs[0] = NULL;
+  secs[1] = &rosec;
+  symtab_section = &symsec;
+  tcc_state->sections = secs;
+  tcc_state->nb_sections = 2;
+  esyms[1].st_shndx = 1;
+  esyms[1].st_value = 0;
+  esyms[1].st_info = ELFW(ST_INFO)(STB_LOCAL, STT_OBJECT);
+
+  static Sym img_sym;
+  memset(&img_sym, 0, sizeof(img_sym));
+  img_sym.v = 200;
+  img_sym.c = 1;
+  img_sym.type.t = VT_PTR | VT_CONST | VT_CONSTANT;
+
+  uint32_t sidx = tcc_ir_pool_add_symref(c.ir, &img_sym, 0, 0);
+  IROperand bc_dst = irop_make_stackoff(-1, off_t, 1, 0, I32);
+  IROperand bc_src = irop_make_symref(-1, sidx, 0, I32);
+  ssa_add_instr3(&c, TCCIR_OP_BLOCK_COPY, bc_dst, bc_src, utb_imm(16, I32));
+
+  int ld_w2 = ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(0, I32),
+                            irop_make_stackoff(-1, off_t + 8, 1, 0, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(0, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_slot_const(c.ctx);
+  TccIrOp op_after = utb_op(c.ir, ld_w2);
+  int32_t imm_after = (int32_t)irop_get_imm64_ex(c.ir, utb_src1(c.ir, ld_w2));
+
+  tcc_state->sections = NULL;
+  tcc_state->nb_sections = 0;
+  symtab_section = NULL;
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+
+  UT_ASSERT(changed >= 1);
+  UT_ASSERT_EQ(op_after, TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ(imm_after, 0x12345678);
+  return 0;
+}
+
+/* When block_copy_init has already folded a constant local array initializer
+ * into `BLOCK_COPY StackLoc[off], .rodata_img, size` pre-SSA and the array is
+ * indexed by a runtime index (`m64[i]`), const_local_table_ssa redirects the
+ * frame address TEMP to `.rodata_img` and NOPs out the BLOCK_COPY. */
+UT_TEST(test_const_local_table_ssa_redirects_bci_block_copy_to_rodata)
+{
+  setup_tcc_state();
+  tcc_state->opt_const_prop = 1;
+  ssa_ctx c = ssa_ctx_new_full(1, 6);
+  c.ir->next_parameter = 1;
+  tcc_state->ir = c.ir;
+  int off_t = tcc_ir_frame_alloc(0, 16, -4);
+
+  static ElfSym esyms[2];
+  static Section symsec, rosec;
+  static Section *secs[2];
+  uint32_t words[4] = {10u, 20u, 30u, 40u};
+  memset(esyms, 0, sizeof(esyms));
+  memset(&symsec, 0, sizeof(symsec));
+  memset(&rosec, 0, sizeof(rosec));
+  symsec.data = (unsigned char *)esyms;
+  symsec.data_offset = sizeof(esyms);
+  rosec.sh_type = SHT_PROGBITS;
+  rosec.sh_flags = SHF_ALLOC;
+  rosec.data = (unsigned char *)words;
+  rosec.data_offset = sizeof(words);
+  secs[0] = NULL;
+  secs[1] = &rosec;
+  symtab_section = &symsec;
+  tcc_state->sections = secs;
+  tcc_state->nb_sections = 2;
+  esyms[1].st_shndx = 1;
+  esyms[1].st_value = 0;
+  esyms[1].st_info = ELFW(ST_INFO)(STB_LOCAL, STT_OBJECT);
+
+  static Sym img_sym;
+  memset(&img_sym, 0, sizeof(img_sym));
+  img_sym.v = 201;
+  img_sym.c = 1;
+  img_sym.type.t = VT_PTR | VT_CONST | VT_CONSTANT;
+
+  uint32_t sidx = tcc_ir_pool_add_symref(c.ir, &img_sym, 0, 0);
+  IROperand bc_dst = irop_make_stackoff(-1, off_t, 1, 0, I32);
+  IROperand bc_src = irop_make_symref(-1, sidx, 0, I32);
+  int bc_i = ssa_add_instr3(&c, TCCIR_OP_BLOCK_COPY, bc_dst, bc_src, utb_imm(16, I32));
+  int lea_i = ssa_add_instr(&c, TCCIR_OP_LEA, utb_temp(0, I32),
+                            irop_make_stackoff(-1, off_t, 0, 0, I32));
+  ssa_add_instr4(&c, TCCIR_OP_LOAD_INDEXED, utb_temp(1, I32),
+                 utb_temp(0, I32), utb_param(0, I32), utb_imm(2, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(1, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_slot_const(c.ctx);
+  TccIrOp bc_op = utb_op(c.ir, bc_i);
+  TccIrOp lea_op = utb_op(c.ir, lea_i);
+  int lea_tag = irop_get_tag(utb_src1(c.ir, lea_i));
+
+  tcc_state->sections = NULL;
+  tcc_state->nb_sections = 0;
+  symtab_section = NULL;
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+
+  UT_ASSERT(changed >= 1);
+  UT_ASSERT_EQ(bc_op, TCCIR_OP_NOP);
+  UT_ASSERT_EQ(lea_op, TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ(lea_tag, IROP_TAG_SYMREF);
+  return 0;
+}
+
+/* After sret_nrvo rewrites a zero-filled error union return into `*P0` before
+ * early SSA (leaving zero StackLoc operands in the function), ssa:slot_const
+ * folds `*(P0 + 16) = #111 (INT16)` into the earlier `*(P0 + 16) = #0 (INT32)`
+ * store across disjoint `*(P0 + 20) = #0` and `STORE_INDEXED` writes. */
+UT_TEST(test_slot_const_partial_pointer_store_fold)
+{
+  setup_tcc_state();
+  tcc_state->opt_redundant_store = 1;
+  ssa_ctx c = ssa_ctx_new_full(1, 6);
+  c.ir->next_parameter = 1;
+
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(0, I32), utb_param(0, I32), utb_imm(16, I32));
+  int st_w = ssa_add_instr(&c, TCCIR_OP_STORE, utb_lval(utb_temp(0, I32)), utb_imm(0, I32));
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(1, I32), utb_param(0, I32), utb_imm(20, I32));
+  ssa_add_instr(&c, TCCIR_OP_STORE, utb_lval(utb_temp(1, I32)), utb_imm(0, I32));
+  ssa_add_instr4(&c, TCCIR_OP_STORE_INDEXED, utb_param(0, I32), utb_imm(99, I32),
+                 utb_imm(0, I32), utb_imm(0, I32));
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(2, I32), utb_param(0, I32), utb_imm(16, I32));
+  int st_h = ssa_add_instr(&c, TCCIR_OP_STORE, utb_lval(utb_temp(2, IROP_BTYPE_INT16)),
+                           utb_imm(111, IROP_BTYPE_INT16));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVOID, UTB_NONE, UTB_NONE);
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  int changed = ssa_opt_slot_const(c.ctx);
+  TccIrOp op_w = utb_op(c.ir, st_w);
+  int32_t imm_w = (int32_t)tcc_ir_op_src1_imm(c.ir, &c.ir->compact_instructions[st_w]);
+  TccIrOp op_h = utb_op(c.ir, st_h);
+
+  ssa_ctx_free(&c);
+  teardown_tcc_state();
+
+  UT_ASSERT(changed >= 1);
+  UT_ASSERT_EQ(op_w, TCCIR_OP_STORE);
+  UT_ASSERT_EQ(imm_w, 111);
+  UT_ASSERT_EQ(op_h, TCCIR_OP_NOP);
+  return 0;
+}
+
 UT_COVERS("ssa:cmp_loads");
 UT_COVERS("ssa:load_cse");

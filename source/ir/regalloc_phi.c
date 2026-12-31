@@ -2505,534 +2505,432 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
   tcc_ir_cfg_free(cfg);
 }
 
-static int ssa_dc_instr_refs_vreg(TCCIRState *ir, const IRQuadCompact *q, int32_t vr)
+static int ssa_dc_instr_reads_vreg(TCCIRState *ir, IRQuadCompact *q, int32_t vr)
 {
-  if (irop_config[q->op].has_dest && irop_get_vreg(tcc_ir_op_get_dest(ir, q)) == vr)
+  if (irop_config[q->op].has_src1 && tcc_ir_op_src1_vreg(ir, q) == vr)
     return 1;
-  if (irop_config[q->op].has_src1 && irop_get_vreg(tcc_ir_op_get_src1(ir, q)) == vr)
+  if (irop_config[q->op].has_src2 && tcc_ir_op_src2_vreg(ir, q) == vr)
     return 1;
-  if (irop_config[q->op].has_src2 && irop_get_vreg(tcc_ir_op_get_src2(ir, q)) == vr)
+  if (tcc_ir_op_is_mac(q->op) && tcc_ir_op_accum_vreg(ir, q) == vr)
     return 1;
-  if (tcc_ir_op_is_mac(q->op) && irop_get_vreg(tcc_ir_op_get_accum(ir, q)) == vr)
-    return 1;
-  return 0;
+  return irop_config[q->op].has_dest && tcc_ir_op_dest_vreg(ir, q) == vr &&
+         (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC ||
+          !irop_dest_defines_vreg(tcc_ir_op_get_dest(ir, q)));
 }
 
-static int ssa_dc_op_plain_dest(TccIrOp op)
+static int ssa_dc_value_read_from(TCCIRState *ir, int from, int32_t vr)
 {
-  switch (op) {
-  case TCCIR_OP_NOP:
-  case TCCIR_OP_STORE:
-  case TCCIR_OP_STORE_INDEXED:
-  case TCCIR_OP_STORE_POSTINC:
-  case TCCIR_OP_LOAD_POSTINC:
-  case TCCIR_OP_FUNCPARAMVAL:
-  case TCCIR_OP_FUNCPARAMVOID:
-  case TCCIR_OP_FUNCCALLVAL:
-  case TCCIR_OP_FUNCCALLVOID:
-  case TCCIR_OP_CMP:
-  case TCCIR_OP_TEST_ZERO:
-  case TCCIR_OP_JUMP:
-  case TCCIR_OP_JUMPIF:
-  case TCCIR_OP_IJUMP:
-  case TCCIR_OP_SWITCH_TABLE:
-  case TCCIR_OP_RETURNVOID:
-  case TCCIR_OP_RETURNVALUE:
-  case TCCIR_OP_VLA_ALLOC:
-  case TCCIR_OP_VLA_SP_SAVE:
-  case TCCIR_OP_VLA_SP_RESTORE:
-  case TCCIR_OP_BLOCK_COPY:
-  case TCCIR_OP_PREFETCH:
-  case TCCIR_OP_INLINE_ASM:
-  case TCCIR_OP_SETJMP:
-  case TCCIR_OP_NL_SETJMP:
-    return 0;
-  default:
-    return !ir_op_has(op, IR_HZ_UPDATES_SRC);
+  const int n = ir->next_instruction_index;
+  uint8_t *seen = tcc_mallocz(n);
+  int *work = tcc_malloc(sizeof(int) * n);
+  int nwork = 0, found = 0;
+
+  if (from >= 0 && from < n)
+    seen[from] = 1, work[nwork++] = from;
+  while (nwork && !found) {
+    const int k = work[--nwork];
+    IRQuadCompact *q = &ir->compact_instructions[k];
+    int next[2], nnext = 0;
+    if (q->op == TCCIR_OP_JUMP)
+      next[nnext++] = (int)tcc_ir_op_dest_imm32(ir, q);
+    else if (q->op == TCCIR_OP_JUMPIF) {
+      next[nnext++] = (int)tcc_ir_op_dest_imm32(ir, q);
+      next[nnext++] = k + 1;
+    } else {
+      if (q->op != TCCIR_OP_NOP && ssa_dc_instr_reads_vreg(ir, q, vr)) {
+        found = 1;
+        break;
+      }
+      if (q->op == TCCIR_OP_RETURNVALUE || q->op == TCCIR_OP_RETURNVOID || q->op == TCCIR_OP_TRAP)
+        continue;
+      if (q->op == TCCIR_OP_SWITCH_LOAD || ir_op_has(q->op, IROP_ENDS_BLOCK)) {
+        found = 1;
+        break;
+      }
+      if (q->op != TCCIR_OP_NOP && irop_config[q->op].has_dest &&
+          irop_dest_defines_vreg(tcc_ir_op_get_dest(ir, q)) && tcc_ir_op_dest_vreg(ir, q) == vr)
+        continue;
+      next[nnext++] = k + 1;
+    }
+    for (int s = 0; s < nnext; s++)
+      if (next[s] >= 0 && next[s] < n && !seen[next[s]])
+        seen[next[s]] = 1, work[nwork++] = next[s];
   }
+  tcc_free(work);
+  tcc_free(seen);
+  return found;
 }
 
-/* Collapse pre-RA deconstruction glue (`T_k <-- #imm; V <-- T_k` and
- * `T_k <-- x op y; ... V <-- T_k`) so downstream flat loop passes still see
- * `V <-- #imm` initializers and `V <-- V + c` induction steps directly. */
-static void ssa_deconstruct_coalesce_copies(TCCIRState *ir)
+/* Hoist back-edge phi-copy ASSIGNs above `CMP; JUMPIF exit` and fold
+ * `JUMPIF exit + JUMP body` into `JUMPIF !cond -> body` before copy coalescing
+ * runs, so `T_next = V + 1; V = T_next; CMP V, #N; JUMPIF < body` coalesces
+ * directly into `V = V + 1; CMP V, #N; JUMPIF < body`. */
+void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
 {
-  int n = ir ? ir->next_instruction_index : 0;
-  int ntmp = ir ? ir->next_temporary_variable : 0;
-  if (n < 2 || ntmp <= 0)
+  int n = ir->next_instruction_index;
+  if (n < 4 || ir->func_has_asm_goto)
     return;
 
-  int *def_idx = tcc_malloc(sizeof(int) * (size_t)ntmp);
-  int *def_cnt = tcc_malloc(sizeof(int) * (size_t)ntmp);
-  int *use_cnt = tcc_malloc(sizeof(int) * (size_t)ntmp);
+  for (int i = 1; i < n - 2; i++) {
+    IRQuadCompact *cmp_q = &ir->compact_instructions[i - 1];
+    IRQuadCompact *jif = &ir->compact_instructions[i];
+    if ((cmp_q->op != TCCIR_OP_CMP && cmp_q->op != TCCIR_OP_TEST_ZERO) ||
+        jif->op != TCCIR_OP_JUMPIF || jif->is_jump_target)
+      continue;
 
-  for (int round = 0; round < 4; round++) {
-    int changed = 0;
-    for (int t = 0; t < ntmp; t++) {
-      def_idx[t] = -1;
-      def_cnt[t] = 0;
-      use_cnt[t] = 0;
+    IROperand cs1 = tcc_ir_op_get_src1(ir, cmp_q);
+    if (!(irop_is_vreg_value(cs1) || irop_is_immediate(cs1)))
+      continue;
+    IROperand cs2 = IROP_NONE;
+    if (irop_config[cmp_q->op].has_src2) {
+      cs2 = tcc_ir_op_get_src2(ir, cmp_q);
+      if (!(irop_is_vreg_value(cs2) || irop_is_immediate(cs2)))
+        continue;
     }
 
-    for (int i = 0; i < n; i++) {
-      const IRQuadCompact *q = &ir->compact_instructions[i];
-      if (q->op == TCCIR_OP_NOP)
-        continue;
-      if (irop_config[q->op].has_dest) {
-        IROperand d = tcc_ir_op_get_dest(ir, q);
-        int32_t dvr = irop_get_vreg(d);
-        if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP) {
-          int pos = TCCIR_DECODE_VREG_POSITION(dvr);
-          if (pos >= 0 && pos < ntmp) {
-            if (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC ||
-                d.is_lval) {
-              use_cnt[pos]++;
-            } else {
-              def_idx[pos] = i;
-              def_cnt[pos]++;
+    int exit_target = (int)tcc_ir_op_dest_imm32(ir, jif);
+    int cond = (int)tcc_ir_op_get_src1(ir, jif).u.imm32;
+    int inv_cond = ra_invert_cond(cond);
+    if (exit_target <= i || inv_cond < 0 || inv_cond == cond)
+      continue;
+
+    int num_assigns = 0;
+    for (int j = i + 1; j < n && num_assigns <= 16; j++) {
+      if (ir->compact_instructions[j].op == TCCIR_OP_ASSIGN)
+        num_assigns++;
+      else
+        break;
+    }
+    if (num_assigns == 0 || num_assigns > 16)
+      continue;
+
+    int jump_idx = i + 1 + num_assigns;
+    if (jump_idx >= n)
+      continue;
+    IRQuadCompact *jmp = &ir->compact_instructions[jump_idx];
+    if (jmp->op != TCCIR_OP_JUMP || jmp->is_jump_target)
+      continue;
+
+    int body_target = (int)tcc_ir_op_dest_imm32(ir, jmp);
+    if (body_target < 0 || body_target >= i - 1 || exit_target <= jump_idx || exit_target > n)
+      continue;
+
+    int fallthrough = 1;
+    for (int k = jump_idx + 1; k < exit_target; k++) {
+      if (ir->compact_instructions[k].op != TCCIR_OP_NOP) {
+        fallthrough = 0;
+        break;
+      }
+    }
+    if (!fallthrough)
+      continue;
+
+    int32_t cmp_vr1 = irop_is_vreg_value(cs1) ? irop_get_vreg(cs1) : -1;
+    int32_t cmp_vr2 = (irop_config[cmp_q->op].has_src2 && irop_is_vreg_value(cs2)) ? irop_get_vreg(cs2) : -1;
+    int safe = 1;
+    int hoist_exit_save = 0;
+    int exit_assign = exit_target;
+    while (exit_assign < n && ir->compact_instructions[exit_assign].op == TCCIR_OP_NOP &&
+           (exit_assign == exit_target || !ir->compact_instructions[exit_assign].is_jump_target))
+      exit_assign++;
+    int32_t dsts[16], srcs[16];
+    for (int j = 0; j < num_assigns && safe; j++) {
+      IRQuadCompact *aq = &ir->compact_instructions[i + 1 + j];
+      if (aq->is_jump_target) {
+        safe = 0;
+        break;
+      }
+      IROperand ad = tcc_ir_op_get_dest(ir, aq);
+      IROperand as = tcc_ir_op_get_src1(ir, aq);
+      if (!irop_dest_defines_vreg(ad) || !(irop_is_vreg_value(as) || irop_is_immediate(as))) {
+        safe = 0;
+        break;
+      }
+      int32_t dvr = irop_get_vreg(ad);
+      int32_t svr = irop_is_vreg_value(as) ? irop_get_vreg(as) : -1;
+      IRLiveInterval *dli = (dvr >= 0 && tcc_ir_vreg_is_valid(ir, dvr)) ? tcc_ir_vreg_live_interval(ir, dvr) : NULL;
+      if (dvr < 0 || dvr == cmp_vr1 || dvr == cmp_vr2 ||
+          tcc_ir_vreg_flag_addrtaken_get(ir, dvr) ||
+          (dli && dli->is_volatile)) {
+        safe = 0;
+        break;
+      }
+      if (exit_target < n && ssa_dc_value_read_from(ir, exit_target, dvr)) {
+        int can_save_exit = 0;
+        if (num_assigns == 1 && exit_assign < n && ir->compact_instructions[exit_assign].op == TCCIR_OP_ASSIGN) {
+          IRQuadCompact *eq0 = &ir->compact_instructions[exit_assign];
+          IROperand ed0 = tcc_ir_op_get_dest(ir, eq0);
+          IROperand es0 = tcc_ir_op_get_src1(ir, eq0);
+          int32_t evr = irop_dest_defines_vreg(ed0) ? irop_get_vreg(ed0) : -1;
+          IRLiveInterval *eli = (evr >= 0 && tcc_ir_vreg_is_valid(ir, evr)) ? tcc_ir_vreg_live_interval(ir, evr) : NULL;
+          if (evr >= 0 && irop_get_tag(ed0) == IROP_TAG_VREG && !ed0.is_lval &&
+              irop_is_vreg_value(es0) && irop_get_vreg(es0) == dvr &&
+              evr != dvr && evr != svr && evr != cmp_vr1 && evr != cmp_vr2 &&
+              !tcc_ir_vreg_flag_addrtaken_get(ir, evr) && !(eli && eli->is_volatile) &&
+              !ssa_dc_value_read_from(ir, exit_assign + 1, dvr) &&
+              !ssa_dc_value_read_from(ir, body_target, evr)) {
+            int other_exit_pred = 0;
+            for (int k = 0; k < n && !other_exit_pred; k++) {
+              if (k == i)
+                continue;
+              IRQuadCompact *kq = &ir->compact_instructions[k];
+              if (kq->op == TCCIR_OP_IJUMP)
+                other_exit_pred = 1;
+              else if ((kq->op == TCCIR_OP_JUMP || kq->op == TCCIR_OP_JUMPIF) &&
+                       (int)tcc_ir_op_dest_imm32(ir, kq) > jump_idx &&
+                       (int)tcc_ir_op_dest_imm32(ir, kq) <= exit_assign)
+                other_exit_pred = 1;
+            }
+            for (int t = 0; t < ir->num_switch_tables && !other_exit_pred; t++) {
+              TCCIRSwitchTable *tbl = &ir->switch_tables[t];
+              if (tbl->default_target > jump_idx && tbl->default_target <= exit_assign)
+                other_exit_pred = 1;
+              for (int se = 0; se < tbl->num_entries && !other_exit_pred; se++)
+                if (tbl->targets[se] > jump_idx && tbl->targets[se] <= exit_assign)
+                  other_exit_pred = 1;
+            }
+            if (!other_exit_pred)
+              can_save_exit = 1;
+          }
+        }
+        if (!can_save_exit) {
+          safe = 0;
+          break;
+        }
+        hoist_exit_save = 1;
+      }
+      dsts[j] = dvr;
+      srcs[j] = svr;
+    }
+    if (!safe)
+      continue;
+
+    if (only_exit_conflict && !hoist_exit_save) {
+      int has_shift_exit_conflict = 0;
+      if (num_assigns >= 2 && exit_target < n) {
+        for (int j = 0; j < num_assigns && !has_shift_exit_conflict; j++) {
+          int32_t sv = srcs[j];
+          if (sv < 0 || !ssa_dc_value_read_from(ir, exit_target, sv))
+            continue;
+          for (int k = 0; k < num_assigns; k++) {
+            if (k != j && dsts[k] == sv)
+              has_shift_exit_conflict = 1;
+          }
+          for (int p = body_target; p < i - 1 && !has_shift_exit_conflict; p++) {
+            IRQuadCompact *pq = &ir->compact_instructions[p];
+            if (pq->op != TCCIR_OP_ASSIGN)
+              continue;
+            IROperand pd = tcc_ir_op_get_dest(ir, pq);
+            IROperand ps = tcc_ir_op_get_src1(ir, pq);
+            if (!irop_dest_defines_vreg(pd) || irop_get_vreg(pd) != sv || !irop_is_vreg_value(ps))
+              continue;
+            int32_t psv = irop_get_vreg(ps);
+            for (int k = 0; k < num_assigns; k++) {
+              if (k != j && dsts[k] == psv)
+                has_shift_exit_conflict = 1;
             }
           }
         }
       }
-      for (int s = 0; s < 3; s++) {
-        IROperand op;
-        if (s == 0) {
-          if (!irop_config[q->op].has_src1) continue;
-          op = tcc_ir_op_get_src1(ir, q);
-        } else if (s == 1) {
-          if (!irop_config[q->op].has_src2) continue;
-          op = tcc_ir_op_get_src2(ir, q);
-        } else {
-          if (!tcc_ir_op_is_mac(q->op)) continue;
-          op = tcc_ir_op_get_accum(ir, q);
-        }
-        int32_t vr = irop_get_vreg(op);
-        if (vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP) {
-          int pos = TCCIR_DECODE_VREG_POSITION(vr);
-          if (pos >= 0 && pos < ntmp)
-            use_cnt[pos]++;
-        }
-      }
+      if (!has_shift_exit_conflict)
+        continue;
     }
 
-    for (int i = 1; i < n; i++) {
-      IRQuadCompact *q_asn = &ir->compact_instructions[i];
-      if (q_asn->op != TCCIR_OP_ASSIGN || q_asn->is_jump_target)
+    for (int k = 0; k < n && safe; k++) {
+      if (k >= i - 1 && k <= jump_idx)
         continue;
-      IROperand asn_src = tcc_ir_op_get_src1(ir, q_asn);
-      IROperand asn_dest = tcc_ir_op_get_dest(ir, q_asn);
-      int32_t src_vr = irop_get_vreg(asn_src);
-      int32_t dest_vr = irop_get_vreg(asn_dest);
-      if (asn_src.is_lval || asn_dest.is_lval || src_vr < 0 || dest_vr < 0 || src_vr == dest_vr)
+      IRQuadCompact *kq = &ir->compact_instructions[k];
+      if (kq->op == TCCIR_OP_IJUMP)
+        safe = 0;
+      if (kq->op != TCCIR_OP_JUMP && kq->op != TCCIR_OP_JUMPIF)
         continue;
-      if (TCCIR_DECODE_VREG_TYPE(src_vr) != TCCIR_VREG_TYPE_TEMP)
-        continue;
-      int tpos = TCCIR_DECODE_VREG_POSITION(src_vr);
-      if (tpos < 0 || tpos >= ntmp || def_cnt[tpos] != 1)
-        continue;
-      int di = def_idx[tpos];
-      if (di < 0 || di >= i)
-        continue;
-
-      /* Verify same linear block with no intervening control flow or use of dest_vr. */
-      int same_block = 1;
-      int dest_touched = 0;
-      for (int k = di + 1; k < i; k++) {
-        const IRQuadCompact *qk = &ir->compact_instructions[k];
-        if (qk->is_jump_target || ir_op_has(qk->op, IROP_ENDS_BLOCK) ||
-            qk->op == TCCIR_OP_JUMP || qk->op == TCCIR_OP_JUMPIF ||
-            qk->op == TCCIR_OP_INLINE_ASM || qk->op == TCCIR_OP_SETJMP || qk->op == TCCIR_OP_NL_SETJMP) {
-          same_block = 0;
-          break;
-        }
-        if (ssa_dc_instr_refs_vreg(ir, qk, dest_vr))
-          dest_touched = 1;
-        /* a PARAM ahead of the definition is read at its call, inside the range */
-        if ((qk->op == TCCIR_OP_FUNCCALLVAL || qk->op == TCCIR_OP_FUNCCALLVOID) &&
-            ra_call_deferred_param_conflict(ir, k, -1, dest_vr, 0))
-          dest_touched = 1;
-      }
-      if (!same_block)
-        continue;
-
-      IRQuadCompact *q_def = &ir->compact_instructions[di];
-      IROperand q_def_dest = tcc_ir_op_get_dest(ir, q_def);
-      if (q_def->op == TCCIR_OP_ASSIGN) {
-        IROperand dsrc = tcc_ir_op_get_src1(ir, q_def);
-        if (!dsrc.is_lval && irop_is_immediate(dsrc) &&
-            irop_get_btype(dsrc) == irop_get_btype(asn_dest) &&
-            irop_get_btype(q_def_dest) == irop_get_btype(asn_dest) &&
-            q_def_dest.is_unsigned == asn_dest.is_unsigned) {
-          tcc_ir_set_src1(ir, i, dsrc);
-          if (--use_cnt[tpos] == 0) {
-            q_def->op = TCCIR_OP_NOP;
-            def_cnt[tpos] = 0;
-          }
-          changed = 1;
-          continue;
-        }
-      }
-
-      if (use_cnt[tpos] != 1 || dest_touched)
-        continue;
-      if (!ssa_dc_op_plain_dest(q_def->op))
-        continue;
-      IRLiveInterval *dli = tcc_ir_vreg_live_interval(ir, dest_vr);
-      if (dli && dli->addrtaken)
-        continue;
-      if (irop_get_btype(asn_dest) != tcc_ir_op_dest_btype(ir, q_def))
-        continue;
-      if (asn_dest.is_unsigned != q_def_dest.is_unsigned)
-        continue;
-
-      tcc_ir_set_dest(ir, di, asn_dest);
-      q_asn->op = TCCIR_OP_NOP;
-      use_cnt[tpos] = 0;
-      def_cnt[tpos] = 0;
-      changed = 1;
+      int kt = (int)tcc_ir_op_dest_imm32(ir, kq);
+      if (kt >= i && kt <= jump_idx)
+        safe = 0;
     }
-
-    if (!changed)
-      break;
-  }
-
-  tcc_free(def_idx);
-  tcc_free(def_cnt);
-  tcc_free(use_cnt);
-}
-
-/* The VARs of the `V_dst <-- V_src` copies, numbered densely in VAR order, and
- * the ones each call's parameters read. */
-typedef struct {
-  int *dense;      /* VAR position -> index here, or -1 */
-  int *var;        /* index -> VAR position */
-  int nvar;
-  int count;
-  int words;       /* of a bit set over the indices */
-  int *param_head; /* call id -> its first entry in param_next / param_var */
-  int *param_next;
-  int *param_var;
-  int ncalls;
-} SSACopyVars;
-
-/* The bit sets and the interference matrix take COUNT^2 / 4 bytes and more. */
-#define SSA_COPY_VARS_MAX 8192
-
-static int ssa_dc_copy_var(const SSACopyVars *cv, int32_t vr)
-{
-  if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_VAR)
-    return -1;
-  int pos = TCCIR_DECODE_VREG_POSITION(vr);
-  return pos < cv->nvar ? cv->dense[pos] : -1;
-}
-
-static int ssa_dc_is_var_copy(TCCIRState *ir, const IRQuadCompact *q)
-{
-  if (q->op != TCCIR_OP_ASSIGN)
-    return 0;
-  IROperand d = tcc_ir_op_get_dest(ir, q);
-  IROperand s = tcc_ir_op_get_src1(ir, q);
-  int32_t dvr = irop_get_vreg(d);
-  int32_t svr = irop_get_vreg(s);
-  return !d.is_lval && !s.is_lval && dvr >= 0 && svr >= 0 && dvr != svr &&
-         TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_VAR && TCCIR_DECODE_VREG_TYPE(svr) == TCCIR_VREG_TYPE_VAR;
-}
-
-static void ssa_dc_copy_vars_free(SSACopyVars *cv)
-{
-  tcc_free(cv->dense);
-  tcc_free(cv->var);
-  tcc_free(cv->param_head);
-  tcc_free(cv->param_next);
-  tcc_free(cv->param_var);
-}
-
-/* Returns 0, with nothing allocated, when there is no copy or there are too
- * many variables. */
-static int ssa_dc_copy_vars_init(TCCIRState *ir, SSACopyVars *cv)
-{
-  const int n = ir->next_instruction_index;
-  memset(cv, 0, sizeof(*cv));
-  cv->nvar = ir->next_local_variable;
-  cv->dense = tcc_mallocz(sizeof(int) * (size_t)cv->nvar);
-  int nparams = 0;
-  for (int i = 0; i < n; i++) {
-    const IRQuadCompact *q = &ir->compact_instructions[i];
-    if (ssa_dc_is_var_copy(ir, q)) {
-      int dv = TCCIR_DECODE_VREG_POSITION(irop_get_vreg(tcc_ir_op_get_dest(ir, q)));
-      int sv = TCCIR_DECODE_VREG_POSITION(irop_get_vreg(tcc_ir_op_get_src1(ir, q)));
-      if (dv < cv->nvar && sv < cv->nvar)
-        cv->dense[dv] = cv->dense[sv] = 1;
-    } else if (q->op == TCCIR_OP_FUNCPARAMVAL) {
-      int cid = TCCIR_DECODE_CALL_ID((uint32_t)tcc_ir_op_src2_imm(ir, q));
-      nparams++;
-      if (cid >= cv->ncalls)
-        cv->ncalls = cid + 1;
+    for (int t = 0; t < ir->num_switch_tables && safe; t++) {
+      TCCIRSwitchTable *tbl = &ir->switch_tables[t];
+      if (tbl->default_target >= i && tbl->default_target <= jump_idx)
+        safe = 0;
+      for (int j = 0; j < tbl->num_entries && safe; j++)
+        if (tbl->targets[j] >= i && tbl->targets[j] <= jump_idx)
+          safe = 0;
     }
-  }
-  for (int v = 0; v < cv->nvar; v++)
-    cv->dense[v] = cv->dense[v] ? cv->count++ : -1;
-  if (cv->count == 0 || cv->count > SSA_COPY_VARS_MAX) {
-    tcc_free(cv->dense);
-    return 0;
-  }
-  cv->words = (cv->count + 63) / 64;
-  cv->var = tcc_malloc(sizeof(int) * (size_t)cv->count);
-  for (int v = 0; v < cv->nvar; v++)
-    if (cv->dense[v] >= 0)
-      cv->var[cv->dense[v]] = v;
-
-  cv->param_head = tcc_malloc(sizeof(int) * (size_t)(cv->ncalls + 1));
-  cv->param_next = tcc_malloc(sizeof(int) * (size_t)(nparams + 1));
-  cv->param_var = tcc_malloc(sizeof(int) * (size_t)(nparams + 1));
-  for (int c = 0; c < cv->ncalls; c++)
-    cv->param_head[c] = -1;
-  nparams = 0;
-  for (int i = 0; i < n; i++) {
-    const IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op != TCCIR_OP_FUNCPARAMVAL)
+    if (!safe)
       continue;
-    int v = ssa_dc_copy_var(cv, irop_get_vreg(tcc_ir_op_get_src1(ir, q)));
-    if (v < 0)
-      continue;
-    int cid = TCCIR_DECODE_CALL_ID((uint32_t)tcc_ir_op_src2_imm(ir, q));
-    cv->param_var[nparams] = v;
-    cv->param_next[nparams] = cv->param_head[cid];
-    cv->param_head[cid] = nparams++;
-  }
-  return 1;
-}
 
-/* The variable Q writes whole, or -1. */
-static int ssa_dc_copy_var_def(const SSACopyVars *cv, TCCIRState *ir, const IRQuadCompact *q)
-{
-  if (!irop_config[q->op].has_dest || q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC)
-    return -1;
-  IROperand d = tcc_ir_op_get_dest(ir, q);
-  return irop_dest_defines_vreg(d) ? ssa_dc_copy_var(cv, irop_get_vreg(d)) : -1;
-}
-
-/* Add the variables Q reads to LIVE; a call reads its parameters'. */
-static void ssa_dc_copy_var_uses(const SSACopyVars *cv, TCCIRState *ir, const IRQuadCompact *q, uint64_t *live)
-{
-  int v[4] = {-1, -1, -1, -1};
-  if (irop_config[q->op].has_dest && ssa_dc_copy_var_def(cv, ir, q) < 0)
-    v[0] = ssa_dc_copy_var(cv, irop_get_vreg(tcc_ir_op_get_dest(ir, q)));
-  if (irop_config[q->op].has_src1)
-    v[1] = ssa_dc_copy_var(cv, irop_get_vreg(tcc_ir_op_get_src1(ir, q)));
-  if (irop_config[q->op].has_src2)
-    v[2] = ssa_dc_copy_var(cv, irop_get_vreg(tcc_ir_op_get_src2(ir, q)));
-  if (tcc_ir_op_is_mac(q->op))
-    v[3] = ssa_dc_copy_var(cv, irop_get_vreg(tcc_ir_op_get_accum(ir, q)));
-  for (int k = 0; k < 4; k++)
-    if (v[k] >= 0)
-      live[v[k] / 64] |= 1ULL << (v[k] % 64);
-  if (q->op == TCCIR_OP_FUNCCALLVAL || q->op == TCCIR_OP_FUNCCALLVOID) {
-    int cid = TCCIR_DECODE_CALL_ID((uint32_t)tcc_ir_op_src2_imm(ir, q));
-    for (int k = cid < cv->ncalls ? cv->param_head[cid] : -1; k >= 0; k = cv->param_next[k])
-      live[cv->param_var[k] / 64] |= 1ULL << (cv->param_var[k] % 64);
-  }
-}
-
-/* Coalesce non-interfering `V_dst <-- V_src` copies left when phi promotion
- * turns sequential lifetimes of one original variable (e.g. `i` across
- * back-to-back loops) into distinct VARs.  Left alone they cost a copy per phi
- * operand: a function of thousands of blocks grew to thirty times its size. */
-static void ssa_deconstruct_coalesce_disjoint_vars(TCCIRState *ir)
-{
-  int n = ir ? ir->next_instruction_index : 0;
-  SSACopyVars cv;
-  if (n < 2 || ir->next_local_variable < 2 || !ssa_dc_copy_vars_init(ir, &cv))
-    return;
-
-  IRCFG *cfg = tcc_ir_cfg_build(ir);
-  if (!cfg || cfg->num_blocks <= 0) {
-    tcc_ir_cfg_free(cfg);
-    ssa_dc_copy_vars_free(&cv);
-    return;
-  }
-
-  int nb = cfg->num_blocks;
-  const int nvar = cv.count;
-  const int words = cv.words;
-  uint64_t *live_in = tcc_mallocz((size_t)nb * (size_t)words * sizeof(uint64_t));
-  uint64_t *live = tcc_mallocz((size_t)words * sizeof(uint64_t));
-
-#define SSA_DC_LIVE_OUT(bb) \
-  do { \
-    memset(live, 0, (size_t)words * sizeof(uint64_t)); \
-    for (int s = 0; s < (bb)->num_succs; s++) { \
-      int sb = (bb)->succs[s]; \
-      if (sb >= 0 && sb < nb) \
-        for (int w = 0; w < words; w++) \
-          live[w] |= live_in[(size_t)sb * (size_t)words + (size_t)w]; \
-    } \
-  } while (0)
-
-  /* Liveness: the sets only grow, so this ends. */
-  for (int changed = 1; changed;) {
-    changed = 0;
-    for (int b = nb - 1; b >= 0; b--) {
-      const IRBasicBlock *bb = &cfg->blocks[b];
-      uint64_t *in_b = &live_in[(size_t)b * (size_t)words];
-      SSA_DC_LIVE_OUT(bb);
-      for (int i = bb->end_idx - 1; i >= bb->start_idx; i--) {
-        const IRQuadCompact *q = &ir->compact_instructions[i];
-        if (q->op == TCCIR_OP_NOP)
-          continue;
-        int dv = ssa_dc_copy_var_def(&cv, ir, q);
-        if (dv >= 0)
-          live[dv / 64] &= ~(1ULL << (dv % 64));
-        ssa_dc_copy_var_uses(&cv, ir, q, live);
-      }
-      if (memcmp(in_b, live, (size_t)words * sizeof(uint64_t)) != 0) {
-        memcpy(in_b, live, (size_t)words * sizeof(uint64_t));
-        changed = 1;
+    /* Elide a fall-through JUMP landing directly on `i - 1` (`latch -> H2`)
+     * so copy coalescing can merge `T_next = V + 1` in latch with `V = T_next`. */
+    {
+      int p = i - 2;
+      while (p >= 0 && ir->compact_instructions[p].op == TCCIR_OP_NOP &&
+             !ir->compact_instructions[p].is_jump_target)
+        p--;
+      if (p >= 0 && ir->compact_instructions[p].op == TCCIR_OP_JUMP &&
+          (int)tcc_ir_op_dest_imm32(ir, &ir->compact_instructions[p]) == i - 1) {
+        ir->compact_instructions[p].op = TCCIR_OP_NOP;
+        int still_targeted = 0;
+        for (int k = 0; k < n && !still_targeted; k++) {
+          IRQuadCompact *kq = &ir->compact_instructions[k];
+          if ((kq->op == TCCIR_OP_JUMP || kq->op == TCCIR_OP_JUMPIF) &&
+              (int)tcc_ir_op_dest_imm32(ir, kq) == i - 1)
+            still_targeted = 1;
+        }
+        for (int t = 0; t < ir->num_switch_tables && !still_targeted; t++) {
+          TCCIRSwitchTable *tbl = &ir->switch_tables[t];
+          if (tbl->default_target == i - 1)
+            still_targeted = 1;
+          for (int j = 0; j < tbl->num_entries && !still_targeted; j++)
+            if (tbl->targets[j] == i - 1)
+              still_targeted = 1;
+        }
+        if (!still_targeted)
+          cmp_q->is_jump_target = 0;
       }
     }
-  }
 
-  /* Build symmetric interference matrix over the variables. */
-  uint64_t *adj = tcc_mallocz((size_t)nvar * (size_t)words * sizeof(uint64_t));
-  for (int b = 0; b < nb; b++) {
-    const IRBasicBlock *bb = &cfg->blocks[b];
-    SSA_DC_LIVE_OUT(bb);
-    for (int i = bb->end_idx - 1; i >= bb->start_idx; i--) {
-      const IRQuadCompact *q = &ir->compact_instructions[i];
-      if (q->op == TCCIR_OP_NOP)
-        continue;
-      int dv = ssa_dc_copy_var_def(&cv, ir, q);
-      if (dv >= 0) {
-        int skip_src = -1;
-        if (q->op == TCCIR_OP_ASSIGN) {
-          IROperand s = tcc_ir_op_get_src1(ir, q);
-          if (!s.is_lval)
-            skip_src = ssa_dc_copy_var(&cv, irop_get_vreg(s));
+    IRQuadCompact saved_cmp = *cmp_q;
+    IRQuadCompact saved_jif = *jif;
+    IRQuadCompact saved_exit = hoist_exit_save ? ir->compact_instructions[exit_assign] : (IRQuadCompact){0};
+    IRQuadCompact saved_assigns[16];
+    for (int j = 0; j < num_assigns; j++)
+      saved_assigns[j] = ir->compact_instructions[i + 1 + j];
+
+    if (hoist_exit_save) {
+      ir->compact_instructions[i - 1] = saved_exit;
+      ir->compact_instructions[i - 1].is_jump_target = saved_cmp.is_jump_target;
+    }
+    for (int j = 0; j < num_assigns; j++) {
+      int pos = i - 1 + hoist_exit_save + j;
+      ir->compact_instructions[pos] = saved_assigns[j];
+      ir->compact_instructions[pos].is_jump_target = (!hoist_exit_save && j == 0) ? saved_cmp.is_jump_target : 0;
+    }
+
+    int new_cmp_idx = i - 1 + hoist_exit_save + num_assigns;
+    ir->compact_instructions[new_cmp_idx] = saved_cmp;
+    ir->compact_instructions[new_cmp_idx].is_jump_target = 0;
+    if (!tcc_ir_barrel_shift_at(ir, &ir->compact_instructions[new_cmp_idx])) {
+      for (int j = 0; j < num_assigns; j++) {
+        if (srcs[j] < 0)
+          continue;
+        int overwritten = 0;
+        for (int j2 = j + 1; j2 < num_assigns; j2++)
+          if (dsts[j2] == dsts[j])
+            overwritten = 1;
+        if (overwritten)
+          continue;
+        IROperand ad = tcc_ir_op_get_dest(ir, &saved_assigns[j]);
+        if (irop_get_tag(ad) != IROP_TAG_VREG || ad.is_lval)
+          continue;
+        if (srcs[j] == cmp_vr1 && irop_get_btype(ad) == irop_get_btype(cs1)) {
+          irop_set_vreg(&cs1, dsts[j]);
+          tcc_ir_op_set_src1(ir, &ir->compact_instructions[new_cmp_idx], cs1);
+          cmp_vr1 = dsts[j];
         }
-        for (int w = 0; w < words; w++) {
-          uint64_t m = live[w];
-          while (m) {
-            int ov = w * 64 + __builtin_ctzll(m);
-            m &= m - 1;
-            if (ov == dv || ov == skip_src)
+        if (srcs[j] == cmp_vr2 && irop_get_btype(ad) == irop_get_btype(cs2)) {
+          irop_set_vreg(&cs2, dsts[j]);
+          tcc_ir_op_set_src2(ir, &ir->compact_instructions[new_cmp_idx], cs2);
+          cmp_vr2 = dsts[j];
+        }
+      }
+    }
+
+    int new_jif_idx = i + hoist_exit_save + num_assigns;
+    if (ir->iroperand_pool_count + 2 > ir->iroperand_pool_capacity)
+      tcc_ir_pool_ensure(ir, 2);
+    int base = ir->iroperand_pool_count;
+    tcc_ir_pool_add(ir, irop_make_imm32(-1, body_target, IROP_BTYPE_INT32));
+    tcc_ir_pool_add(ir, irop_make_imm32(-1, inv_cond, IROP_BTYPE_INT32));
+    ir->compact_instructions[new_jif_idx] = saved_jif;
+    ir->compact_instructions[new_jif_idx].operand_base = base;
+    ir->compact_instructions[new_jif_idx].is_jump_target = 0;
+
+    if (!hoist_exit_save)
+      ir->compact_instructions[jump_idx].op = TCCIR_OP_NOP;
+    else {
+      ir->compact_instructions[exit_assign].op = TCCIR_OP_NOP;
+      ir->compact_instructions[exit_assign].is_jump_target = 0;
+      ir->compact_instructions[exit_target].is_jump_target = 0;
+    }
+    ir->compact_instructions[body_target].is_jump_target = 1;
+    if (!hoist_exit_save && exit_target >= 0 && exit_target < n) {
+      int exit_targeted = 0;
+      for (int k = 0; k < n && !exit_targeted; k++) {
+        IRQuadCompact *kq = &ir->compact_instructions[k];
+        if (kq->op == TCCIR_OP_IJUMP)
+          exit_targeted = 1;
+        else if ((kq->op == TCCIR_OP_JUMP || kq->op == TCCIR_OP_JUMPIF) &&
+                 (int)tcc_ir_op_dest_imm32(ir, kq) == exit_target)
+          exit_targeted = 1;
+      }
+      for (int t = 0; t < ir->num_switch_tables && !exit_targeted; t++) {
+        TCCIRSwitchTable *tbl = &ir->switch_tables[t];
+        if (tbl->default_target == exit_target)
+          exit_targeted = 1;
+        for (int j = 0; j < tbl->num_entries && !exit_targeted; j++)
+          if (tbl->targets[j] == exit_target)
+            exit_targeted = 1;
+      }
+      if (!exit_targeted) {
+        ir->compact_instructions[exit_target].is_jump_target = 0;
+        /* Forward `srcs[j] -> dsts[j]` into straight-line post-loop exit copies
+         * so `srcs[j]` loses its duplicate exit read and coalesces cleanly into
+         * `dsts[j]` without doubling register pressure across the bottom CMP. */
+        for (int j = 0; j < num_assigns; j++) {
+          if (srcs[j] < 0)
+            continue;
+          int clobbered = 0;
+          for (int j2 = j + 1; j2 < num_assigns; j2++)
+            if (dsts[j2] == dsts[j] || dsts[j2] == srcs[j])
+              clobbered = 1;
+          if (clobbered)
+            continue;
+          IROperand ad = tcc_ir_op_get_dest(ir, &saved_assigns[j]);
+          if (irop_get_tag(ad) != IROP_TAG_VREG || ad.is_lval)
+            continue;
+          for (int k = exit_target; k < n; k++) {
+            IRQuadCompact *eq = &ir->compact_instructions[k];
+            if (k > exit_target && eq->is_jump_target)
+              break;
+            if (eq->op == TCCIR_OP_NOP)
               continue;
-            adj[(size_t)dv * (size_t)words + (size_t)(ov / 64)] |= (1ULL << (ov % 64));
-            adj[(size_t)ov * (size_t)words + (size_t)(dv / 64)] |= (1ULL << (dv % 64));
+            if (eq->op == TCCIR_OP_JUMP || eq->op == TCCIR_OP_JUMPIF ||
+                eq->op == TCCIR_OP_IJUMP || eq->op == TCCIR_OP_SWITCH_TABLE ||
+                eq->op == TCCIR_OP_RETURNVALUE || eq->op == TCCIR_OP_RETURNVOID ||
+                eq->op == TCCIR_OP_FUNCCALLVAL || eq->op == TCCIR_OP_FUNCCALLVOID ||
+                eq->op == TCCIR_OP_INLINE_ASM || tcc_ir_cfg_instr_ends_flow(ir, eq))
+              break;
+            if (!tcc_ir_barrel_shift_at(ir, eq) &&
+                eq->op != TCCIR_OP_LOAD_INDEXED && eq->op != TCCIR_OP_STORE_INDEXED &&
+                eq->op != TCCIR_OP_LOAD_POSTINC && eq->op != TCCIR_OP_STORE_POSTINC) {
+              if (irop_config[eq->op].has_src1) {
+                IROperand es1 = tcc_ir_op_get_src1(ir, eq);
+                if (irop_is_vreg_value(es1) && irop_get_vreg(es1) == srcs[j] &&
+                    irop_get_btype(es1) == irop_get_btype(ad)) {
+                  irop_set_vreg(&es1, dsts[j]);
+                  tcc_ir_op_set_src1(ir, eq, es1);
+                }
+              }
+              if (irop_config[eq->op].has_src2) {
+                IROperand es2 = tcc_ir_op_get_src2(ir, eq);
+                if (irop_is_vreg_value(es2) && irop_get_vreg(es2) == srcs[j] &&
+                    irop_get_btype(es2) == irop_get_btype(ad)) {
+                  irop_set_vreg(&es2, dsts[j]);
+                  tcc_ir_op_set_src2(ir, eq, es2);
+                }
+              }
+            }
+            if (irop_config[eq->op].has_dest) {
+              IROperand ed = tcc_ir_op_get_dest(ir, eq);
+              if (irop_dest_defines_vreg(ed) &&
+                  (irop_get_vreg(ed) == dsts[j] || irop_get_vreg(ed) == srcs[j]))
+                break;
+            }
           }
         }
-        live[dv / 64] &= ~(1ULL << (dv % 64));
-      }
-      ssa_dc_copy_var_uses(&cv, ir, q, live);
-    }
-  }
-#undef SSA_DC_LIVE_OUT
-
-  int *rep = tcc_malloc(sizeof(int) * (size_t)nvar);
-  for (int v = 0; v < nvar; v++)
-    rep[v] = v;
-
-  int merged = 0;
-  for (int i = 0; i < n; i++) {
-    const IRQuadCompact *q = &ir->compact_instructions[i];
-    if (!ssa_dc_is_var_copy(ir, q))
-      continue;
-    IROperand d = tcc_ir_op_get_dest(ir, q);
-    IROperand s = tcc_ir_op_get_src1(ir, q);
-    int32_t dvr = irop_get_vreg(d);
-    int32_t svr = irop_get_vreg(s);
-    if (irop_get_btype(d) != irop_get_btype(s) || d.is_unsigned != s.is_unsigned)
-      continue;
-    int dv = ssa_dc_copy_var(&cv, dvr);
-    int sv = ssa_dc_copy_var(&cv, svr);
-    if (dv < 0 || sv < 0)
-      continue;
-    IRLiveInterval *dli = tcc_ir_vreg_live_interval(ir, dvr);
-    IRLiveInterval *sli = tcc_ir_vreg_live_interval(ir, svr);
-    if ((dli && (dli->addrtaken || dli->is_volatile)) ||
-        (sli && (sli->addrtaken || sli->is_volatile)))
-      continue;
-
-    int rd = dv;
-    while (rep[rd] != rd) rd = rep[rd];
-    int rs = sv;
-    while (rep[rs] != rs) rs = rep[rs];
-    if (rd == rs)
-      continue;
-    if (adj[(size_t)rs * (size_t)words + (size_t)(rd / 64)] & (1ULL << (rd % 64)))
-      continue;
-
-    /* Keep canonical lower VAR index (`keep`) and remap `drop` -> `keep`. */
-    int keep = (rs < rd) ? rs : rd;
-    int drop = (rs < rd) ? rd : rs;
-    rep[drop] = keep;
-    for (int w = 0; w < words; w++) {
-      uint64_t aw = adj[(size_t)drop * (size_t)words + (size_t)w];
-      adj[(size_t)keep * (size_t)words + (size_t)w] |= aw;
-      uint64_t m = aw;
-      while (m) {
-        int bit = __builtin_ctzll(m);
-        m &= m - 1;
-        int ov = w * 64 + bit;
-        adj[(size_t)ov * (size_t)words + (size_t)(keep / 64)] |= (1ULL << (keep % 64));
       }
     }
-    merged++;
+    tcc_ir_frame_scope_widen(ir, i - 1, hoist_exit_save ? exit_assign : jump_idx);
   }
-
-  if (merged > 0) {
-    for (int v = 0; v < nvar; v++) {
-      int r = v;
-      while (rep[r] != r) r = rep[r];
-      rep[v] = r;
-    }
-    for (int i = 0; i < n; i++) {
-      IRQuadCompact *q = &ir->compact_instructions[i];
-      if (q->op == TCCIR_OP_NOP)
-        continue;
-      #define VREMAP(getter, setter) \
-        do { \
-          IROperand _o = getter(ir, q); \
-          int32_t _vr = irop_get_vreg(_o); \
-          int _vp = ssa_dc_copy_var(&cv, _vr); \
-          if (_vp >= 0 && rep[_vp] != _vp) { \
-            irop_set_vreg(&_o, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, cv.var[rep[_vp]])); \
-            setter(ir, q, _o); \
-          } \
-        } while (0)
-      if (irop_config[q->op].has_dest) VREMAP(tcc_ir_op_get_dest, tcc_ir_op_set_dest);
-      if (irop_config[q->op].has_src1) VREMAP(tcc_ir_op_get_src1, tcc_ir_op_set_src1);
-      if (irop_config[q->op].has_src2) VREMAP(tcc_ir_op_get_src2, tcc_ir_op_set_src2);
-      if (tcc_ir_op_is_mac(q->op)) VREMAP(tcc_ir_op_get_accum, tcc_ir_op_set_accum);
-      #undef VREMAP
-      if (q->op == TCCIR_OP_ASSIGN) {
-        IROperand d = tcc_ir_op_get_dest(ir, q);
-        IROperand s = tcc_ir_op_get_src1(ir, q);
-        if (!d.is_lval && !s.is_lval && irop_get_vreg(d) >= 0 &&
-            irop_get_vreg(d) == irop_get_vreg(s))
-          q->op = TCCIR_OP_NOP;
-      }
-    }
-  }
-
-  tcc_free(rep);
-  tcc_free(adj);
-  tcc_free(live);
-  tcc_free(live_in);
-  tcc_ir_cfg_free(cfg);
-  ssa_dc_copy_vars_free(&cv);
 }
 
-void tcc_ir_ssa_deconstruct(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
-{
-  RAPhiStats stats = {0};
-  if (!ir || !cfg || !ssa)
-    return;
-  ra_phi_resolve_pre_ra_mode = 1;
-  ra_resolve_phis(ir, cfg, ssa, &stats);
-  tcc_ir_check_ssa(NULL);
-  ra_phi_resolve_pre_ra_mode = 0;
-  tcc_ir_ssa_promote_multidef(ir);
-  ssa_deconstruct_coalesce_copies(ir);
-  ssa_deconstruct_coalesce_disjoint_vars(ir);
-  tcc_ir_settle(ir);
-}

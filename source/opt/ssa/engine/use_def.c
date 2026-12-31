@@ -91,8 +91,8 @@ void ssa_opt_scan_instr_uses(IRSSAOptCtx *ctx, int i, IRQuadCompact *q)
   if (irop_config[q->op].has_src2) {
     ssa_opt_record_use(ctx, tcc_ir_op_src2_vreg(ir, q), i);
   }
-  if (q->op == TCCIR_OP_MLA) {
-    IROperand a = tcc_ir_op_get_accum(ir, q);
+  if (tcc_ir_op_has_value_slot3(q->op)) {
+    IROperand a = ir->iroperand_pool[q->operand_base + 3];
     ssa_opt_record_use(ctx, irop_get_vreg(a), i);
   }
   if (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED ||
@@ -196,6 +196,18 @@ static void ssa_opt_build_chains(IRSSAOptCtx *ctx)
   ssa_opt_rebuild_uses(ctx);
 }
 
+static int ssa_opt_needed_vinfo_cap(const TCCIRState *ir, const IRSSAState *ssa)
+{
+  int cap = ir ? ir->next_temporary_variable : 0;
+  if (ssa && ssa->next_ssa_vreg >= 0 &&
+      TCCIR_DECODE_VREG_TYPE(ssa->next_ssa_vreg) == TCCIR_VREG_TYPE_TEMP) {
+    int sp = TCCIR_DECODE_VREG_POSITION(ssa->next_ssa_vreg);
+    if (sp > cap)
+      cap = sp;
+  }
+  return cap > 0 ? cap : 1;
+}
+
 void tcc_ir_ssa_opt_init(IRSSAOptCtx *ctx, TCCIRState *ir,
                          IRSSAState *ssa, IRCFG *cfg)
 {
@@ -203,9 +215,7 @@ void tcc_ir_ssa_opt_init(IRSSAOptCtx *ctx, TCCIRState *ir,
   ctx->ir = ir;
   ctx->ssa = ssa;
   ctx->cfg = cfg;
-  ctx->vinfo_cap = ir->next_temporary_variable;
-  if (ctx->vinfo_cap <= 0)
-    ctx->vinfo_cap = 1;
+  ctx->vinfo_cap = ssa_opt_needed_vinfo_cap(ir, ssa);
   ctx->vinfo = tcc_mallocz(ctx->vinfo_cap * sizeof(IRSSAVregInfo));
   ssa_opt_build_chains(ctx);
 }
@@ -237,13 +247,16 @@ void tcc_ir_ssa_opt_rebuild(IRSSAOptCtx *ctx)
     ctx->vinfo[i].use_count = 0;
   }
 
-  ssa_opt_vinfo_grow(ctx, ctx->ir->next_temporary_variable);
+  ssa_opt_vinfo_grow(ctx, ssa_opt_needed_vinfo_cap(ctx->ir, ctx->ssa));
 
   ssa_opt_build_chains(ctx);
 }
 
 void tcc_ir_ssa_opt_free(IRSSAOptCtx *ctx)
 {
+  if (ctx->edit)
+    tcc_free(ctx->edit); /* safety net; callers should call ssa_edit_commit */
+  ctx->edit = NULL;
   if (!ctx->vinfo)
     return;
   for (int i = 0; i < ctx->vinfo_cap; i++)
@@ -362,16 +375,6 @@ void opt_dsl_add_use(IRSSAOptCtx *ctx, const IROperand *op, int i)
   IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, irop_get_vreg(*op));
   if (vi)
     ssa_opt_add_use_instr(vi, i);
-}
-
-int opt_dsl_chain(IRSSAOptCtx *ctx, int i, const OptDslSSARule *rules, int count)
-{
-  for (int r = 0; r < count; r++) {
-    int c = rules[r](ctx, i);
-    if (c)
-      return c;
-  }
-  return 0;
 }
 
 int opt_dsl_phi_count(IRSSAOptCtx *ctx, int *operand_count)

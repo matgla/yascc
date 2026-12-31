@@ -117,6 +117,7 @@ int tcc_ir_opt_and64_narrow(TCCIRState *ir)
       continue;
 
     int low_only = 0;
+    int use_idx = -1;
     for (int j = 0; j < n; j++)
     {
       if (j == i)
@@ -127,6 +128,7 @@ int tcc_ir_opt_and64_narrow(TCCIRState *ir)
       if (tcc_ir_op_src1_vreg(ir, u) != dv && tcc_ir_op_src2_vreg(ir, u) != dv)
         continue;
       low_only = a64_use_reads_low_only(ir, u, dv);
+      use_idx = j;
       break;
     }
     if (!low_only)
@@ -145,6 +147,17 @@ int tcc_ir_opt_and64_narrow(TCCIRState *ir)
     IROperand ns2 = irop_make_imm32(-1, (int32_t)(uint32_t)imm, IROP_BTYPE_INT32);
     ns2.is_unsigned = src2.is_unsigned;
     tcc_ir_set_src2(ir, i, ns2);
+
+    if (use_idx >= 0 && ir->compact_instructions[use_idx].op == TCCIR_OP_ASSIGN) {
+      IROperand us1 = tcc_ir_get_src1(ir, use_idx);
+      if (irop_get_vreg(us1) == dv && irop_needs_pair(us1)) {
+        us1.btype = IROP_BTYPE_INT32;
+        tcc_ir_set_src1(ir, use_idx, us1);
+      }
+    }
+    IRLiveInterval *dli = tcc_ir_vreg_live_interval(ir, dv);
+    if (dli)
+      dli->is_llong = 0;
 
     changes++;
   }

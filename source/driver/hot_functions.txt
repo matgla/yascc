@@ -316,10 +316,6 @@ tcc_ir_op_src1_sym
 tcc_ir_op_src2_imm
 =tcc_ir_op_src2_vreg
 tcc_ir_opt_ctx_init
-tcc_ir_opt_fp_cache_clear
-tcc_ir_opt_fp_cache_free
-tcc_ir_opt_fp_cache_lookup
-tcc_ir_opt_fp_cache_record
 tcc_ir_pool_add
 tcc_ir_pool_add_ctype
 tcc_ir_pool_add_symref

@@ -293,7 +293,8 @@ static int nrvo_arg_kind(TCCIRState *ir, IROperand o, int at, int32_t p0, int *o
     *off = boff + (int)irop_get_imm64_ex(ir, k);
     return 1;
   }
-  if (q->op != TCCIR_OP_ASSIGN && q->op != TCCIR_OP_LEA)
+  if (q->op != TCCIR_OP_ASSIGN && q->op != TCCIR_OP_LEA &&
+      !(q->op == TCCIR_OP_LOAD && irop_is_vreg_value(tcc_ir_op_get_src1(ir, q))))
     return 0;
   IROperand s = tcc_ir_op_get_src1(ir, q);
   if (nrvo_frame_addr(s))
@@ -309,18 +310,21 @@ static int nrvo_arg_kind(TCCIRState *ir, IROperand o, int at, int32_t p0, int *o
   if (sv >= 0 && TCCIR_DECODE_VREG_TYPE(sv) == TCCIR_VREG_TYPE_VAR && !irop_is_llocal(s) && nrvo_var_frame_addr(ir, sv, off))
     return 1;
   /* P0's copy in a VAR, or the frontend's sret home slot */
-  if (!s.is_lval && sv >= 0 && TCCIR_DECODE_VREG_TYPE(sv) == TCCIR_VREG_TYPE_VAR)
+  if (sv >= 0 && TCCIR_DECODE_VREG_TYPE(sv) == TCCIR_VREG_TYPE_VAR && irop_is_vreg_value(s))
   {
     int defs = 0, ok = 1;
     for (int j = 0; j < ir->next_instruction_index && ok; j++)
     {
       IRQuadCompact *vq = &ir->compact_instructions[j];
-      if (vq->op == TCCIR_OP_NOP || !irop_config[vq->op].has_dest || !irop_config[vq->op].has_src1)
+      if (vq->op == TCCIR_OP_NOP || !irop_config[vq->op].has_dest || !irop_config[vq->op].has_src1 ||
+          vq->op == TCCIR_OP_STORE_INDEXED || vq->op == TCCIR_OP_STORE_POSTINC)
         continue;
-      if (tcc_ir_op_dest_vreg(ir, vq) != sv)
+      IROperand vd = tcc_ir_op_get_dest(ir, vq);
+      if (irop_get_vreg(vd) != sv || irop_is_llocal(vd))
         continue;
       defs++;
-      if (tcc_ir_op_src1_is_lval(ir, vq) || tcc_ir_op_src1_vreg(ir, vq) != p0)
+      if ((vq->op != TCCIR_OP_ASSIGN && vq->op != TCCIR_OP_STORE) ||
+          tcc_ir_op_src1_is_lval(ir, vq) || tcc_ir_op_src1_vreg(ir, vq) != p0)
         ok = 0;
     }
     return ok && defs == 1 ? 3 : 0;
@@ -511,19 +515,39 @@ static int nrvo_lower_fills(TCCIRState *ir, const NrvoObj *obj, int nobj, int32_
       if (ob < 0 || (off & 3) || (n & 3) || n <= 0 || n > 256 || off + n > obj[ob].lo + obj[ob].size)
         continue;
       uint8_t cov[256];
+      uint32_t word_val[64];
+      uint8_t nonconst_word[64];
+      int run_end = i + 1;
       memset(cov, 0, sizeof cov);
+      memset(word_val, 0, sizeof word_val);
+      memset(nonconst_word, 0, sizeof nonconst_word);
       for (int j = i + 1; j < site; j++)
       {
         IRQuadCompact *jq = &ir->compact_instructions[j];
-        if (jq->op == TCCIR_OP_NOP || jq->op == TCCIR_OP_FUNCPARAMVAL || jq->op == TCCIR_OP_FUNCPARAMVOID)
+        if (jq->is_jump_target)
+          break;
+        if (jq->op == TCCIR_OP_NOP || jq->op == TCCIR_OP_FUNCPARAMVOID)
+        {
+          run_end = j + 1;
           continue;
+        }
+        if (jq->op == TCCIR_OP_FUNCPARAMVAL)
+        {
+          if (nrvo_frame_slot(tcc_ir_op_get_src1(ir, jq)))
+            break;
+          run_end = j + 1;
+          continue;
+        }
         if (jq->op == TCCIR_OP_ASSIGN || jq->op == TCCIR_OP_LEA)
         {
           /* an address TEMP for a copy below */
           IROperand d = tcc_ir_op_get_dest(ir, jq), sr = tcc_ir_op_get_src1(ir, jq);
           if (!d.is_lval && TCCIR_DECODE_VREG_TYPE(irop_get_vreg(d)) == TCCIR_VREG_TYPE_TEMP &&
               (nrvo_frame_addr(sr) || (irop_get_tag(sr) == IROP_TAG_SYMREF && !sr.is_lval)))
+          {
+            run_end = j + 1;
             continue;
+          }
           break;
         }
         if (jq->op == TCCIR_OP_STORE)
@@ -533,9 +557,25 @@ static int nrvo_lower_fills(TCCIRState *ir, const NrvoObj *obj, int nobj, int32_
             break;
           int w = irop_is_64bit(d) ? 8 : ir_opt_store_btype_size_bytes(irop_get_btype(d));
           int so = irop_get_stack_offset(d);
+          if ((w == 1 || w == 2) && so >= off && so + w <= off + n &&
+              ((so - off) >> 2) == ((so + w - 1 - off) >> 2) &&
+              irop_get_tag(v) == IROP_TAG_IMM32 && !tcc_ir_access_is_volatile(ir, d))
+          {
+            int wi = (so - off) >> 2;
+            int sh = ((so - off) & 3) * 8;
+            uint32_t mask = (w == 1 ? 0xffu : 0xffffu) << sh;
+            word_val[wi] = (word_val[wi] & ~mask) | (((uint32_t)irop_get_imm32(v) << sh) & mask);
+          }
+          else
+          {
+            for (int b = 0; b < w; b++)
+              if (so + b >= off && so + b < off + n)
+                nonconst_word[(so + b - off) >> 2] = 1;
+          }
           for (int b = 0; b < w; b++)
             if (so + b >= off && so + b < off + n)
               cov[so + b - off] = 1;
+          run_end = j + 1;
           continue;
         }
         if (nrvo_is_call(jq->op) && ir_opt_is_memcpy_or_memmove_name(nrvo_callee(ir, jq)))
@@ -550,20 +590,39 @@ static int nrvo_lower_fills(TCCIRState *ir, const NrvoObj *obj, int nobj, int32_
           int cn = (int)irop_get_imm64_ex(ir, c[2]);
           for (int b = 0; b < cn; b++)
             if (co + b >= off && co + b < off + n)
+            {
               cov[co + b - off] = 1;
+              nonconst_word[(co + b - off) >> 2] = 1;
+            }
+          run_end = j + 1;
           continue;
         }
         break;
       }
+      for (int w = 0; w < n; w += 4)
+      {
+        if (nonconst_word[w >> 2] || !(cov[w] || cov[w + 1] || cov[w + 2] || cov[w + 3]))
+          continue;
+        for (int j = i + 1; j < run_end; j++)
+        {
+          IRQuadCompact *jq = &ir->compact_instructions[j];
+          if (jq->op != TCCIR_OP_STORE)
+            continue;
+          int so = irop_get_stack_offset(tcc_ir_op_get_dest(ir, jq));
+          if (so >= off + w && so < off + w + 4)
+            jq->op = TCCIR_OP_NOP;
+        }
+      }
       int ins = 0;
       for (int w = n - 4; w >= 0; w -= 4)
       {
-        if (cov[w] && cov[w + 1] && cov[w + 2] && cov[w + 3])
+        if (cov[w] && cov[w + 1] && cov[w + 2] && cov[w + 3] && nonconst_word[w >> 2])
           continue;
+        int32_t init_word = nonconst_word[w >> 2] ? 0 : (int32_t)word_val[w >> 2];
         IRQuadCompact st = {0};
         st.op = TCCIR_OP_STORE;
         st.operand_base = tcc_ir_pool_add(ir, irop_make_stackoff(-1, off + w, 1, 0, IROP_BTYPE_INT32));
-        tcc_ir_pool_add(ir, irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
+        tcc_ir_pool_add(ir, irop_make_imm32(-1, init_word, IROP_BTYPE_INT32));
         int pfirst = i;
         for (int k = 0; k < 3; k++)
         {

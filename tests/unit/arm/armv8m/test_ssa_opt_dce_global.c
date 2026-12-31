@@ -871,6 +871,100 @@ UT_TEST(test_global_symref_zero_width_flush)
 }
 
 /* ========================================================================
+ * Cross-block diamond overwrite of a global: both arm stores are killed when
+ * the merge block unconditionally overwrites the global before any read/call.
+ * ======================================================================== */
+
+UT_TEST(test_global_cross_block_diamond_overwrite)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/4, /*temps=*/2);
+  static Sym g;
+  g.v = 217;
+  /* B0: if (t0) goto B2 (idx 3) */
+  ssa_add_instr3(&c, TCCIR_OP_JUMPIF, utb_imm(3, I32), utb_temp(0, I32),
+                 UTB_NONE);
+  /* B1: g = 1; goto B3 (idx 4) */
+  int s_then = ssa_add_instr(&c, TCCIR_OP_STORE,
+                             utb_symref(c.ir, &g, 1, 0, 0, I32),
+                             utb_imm(1, I32));
+  ssa_add_instr(&c, TCCIR_OP_JUMP, utb_imm(4, I32), UTB_NONE);
+  /* B2 (idx 3): g = 2 */
+  int s_else = ssa_add_instr(&c, TCCIR_OP_STORE,
+                             utb_symref(c.ir, &g, 1, 0, 0, I32),
+                             utb_imm(2, I32));
+  /* B3 (idx 4): g = 3; return #0 */
+  int s_merge = ssa_add_instr(&c, TCCIR_OP_STORE,
+                              utb_symref(c.ir, &g, 1, 0, 0, I32),
+                              utb_imm(3, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(0, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  c.ctx = tcc_mallocz(sizeof(*c.ctx));
+  tcc_ir_ssa_opt_init(c.ctx, c.ir, c.ssa, c.cfg);
+
+  static TCCState st;
+  memset(&st, 0, sizeof(st));
+  st.optimize = 1;
+  st.opt_dead_store = 1;
+  tcc_enter_state(&st);
+  int changed = ssa_opt_dce(c.ctx);
+  tcc_exit_state(&st);
+
+  UT_ASSERT(changed >= 2);
+  UT_ASSERT_EQ(utb_op(c.ir, s_then), TCCIR_OP_NOP);
+  UT_ASSERT_EQ(utb_op(c.ir, s_else), TCCIR_OP_NOP);
+  UT_ASSERT_EQ(utb_op(c.ir, s_merge), TCCIR_OP_STORE);
+
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+/* ========================================================================
+ * End-of-TU dead static store elimination (ir_late_reopt_phase + tu_no_readers)
+ * ======================================================================== */
+
+UT_TEST(test_global_dead_static_store_tu_no_readers)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/1);
+  static Sym g_dead, g_live;
+  memset(&g_dead, 0, sizeof(g_dead));
+  memset(&g_live, 0, sizeof(g_live));
+  g_dead.v = 218;
+  g_dead.a.tu_no_readers = 1;
+  g_live.v = 219;
+
+  int s_dead = ssa_add_instr(&c, TCCIR_OP_STORE,
+                             utb_symref(c.ir, &g_dead, 1, 0, 0, I32),
+                             utb_imm(5, I32));
+  int s_live = ssa_add_instr(&c, TCCIR_OP_STORE,
+                             utb_symref(c.ir, &g_live, 1, 0, 0, I32),
+                             utb_imm(7, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVOID, UTB_NONE, UTB_NONE);
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  c.ctx = tcc_mallocz(sizeof(*c.ctx));
+  tcc_ir_ssa_opt_init(c.ctx, c.ir, c.ssa, c.cfg);
+
+  static TCCState st;
+  memset(&st, 0, sizeof(st));
+  st.optimize = 1;
+  st.opt_dead_store = 1;
+  st.ir_late_reopt_phase = 1;
+  tcc_enter_state(&st);
+  int changed = ssa_opt_dce(c.ctx);
+  tcc_exit_state(&st);
+
+  UT_ASSERT_EQ(changed, 1);
+  UT_ASSERT_EQ(utb_op(c.ir, s_dead), TCCIR_OP_NOP);
+  UT_ASSERT_EQ(utb_op(c.ir, s_live), TCCIR_OP_STORE);
+
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+/* ========================================================================
  * Suite registration
  * ======================================================================== */
 

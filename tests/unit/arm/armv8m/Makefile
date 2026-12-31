@@ -85,17 +85,10 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/memory/unique_ptr.c \
 	$(TOP)/source/memory/vector.c \
 	$(TOP)/source/opt/ssa/scalar/gvn.c \
-	$(TOP)/source/opt/ssa/loop/loop_rotate.c \
-	$(TOP)/source/opt/ssa/loop/first_iter_exit.c \
 	$(TOP)/source/opt/ssa/loop/loop_cand.c \
-	$(TOP)/source/opt/ssa/loop/ptr_iv_exit_subst.c \
 	$(TOP)/source/opt/ssa/loop/loop_const_sim.c \
-	$(TOP)/source/opt/ssa/loop/loop_unroll.c \
-	$(TOP)/source/opt/ssa/loop/loop_unroll_partial.c \
-	$(TOP)/source/opt/ssa/loop/iv_strength_reduction.c \
 	$(TOP)/source/opt/ssa/loop/decrement_to_zero.c \
 	$(TOP)/source/opt/ssa/loop/decrement_carry.c \
-	$(TOP)/source/opt/ssa/loop/loop_bottom_test.c \
 	$(TOP)/source/frontend/svalue.c \
 	$(TOP)/source/backend/arch/arm/arm.c \
 	$(TOP)/source/backend/arch/arm/thumb/thumb.c \
@@ -145,45 +138,32 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/util/xform.c \
 	$(TOP)/source/opt/util/range.c \
 	$(TOP)/source/opt/util/ir_insert.c \
-	$(TOP)/source/opt/flat/scalar/known_bits.c \
 	$(TOP)/source/opt/flat/scalar/const_prop_tmp.c \
 	$(TOP)/source/opt/flat/scalar/const_var_prop.c \
-	$(TOP)/source/opt/flat/memory/symaddr_cse.c \
-	$(TOP)/source/opt/flat/memory/dse.c \
 	$(TOP)/source/opt/flat/memory/param_home_fwd.c \
 	$(TOP)/source/opt/flat/memory/sret_nrvo.c \
 	$(TOP)/source/opt/flat/memory/yf_promote.c \
-	$(TOP)/source/opt/flat/memory/global_sl_fwd.c \
-	$(TOP)/source/opt/flat/memory/dead_local_slot.c \
-	$(TOP)/source/opt/flat/memory/dead_temp_local.c \
-	$(TOP)/source/opt/flat/memory/dead_static_store.c \
 	$(TOP)/source/opt/flat/memory/global_base_share.c \
 	$(TOP)/source/opt/flat/memory/byte_store_merge.c \
 	$(TOP)/source/opt/flat/memory/mem_inline.c \
 	$(TOP)/source/opt/ssa/memory/diamond_store_fwd.c \
-	$(TOP)/source/opt/flat/scalar/global_init_prop.c \
-	$(TOP)/source/opt/flat/scalar/symref_const_prop.c \
 	$(TOP)/source/opt/flat/scalar/stack_addr_fold.c \
 	$(TOP)/source/opt/analysis/du_chains.c \
 	$(TOP)/source/opt/flat/scalar/const_string_calls.c \
 	$(TOP)/source/opt/flat/scalar/const_call_fold.c \
-	$(TOP)/source/opt/flat/scalar/addrof_const_fold.c \
 	$(TOP)/source/opt/flat/loop/loop_detect.c \
 	$(TOP)/source/opt/flat/loop/func_purity.c \
-	$(TOP)/source/opt/flat/loop/licm.c \
+	$(TOP)/source/opt/ra/licm_late.c \
 	$(TOP)/source/opt/flat/loop/stack_param_promote.c \
 	$(TOP)/source/opt/flat/cfg/jump_thread.c \
 	$(TOP)/source/opt/flat/cfg/bool_diamond_branch.c \
 	$(TOP)/source/opt/flat/cfg/jumpif_invert.c \
 	$(TOP)/source/opt/flat/cfg/switch_head.c \
-	$(TOP)/source/opt/flat/memory/dead_lea_store.c \
 	$(TOP)/source/opt/flat/memory/store_inplace_arith.c \
 	$(TOP)/source/opt/flat/dce/dce.c \
 	$(TOP)/source/opt/flat/dce/compact_nops.c \
 	$(TOP)/source/opt/flat/dce/orphan_cmp_elim.c \
 	$(TOP)/source/opt/flat/dce/redundant_cmp.c \
-	$(TOP)/source/opt/flat/scalar/sdiv_pow2.c \
-	$(TOP)/source/opt/flat/dce/zero_vla_elim.c \
 	$(TOP)/source/opt/flat/dce/body_essential.c \
 	$(TOP)/source/opt/flat/dce/noreturn_collapse.c \
 	$(TOP)/source/opt/flat/dce/trap_only_body_suppress.c \
@@ -193,11 +173,9 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/dce/ub_only_body_elide.c \
 	$(TOP)/source/opt/flat/dce/const_return_uninit_elide.c \
 	$(TOP)/source/opt/flat/dce/null_store_dom_return.c \
-	$(TOP)/source/opt/engine/fp_cache_shim.c \
 	$(TOP)/source/opt/util/vreg_def_use.c \
 	$(TOP)/source/opt/engine/pass_timing.c \
 	$(TOP)/source/opt/analysis/alias.c \
-	$(TOP)/source/opt/analysis/frame_ptr.c \
 	$(TOP)/source/opt/analysis/memref.c \
 	$(TOP)/source/opt/analysis/mem_ssa.c \
 	$(TOP)/source/ir/cfg.c \
@@ -207,24 +185,14 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/ir/taint.c \
 	$(TOP)/source/ir/regaccess.c \
 	$(TOP)/source/opt/flat/loop/loop_ir_mutate.c \
-	$(TOP)/source/opt/flat/loop/iv_analysis.c \
-	$(TOP)/source/opt/flat/loop/iv_strength_reduction.c \
 	$(TOP)/source/opt/flat/loop/loop_exit_analysis.c \
-	$(TOP)/source/opt/flat/loop/loop_eliminate.c \
-	$(TOP)/source/opt/flat/loop/loop_unroll.c \
-	$(TOP)/source/opt/flat/loop/loop_rotate.c \
-	$(TOP)/source/opt/flat/loop/loop_relayout.c \
-	$(TOP)/source/opt/flat/loop/seq_guard_elim.c \
-	$(TOP)/source/opt/flat/loop/bounds_iv.c \
 	$(TOP)/source/opt/flat/loop/decrement_carry.c \
-	$(TOP)/source/opt/flat/loop/reroll.c \
 	$(TOP)/source/opt/flat/scalar/bitfield.c \
 	$(TOP)/source/opt/flat/ipa/pure_via_sret.c \
 	$(TOP)/source/opt/flat/ipa/func_write_summary.c \
 	$(TOP)/source/opt/flat/ipa/tu_func_summary.c \
 	$(TOP)/source/opt/flat/ipa/tu_noreturn.c \
 	$(TOP)/source/opt/flat/ipa/tu_dead_statics.c \
-	$(TOP)/source/opt/flat/memory/dead_init_via_call.c \
 	$(TOP)/source/opt/flat/memory/stack_addr_cse.c \
 	$(TOP)/source/opt/flat/memory/block_copy_init.c \
 	$(TOP)/source/opt/flat/memory/const_local_table.c \
@@ -236,17 +204,15 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/memory/ptr_local_fwd.c \
 	$(TOP)/source/opt/flat/memory/param_copy_alias.c \
 	$(TOP)/source/opt/flat/memory/struct_arg_split.c \
-	$(TOP)/source/opt/flat/memory/slot_const_store_fold.c \
 	$(TOP)/source/opt/flat/memory/sra.c \
-	$(TOP)/source/opt/flat/memory/invariant_global_load_hoist.c \
+	$(TOP)/source/opt/flat/memory/global_deref_cse.c \
+	$(TOP)/source/opt/flat/memory/bitfield_unit_narrow.c \
 	$(TOP)/source/opt/flat/memory/deref_operand_cse.c \
 	$(TOP)/source/opt/flat/memory/rmw_byte_clear.c \
 	$(TOP)/source/opt/flat/memory/struct_copy_roundtrip_elim.c \
-	$(TOP)/source/opt/flat/dce/dead_vla.c \
 	$(TOP)/source/opt/engine/ctx.c \
 	$(TOP)/source/opt/engine/run_gens.c \
 	$(TOP)/source/opt/flat/scalar/branch.c \
-	$(TOP)/source/opt/flat/scalar/var_to_tmp.c \
 	$(TOP)/source/opt/flat/cfg/returnvalue_merge.c \
 	$(TOP)/source/opt/flat/loop/backedge_phi_hoist.c \
 	$(TOP)/source/opt/flat/cfg/abort_tail_merge.c \
@@ -265,12 +231,8 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/fusion/shl32_or_chain.c \
 	$(TOP)/source/opt/flat/fusion/barrel_shift.c \
 	$(TOP)/source/opt/flat/fusion/shift_pair_ubfx.c \
-	$(TOP)/source/opt/flat/scalar/call_result.c \
-	$(TOP)/source/opt/flat/scalar/self_arith.c \
 	$(TOP)/source/opt/flat/scalar/narrow_store.c \
-	$(TOP)/source/opt/flat/scalar/self_copy.c \
 	$(TOP)/source/opt/flat/scalar/var_tmp_fwd.c \
-	$(TOP)/source/opt/flat/scalar/switch_collapse.c \
 	$(TOP)/source/opt/flat/fusion/indexed_chain.c \
 	$(TOP)/source/opt/flat/fusion/cmp_imm_swap.c \
 	$(TOP)/source/opt/flat/fusion/pair_reorder.c \
@@ -308,7 +270,6 @@ UT_MODULE_SRCS := \
 		$(TOP)/source/backend/arch/arm/arm_aapcs.c \
 		$(TOP)/source/backend/arch/arm/ssa_opt_arm.c \
 		$(TOP)/source/opt/flat/fusion/shift64_dead_half.c \
-		$(TOP)/source/opt/flat/loop/const_sim.c \
 		$(TOP)/source/backend/arch/arm/thumb/arm-thumb-asm.c \
 		$(TOP)/source/backend/arch/arm/arm-link.c \
 		$(TOP)/source/obj/tccld.c \
@@ -354,6 +315,8 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/backend/arch/arm/thumb/arm-thumb-callsite.c \
 	$(TOP)/source/backend/arch/arm/thumb/thumb-outline.c \
 	$(TOP)/source/opt/ssa/engine/use_def.c \
+	$(TOP)/source/opt/ssa/engine/block_layout.c \
+	$(TOP)/source/opt/ssa/engine/cfg_edit.c \
 	$(TOP)/source/opt/ssa/engine/rewrite.c \
 	$(TOP)/source/opt/ssa/engine/stack_resolve.c \
 	$(TOP)/source/opt/ssa/engine/driver.c \
@@ -370,9 +333,20 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/opt/ssa/dce/dead_phi_cycles.c \
 	$(TOP)/source/opt/ssa/dce/dead_overwrite_stores.c \
 	$(TOP)/source/opt/ssa/dce/dead_global_stores.c \
+	$(TOP)/source/opt/ssa/dce/dead_stores.c \
+	$(TOP)/source/opt/ssa/dce/vla_inf_dce.c \
 	$(TOP)/source/opt/ssa/dce/var_liveness.c \
 	$(TOP)/source/opt/ssa/dce/dce.c \
 	$(TOP)/source/opt/ssa/loop/dead_loop.c \
+	$(TOP)/source/opt/ssa/loop/rotate.c \
+	$(TOP)/source/opt/ssa/loop/licm.c \
+	$(TOP)/source/opt/ssa/loop/iv.c \
+	$(TOP)/source/opt/ssa/loop/iv_strength.c \
+	$(TOP)/source/opt/ssa/loop/guard_elim.c \
+	$(TOP)/source/opt/ssa/loop/first_iter_exit.c \
+	$(TOP)/source/opt/ssa/loop/reroll.c \
+	$(TOP)/source/opt/ssa/loop/loop_unroll_partial.c \
+	$(TOP)/source/opt/ssa/loop/early_unroll.c \
 	$(TOP)/source/opt/ssa/scalar/fold.c \
 	$(TOP)/source/opt/ssa/memory/load_combine.c \
 	$(TOP)/source/opt/ssa/memory/load_cse.c \
@@ -451,7 +425,6 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/frontend/gen/value/vstack.c \
 	$(TOP)/source/obj/tccdbg.c \
 	$(TOP)/source/frontend/tccasm.c \
-	$(TOP)/source/opt/engine/fp_mat_cache.c \
 	$(TOP)/source/driver/tcctools.c \
 	$(TOP)/source/driver/tcc.c \
 	$(TOP)/source/driver/libtcc.c \
@@ -488,8 +461,6 @@ UT_LOCAL_SRCS := \
 	test_arm_link.c \
 	test_ld_script.c \
 	test_opt_self_store.c \
-	test_opt_knownbits.c \
-	test_opt_symaddr_cse.c \
 	test_opt_helpers.c \
 	test_opt_utils.c \
 	test_opt_stack_addr_cse.c \
@@ -504,21 +475,15 @@ UT_LOCAL_SRCS := \
 	test_ir_stack_extra.c \
 	test_ir_stack_build.c \
 	test_opt_redundant_cmp.c \
-	test_opt_sdiv_pow2.c \
 	test_opt_constprop.c \
 	test_opt_constfold.c \
 	test_opt_licm.c \
 	test_opt_jump_thread.c \
-	test_opt_dead_lea_store.c \
-	test_opt_loop_dead.c \
-	test_opt_loop_const_sim.c \
 	test_opt_pack64.c \
-	test_opt_reroll.c \
 	test_opt_bitfield.c \
 	test_opt_memory.c \
 	test_opt_memory_extra.c \
 	test_opt_dce.c \
-	test_opt_dead_store.c \
 	test_opt_dce_cleanup.c \
 	test_opt_store_fwd.c \
 	test_opt_branch_cascade.c \
@@ -526,10 +491,8 @@ UT_LOCAL_SRCS := \
 	test_opt_fusion.c \
 	test_opt_pipeline_orchestration.c \
 	test_opt_uninit.c \
-	test_opt_dead_vla.c \
 	test_opt_xform.c \
 	test_op_props.c \
-	test_opt_switch_collapse.c \
 	test_opt_switch_to_data.c \
 	test_opt_region_merge_case.c \
 	test_metamorphic.c \
@@ -634,7 +597,6 @@ coverage:
 	$(MAKE) COVERAGE=1 $(UT2_BIN)
 	$(MAKE) COVERAGE=1 $(UT3_BIN)
 	$(MAKE) COVERAGE=1 $(UT4_BIN)
-	$(MAKE) COVERAGE=1 $(UT5_BIN)
 	$(MAKE) COVERAGE=1 $(UT6_BIN)
 	$(MAKE) COVERAGE=1 $(UT7_BIN)
 	$(MAKE) COVERAGE=1 $(UT8_BIN)
@@ -646,7 +608,6 @@ coverage:
 	./$(UT2_BIN)
 	./$(UT3_BIN)
 	./$(UT4_BIN)
-	./$(UT5_BIN)
 	./$(UT6_BIN)
 	./$(UT7_BIN)
 	./$(UT8_BIN)
@@ -660,7 +621,6 @@ coverage:
 		$(CURDIR)/$(BUILD_DIR2) \
 		$(CURDIR)/$(BUILD_DIR3) \
 		$(CURDIR)/$(BUILD_DIR4) \
-		$(CURDIR)/$(BUILD_DIR5) \
 		$(CURDIR)/$(BUILD_DIR6) \
 		$(CURDIR)/$(BUILD_DIR7) \
 		$(CURDIR)/$(BUILD_DIR8) \
@@ -990,83 +950,6 @@ $(BUILD_DIR4)/%.o: $(TOP)/%.c Makefile $(COV_STAMP4)
 	$(HOSTCC) $(UT_CFLAGS) $(UT_DEPFLAGS) -c $< -o $@
 
 -include $(UT4_DEPS)
-
-# ---------------------------------------------------------------------------
-# tccopt/ binary — links the REAL tccopt.c directly. tccopt.c's only external
-# dependencies are tcc_malloc/_mallocz/_realloc/_free and the global
-# `tcc_state` (via USING_GLOBALS, reading tcc_state->opt_fp_offset_cache) plus
-# libc memcpy/memset/strcmp, so this binary needs only a tiny memory-stub
-# layer (tccopt_stubs.c) plus tcc_state_stub.c reused verbatim (same pattern
-# build_backend uses to reuse elfsec_stubs.c). A separate binary is required
-# because two of tccopt.c's OWN functions are already faked by stub files the
-# main and backend binaries need for unrelated reasons: tcc_opt_fp_mat_cache_
-# free is stubbed in stubs.c (main binary), and _clear/_lookup/_record are
-# stubbed in codegen_mop_stubs.c/codegen_backend_stubs.c -- linking the real
-# tccopt.c into any of those would be an immediate multiple-definition error.
-# Part of the default `all`/`run` targets; `make run-tccopt` runs it alone.
-# ---------------------------------------------------------------------------
-
-BUILD_DIR5 := build_tccopt
-
-COV_STAMP5 := $(BUILD_DIR5)/.coverage-$(COVERAGE)
-
-$(COV_STAMP5):
-	@mkdir -p $(dir $@)
-	@rm -f $(BUILD_DIR5)/.coverage-*
-	@touch $@
-
-UT5_MODULE_SRCS := \
-	$(TOP)/source/opt/engine/fp_mat_cache.c
-UT5_MODULE_OBJS := $(patsubst $(TOP)/%.c,$(BUILD_DIR5)/%.o,$(UT5_MODULE_SRCS))
-
-UT5_LOCAL_SRCS := \
-	test_main5.c \
-	test_tccopt.c \
-	tccopt_stubs.c \
-	tcc_state_stub.c
-UT5_LOCAL_OBJS := $(patsubst %.c,$(BUILD_DIR5)/%.o,$(UT5_LOCAL_SRCS))
-
-UT5_OBJS := $(UT5_LOCAL_OBJS) $(UT5_MODULE_OBJS)
-UT5_DEPS := $(UT5_OBJS:.o=.d)
-UT5_BIN := $(BUILD_DIR5)/run_unit_tests_tccopt
-
-COV_DIR5 := $(BUILD_DIR5)/coverage
-
-.PHONY: run-tccopt coverage-tccopt
-run-tccopt: $(UT5_BIN)
-	./$(UT5_BIN)
-
-coverage-tccopt:
-	rm -rf $(BUILD_DIR5)
-	$(MAKE) COVERAGE=1 $(UT5_BIN)
-	./$(UT5_BIN)
-	@mkdir -p $(COV_DIR5)
-	gcovr --root $(TOP) $(CURDIR)/$(BUILD_DIR5) \
-		$(GCOVR_FILTERS) \
-		--exclude-unreachable-branches \
-		--exclude-throw-branches \
-		--sort uncovered-percent \
-		--txt $(COV_DIR5)/coverage.txt \
-		--html-details $(COV_DIR5)/index.html \
-		--print-summary
-	@echo ""
-	@echo "tccopt coverage report:"
-	@echo "  text: $(CURDIR)/$(COV_DIR5)/coverage.txt"
-	@echo "  html: $(CURDIR)/$(COV_DIR5)/index.html"
-
-$(UT5_BIN): $(UT5_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOSTCC) -Wl,--gc-sections $(UT_COV_LDFLAGS) -o $@ $^
-
-$(BUILD_DIR5)/%.o: %.c $(UT_ROOT)/ut.h Makefile $(COV_STAMP5)
-	@mkdir -p $(dir $@)
-	$(HOSTCC) $(UT_CFLAGS) $(UT_DEPFLAGS) -c $< -o $@
-
-$(BUILD_DIR5)/%.o: $(TOP)/%.c Makefile $(COV_STAMP5)
-	@mkdir -p $(dir $@)
-	$(HOSTCC) $(UT_CFLAGS) $(UT_DEPFLAGS) -c $< -o $@
-
--include $(UT5_DEPS)
 
 # ---------------------------------------------------------------------------
 # tccelf/ binary — links the REAL tccelf.c directly.  tccelf.c's helpers
@@ -1480,6 +1363,8 @@ UT11_MODULE_SRCS := \
 	$(UT_MODULE_SRCS) \
 	$(TOP)/source/driver/libtcc.c \
 	$(TOP)/source/opt/ssa/engine/use_def.c \
+	$(TOP)/source/opt/ssa/engine/block_layout.c \
+	$(TOP)/source/opt/ssa/engine/cfg_edit.c \
 	$(TOP)/source/opt/ssa/engine/rewrite.c \
 	$(TOP)/source/opt/ssa/engine/stack_resolve.c \
 	$(TOP)/source/opt/ssa/engine/driver.c \
@@ -1488,6 +1373,8 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/dce/dead_phi_cycles.c \
 	$(TOP)/source/opt/ssa/dce/dead_overwrite_stores.c \
 	$(TOP)/source/opt/ssa/dce/dead_global_stores.c \
+	$(TOP)/source/opt/ssa/dce/dead_stores.c \
+	$(TOP)/source/opt/ssa/dce/vla_inf_dce.c \
 	$(TOP)/source/opt/ssa/dce/var_liveness.c \
 	$(TOP)/source/opt/ssa/dce/dce.c \
 	$(TOP)/source/opt/ssa/scalar/fold.c \
@@ -1497,9 +1384,11 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/memory/global_store_dse.c \
 	$(TOP)/source/opt/ssa/memory/ptr_store_dse.c \
 	$(TOP)/source/opt/ssa/memory/copy_fwd.c \
+	$(TOP)/source/opt/ssa/memory/slot_const.c \
 	$(TOP)/source/opt/ssa/memory/deref_indexed.c \
 	$(TOP)/source/opt/ssa/cfg/guard_collapse.c \
 	$(TOP)/source/opt/ssa/cfg/branch.c \
+	$(TOP)/source/opt/ssa/cfg/switch_fold.c \
 	$(TOP)/source/opt/ssa/cfg/cmp_eq.c \
 	$(TOP)/source/opt/ssa/cfg/dup_diamond.c \
 	$(TOP)/source/opt/ssa/cfg/vrp.c \
@@ -1512,6 +1401,15 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/cfg/phi.c \
 	$(TOP)/source/opt/ssa/scalar/strength.c \
 	$(TOP)/source/opt/ssa/loop/dead_loop.c \
+	$(TOP)/source/opt/ssa/loop/rotate.c \
+	$(TOP)/source/opt/ssa/loop/licm.c \
+	$(TOP)/source/opt/ssa/loop/iv.c \
+	$(TOP)/source/opt/ssa/loop/iv_strength.c \
+	$(TOP)/source/opt/ssa/loop/guard_elim.c \
+	$(TOP)/source/opt/ssa/loop/first_iter_exit.c \
+	$(TOP)/source/opt/ssa/loop/reroll.c \
+	$(TOP)/source/opt/ssa/loop/loop_unroll_partial.c \
+	$(TOP)/source/opt/ssa/loop/early_unroll.c \
 	$(TOP)/source/opt/ssa/string/const_string_fold.c \
 	$(TOP)/source/opt/ssa/scalar/bitop_const_fold.c
 	# gvn.c already in UT_MODULE_SRCS (source/opt/ssa/scalar/gvn.c)
@@ -1544,6 +1442,12 @@ UT11_LOCAL_SRCS := \
 	test_opt_ssa_domwalk.c \
 	test_opt_dsl_pair.c \
 	test_opt_dsl_phi.c \
+	test_ssa_cfg_edit.c \
+	test_ssa_opt_rotate.c \
+	test_ssa_opt_licm.c \
+	test_ssa_opt_iv.c \
+	test_ssa_opt_early_unroll.c \
+	test_ssa_opt_unroll_late.c \
 	stubs.c \
 	elfsec_stubs.c \
 	tcc_state_stub.c
@@ -1685,14 +1589,13 @@ $(BUILD_DIR12)/%.o: $(TOP)/%.c Makefile $(COV_STAMP12)
 # Aggregate targets (defined here so all UT*_BIN variables are in scope).
 # ---------------------------------------------------------------------------
 
-all: $(UT_BIN) $(UT2_BIN) $(UT3_BIN) $(UT4_BIN) $(UT5_BIN) $(UT6_BIN) $(UT7_BIN) $(UT8_BIN) $(UT9_BIN) $(UT10_BIN) $(UT11_BIN) $(UT12_BIN)
+all: $(UT_BIN) $(UT2_BIN) $(UT3_BIN) $(UT4_BIN) $(UT6_BIN) $(UT7_BIN) $(UT8_BIN) $(UT9_BIN) $(UT10_BIN) $(UT11_BIN) $(UT12_BIN)
 
-run: $(UT_BIN) $(UT2_BIN) $(UT3_BIN) $(UT4_BIN) $(UT5_BIN) $(UT6_BIN) $(UT7_BIN) $(UT8_BIN) $(UT9_BIN) $(UT10_BIN) $(UT11_BIN) $(UT12_BIN)
+run: $(UT_BIN) $(UT2_BIN) $(UT3_BIN) $(UT4_BIN) $(UT6_BIN) $(UT7_BIN) $(UT8_BIN) $(UT9_BIN) $(UT10_BIN) $(UT11_BIN) $(UT12_BIN)
 	./$(UT_BIN)
 	./$(UT2_BIN)
 	./$(UT3_BIN)
 	./$(UT4_BIN)
-	./$(UT5_BIN)
 	./$(UT6_BIN)
 	./$(UT7_BIN)
 	./$(UT8_BIN)
@@ -1702,4 +1605,4 @@ run: $(UT_BIN) $(UT2_BIN) $(UT3_BIN) $(UT4_BIN) $(UT5_BIN) $(UT6_BIN) $(UT7_BIN)
 	./$(UT12_BIN)
 
 clean:
-	rm -rf $(BUILD_DIR) $(BUILD_DIR2) $(BUILD_DIR3) $(BUILD_DIR4) $(BUILD_DIR5) $(BUILD_DIR6) $(BUILD_DIR7) $(BUILD_DIR8) $(BUILD_DIR9) $(BUILD_DIR10) $(BUILD_DIR11) $(BUILD_DIR12)
+	rm -rf $(BUILD_DIR) $(BUILD_DIR2) $(BUILD_DIR3) $(BUILD_DIR4) $(BUILD_DIR6) $(BUILD_DIR7) $(BUILD_DIR8) $(BUILD_DIR9) $(BUILD_DIR10) $(BUILD_DIR11) $(BUILD_DIR12)

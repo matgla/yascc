@@ -36,7 +36,7 @@ static int pcc_imm_fits(TCCIRState *ir, IROperand imm, int bt, int is_unsigned)
 }
 
 /* Folds the post-ra_resolve_phis chain `T_case <- const_N` + `T_phi <- T_case` (switch-case body plus its phi copy) into a single `T_phi <- const_N`. */
-/* Precondition: T_case has exactly one use and the source is freely duplicable (IMM/SYMREF/STACKOFF/F32 inline payload, F64/I64/SYMREF via pool_idx). */
+/* Precondition: T_case has exactly one use and the source is freely duplicable (IMM/SYMREF/STACKOFF/F32 inline payload, F64/I64/SYMREF via pool_idx) or, from -O1, a register. */
 /* Rewrites the original def's dest rather than the copy: that keeps the slot carrying the basic-block label and leaves the source operand's in-pool payload intact. */
 int ra_fold_phi_const_chain(TCCIRState *ir)
 {
@@ -80,8 +80,8 @@ int ra_fold_phi_const_chain(TCCIRState *ir)
             if (def_count[pos] < 3) def_count[pos]++;
           }
         }
-      } else if (op == TCCIR_OP_STORE || op == TCCIR_OP_STORE_INDEXED ||
-                 op == TCCIR_OP_STORE_POSTINC) {
+      } else {
+        /* an address: a store's, a block copy's */
         int32_t v = tcc_ir_op_dest_vreg(ir, q);
         if (v >= 0 && TCCIR_DECODE_VREG_TYPE(v) == TCCIR_VREG_TYPE_TEMP) {
           int pos = TCCIR_DECODE_VREG_POSITION(v);
@@ -103,8 +103,8 @@ int ra_fold_phi_const_chain(TCCIRState *ir)
         if (pos <= max_tmp) use_count[pos]++;
       }
     }
-    if (op == TCCIR_OP_MLA) {
-      IROperand s = tcc_ir_op_get_accum(ir, q);
+    if (ir_op_has(op, IROP_A_SLOT3)) {
+      IROperand s = ir->iroperand_pool[q->operand_base + 3];
       int32_t v = irop_get_vreg(s);
       if (v >= 0 && TCCIR_DECODE_VREG_TYPE(v) == TCCIR_VREG_TYPE_TEMP) {
         int pos = TCCIR_DECODE_VREG_POSITION(v);
@@ -143,16 +143,23 @@ int ra_fold_phi_const_chain(TCCIRState *ir)
     if (def_count[u_dest_pos] < 2) continue;
 
     IRQuadCompact *def_q = &ir->compact_instructions[j];
-    if (def_q->op != TCCIR_OP_ASSIGN) continue;
+    if (def_q->op != TCCIR_OP_ASSIGN &&
+        !(def_q->op == TCCIR_OP_LOAD && tcc_state && TCC_OPT(tcc_state, optimize) >= 1))
+      continue;
 
     IROperand def_src = tcc_ir_op_get_src1(ir, def_q);
     /* Constant-like sources only: an is_lval memory read would need its load width preserved when the use's dest btype differs. */
     if (def_src.is_lval || irop_is_llocal(def_src)) continue;
     int dtag = def_src.tag;
+    if (def_q->op == TCCIR_OP_LOAD && dtag == IROP_TAG_STACKOFF) continue;
     int safe_const = (dtag == IROP_TAG_IMM32 || dtag == IROP_TAG_F32 ||
                       dtag == IROP_TAG_I64 || dtag == IROP_TAG_F64 ||
                       dtag == IROP_TAG_SYMREF || dtag == IROP_TAG_STACKOFF);
-    if (!safe_const) continue;
+    /* A register copy folds too: `T_arm <- x; T_phi <- T_arm` is one move, and
+     * if-conversion takes an arm of exactly one (`c ? a : b`). */
+    int reg_copy = tcc_state && TCC_OPT(tcc_state, optimize) >= 1 && dtag == IROP_TAG_VREG && !irop_is_sym(def_src) &&
+                   irop_get_vreg(def_src) >= 0 && irop_get_vreg(def_src) != u_dest_vr;
+    if (!safe_const && !reg_copy) continue;
 
     /* btype must match across the whole chain: a width difference changes ASSIGN's implicit widen/narrow (e.g. ZEXT of a 32-bit const into a 64-bit register pair). */
     int u_dest_bt = irop_get_btype(u_dest);

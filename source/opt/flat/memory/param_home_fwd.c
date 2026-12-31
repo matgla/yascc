@@ -231,7 +231,11 @@ int tcc_ir_opt_param_home_fwd(TCCIRState *ir)
           continue;
         IROperand p = h[k].p;
         if (s == 1)
+        {
           tcc_ir_op_set_src1(ir, q, p);
+          if (q->op == TCCIR_OP_LOAD)
+            q->op = TCCIR_OP_ASSIGN;
+        }
         else if (s == 2)
           tcc_ir_op_set_src2(ir, q, p);
         else

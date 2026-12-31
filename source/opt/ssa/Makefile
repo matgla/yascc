@@ -44,20 +44,23 @@ SSA_OPT_SRC = \
 	source/opt/ssa/dce/dead_phi_cycles.c \
 	source/opt/ssa/dce/dead_overwrite_stores.c \
 	source/opt/ssa/dce/dead_global_stores.c \
+	source/opt/ssa/dce/dead_stores.c \
+	source/opt/ssa/dce/vla_inf_dce.c \
 	source/opt/ssa/dce/var_liveness.c \
 	source/opt/ssa/dce/dce.c \
-	source/opt/ssa/loop/loop_rotate.c \
+	source/opt/ssa/loop/rotate.c \
+	source/opt/ssa/loop/licm.c \
+	source/opt/ssa/loop/iv.c \
+	source/opt/ssa/loop/iv_strength.c \
+	source/opt/ssa/loop/guard_elim.c \
 	source/opt/ssa/loop/first_iter_exit.c \
+	source/opt/ssa/loop/reroll.c \
 	source/opt/ssa/loop/loop_cand.c \
-	source/opt/ssa/loop/ptr_iv_exit_subst.c \
 	source/opt/ssa/loop/early_unroll.c \
 	source/opt/ssa/loop/loop_const_sim.c \
-	source/opt/ssa/loop/loop_unroll.c \
 	source/opt/ssa/loop/loop_unroll_partial.c \
-	source/opt/ssa/loop/iv_strength_reduction.c \
 	source/opt/ssa/loop/decrement_to_zero.c \
 	source/opt/ssa/loop/decrement_carry.c \
-	source/opt/ssa/loop/loop_bottom_test.c \
 	source/opt/ssa/loop/dead_loop.c \
 	source/opt/ssa/scalar/sccp.c \
 	source/opt/ssa/memory/global_store_dse.c \
@@ -66,6 +69,7 @@ SSA_OPT_SRC = \
 	source/opt/ssa/cfg/guard_collapse.c \
 	source/opt/ssa/engine/use_def.c \
 	source/opt/ssa/engine/block_layout.c \
+	source/opt/ssa/engine/cfg_edit.c \
 	source/opt/ssa/engine/rewrite.c \
 	source/opt/ssa/engine/stack_resolve.c \
 	source/opt/ssa/engine/driver.c
@@ -97,6 +101,7 @@ SSA_OPT_HDRS = \
 	source/opt/ssa/dce/dce_common.h \
 	source/opt/ssa/dce/dce_passes.h \
 	source/opt/ssa/loop/loop_cand.h \
+	source/opt/ssa/loop/iv.h \
 	source/opt/ssa/include/opt/ssa/ssa_opt_helpers.h \
 	$(OPT_DSL_HEADERS) \
 	source/include/tcc.h source/ir/tccir.h source/ir/ir.h source/opt/ssa/include/ssa_opt.h source/opt/include/opt_utils.h

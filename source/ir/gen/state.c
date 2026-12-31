@@ -154,9 +154,6 @@ TCCIRState *tcc_ir_alloc(void)
   block->inline_asm_capacity = 0;
 #endif
 
-  /* Initialize optimization module data */
-  block->opt_fp_mat_cache = NULL;
-
   return block;
 }
 
@@ -166,6 +163,23 @@ void tcc_ir_free(TCCIRState *ir)
   {
     fprintf(stderr, "tcc_ir_release_block: NULL ir block\n");
     exit(1);
+  }
+
+  if (ir->held_ssa)
+  {
+    tcc_ir_ssa_free(ir->held_ssa);
+    ir->held_ssa = NULL;
+  }
+  if (ir->held_ssa_cfg)
+  {
+    tcc_ir_cfg_free(ir->held_ssa_cfg);
+    ir->held_ssa_cfg = NULL;
+  }
+  if (ir->held_shuffle_key)
+  {
+    tcc_free(ir->held_shuffle_key);
+    ir->held_shuffle_key = NULL;
+    ir->held_shuffle_key_n = 0;
   }
 
   if (ir->active_set != NULL)
@@ -179,7 +193,6 @@ void tcc_ir_free(TCCIRState *ir)
   tcc_free(ir->bc_locals);
 #endif
   ir->param_forms = NULL;
-  ir_opt_frame_ptr_free(ir);
   if (ir->frame_objs)
   {
     tcc_free(ir->frame_objs);
@@ -372,9 +385,6 @@ void tcc_ir_free(TCCIRState *ir)
   ir->stack_layout.vreg_slot_count = 0;
 
   tcc_ls_deinitialize(&ir->ls);
-
-  /* Free optimization module data */
-  tcc_ir_opt_fp_cache_free(ir);
 
   /* Free switch tables */
   if (ir->switch_tables)

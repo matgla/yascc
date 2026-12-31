@@ -26,6 +26,7 @@
 #include "opt_range.h"
 #include "licm.h" /* tcc_ir_get_func_purity */
 #include "opt/ssa/gvn.h"
+#include "opt/ssa/ssa_opt_helpers.h"
 
 /* ============================================================================
  * Dominator-Tree Global Value Numbering
@@ -58,7 +59,8 @@ typedef struct GVNEntry {
   uint8_t s1_lval; /* lval-flag per src — key identity + STORE invalidation (local cache) */
   uint8_t s2_lval;
   uint8_t s3_lval;
-  uint8_t is64;    /* result width — btype is not part of the operand key */
+  uint8_t is64;        /* result width — btype is not part of the operand key */
+  uint8_t sym_counted; /* unbudgeted cross-block symref reuse accounted for */
   int32_t result_vr;
   int def_idx;
   struct GVNEntry *next;
@@ -683,10 +685,9 @@ static int gvn_try_pure_call(IRSSAOptCtx *ctx, GVNEntry **table, int i)
                                 t[0], v[0], im[0], sy[0],
                                 t[1], v[1], im[1], sy[1],
                                 (uint8_t)nargs, 0, 0, callee);
-  if (existing && existing->def_idx > i)
-    existing = NULL;
   if (existing && !args_ssa_stable &&
-      !gvn_pure_call_args_unchanged(ctx, existing->def_idx, i, args, nargs))
+      (existing->def_idx > i ||
+       !gvn_pure_call_args_unchanged(ctx, existing->def_idx, i, args, nargs)))
     existing = NULL;
 
   if (existing && existing->result_vr >= 0 && existing->result_vr != dest_vr)
@@ -863,6 +864,277 @@ static int gvn_try_assign_widen(IRSSAOptCtx *ctx, GVNEntry **table, int i)
   return 0;
 }
 
+#define GVN_SYMADDR_MAX_HOISTS 16
+
+typedef struct {
+  Sym *sym;
+  int32_t addend;
+} GVNSymaddrKey;
+
+/* Availability table threaded through the domwalk engine's `state`.  The undo
+ * stack, entry pool and param-mutated bitmap stay file-static (reset per
+ * ssa_opt_gvn call); only the hash table varies per hook invocation. */
+typedef struct GVNState {
+  GVNEntry **table;
+  GVNSymaddrKey budgeted_syms[GVN_SYMADDR_MAX_HOISTS];
+  int num_budgeted_syms;
+  int sym_budget;
+  int unbudgeted_cross;
+} GVNState;
+
+static int gvn_symref_can_reuse(IRSSAOptCtx *ctx, GVNState *st, GVNEntry *ex,
+                                Sym *sym, int32_t addend, int use_idx)
+{
+  for (int k = 0; k < st->num_budgeted_syms; k++) {
+    if (st->budgeted_syms[k].sym == sym && st->budgeted_syms[k].addend == addend)
+      return 1;
+  }
+
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  int def_idx = ex->def_idx;
+  if (!cfg || def_idx < 0 || def_idx >= cfg->num_instrs ||
+      use_idx < 0 || use_idx >= cfg->num_instrs)
+    return 0;
+  int def_blk = cfg->instr_to_block[def_idx];
+  int use_blk = cfg->instr_to_block[use_idx];
+  if (def_blk < 0 || use_blk < 0)
+    return 0;
+
+  if (def_blk == use_blk) {
+    for (int k = def_idx + 1; k < use_idx; k++) {
+      if (ssa_op_is_call_barrier(ir->compact_instructions[k].op))
+        return 0;
+    }
+    return 1;
+  }
+
+  if (!ex->sym_counted && st->num_budgeted_syms + st->unbudgeted_cross >= st->sym_budget)
+    return 0;
+
+  for (int k = def_idx + 1; k < cfg->blocks[def_blk].end_idx; k++) {
+    if (ssa_op_is_call_barrier(ir->compact_instructions[k].op))
+      return 0;
+  }
+  for (int k = cfg->blocks[use_blk].start_idx; k < use_idx; k++) {
+    if (ssa_op_is_call_barrier(ir->compact_instructions[k].op))
+      return 0;
+  }
+  for (int si = 0; si < cfg->blocks[use_blk].num_succs; si++) {
+    int s = cfg->blocks[use_blk].succs[si];
+    if (tcc_ir_cfg_dominates(cfg, s, use_blk))
+      return 0;
+  }
+
+  int nb = cfg->num_blocks;
+  uint8_t *seen = tcc_mallocz((size_t)nb);
+  int *stack = tcc_malloc(sizeof(int) * (size_t)nb);
+  int sp = 0, bad = 0;
+  seen[def_blk] = 1;
+  seen[use_blk] = 1;
+  for (int pi = 0; pi < cfg->blocks[use_blk].num_preds; pi++) {
+    int p = cfg->blocks[use_blk].preds[pi];
+    if (p >= 0 && p < nb && !seen[p]) {
+      seen[p] = 1;
+      stack[sp++] = p;
+    }
+  }
+  while (sp > 0 && !bad) {
+    int b = stack[--sp];
+    for (int si = 0; si < cfg->blocks[b].num_succs; si++) {
+      int s = cfg->blocks[b].succs[si];
+      if (tcc_ir_cfg_dominates(cfg, s, b)) {
+        bad = 1;
+        break;
+      }
+    }
+    for (int k = cfg->blocks[b].start_idx; k < cfg->blocks[b].end_idx && !bad; k++) {
+      if (ssa_op_is_call_barrier(ir->compact_instructions[k].op))
+        bad = 1;
+    }
+    for (int pi = 0; pi < cfg->blocks[b].num_preds && !bad; pi++) {
+      int p = cfg->blocks[b].preds[pi];
+      if (p >= 0 && p < nb && !seen[p]) {
+        seen[p] = 1;
+        stack[sp++] = p;
+      }
+    }
+  }
+  tcc_free(stack);
+  tcc_free(seen);
+  if (bad)
+    return 0;
+
+  if (!ex->sym_counted) {
+    ex->sym_counted = 1;
+    st->unbudgeted_cross++;
+  }
+  return 1;
+}
+
+/* Non-lval global symbol address (&sym + addend) admissible to value
+ * numbering / hoisting.  Direct memory accesses (is_lval) stay direct SYMREFs
+ * so TU-wide summaries and const cascades continue to recognize them; pair and
+ * struct symbols are excluded so multi-word marshaling keeps full type info. */
+static int gvn_symref_addr_key(TCCIRState *ir, IROperand op, Sym **out_sym, int32_t *out_addend)
+{
+  if (irop_get_tag(op) != IROP_TAG_SYMREF || op.is_lval ||
+      irop_is_local(op) || irop_is_llocal(op) ||
+      op.btype == IROP_BTYPE_STRUCT || op.is_complex)
+    return 0;
+  IRPoolSymref *sr = irop_get_symref_ex(ir, op);
+  if (!sr || !sr->sym)
+    return 0;
+  int bt = sr->sym->type.t & VT_BTYPE;
+  if ((sr->sym->type.t & VT_COMPLEX) || bt == VT_DOUBLE || bt == VT_LLONG || bt == VT_LDOUBLE)
+    return 0;
+  *out_sym = sr->sym;
+  *out_addend = (int32_t)sr->addend;
+  return 1;
+}
+
+static int gvn_try_assign_symref(IRSSAOptCtx *ctx, GVNState *st, int i)
+{
+  TCCIRState *ir = ctx->ir;
+  GVNEntry **table = st->table;
+  IRQuadCompact *q = &ir->compact_instructions[i];
+  if (tcc_ir_barrel_shift_at(ir, q))
+    return 0;
+  IROperand dest = tcc_ir_op_get_dest(ir, q);
+  int32_t dest_vr = irop_get_vreg(dest);
+  if (dest_vr < 0 || dest.is_lval || irop_is_llocal(dest) || dest.is_complex ||
+      TCCIR_DECODE_VREG_TYPE(dest_vr) != TCCIR_VREG_TYPE_TEMP)
+    return 0;
+  int dbt = irop_get_btype(dest);
+  if (dbt != IROP_BTYPE_PTR && dbt != IROP_BTYPE_INT32)
+    return 0;
+  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, dest_vr);
+  if (vi && ssa_opt_def_total(vi) > 1)
+    return 0;
+
+  Sym *sym = NULL;
+  int32_t addend = 0;
+  if (!gvn_symref_addr_key(ir, tcc_ir_op_get_src1(ir, q), &sym, &addend))
+    return 0;
+
+  uint8_t is64 = (uint8_t)irop_is_64bit(dest);
+  GVNEntry *existing = gvn_find(table, TCCIR_OP_ASSIGN, IROP_TAG_SYMREF, 0, addend, sym,
+                                0, 0, 0, NULL, 0, 0, 0, NULL);
+  if (existing && (existing->def_idx >= i || existing->is64 != is64))
+    existing = NULL;
+
+  if (existing && existing->result_vr >= 0 && existing->result_vr != dest_vr &&
+      gvn_symref_can_reuse(ctx, st, existing, sym, addend, i)) {
+    if (is64)
+      return gvn_subst_64bit(ctx, i, dest_vr, existing->result_vr, existing->def_idx);
+    IROperand new_src = irop_make_vreg(existing->result_vr, dbt);
+    IRSSAVregInfo *rvi = ssa_opt_vinfo(ctx, existing->result_vr);
+    if (rvi)
+      ssa_opt_add_use_instr(rvi, i);
+    tcc_ir_set_src1(ir, i, new_src);
+    return 1;
+  }
+
+  GVNEntry *e = gvn_alloc_entry();
+  if (!e)
+    return 0;
+  e->op = TCCIR_OP_ASSIGN;
+  e->s1_tag = IROP_TAG_SYMREF;
+  e->src1 = 0;
+  e->imm1 = addend;
+  e->sym1 = sym;
+  e->is64 = is64;
+  e->result_vr = dest_vr;
+  e->def_idx = i;
+  gvn_scope_push(table, e);
+  return 0;
+}
+
+static int gvn_try_symref_base_use(IRSSAOptCtx *ctx, GVNState *st, int i)
+{
+  TCCIRState *ir = ctx->ir;
+  GVNEntry **table = st->table;
+  IRQuadCompact *q = &ir->compact_instructions[i];
+  uint8_t want64 = (PTR_SIZE == 8) ? 1 : 0;
+  int changes = 0;
+
+  if (q->op == TCCIR_OP_ADD) {
+    Sym *sym = NULL;
+    int32_t addend = 0;
+    IROperand s1 = tcc_ir_op_get_src1(ir, q);
+    if (gvn_symref_addr_key(ir, s1, &sym, &addend)) {
+      GVNEntry *ex = gvn_find(table, TCCIR_OP_ASSIGN, IROP_TAG_SYMREF, 0, addend, sym,
+                              0, 0, 0, NULL, 0, 0, 0, NULL);
+      if (ex && ex->def_idx < i && ex->is64 == want64 && ex->result_vr >= 0 &&
+          gvn_symref_can_reuse(ctx, st, ex, sym, addend, i)) {
+        tcc_ir_set_src1(ir, i, irop_make_vreg(ex->result_vr, IROP_BTYPE_PTR));
+        IRSSAVregInfo *rvi = ssa_opt_vinfo(ctx, ex->result_vr);
+        if (rvi)
+          ssa_opt_add_use_instr(rvi, i);
+        changes++;
+      }
+    }
+    if (!tcc_ir_barrel_shift_at(ir, q)) {
+      IROperand s2 = tcc_ir_op_get_src2(ir, q);
+      if (gvn_symref_addr_key(ir, s2, &sym, &addend)) {
+        GVNEntry *ex = gvn_find(table, TCCIR_OP_ASSIGN, IROP_TAG_SYMREF, 0, addend, sym,
+                                0, 0, 0, NULL, 0, 0, 0, NULL);
+        if (ex && ex->def_idx < i && ex->is64 == want64 && ex->result_vr >= 0 &&
+            gvn_symref_can_reuse(ctx, st, ex, sym, addend, i)) {
+          tcc_ir_set_src2(ir, i, irop_make_vreg(ex->result_vr, IROP_BTYPE_PTR));
+          IRSSAVregInfo *rvi = ssa_opt_vinfo(ctx, ex->result_vr);
+          if (rvi)
+            ssa_opt_add_use_instr(rvi, i);
+          changes++;
+        }
+      }
+    }
+    return changes;
+  }
+
+  if (!ctx->is_early && q->op == TCCIR_OP_LOAD_INDEXED) {
+    Sym *sym = NULL;
+    int32_t addend = 0;
+    IROperand s1 = tcc_ir_op_get_src1(ir, q);
+    if (gvn_symref_addr_key(ir, s1, &sym, &addend)) {
+      GVNEntry *ex = gvn_find(table, TCCIR_OP_ASSIGN, IROP_TAG_SYMREF, 0, addend, sym,
+                              0, 0, 0, NULL, 0, 0, 0, NULL);
+      if (ex && ex->def_idx < i && ex->is64 == want64 && ex->result_vr >= 0 &&
+          gvn_symref_can_reuse(ctx, st, ex, sym, addend, i)) {
+        IROperand nw = irop_make_vreg(ex->result_vr, IROP_BTYPE_PTR);
+        nw.aux |= s1.aux;
+        tcc_ir_set_src1(ir, i, nw);
+        IRSSAVregInfo *rvi = ssa_opt_vinfo(ctx, ex->result_vr);
+        if (rvi)
+          ssa_opt_add_use_instr(rvi, i);
+        return 1;
+      }
+    }
+  }
+
+  if (!ctx->is_early && q->op == TCCIR_OP_STORE_INDEXED) {
+    Sym *sym = NULL;
+    int32_t addend = 0;
+    IROperand dst = tcc_ir_op_get_dest(ir, q);
+    if (gvn_symref_addr_key(ir, dst, &sym, &addend)) {
+      GVNEntry *ex = gvn_find(table, TCCIR_OP_ASSIGN, IROP_TAG_SYMREF, 0, addend, sym,
+                              0, 0, 0, NULL, 0, 0, 0, NULL);
+      if (ex && ex->def_idx < i && ex->is64 == want64 && ex->result_vr >= 0 &&
+          gvn_symref_can_reuse(ctx, st, ex, sym, addend, i)) {
+        IROperand nw = irop_make_vreg(ex->result_vr, IROP_BTYPE_PTR);
+        nw.aux |= dst.aux;
+        tcc_ir_set_dest(ir, i, nw);
+        IRSSAVregInfo *rvi = ssa_opt_vinfo(ctx, ex->result_vr);
+        if (rvi)
+          ssa_opt_add_use_instr(rvi, i);
+        return 1;
+      }
+    }
+  }
+
+  return 0;
+}
+
 /* Rewrite a redundant CMP+SETIF pair: NOP the CMP, turn the SETIF into an
  * ASSIGN copy of the earlier equal comparison's result vreg. */
 static int gvn_cmp_setif_rewrite(IRSSAOptCtx *ctx, int cmp_idx, int setif_idx,
@@ -984,13 +1256,6 @@ static int gvn_try_cmp_setif(IRSSAOptCtx *ctx, GVNEntry **table, GVNEntry *lcach
   return 0;
 }
 
-/* Availability table threaded through the domwalk engine's `state`.  The undo
- * stack, entry pool and param-mutated bitmap stay file-static (reset per
- * ssa_opt_gvn call); only the hash table varies per hook invocation. */
-typedef struct GVNState {
-  GVNEntry **table;
-} GVNState;
-
 static int gvn_mark(void *state)
 {
   (void)state;
@@ -1011,7 +1276,8 @@ static int gvn_visit(IRSSAOptCtx *ctx, int b, void *state)
 {
   TCCIRState *ir = ctx->ir;
   IRCFG *cfg = ctx->cfg;
-  GVNEntry **table = ((GVNState *)state)->table;
+  GVNState *st = (GVNState *)state;
+  GVNEntry **table = st->table;
   IRBasicBlock *bb = &cfg->blocks[b];
   int changes = 0;
   GVNEntry lcache[GVN_LOCAL_MAX];
@@ -1037,8 +1303,17 @@ static int gvn_visit(IRSSAOptCtx *ctx, int b, void *state)
     if (q->op == TCCIR_OP_ASSIGN) {
       changes += gvn_try_assign_narrow(ctx, table, i);
       changes += gvn_try_assign_widen(ctx, table, i);
+      changes += gvn_try_assign_symref(ctx, st, i);
       continue;
     }
+
+    if (q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_STORE_INDEXED) {
+      changes += gvn_try_symref_base_use(ctx, st, i);
+      continue;
+    }
+
+    if (q->op == TCCIR_OP_ADD)
+      changes += gvn_try_symref_base_use(ctx, st, i);
 
     if (q->op == TCCIR_OP_FUNCCALLVAL) {
       changes += gvn_try_pure_call(ctx, table, i);
@@ -1349,16 +1624,484 @@ static void gvn_param_scan(TCCIRState *ir)
   }
 }
 
+typedef struct {
+  Sym *sym;
+  int32_t addend;
+  int count;
+  int rewrite_count;
+  int has_lval;
+  int nca_blk;
+  int min_use_idx;
+  int dom_blk;
+  int selected;
+} GVNSymaddrCand;
+
+static int gvn_dom_nca(const IRCFG *cfg, int a, int b)
+{
+  if (a < 0)
+    return b;
+  if (b < 0)
+    return a;
+  int nb = cfg->num_blocks;
+  while (a != b && a >= 0 && b >= 0) {
+    if (tcc_ir_cfg_dominates((IRCFG *)cfg, a, b))
+      return a;
+    if (tcc_ir_cfg_dominates((IRCFG *)cfg, b, a))
+      return b;
+    int na = cfg->blocks[a].idom;
+    if (na < 0 || na == a || --nb < 0)
+      return 0;
+    a = na;
+  }
+  return a >= 0 ? a : 0;
+}
+
+static int gvn_symaddr_budget(IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  int total_regs = (tcc_state && tcc_state->registers_for_allocator > 0)
+                       ? tcc_state->registers_for_allocator
+                       : 11;
+  int n = ir->next_instruction_index;
+  int32_t window_buf[8][3];
+  int32_t set_vr[24];
+  int set_n[24], nset = 0;
+  int window_head = 0, window_fill = 0, max_pressure = 0;
+
+  for (int i = 0; i < n; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    if (window_fill == 8) {
+      for (int j = 0; j < 3; j++) {
+        int32_t vr = window_buf[window_head][j];
+        if (vr < 0)
+          continue;
+        for (int k = 0; k < nset; k++) {
+          if (set_vr[k] == vr) {
+            if (--set_n[k] == 0) {
+              set_vr[k] = set_vr[nset - 1];
+              set_n[k] = set_n[nset - 1];
+              nset--;
+            }
+            break;
+          }
+        }
+      }
+      window_head = (window_head + 1) % 8;
+      window_fill--;
+    }
+    int slot = (window_head + window_fill) % 8;
+    IROperand ops[3] = {
+      irop_config[q->op].has_dest ? tcc_ir_op_get_dest(ir, q) : IROP_NONE,
+      irop_config[q->op].has_src1 ? tcc_ir_op_get_src1(ir, q) : IROP_NONE,
+      irop_config[q->op].has_src2 ? tcc_ir_op_get_src2(ir, q) : IROP_NONE,
+    };
+    const int has[3] = {irop_config[q->op].has_dest, irop_config[q->op].has_src1, irop_config[q->op].has_src2};
+    for (int j = 0; j < 3; j++) {
+      int32_t vr = has[j] ? irop_get_vreg(ops[j]) : -1;
+      if (vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP) {
+        int pos = TCCIR_DECODE_VREG_POSITION(vr);
+        if (pos < 0 || (pos >= ctx->vinfo_cap &&
+                        ir->temporary_variables_live_intervals &&
+                        !tcc_ir_vreg_is_valid(ir, vr)))
+          vr = -1;
+      } else if (vr >= 0 && ir->temporary_variables_live_intervals && !tcc_ir_vreg_is_valid(ir, vr)) {
+        vr = -1;
+      }
+      if (vr >= 0) {
+        int k = 0;
+        while (k < nset && set_vr[k] != vr)
+          k++;
+        if (k == nset) {
+          set_vr[nset] = vr;
+          set_n[nset++] = 0;
+        }
+        set_n[k]++;
+      }
+      window_buf[slot][j] = vr;
+    }
+    window_fill++;
+    if (nset > max_pressure)
+      max_pressure = nset;
+  }
+  if (max_pressure < 3)
+    max_pressure = 3;
+  int budget = total_regs - ir->parameters_count - max_pressure;
+  if (budget < 2)
+    budget = 2;
+  if (budget > GVN_SYMADDR_MAX_HOISTS)
+    budget = GVN_SYMADDR_MAX_HOISTS;
+  return budget;
+}
+
+static int32_t gvn_alloc_temp(IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  int pos = (ctx->ssa && TCCIR_DECODE_VREG_TYPE(ctx->ssa->next_ssa_vreg) == TCCIR_VREG_TYPE_TEMP)
+                ? TCCIR_DECODE_VREG_POSITION(ctx->ssa->next_ssa_vreg)
+                : (ctx->ssa ? ctx->ssa->next_ssa_vreg : 0);
+  if (ir->next_temporary_variable > pos)
+    pos = ir->next_temporary_variable;
+  ir->next_temporary_variable = pos;
+  int32_t nvr;
+  if (ir->temporary_variables_live_intervals) {
+    nvr = tcc_ir_vreg_alloc_temp(ir);
+  } else {
+    nvr = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, pos);
+    ir->next_temporary_variable = pos + 1;
+  }
+  if (nvr >= 0) {
+    if (PTR_SIZE == 8 && ir->temporary_variables_live_intervals)
+      tcc_ir_vreg_type_set_64bit(ir, nvr);
+    if (ctx->ssa)
+      ctx->ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+    ssa_opt_vinfo_grow(ctx, ir->next_temporary_variable);
+  }
+  return nvr;
+}
+
+static void gvn_insert_assign_at_block_start(TCCIRState *ir, IRCFG *cfg, int blk,
+                                             int32_t vreg, Sym *sym, int32_t addend)
+{
+  int pos = cfg->blocks[blk].start_idx;
+  int n = ir->next_instruction_index;
+  if (n + 1 >= ir->compact_instructions_size) {
+    int new_size = ir->compact_instructions_size ? (ir->compact_instructions_size << 1) : 64;
+    ir->compact_instructions = (IRQuadCompact *)tcc_hot_realloc(
+        ir->compact_instructions, (size_t)new_size * sizeof(IRQuadCompact));
+    ir->compact_instructions_size = new_size;
+  }
+  tcc_ir_pool_ensure(ir, 4);
+  uint32_t pool_idx = tcc_ir_pool_add_symref(ir, sym, addend, 0);
+  IROperand dest = irop_make_vreg(vreg, IROP_BTYPE_PTR);
+  IROperand src = irop_make_symref(-1, pool_idx, 0, IROP_BTYPE_PTR);
+
+  for (int i = n; i > pos; i--)
+    ir->compact_instructions[i] = ir->compact_instructions[i - 1];
+  ir->next_instruction_index++;
+
+  IRQuadCompact *nq = &ir->compact_instructions[pos];
+  uint8_t was_target = (pos + 1 < ir->next_instruction_index)
+                           ? ir->compact_instructions[pos + 1].is_jump_target
+                           : 0;
+  if (pos + 1 < ir->next_instruction_index)
+    ir->compact_instructions[pos + 1].is_jump_target = 0;
+  memset(nq, 0, sizeof(*nq));
+  nq->op = TCCIR_OP_ASSIGN;
+  nq->is_jump_target = was_target;
+  nq->orig_index = tcc_ir_fresh_orig_index(ir);
+  nq->operand_base = tcc_ir_pool_add(ir, dest);
+  tcc_ir_pool_add(ir, src);
+
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    if (i == pos)
+      continue;
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) {
+      int target = (int)tcc_ir_op_dest_imm(ir, q);
+      if (target > pos)
+        tcc_ir_op_set_dest(ir, q, irop_make_imm32(-1, target + 1, IROP_BTYPE_INT32));
+    }
+  }
+  for (int s = 0; s < ir->num_switch_tables; s++) {
+    TCCIRSwitchTable *tbl = &ir->switch_tables[s];
+    if (tbl->default_target > pos)
+      tbl->default_target++;
+    for (int k = 0; k < tbl->num_entries; k++)
+      if (tbl->targets[k] > pos)
+        tbl->targets[k]++;
+  }
+  tcc_ir_frame_scope_insert(ir, pos);
+
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    if (b == blk) {
+      cfg->blocks[b].end_idx++;
+    } else if (cfg->blocks[b].start_idx > pos) {
+      cfg->blocks[b].start_idx++;
+      cfg->blocks[b].end_idx++;
+    }
+  }
+}
+
+static void gvn_record_symaddr_op(IRSSAOptCtx *ctx, IROperand op, int blk, int idx,
+                                  int rewritable, GVNSymaddrCand **cands, int *ncands, int *cap)
+{
+  TCCIRState *ir = ctx->ir;
+  if (irop_get_tag(op) != IROP_TAG_SYMREF || irop_is_local(op) || irop_is_llocal(op) ||
+      op.btype == IROP_BTYPE_STRUCT || op.is_complex)
+    return;
+  IRPoolSymref *sr = irop_get_symref_ex(ir, op);
+  if (!sr || !sr->sym)
+    return;
+  int bt = sr->sym->type.t & VT_BTYPE;
+  if ((sr->sym->type.t & VT_COMPLEX) || bt == VT_DOUBLE || bt == VT_LLONG || bt == VT_LDOUBLE)
+    return;
+
+  GVNSymaddrCand *e = NULL;
+  for (int k = 0; k < *ncands; k++) {
+    if ((*cands)[k].sym == sr->sym && (*cands)[k].addend == (int32_t)sr->addend) {
+      e = &(*cands)[k];
+      break;
+    }
+  }
+  if (!e) {
+    if (*ncands >= *cap) {
+      int ncap = *cap ? *cap * 2 : 16;
+      *cands = tcc_realloc(*cands, (size_t)ncap * sizeof(**cands));
+      *cap = ncap;
+    }
+    e = &(*cands)[(*ncands)++];
+    memset(e, 0, sizeof(*e));
+    e->sym = sr->sym;
+    e->addend = (int32_t)sr->addend;
+    e->nca_blk = -1;
+    e->min_use_idx = INT32_MAX;
+  }
+  if (op.is_lval) {
+    e->has_lval = 1;
+  } else {
+    e->count++;
+    if (rewritable) {
+      e->rewrite_count++;
+      e->nca_blk = (e->nca_blk < 0) ? blk : gvn_dom_nca(ctx->cfg, e->nca_blk, blk);
+      if (idx < e->min_use_idx)
+        e->min_use_idx = idx;
+    }
+  }
+}
+
+/* Materialize heavily reused non-lval symbol addresses (&sym+addend, >=3 uses,
+ * no direct lval access) at their loop-free dominator NCA so gvn_visit can
+ * value-number them alongside explicit ASSIGNs without a standalone flat pass. */
+static void gvn_hoist_symaddrs(IRSSAOptCtx *ctx, GVNState *st)
+{
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  if (ctx->is_early || !cfg || cfg->num_blocks == 0 ||
+      ir->func_has_asm_goto || cfg->label_block)
+    return;
+
+  GVNSymaddrCand *cands = NULL;
+  int ncands = 0, cap = 0;
+
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    if (b != 0 && cfg->blocks[b].idom < 0)
+      continue;
+    IRBasicBlock *bb = &cfg->blocks[b];
+    for (int i = bb->start_idx; i < bb->end_idx; i++) {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (q->op == TCCIR_OP_ADD) {
+        gvn_record_symaddr_op(ctx, tcc_ir_op_get_src1(ir, q), b, i, 1, &cands, &ncands, &cap);
+        gvn_record_symaddr_op(ctx, tcc_ir_op_get_src2(ir, q), b, i,
+                              !tcc_ir_barrel_shift_at(ir, q), &cands, &ncands, &cap);
+        continue;
+      }
+      if (q->op != TCCIR_OP_LOAD && q->op != TCCIR_OP_STORE &&
+          q->op != TCCIR_OP_ASSIGN && q->op != TCCIR_OP_FUNCPARAMVAL &&
+          q->op != TCCIR_OP_LOAD_INDEXED && q->op != TCCIR_OP_STORE_INDEXED &&
+          q->op != TCCIR_OP_CMP)
+        continue;
+      if (irop_config[q->op].has_dest)
+        gvn_record_symaddr_op(ctx, tcc_ir_op_get_dest(ir, q), b, i,
+                              q->op == TCCIR_OP_STORE_INDEXED, &cands, &ncands, &cap);
+      if (irop_config[q->op].has_src1)
+        gvn_record_symaddr_op(ctx, tcc_ir_op_get_src1(ir, q), b, i,
+                              q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_LOAD_INDEXED,
+                              &cands, &ncands, &cap);
+      if (q->op == TCCIR_OP_CMP && irop_config[q->op].has_src2)
+        gvn_record_symaddr_op(ctx, tcc_ir_op_get_src2(ir, q), b, i, 0, &cands, &ncands, &cap);
+    }
+  }
+
+  if (ncands == 0)
+    return;
+
+  /* Mark blocks belonging to any natural loop so we hoist above loops. */
+  const int nb = cfg->num_blocks;
+  uint8_t *in_loop = tcc_mallocz((size_t)nb);
+  int *stk = tcc_malloc(sizeof(int) * (size_t)nb);
+  for (int u = 0; u < nb; u++) {
+    if (u != 0 && cfg->blocks[u].idom < 0)
+      continue;
+    for (int si = 0; si < cfg->blocks[u].num_succs; si++) {
+      int h = cfg->blocks[u].succs[si];
+      if (!tcc_ir_cfg_dominates(cfg, h, u))
+        continue;
+      in_loop[h] = 1;
+      int sp = 0;
+      if (u != h && !in_loop[u]) {
+        in_loop[u] = 1;
+        stk[sp++] = u;
+      } else if (u != h) {
+        stk[sp++] = u;
+      }
+      uint8_t *vis = tcc_mallocz((size_t)nb);
+      vis[h] = 1;
+      vis[u] = 1;
+      while (sp > 0) {
+        int cur = stk[--sp];
+        in_loop[cur] = 1;
+        for (int pi = 0; pi < cfg->blocks[cur].num_preds; pi++) {
+          int p = cfg->blocks[cur].preds[pi];
+          if (p >= 0 && p < nb && !vis[p] && (p == 0 || cfg->blocks[p].idom >= 0)) {
+            vis[p] = 1;
+            stk[sp++] = p;
+          }
+        }
+      }
+      tcc_free(vis);
+    }
+  }
+  tcc_free(stk);
+
+  /* Sort descending by total non-lval count. */
+  for (int i = 0; i < ncands - 1; i++) {
+    for (int j = i + 1; j < ncands; j++) {
+      if (cands[j].count > cands[i].count) {
+        GVNSymaddrCand tmp = cands[i];
+        cands[i] = cands[j];
+        cands[j] = tmp;
+      }
+    }
+  }
+
+  int limit = st->sym_budget;
+  int num_hoist = 0;
+  int num_insert = 0;
+  for (int k = 0; k < ncands && num_hoist < limit; k++) {
+    GVNSymaddrCand *e = &cands[k];
+    if (e->count < 3 || e->has_lval || e->rewrite_count < 2 || e->nca_blk < 0)
+      continue;
+    /* An interior address of a symbol already parked in a register is one
+     * `add rX, base, #k` from it: a second long-lived register for it only
+     * raises pressure across the loops it spans (940_mem_helpers: `ref+80`
+     * beside `ref` spilled the outer counters). */
+    if (e->addend != 0) {
+      int sibling = 0;
+      for (int b = 0; b < st->num_budgeted_syms && !sibling; b++)
+        sibling = st->budgeted_syms[b].sym == e->sym;
+      for (int j = 0; j < ncands && !sibling; j++)
+        sibling = j != k && cands[j].sym == e->sym && cands[j].addend == 0 && cands[j].count >= 3 &&
+                  !cands[j].has_lval && cands[j].rewrite_count >= 2 && cands[j].nca_blk >= 0;
+      /* ... or one an earlier run already parked: an entry-block `T <- &sym`. */
+      for (int i = cfg->blocks[0].start_idx; i < cfg->blocks[0].end_idx && !sibling; i++) {
+        IRQuadCompact *aq = &ir->compact_instructions[i];
+        Sym *asym = NULL;
+        int32_t aadd = 0;
+        if (aq->op != TCCIR_OP_ASSIGN || tcc_ir_barrel_shift_at(ir, aq))
+          continue;
+        IROperand adst = tcc_ir_op_get_dest(ir, aq);
+        int32_t avr = irop_get_vreg(adst);
+        if (avr < 0 || adst.is_lval || TCCIR_DECODE_VREG_TYPE(avr) != TCCIR_VREG_TYPE_TEMP)
+          continue;
+        sibling = gvn_symref_addr_key(ir, tcc_ir_op_get_src1(ir, aq), &asym, &aadd) &&
+                  asym == e->sym && aadd == 0;
+      }
+      if (sibling)
+        continue;
+    }
+    int dom = e->nca_blk;
+    while (dom > 0 && (in_loop[dom] || cfg->blocks[dom].start_idx > e->min_use_idx)) {
+      int id = cfg->blocks[dom].idom;
+      if (id < 0 || id == dom)
+        break;
+      dom = id;
+    }
+    if ((dom == 0 && in_loop[0]) || cfg->blocks[dom].start_idx > e->min_use_idx)
+      continue;
+
+    /* Skip insertion if an explicit ASSIGN of &sym+addend already dominates all uses,
+     * while still budgeting the symbol for call/loop-spanning reuse. */
+    int already = 0;
+    for (int d = dom; d >= 0; ) {
+      IRBasicBlock *dbb = &cfg->blocks[d];
+      int stop = (d == dom && e->min_use_idx + 1 < dbb->end_idx)
+                     ? e->min_use_idx + 1
+                     : dbb->end_idx;
+      for (int i = dbb->start_idx; i < stop; i++) {
+        IRQuadCompact *dq = &ir->compact_instructions[i];
+        if (dq->op != TCCIR_OP_ASSIGN || tcc_ir_barrel_shift_at(ir, dq))
+          continue;
+        IROperand dst = tcc_ir_op_get_dest(ir, dq);
+        int32_t dvr = irop_get_vreg(dst);
+        if (dvr < 0 || dst.is_lval || irop_is_llocal(dst) || dst.is_complex ||
+            TCCIR_DECODE_VREG_TYPE(dvr) != TCCIR_VREG_TYPE_TEMP)
+          continue;
+        IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, dvr);
+        if (dvi && ssa_opt_def_total(dvi) > 1)
+          continue;
+        Sym *asym = NULL;
+        int32_t aadd = 0;
+        if (gvn_symref_addr_key(ir, tcc_ir_op_get_src1(ir, dq), &asym, &aadd) &&
+            asym == e->sym && aadd == e->addend) {
+          already = 1;
+          break;
+        }
+      }
+      if (already)
+        break;
+      int id = cfg->blocks[d].idom;
+      if (id < 0 || id == d)
+        break;
+      d = id;
+    }
+    if (st->num_budgeted_syms < GVN_SYMADDR_MAX_HOISTS) {
+      st->budgeted_syms[st->num_budgeted_syms].sym = e->sym;
+      st->budgeted_syms[st->num_budgeted_syms].addend = e->addend;
+      st->num_budgeted_syms++;
+    }
+    num_hoist++;
+    if (already)
+      continue;
+
+    e->dom_blk = dom;
+    e->selected = 1;
+    num_insert++;
+  }
+
+  tcc_free(in_loop);
+
+  if (num_insert > 0) {
+    /* Insert in reverse order within a block so the hottest entry stands first. */
+    for (int k = ncands - 1; k >= 0; k--) {
+      if (!cands[k].selected)
+        continue;
+      int32_t vr = gvn_alloc_temp(ctx);
+      if (vr < 0)
+        continue;
+      gvn_insert_assign_at_block_start(ir, cfg, cands[k].dom_blk, vr,
+                                       cands[k].sym, cands[k].addend);
+    }
+    int new_n = ir->next_instruction_index;
+    cfg->instr_to_block = tcc_realloc(cfg->instr_to_block, sizeof(int) * (size_t)(new_n > 0 ? new_n : 1));
+    cfg->num_instrs = new_n;
+    for (int b = 0; b < cfg->num_blocks; b++)
+      for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++)
+        cfg->instr_to_block[i] = b;
+    tcc_ir_ssa_opt_rebuild(ctx);
+  }
+
+  tcc_free(cands);
+}
+
 int ssa_opt_gvn(IRSSAOptCtx *ctx)
 {
   IRCFG *cfg = ctx->cfg;
   if (!cfg || cfg->num_blocks == 0)
     return 0;
 
-  int n = ctx->ir->next_instruction_index;
-
   GVNEntry *table[GVN_HASH_SIZE];
   memset(table, 0, sizeof(table));
+
+  GVNState st;
+  memset(&st, 0, sizeof(st));
+  st.table = table;
+  st.sym_budget = gvn_symaddr_budget(ctx);
+
+  gvn_hoist_symaddrs(ctx, &st);
+
+  int n = ctx->ir->next_instruction_index;
 
   undo_stack = NULL;
   undo_count = 0;
@@ -1371,7 +2114,6 @@ int ssa_opt_gvn(IRSSAOptCtx *ctx)
   param_mutated_cap = 0;
   gvn_param_scan(ctx->ir);
 
-  GVNState st = { .table = table };
   OptSSADomWalk walk = {
     .state = &st,
     .mark = gvn_mark,

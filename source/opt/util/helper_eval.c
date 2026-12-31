@@ -131,11 +131,6 @@ int ir_opt_helper_op_nargs(const struct HelperOp *op)
   return op->nargs;
 }
 
-int ir_opt_helper_op_result(const struct HelperOp *op)
-{
-  return op->result;
-}
-
 #define HE_ARITH(a, b)                                                                                                 \
   (op->kind == HE_FADD ? (a) + (b) : op->kind == HE_FSUB ? (a) - (b) : op->kind == HE_FMUL ? (a) * (b) : (a) / (b))
 

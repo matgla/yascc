@@ -181,7 +181,9 @@ void tcc_elf_add_sec_idx(void *s, const char *name, unsigned long addr,
  * never depend on noreturn-callee classification. */
 ElfSym *elfsym(Sym *s)
 {
-  (void)s;
+  if (tcc_state && symtab_section && symtab_section->data && s && s->c > 0 &&
+      (unsigned long)(s->c + 1) * sizeof(ElfSym) <= symtab_section->data_offset)
+    return &((ElfSym *)symtab_section->data)[s->c];
   return NULL;
 }
 
@@ -200,5 +202,57 @@ const char *get_tok_str(int v, CValue *cv)
 const char *tok_name_tmp(int v)
 {
   return get_tok_str(v, NULL);
+}
+
+static void ut11_section_realloc(Section *sec, unsigned long new_size)
+{
+  unsigned long size = sec->data_allocated ? sec->data_allocated : 256;
+  while (size < new_size)
+    size *= 2;
+  unsigned char *data = (unsigned char *)tcc_realloc(sec->data, size);
+  memset(data + sec->data_allocated, 0, size - sec->data_allocated);
+  sec->data = data;
+  sec->data_allocated = size;
+}
+
+size_t section_add(Section *sec, addr_t size, int align)
+{
+  size_t offset = (sec->data_offset + align - 1) & -(unsigned long)align;
+  size_t offset1 = offset + size;
+  if (offset1 > sec->data_allocated)
+    ut11_section_realloc(sec, offset1);
+  sec->data_offset = offset1;
+  if (align > sec->sh_addralign)
+    sec->sh_addralign = align;
+  return offset;
+}
+
+Sym *get_sym_ref(CType *type, Section *sec, unsigned long offset, unsigned long size)
+{
+  (void)sec;
+  (void)offset;
+  (void)size;
+  Sym *sym = (Sym *)tcc_mallocz(sizeof(Sym));
+  if (type)
+    sym->type = *type;
+  sym->r = VT_CONST | VT_SYM;
+  return sym;
+}
+
+void greloc(Section *s, Sym *sym, unsigned long offset, int type)
+{
+  (void)s;
+  (void)sym;
+  (void)offset;
+  (void)type;
+}
+
+void put_extern_sym2(Sym *sym, int sh_num, addr_t value, unsigned long size, int can_add_underscore)
+{
+  (void)sym;
+  (void)sh_num;
+  (void)value;
+  (void)size;
+  (void)can_add_underscore;
 }
 #endif /* UT_SSA_OPT_REAL */

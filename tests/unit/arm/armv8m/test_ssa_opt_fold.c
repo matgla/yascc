@@ -1349,6 +1349,104 @@ UT_TEST(test_fold_symref_add_zero_defers_when_all_uses_are_derefs)
   return 0;
 }
 
+/* Constant-global initializer folding in ssa:fold: a non-const static whose
+ * address is never taken records func_late_reopt outside ir_late_reopt_phase
+ * even when accessed through a `T0 = &g + 4` SSA address chain. */
+UT_TEST(test_fold_const_global_chain_records_late_reopt)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/4);
+  static Sym gsym;
+  gsym.a = (struct SymAttr){0};
+  gsym.type.t = VT_INT | VT_STATIC;
+  gsym.type.ref = NULL;
+
+  static Sym func_sym, func_ref;
+  func_ref.f.func_late_reopt = 0;
+  func_sym.type.ref = &func_ref;
+
+  TCCState st = {0};
+  TCCState *saved_st = tcc_state;
+  st.cur_func_sym = &func_sym;
+  st.ir_late_reopt_phase = 0;
+  st.opt_const_prop = 1;
+  tcc_state = &st;
+
+  uint32_t sidx = tcc_ir_pool_add_symref(c.ir, &gsym, 0, 0);
+  IROperand sr = irop_make_symref(0, sidx, 0, I32);
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(0, I32), sr, utb_imm(4, I32));
+  int iload = ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(1, I32), utb_lval(utb_temp(0, I32)));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(1, I32));
+  fold_build_rebuild(&c);
+
+  int ch = ssa_opt_fold(c.ctx);
+  tcc_state = saved_st;
+
+  UT_ASSERT_EQ(ch, 0);
+  UT_ASSERT_EQ(utb_op(c.ir, iload), TCCIR_OP_LOAD);
+  UT_ASSERT_EQ((int)func_ref.f.func_late_reopt, 1);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+/* ZEXT of a sign-negative 32-bit immediate to INT64 folds to ASSIGN of the
+ * zero-extended 64-bit constant (0x00000000FFFFFEBA), preserving a zero high word. */
+UT_TEST(test_fold_zext64_neg_const_zero_extends)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/2);
+  int iz = ssa_add_instr(&c, TCCIR_OP_ZEXT, utb_temp(0, IROP_BTYPE_INT64), utb_imm(-326, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(0, IROP_BTYPE_INT64));
+  fold_build_rebuild(&c);
+
+  int ch = ssa_opt_fold(c.ctx);
+  UT_ASSERT_EQ(ch, 1);
+  UT_ASSERT_EQ(utb_op(c.ir, iz), TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ(irop_get_imm64_ex(c.ir, utb_src1(c.ir, iz)), (int64_t)0xFFFFFEBALL);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+/* Extracting bits disjoint from or contained in a narrow/word BFI forwards
+ * directly to the host word or inserted value via fold_demanded_source. */
+UT_TEST(test_fold_demanded_source_through_bfi_disjoint_and_contained)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/8);
+  IROperand t0_u16 = utb_temp(0, IROP_BTYPE_INT16);
+  t0_u16.is_unsigned = 1;
+  IROperand t2_u16 = utb_temp(2, IROP_BTYPE_INT16);
+  t2_u16.is_unsigned = 1;
+
+  ssa_add_instr(&c, TCCIR_OP_LOAD, t0_u16, utb_lval(utb_param(0, IROP_BTYPE_INT16)));
+  fold_emit_opaque(&c, 1);
+  /* t2(u16) = BFI(t0_u16, t1, lsb=0, width=1); t3(u16) = t2;
+   * t4 = UBFX(t3, lsb=9, width=7) -> UBFX(t0_u16, 9, 7);
+   * t5 = SBFX(t3, lsb=9, width=7) -> SBFX(t0_u16, 9, 7);
+   * t6 = AND(t3, #1)              -> AND(t1, #1). */
+  int ibfi = ssa_add_instr3(&c, TCCIR_OP_BFI, t2_u16, t0_u16, utb_temp(1, I32));
+  c.ir->bfi_params_len = c.num_instrs + 8;
+  c.ir->bfi_params = tcc_mallocz(sizeof(uint16_t) * c.ir->bfi_params_len);
+  c.ir->compact_instructions[ibfi].orig_index = ibfi;
+  c.ir->bfi_params[ibfi] = (uint16_t)(0 | (1 << 8));
+
+  IROperand t3_u16 = utb_temp(3, IROP_BTYPE_INT16);
+  t3_u16.is_unsigned = 1;
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, t3_u16, t2_u16);
+  int iubfx = ssa_add_instr3(&c, TCCIR_OP_UBFX, utb_temp(4, I32), t3_u16,
+                             utb_imm(9 | (7 << 5), I32));
+  int isbfx = ssa_add_instr3(&c, TCCIR_OP_SBFX, utb_temp(5, I32), t3_u16,
+                             utb_imm(9 | (7 << 5), I32));
+  int iand = ssa_add_instr3(&c, TCCIR_OP_AND, utb_temp(6, I32), t3_u16,
+                            utb_imm(1, I32));
+  fold_build_rebuild(&c);
+
+  int ch = ssa_opt_fold(c.ctx);
+  UT_ASSERT(ch >= 3);
+  UT_ASSERT_EQ(IROP_VR(utb_src1(c.ir, iubfx)), IROP_VR(t0_u16));
+  UT_ASSERT_EQ(IROP_VR(utb_src1(c.ir, isbfx)), IROP_VR(t0_u16));
+  UT_ASSERT_EQ(IROP_VR(utb_src1(c.ir, iand)), IROP_VR(utb_temp(1, I32)));
+  ssa_ctx_free(&c);
+  return 0;
+}
+
 /* ========================================================================
  * Suite registration
  * ======================================================================== */

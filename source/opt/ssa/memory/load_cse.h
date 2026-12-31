@@ -29,7 +29,6 @@ struct TCCIRState;
 int ssa_opt_expose_cmp_loads(struct TCCIRState *ir);
 int ssa_opt_expose_cmp_loads_cfg(struct TCCIRState *ir, struct IRCFG *cfg);
 /* Same, for repeated global scalar reads folded into CMP/ALU/indexed-load operands. */
-int ssa_opt_expose_sym_loads(struct TCCIRState *ir);
 int ssa_opt_expose_sym_loads_cfg(struct TCCIRState *ir, struct IRCFG *cfg);
 
 /* Global-load CSE + stack store-load forwarding on SSA-form IR: canonicalizes

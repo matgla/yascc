@@ -149,6 +149,7 @@ static int dead_loop_body_hi(IRSSAOptCtx *ctx, IRLoop *loop)
     return -1;
 
   int nb = cfg->num_blocks;
+  uint8_t *reach = ssa_opt_compute_reachable_blocks(ctx);
   uint8_t *in_loop = tcc_mallocz((size_t)nb);
   int *work = tcc_malloc(sizeof(int) * (size_t)nb);
   int nwork = 0;
@@ -161,7 +162,7 @@ static int dead_loop_body_hi(IRSSAOptCtx *ctx, IRLoop *loop)
     IRBasicBlock *bb = &cfg->blocks[work[--nwork]];
     for (int p = 0; p < bb->num_preds; p++) {
       int pb = bb->preds[p];
-      if (pb >= 0 && pb < nb && !in_loop[pb]) {
+      if (pb >= 0 && pb < nb && (!reach || reach[pb]) && !in_loop[pb]) {
         in_loop[pb] = 1;
         work[nwork++] = pb;
       }
@@ -179,6 +180,12 @@ static int dead_loop_body_hi(IRSSAOptCtx *ctx, IRLoop *loop)
   for (int b = 0; ok && b < nb; b++) {
     IRBasicBlock *bb = &cfg->blocks[b];
     int inside = bb->start_idx >= loop->header_idx && bb->start_idx <= hi;
+    if (reach && !reach[b] && inside) {
+      for (int i = bb->start_idx; ok && i < bb->end_idx; i++)
+        if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
+          ok = 0;
+      continue;
+    }
     if (in_loop[b] != inside) {
       ok = 0;
       break;
@@ -204,6 +211,7 @@ static int dead_loop_body_hi(IRSSAOptCtx *ctx, IRLoop *loop)
         ok = 0;
     }
   }
+  tcc_free(reach);
   tcc_free(work);
   tcc_free(in_loop);
   if (!ok || hi >= ir->next_instruction_index)
@@ -980,17 +988,26 @@ static int dl_instr_in_body(IRCFG *cfg, const DLBlockSet *body, int idx)
   return dl_block_in_body(cfg, body, cfg->instr_to_block[idx]);
 }
 
-/* Marks the blocks that reach the latch without passing the header.  A block
- * with no predecessor means the walk got to the entry around the header, so
- * the header is not the body's only way in. */
-static int dl_collect_body(IRCFG *cfg, int header_block, int latch_block, DLBlockSet *body)
+/* Marks the reachable blocks that reach the latch without passing the header.
+ * Reaching block 0 around the header means the header is not the body's only
+ * way in; unreachable all-NOP dead blocks left by earlier branch folds are
+ * ignored. */
+static int dl_collect_body(IRSSAOptCtx *ctx, int header_block, int latch_block, DLBlockSet *body)
 {
+  IRCFG *cfg = ctx->cfg;
   int nb = cfg->num_blocks;
   if (DLBlockSet_init(body, (size_t)nb) != 0)
     return 0;
-  small_sequence(DLIntSeq) work_owner = {0};
-  if (DLIntSeq_init(&work_owner, (size_t)nb) != 0)
+  uint8_t *reach = ssa_opt_compute_reachable_blocks(ctx);
+  if (reach && (!reach[header_block] || !reach[latch_block])) {
+    tcc_free(reach);
     return 0;
+  }
+  small_sequence(DLIntSeq) work_owner = {0};
+  if (DLIntSeq_init(&work_owner, (size_t)nb) != 0) {
+    tcc_free(reach);
+    return 0;
+  }
   int *work = DLIntSeq_data(&work_owner);
   int nwork = 0;
   DLBlockSet_set(body, (size_t)header_block);
@@ -999,19 +1016,27 @@ static int dl_collect_body(IRCFG *cfg, int header_block, int latch_block, DLBloc
     work[nwork++] = latch_block;
   }
   while (nwork > 0) {
-    IRBasicBlock *bb = &cfg->blocks[work[--nwork]];
-    if (bb->num_preds == 0)
+    int wb = work[--nwork];
+    if (wb == 0) {
+      tcc_free(reach);
       return 0;
+    }
+    IRBasicBlock *bb = &cfg->blocks[wb];
     for (int p = 0; p < bb->num_preds; p++) {
       int pb = bb->preds[p];
-      if (pb < 0 || pb >= nb)
+      if (pb < 0 || pb >= nb) {
+        tcc_free(reach);
         return 0;
+      }
+      if (reach && !reach[pb])
+        continue;
       if (!DLBlockSet_test(body, (size_t)pb)) {
         DLBlockSet_set(body, (size_t)pb);
         work[nwork++] = pb;
       }
     }
   }
+  tcc_free(reach);
   return 1;
 }
 
@@ -1275,7 +1300,7 @@ static int try_kill_rotated_loop(IRSSAOptCtx *ctx, IRLoop *loop)
     return 0;
 
   dynamic_bitset(DLBlockSet) body = {0};
-  if (!dl_collect_body(cfg, header_block, latch_block, &body))
+  if (!dl_collect_body(ctx, header_block, latch_block, &body))
     return 0;
   if (dl_block_in_body(cfg, &body, fallthru_block))
     return 0;
@@ -1377,7 +1402,9 @@ int ssa_opt_dead_loop(IRSSAOptCtx *ctx)
 
   /* A volatile access is not a side effect in ssa_opt_has_side_effects, so the
    * purity test below would happily delete a `while (n--) x = *mmio;` poll. */
-  if (ir->func_has_volatile_access)
+  if (ir->func_has_volatile_access || ir->func_has_asm_goto ||
+      ir->func_has_label_addr || ctx->cfg->label_block ||
+      !ssa_opt_cfg_has_loop(ctx->cfg))
     return 0;
 
   IRLoops *loops = tcc_ir_detect_loops(ir);

@@ -76,6 +76,8 @@ static inline int ssa_opt_def_total(const IRSSAVregInfo *vi)
  * Optimization Context
  * ============================================================================ */
 
+typedef struct IRSSAEdit IRSSAEdit;
+
 typedef struct IRSSAOptCtx {
   struct TCCIRState *ir;
   IRSSAState *ssa;
@@ -84,6 +86,9 @@ typedef struct IRSSAOptCtx {
   int vinfo_cap;
   int changes;
   int no_stack_fwd;       /* disable stack store-load forwarding in load_cse */
+  int is_early;           /* 1 during run_early_ssa_stage */
+  int uds_done;           /* 1 once heavy store-DCE ran in this context */
+  IRSSAEdit *edit;        /* non-NULL between ssa_edit_begin and ssa_edit_commit */
 } IRSSAOptCtx;
 
 /* ============================================================================
@@ -122,9 +127,8 @@ void tcc_ir_ssa_opt_rebuild(IRSSAOptCtx *ctx);
 void tcc_ir_ssa_opt_free(IRSSAOptCtx *ctx);
 int tcc_ir_ssa_opt_run(IRSSAOptCtx *ctx);
 /* Fixpoint over {load_cse, cprop, fold, branch, light dce} peeling
- * sequential constant-guard chains one folded branch per round. */
-int tcc_ir_ssa_opt_guard_collapse(IRSSAOptCtx *ctx);
-/* idle_cleanup: also run the jump-retarget/fallthrough/global-store-dse
+ * sequential constant-guard chains one folded branch per round.
+ * idle_cleanup: also run the jump-retarget/fallthrough/global-store-dse
  * cleanup when THIS invocation folded nothing but a fall-through JUMP
  * (folded guard hopping over its NOP'd abort arm) is present — an earlier
  * pipeline iteration's branch/dce may have left that residue, which fences
@@ -138,6 +142,28 @@ int tcc_ir_ssa_opt_ptr_silent_store(IRSSAOptCtx *ctx);
 /* Run only the target-specific generators registered via
  * tcc_ir_ssa_opt_register_target. Iterates a few times for convergence. */
 int tcc_ir_ssa_opt_run_target(IRSSAOptCtx *ctx);
+void tcc_ir_opt_run_ssa_early_ctx(IRSSAOptCtx *ctx);
+void tcc_ir_opt_run_ssa_early_interlevel_ctx(IRSSAOptCtx *ctx);
+int ssa_opt_refresh_cfg(IRSSAOptCtx *ctx);
+
+static inline int ssa_opt_cfg_has_loop(IRCFG *cfg)
+{
+  if (!cfg || cfg->num_blocks <= 1)
+    return 0;
+  if (!cfg->dom_tin)
+    tcc_ir_cfg_compute_dominators(cfg);
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    if (cfg->dom_tin[b] < 0)
+      continue;
+    const IRBasicBlock *bb = &cfg->blocks[b];
+    for (int s = 0; s < bb->num_succs; s++) {
+      int sb = bb->succs[s];
+      if (sb >= 0 && sb < cfg->num_blocks && tcc_ir_cfg_dominates(cfg, sb, b))
+        return 1;
+    }
+  }
+  return 0;
+}
 
 /* Run a generator table over all instructions */
 int ssa_opt_run_gens(IRSSAOptCtx *ctx, const IRSSAOptGen *gens, int count);
@@ -148,8 +174,66 @@ int ssa_opt_run_gens(IRSSAOptCtx *ctx, const IRSSAOptGen *gens, int count);
 
 /* The order of the blocks (block_layout.c) */
 void ssa_opt_lay_out_blocks(struct TCCIRState *ir, IRCFG *cfg, const int *order);
+int *ssa_opt_block_order_from_after(const IRSSAState *ssa, int nb);
+void ssa_opt_lay_out_ssa(IRSSAOptCtx *ctx);
+void ssa_opt_lay_out_ssa_raw(struct TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa);
 int *ssa_opt_shuffle_blocks(struct TCCIRState *ir, int *key_n);
-void ssa_opt_unshuffle_blocks(struct TCCIRState *ir, int *key, int key_n);
+void ssa_opt_unshuffle_blocks_keep_ssa(struct TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa, int *key, int key_n);
+void ssa_opt_strip_pad_nops(struct TCCIRState *ir, IRCFG *cfg, const IRSSAState *ssa);
+int  ssa_opt_compact_nops_keep_ssa(struct TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa, int has_shuffle);
+
+/* CFG editing in SSA form (cfg_edit.c) */
+void ssa_edit_begin(IRSSAOptCtx *ctx);
+int  ssa_edit_new_block(IRSSAOptCtx *ctx, int after);
+#ifdef PREG_SPILLED
+int  ssa_edit_append(IRSSAOptCtx *ctx, TccIrOp op, IROperand dest, IROperand src1, IROperand src2);
+int  ssa_edit_append_slot3(IRSSAOptCtx *ctx, TccIrOp op, IROperand dest,
+                           IROperand src1, IROperand src2, IROperand slot3);
+int  ssa_edit_stage_hdr_phi_copy(IRSSAOptCtx *ctx, int open_ph, int actual_hdr,
+                                 int32_t phi_vr, int32_t *out_copy_vr, int32_t *out_entry_vr);
+int  ssa_edit_guard_preheader(IRSSAOptCtx *ctx, int open_ph, int actual_hdr,
+                              int guard_src_blk,
+                              TccIrOp cmp_op, IROperand s1, IROperand s2,
+                              int cmp_orig, int cmp_line,
+                              int exit_cond, int exit_blk, int jif_line);
+#endif
+int32_t ssa_edit_alloc_temp(IRSSAOptCtx *ctx, int32_t like_vreg);
+int  ssa_edit_jump(IRSSAOptCtx *ctx, int to);
+int  ssa_edit_jumpif(IRSSAOptCtx *ctx, int cond, int to);
+void ssa_edit_set_block_after(IRSSAOptCtx *ctx, int blk, int after);
+int  ssa_edit_block_range(const IRSSAOptCtx *ctx, int blk, int *out_start, int *out_end);
+int  ssa_edit_copy_block(IRSSAOptCtx *ctx, int b, int after, int32_t *map, int map_n);
+int  ssa_edit_copy_block_chain(IRSSAOptCtx *ctx, const int *blocks, int nblocks,
+                               int after, int32_t *map, int map_n);
+int  ssa_edit_copy_block_body(IRSSAOptCtx *ctx, int dst_blk,
+                              const int *blocks, int nblocks,
+                              int32_t *map, int map_n);
+int  ssa_edit_copy_block_chain_into(IRSSAOptCtx *ctx, int dst_blk,
+                                    const int *blocks, int nblocks,
+                                    int32_t *map, int map_n);
+void ssa_edit_add_phi_edge_copy(IRSSAOptCtx *ctx, int succ_blk, int new_pred,
+                                int orig_pred, const int32_t *map, int map_n);
+void ssa_edit_drop_phi_pred(IRSSAOptCtx *ctx, int blk, int pred);
+void ssa_edit_clear_block(IRSSAOptCtx *ctx, int b);
+int  ssa_edit_invert_branch(IRSSAOptCtx *ctx, int b);
+int  ssa_edit_redirect(IRSSAOptCtx *ctx, int from, int old_to, int new_to);
+int  ssa_edit_split_edge(IRSSAOptCtx *ctx, int from, int to);
+int  ssa_edit_preheader(IRSSAOptCtx *ctx, int header);
+int  ssa_edit_move_instr(IRSSAOptCtx *ctx, int i);
+int  ssa_edit_open_preheader(IRSSAOptCtx *ctx, int header, int *out_header, int *remap_idxs, int nremap);
+int  ssa_edit_open_before_term(IRSSAOptCtx *ctx, int blk, int *out_tail_blk,
+                               int *out_back_pred, int back_target,
+                               int *remap_idxs, int nremap);
+int  ssa_edit_add_phi2(IRSSAOptCtx *ctx, int blk, int32_t dest_vr, int btype,
+                       int is_unsigned, int pred0, int32_t vr0, int pred1, int32_t vr1);
+int  ssa_edit_add_phi_operand(IRSSAOptCtx *ctx, int blk, int32_t dest_vr, int pred, int32_t vreg);
+void ssa_edit_remove_phi(IRSSAOptCtx *ctx, int blk, int32_t dest_vr);
+int  ssa_edit_reroll_run(IRSSAOptCtx *ctx, int blk, int run_first,
+                         int iter0_end, int run_end, int count);
+void ssa_edit_commit(IRSSAOptCtx *ctx);
+void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n);
+int  ssa_edit_check(IRSSAOptCtx *ctx);
+void ssa_edit_abort(IRSSAOptCtx *ctx);
 
 IRSSAVregInfo *ssa_opt_vinfo(IRSSAOptCtx *ctx, int32_t vreg);
 /* Non-zero if `vr` holds one value across the function: a single-def (or
@@ -202,50 +286,40 @@ int ssa_opt_dead_loop(IRSSAOptCtx *ctx);
  * becomes an unconditional JUMP to the arm it selects. */
 int ssa_opt_switch_fold(IRSSAOptCtx *ctx);
 
-/* Loop rotation (ssa:loop_rotate).  CFG/dominator-based natural-loop detection
- * driving the flat-IR rewrite; runs on flat IR just before CFG/SSA
- * construction, so it takes the raw IR state rather than an IRSSAOptCtx.
- * Returns the number of loops rotated.  See source/opt/ssa/loop/loop_rotate.c. */
-int ssa_opt_loop_rotate(struct TCCIRState *ir);
+/* SSA loop rotation + `for` trampoline relayout (ssa:rotate).  Runs in SSA
+ * form at the end of the last round of early SSA via cfg_edit.c.
+ * Returns the number of loops rotated or relayouted (source/opt/ssa/loop/rotate.c). */
+int ssa_opt_rotate(IRSSAOptCtx *ctx);
+
+/* SSA loop-invariant code motion (ssa:licm, source/opt/ssa/loop/licm.c). */
+int ssa_opt_licm(IRSSAOptCtx *ctx);
+
+/* SSA induction-variable strength reduction (ssa:iv_strength_reduction,
+ * source/opt/ssa/loop/iv_strength.c). */
+int ssa_opt_iv_strength(IRSSAOptCtx *ctx);
+
+/* Dominance-based loop entry-guard elimination (ssa:loop_guard_elim).
+ * Folds pre-loop guards decided by a dominating branch edge or by the exact
+ * exit value of a dominating counted loop (source/opt/ssa/loop/guard_elim.c). */
+int ssa_opt_loop_guard_elim(IRSSAOptCtx *ctx);
 
 /* First-iteration-exit peeling (ssa:first_iter_exit).  Eliminates top-tested
- * natural loops whose header exit test is provably TRUE on first entry
- * (straight-line entry walk over VAR/TEMP constants and &VAR pointers).
- * Runs on flat IR immediately after ssa_opt_loop_rotate, before CFG/SSA
- * construction.  Returns the number of loops eliminated.
- * See source/opt/ssa/loop/first_iter_exit.c. */
-int ssa_opt_first_iter_exit(struct TCCIRState *ir);
+ * natural loops in SSA form whose header exit test is provably TRUE on first
+ * entry along a single-path entry chain.  Returns the number of loops
+ * eliminated (source/opt/ssa/loop/first_iter_exit.c). */
+int ssa_opt_first_iter_exit(IRSSAOptCtx *ctx);
 
-/* Pointer-IV exit-value substitution (ssa:ptr_iv_exit_subst).  For counted
- * loops with known trip count N > 0: rewrites post-loop pointer-IV reads to
- * `Addr[StackLoc[X + step*N]]`, NOPs zero-trip entry guards, folds the
- * substituted CMP+JUMPIF consumers (`p != &a[N]`).  Flat IR, right after
- * ssa_opt_first_iter_exit.  Returns substitutions + control-flow changes.
- * See docs/plan_legacy_loop_ptr_iv_exit_subst_ssa.md. */
-int ssa_opt_ptr_iv_exit_subst(struct TCCIRState *ir);
-
-/* Loop constant simulation (ssa:loop_const_sim).  Collapses register-only
+/* Loop constant simulation in SSA form (ssa:loop_const_sim).  Collapses
  * natural loops with a bounded trip count by executing the body on the host
- * and emitting residual final-value ASSIGN/STOREs.  Dominance-verified
- * candidates + contiguity/single-entry facts; reuses the shared engine
- * (lcs_fold_region).  Flat IR, right after ssa_opt_ptr_iv_exit_subst.
- * Gated by opt_loop_unroll (-O2).  See docs/plan_legacy_loop_const_sim_ssa.md. */
-int ssa_opt_loop_const_sim(struct TCCIRState *ir);
+ * and emitting residual final-value defs/stores.  Gated by opt_loop_unroll (-O2). */
+int ssa_opt_loop_const_sim_ssa(struct IRSSAOptCtx *ctx);
 
-/* Loop unrolling / constant-trip elimination (ssa:loop_unroll).  Per natural
- * loop (innermost-first), runs the shared mutators try_eliminate_loop ->
- * try_eliminate_loop_symbolic -> try_unroll_loop_ex on a synthetic contiguous
- * single-entry IRLoop built from CFG facts.  Flat IR, right after
- * ssa_opt_loop_const_sim.  Gated by opt_loop_unroll (-O2).
- * See docs/plan_legacy_loop_unroll_ssa.md. */
-int ssa_opt_loop_unroll(struct TCCIRState *ir);
-/* Constant-trip unrolling of loops with a mid-body exit (Zig readInt). */
-int ssa_opt_loop_unroll_midexit(struct TCCIRState *ir);
-/* One step of all of these between two rounds of early SSA (ssa:early_unroll):
+/* One step of constant-trip loop unrolling in SSA form (ssa:early_unroll):
  * the innermost loops of a nest go first, the next round folds the copies. */
-int ssa_opt_early_unroll(struct TCCIRState *ir);
-/* Partial unrolling of counted loops with a runtime trip count (ssa:loop_unroll_partial). */
-int ssa_opt_loop_unroll_partial(struct TCCIRState *ir);
+int ssa_opt_early_unroll_ssa(IRSSAOptCtx *ctx);
+/* Partial unrolling of counted loops with a runtime trip count in SSA form
+ * (ssa:loop_unroll_partial, source/opt/ssa/loop/loop_unroll_partial.c). */
+int ssa_opt_loop_unroll_partial(IRSSAOptCtx *ctx);
 /* Combine OR-chains of consecutive zero-extended byte loads into one halfword/word load. */
 int ssa_opt_load_combine(IRSSAOptCtx *ctx);
 /* A load folded into an arithmetic operand through `base + (i << s)` /
@@ -278,49 +352,8 @@ int ssa_opt_decrement_to_zero_ssa(IRSSAOptCtx *ctx);
  * TCC_DISABLE_PASS=ssa:decrement_to_carry. */
 int ssa_opt_decrement_to_carry_cfg(struct TCCIRState *ir, struct IRCFG *cfg);
 
-/* Bottom-testing for the `while`-shaped loops rotation cannot match
- * (ssa:loop_bottom_test).  ssa:loop_rotate hard-requires the frontend header
- * `CMP; JUMPIF exit; JUMP body`; a loop whose body already falls through from
- * the header -- the shape ssa:cfg_cleanup leaves, and the one
- * ssa:iv_strength_reduction produces when it eliminates a counter against an
- * end pointer -- keeps its top test and an unconditional back-edge.  This pass
- * copies the header CMP in front of the back-edge and turns the back-edge into
- * the inverted conditional branch, leaving the header pair as the zero-trip
- * guard: one taken branch less per iteration, one instruction more of code.
- * Nothing moves, so none of rotation's relocation hazards apply.  Flat IR,
- * right after ssa_opt_iv_strength_reduction (its shape provider) and before
- * ssa_opt_decrement_to_zero.  Gated -O1+; level knob TCC_BOTTOM_TEST.
- * See source/opt/ssa/loop/loop_bottom_test.c. */
-int ssa_opt_loop_bottom_test(struct TCCIRState *ir);
-
-/* General header-duplicating bottom test (ssa:loop_header_dup): the back-edge of an
- * innermost loop whose exit test sits behind a few pure header instructions is
- * replaced by a copy of the header and the inverted exit test.  See the comment in
- * source/opt/ssa/loop/loop_bottom_test.c. */
-int ssa_opt_loop_header_dup(struct TCCIRState *ir);
-
-/* Induction-variable strength reduction (ssa:iv_strength_reduction).  Transforms
- * array-indexing recurrences base + i*stride into a maintained stride pointer
- * and optionally eliminates the counter IV against a hoisted end pointer.  Per
- * outermost dominance-verified natural loop, builds a synthetic contiguous
- * single-entry IRLoop with a dense body_instrs range and runs the retained
- * transform engine iv_strength_reduction_core (ir/opt_loop_utils.c) on a
- * 1-element IRLoops wrapper.  Flat IR, after ssa_opt_loop_unroll and before
- * ssa_opt_decrement_to_zero (preserving the legacy "consumers after IV-SR"
- * order).  Gated -O1+ (matches the legacy -fiv-strength-red at -O1+).
- * See docs/plan_legacy_loop_iv_strength_reduction_ssa.md. */
-int ssa_opt_iv_strength_reduction(struct TCCIRState *ir);
-
-/* Identical-block loop re-rolling (ssa:reroll).  Scans the linear stream for
- * runs of N>=4 structurally-identical blocks (period 3..32, internal vregs
- * renamed consistently) and re-rolls them into a counted loop.  Not a natural-
- * loop transform: it creates a loop from straight-line code, so it has no CFG
- * detector — the thin driver just runs the retained engine tcc_ir_opt_reroll
- * (ir/opt_reroll.c) at the head of the flat region, post-propagation, where
- * foldable runs are already collapsed by downstream const-prop and only
- * non-foldable repetition survives to re-roll.  Gated opt_reroll (-O2).
- * See docs/plan_legacy_loop_reroll_ssa.md. */
-int ssa_opt_reroll(struct TCCIRState *ir);
+/* Identical-block loop re-rolling in SSA form (ssa:reroll, source/opt/ssa/loop/reroll.c). */
+int ssa_opt_reroll(IRSSAOptCtx *ctx);
 
 /* Drop phi operands flowing from dead_pred_block into phis at target_block_idx.
  * Used after folding/eliminating an edge so that phi resolution does not emit
@@ -397,7 +430,7 @@ void tcc_ir_ssa_opt_register_target(const IRSSAOptGen *gens, int count);
 void tcc_ir_opt_run_ssa_pipeline(struct TCCIRState *ir, struct IRCFG *cfg,
                                  struct IRSSAState *ssa);
 
-/* Run only target-independent scalar/CFG/memory SSA passes (early pre-loop tier). */
-void tcc_ir_opt_run_ssa_early(struct TCCIRState *ir, struct IRCFG *cfg,
-                              struct IRSSAState *ssa);
+/* Inter-level early SSA tier run after each early_unroll level (adds stack_deref_fold + copy_fwd). */
+void tcc_ir_opt_run_ssa_early_interlevel(struct TCCIRState *ir, struct IRCFG *cfg,
+                                         struct IRSSAState *ssa);
 

@@ -1,31 +1,5 @@
 # source/opt/flat/dce/body_essential.c
 
-## `tcc_ir_opt_dead_before_infinite_loop`
-
-- hash: 0623731738
-- status: draft
-- report: dead-pre-inf-ignores-fall-off-return.md
-- by: Claude Opus 5.5, 2026-12-02
-- kind: rewrites
-
-**Says.**  From any instruction that cannot reach something observable, control may go straight to an empty infinite loop.
-
-**Needs.**
-
-1. `can_reach[i]` is true when some path from i does something observable.
-2. Returning is observable, in all its forms: RETURNVOID, RETURNVALUE, a jump to n, falling off the end.
-3. Stores to non-volatile memory are not observable on a path that never returns.
-4. An indirect jump or asm is never in the dead part.
-
-**Checked by.**
-
-1. the backward fixpoint.
-2. RETURNVOID and RETURNVALUE through `ir_opt_op_is_essential`; a jump to n and falling off the end: NOTHING.
-3. `ir_opt_op_is_inf_dead_anchor`; the interrupt handler that reads a non-volatile global is outside C.
-4. `IR_FN_IJUMP`; asm through `ir_opt_op_is_essential`.
-
-**Open.**  nothing.
-
 ## `tcc_ir_opt_local_only_body_elide`
 
 - hash: 582daa6729
@@ -64,24 +38,6 @@
 
 **Open.**  Loop termination (7) untested; volatile through derived pointers not attacked (unobservable by a valid program); va_arg/va_start path (lines 1084-1087) never ran; 1050-1066 (return merging) and 1311-1330 not run in any program.
 - 2026-12-04 (Claude Opus 5.5): body changed (aa5da5d65e -> 582daa6729) by ed35e0e094: callee name lookups now go through `ir_opt_helper_table_name` / `ir_opt_sym_is_library_helper` (a function of this unit with a library name is opaque); conditions above unaffected.
-
-## `be_mark_entry`
-
-- hash: 3658037f8e
-- status: draft
-- report: none
-- by: GLM-5.4 (low), 2026-12-05
-- kind: fact
-
-**Says.**  Sets the entry bit of `s` when `s` is a dead instruction reached from a kept one.
-
-**Needs.**  none beyond the types.
-
-**Checked by.**  Line 29 (range `0 <= s < n`, dead bit); the caller allocates `entry` and `dead` with `(n+7)/8` bits.
-
-**Tried.**  p6, p11 (dead code before `for(;;);`, with a switch and a goto): same.
-
-**Open.**  nothing.
 
 ## `lob_is_local_ptr_op`
 
@@ -452,51 +408,6 @@
 **Checked by.**  Lines 474-481.
 
 **Tried.**  p8, p9, p12, p13 (constant returns from bodies with locals, calls and parameters): same.
-
-**Open.**  nothing.
-
-## `ir_opt_op_is_inf_dead_anchor`
-
-- hash: 969b458cf3
-- status: draft
-- report: none
-- by: GLM-5.4 (low), 2026-12-05
-- kind: fact
-
-**Says.**  Returns whether an op has an effect observable without the function returning; jumps and non-volatile direct stores are not anchors, everything else keeps `ir_opt_op_is_essential`.
-
-**Needs.**
-1. Jumps have no effect of their own (the caller reroutes the edges).
-2. A store to a symbol is observable only if volatile.
-3. A direct store to a local or parameter is observable only if volatile.
-4. Every other op keeps its essential classification.
-
-**Checked by.**  1: Lines 603-605.  2: Lines 610-613.  3: Lines 616-623, with the two volatile predicates.  4: Line 632.
-
-**Tried.**  p5, p6, p11 (local arithmetic before `for(;;);`, reached through `if` and a switch; a volatile store before the loop keeps the block): same.
-
-**Open.**  Condition 2 is a design choice with a hole: control can leave a self-loop without returning (a signal handler, a `longjmp` to a `setjmp` elsewhere). The IR of p16 / p17 (`g = 1; for(;;);`, `alarm` handler prints `g`) shows `GlobalSym <-- #1 [STORE]` replaced by `JMP` to the sink. Not a judged hit: the judge rejects `signal.h`, and the hosts delete the loop itself (p17: "unclean, prints nothing"), which C11 6.8.5p6 lets them do; with `setjmp.h` and hand-written prototypes tcc -O0 hung with or without the store (v16a, v16b), so the verdict was o0.
-
-## `ir_inf_dead_find_sink`
-
-- hash: 87fcc89a7f
-- status: draft
-- report: none
-- by: GLM-5.4 (low), 2026-12-05
-- kind: fact
-
-**Says.**  Walks successors from `start` through dead and sink instructions and returns the index of a self-jump sink reached, or -1.
-
-**Needs.**
-1. `start` is a dead instruction in `[0, n)`.
-2. The stack of `n` ints cannot overflow.
-3. Successors are: JUMPIF target and fall-through, JUMP target, otherwise fall-through; returns and TRAP have none.
-4. A dead node never has a successor outside dead and sink.
-5. A missing sink aborts the pass unchanged.
-
-**Checked by.**  1: Caller lines 897-899 (only bits of `dead`).  2: Lines 681-685 (each node pushed once).  3: Lines 655-671; the caller bails on IJUMP (line 702), and a SWITCH_TABLE is an anchor, never dead.  4: Line 680 skips it; `dead` is "reachable and cannot reach an anchor", which a successor of a dead node also is unless it is a sink.  5: Caller lines 900-903.
-
-**Tried.**  p6, p11: same.
 
 **Open.**  nothing.
 

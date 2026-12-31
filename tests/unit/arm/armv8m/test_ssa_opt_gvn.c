@@ -275,4 +275,139 @@ UT_TEST(test_gvn_lea_skips_reused_temp_local)
   return 0;
 }
 
+static IROperand gvn_symref(TCCIRState *ir, Sym *sym, int32_t addend, int is_lval)
+{
+  uint32_t idx = tcc_ir_pool_add_symref(ir, sym, addend, 0);
+  return irop_make_symref(-1, idx, is_lval, I32);
+}
+
+UT_TEST(test_gvn_assign_symref_dominator_cse)
+{
+  static Sym sym;
+  ssa_ctx c = ssa_ctx_new(3, 6);
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(0, I32), gvn_symref(c.ir, &sym, 0, 0)); /* 0 */
+  ssa_add_instr3(&c, TCCIR_OP_CMP, UTB_NONE, utb_temp(0, I32), utb_imm(0, I32));      /* 1 */
+  ssa_add_instr(&c, TCCIR_OP_JUMPIF, utb_imm(5, I32), utb_imm(UT_TOK_EQ, I32));       /* 2 -> 5 */
+  int dup_assign = ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(1, I32), gvn_symref(c.ir, &sym, 0, 0)); /* 3 */
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(1, I32));                /* 4 */
+  int use_add = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(2, I32), gvn_symref(c.ir, &sym, 0, 0), utb_imm(4, I32)); /* 5 */
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(2, I32));                /* 6 */
+
+  gvn_build_rebuild(&c);
+  UT_ASSERT(ssa_opt_gvn(c.ctx) >= 2);
+  UT_ASSERT_EQ(utb_op(c.ir, dup_assign), TCCIR_OP_ASSIGN);
+  UT_ASSERT_EQ(utb_vreg(utb_src1(c.ir, dup_assign)), VR_TEMP(0));
+  UT_ASSERT_EQ(utb_vreg(utb_src1(c.ir, use_add)), VR_TEMP(0));
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+UT_TEST(test_gvn_assign_symref_sibling_no_cse)
+{
+  static Sym sym;
+  ssa_ctx c = ssa_ctx_new(3, 6);
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(0, I32), utb_imm(1, I32));              /* 0 */
+  ssa_add_instr3(&c, TCCIR_OP_CMP, UTB_NONE, utb_temp(0, I32), utb_imm(0, I32));      /* 1 */
+  ssa_add_instr(&c, TCCIR_OP_JUMPIF, utb_imm(5, I32), utb_imm(UT_TOK_EQ, I32));       /* 2 -> 5 */
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(1, I32), gvn_symref(c.ir, &sym, 0, 0)); /* 3 */
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(1, I32));                /* 4 */
+  int sib = ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(2, I32), gvn_symref(c.ir, &sym, 0, 0)); /* 5 */
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(2, I32));                /* 6 */
+
+  gvn_build_rebuild(&c);
+  UT_ASSERT_EQ(ssa_opt_gvn(c.ctx), 0);
+  UT_ASSERT_EQ(irop_get_tag(utb_src1(c.ir, sib)), IROP_TAG_SYMREF);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+UT_TEST(test_gvn_symaddr_hoists_repeated_base)
+{
+  static Sym sym;
+  ssa_ctx c = ssa_ctx_new(1, 8);
+  int add0 = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(1, I32), gvn_symref(c.ir, &sym, 0, 0), utb_imm(0, I32));
+  int add1 = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(2, I32), gvn_symref(c.ir, &sym, 0, 0), utb_imm(4, I32));
+  int add2 = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(3, I32), gvn_symref(c.ir, &sym, 0, 0), utb_imm(8, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(3, I32));
+
+  gvn_build_rebuild(&c);
+  UT_ASSERT(ssa_opt_gvn(c.ctx) >= 3);
+  UT_ASSERT_EQ(utb_op(c.ir, 0), TCCIR_OP_ASSIGN);
+  int32_t base = utb_vreg(utb_dest(c.ir, 0));
+  UT_ASSERT_EQ(TCCIR_DECODE_VREG_TYPE(base), TCCIR_VREG_TYPE_TEMP);
+  UT_ASSERT_EQ(utb_vreg(utb_src1(c.ir, add0 + 1)), base);
+  UT_ASSERT_EQ(utb_vreg(utb_src1(c.ir, add1 + 1)), base);
+  UT_ASSERT_EQ(utb_vreg(utb_src1(c.ir, add2 + 1)), base);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+UT_TEST(test_gvn_symaddr_below_threshold_unchanged)
+{
+  static Sym sym;
+  ssa_ctx c = ssa_ctx_new(1, 6);
+  int add0 = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(1, I32), gvn_symref(c.ir, &sym, 0, 0), utb_imm(0, I32));
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(2, I32), gvn_symref(c.ir, &sym, 0, 0), utb_imm(4, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(2, I32));
+
+  gvn_build_rebuild(&c);
+  UT_ASSERT_EQ(ssa_opt_gvn(c.ctx), 0);
+  UT_ASSERT_EQ(irop_get_tag(utb_src1(c.ir, add0)), IROP_TAG_SYMREF);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+UT_TEST(test_gvn_symaddr_lval_same_address_blocks_hoist)
+{
+  static Sym sym;
+  ssa_ctx c = ssa_ctx_new(1, 10);
+  ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(7, I32), gvn_symref(c.ir, &sym, 0, 1));
+  int add0 = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(1, I32), gvn_symref(c.ir, &sym, 0, 0), utb_imm(0, I32));
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(2, I32), gvn_symref(c.ir, &sym, 0, 0), utb_imm(4, I32));
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(3, I32), gvn_symref(c.ir, &sym, 0, 0), utb_imm(8, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(3, I32));
+
+  gvn_build_rebuild(&c);
+  UT_ASSERT_EQ(ssa_opt_gvn(c.ctx), 0);
+  UT_ASSERT_EQ(irop_get_tag(utb_src1(c.ir, add0)), IROP_TAG_SYMREF);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+UT_TEST(test_gvn_symaddr_hoists_reversed_add)
+{
+  static Sym sym;
+  ssa_ctx c = ssa_ctx_new(1, 8);
+  int add0 = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(1, I32), utb_imm(0, I32), gvn_symref(c.ir, &sym, 0, 0));
+  int add1 = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(2, I32), utb_imm(4, I32), gvn_symref(c.ir, &sym, 0, 0));
+  int add2 = ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(3, I32), utb_imm(8, I32), gvn_symref(c.ir, &sym, 0, 0));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(3, I32));
+
+  gvn_build_rebuild(&c);
+  UT_ASSERT(ssa_opt_gvn(c.ctx) >= 3);
+  int32_t base = utb_vreg(utb_dest(c.ir, 0));
+  UT_ASSERT_EQ(utb_vreg(utb_src2(c.ir, add0 + 1)), base);
+  UT_ASSERT_EQ(utb_vreg(utb_src2(c.ir, add1 + 1)), base);
+  UT_ASSERT_EQ(utb_vreg(utb_src2(c.ir, add2 + 1)), base);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+UT_TEST(test_gvn_assign_symref_two_uses_skips_across_call)
+{
+  static Sym sym, callee;
+  ssa_ctx c = ssa_ctx_new(1, 8);
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(0, I32), gvn_symref(c.ir, &sym, 0, 0));
+  ssa_add_instr3(&c, TCCIR_OP_FUNCCALLVOID, UTB_NONE, gvn_symref(c.ir, &callee, 0, 0), utb_imm(0, I32));
+  int second = ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(1, I32), gvn_symref(c.ir, &sym, 0, 0));
+  ssa_add_instr3(&c, TCCIR_OP_ADD, utb_temp(2, I32), utb_temp(0, I32), utb_temp(1, I32));
+  ssa_add_instr(&c, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(2, I32));
+
+  gvn_build_rebuild(&c);
+  UT_ASSERT_EQ(ssa_opt_gvn(c.ctx), 0);
+  UT_ASSERT_EQ(irop_get_tag(utb_src1(c.ir, second)), IROP_TAG_SYMREF);
+  ssa_ctx_free(&c);
+  return 0;
+}
+
 UT_COVERS("gvn");

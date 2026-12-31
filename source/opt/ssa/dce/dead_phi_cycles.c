@@ -146,8 +146,18 @@ int dce_dead_phi_cycles(IRSSAOptCtx *ctx)
     if (q->op == TCCIR_OP_NOP)
       continue;
     if (q->op == TCCIR_OP_ASSIGN) {
-      int32_t dv = tcc_ir_op_dest_vreg(ir, q);
-      if (dv < 0 || TCCIR_DECODE_VREG_TYPE(dv) != TCCIR_VREG_TYPE_TEMP) {
+      IROperand dest = tcc_ir_op_get_dest(ir, q);
+      int32_t dv = irop_get_vreg(dest);
+      int dp = (dv >= 0 && TCCIR_DECODE_VREG_TYPE(dv) == TCCIR_VREG_TYPE_TEMP)
+                   ? TCCIR_DECODE_VREG_POSITION(dv)
+                   : -1;
+      /* Only defer an ASSIGN that dce_temp_worklist can actually kill when its
+       * TEMP dest becomes dead: single-def non-lval TEMP in [0, cap) with no
+       * volatile access.  Any unkillable ASSIGN keeps its operands live. */
+      if (dp < 0 || dp >= cap || !irop_dest_defines_vreg(dest) ||
+          ctx->vinfo[dp].def_count != 1 || dce_instr_reads_volatile(ir, q)) {
+        if (dest.is_lval)
+          MARK_TEMP_LIVE(dv);
         MARK_TEMP_LIVE(tcc_ir_op_src1_vreg(ir, q));
       }
       continue;
@@ -157,95 +167,107 @@ int dce_dead_phi_cycles(IRSSAOptCtx *ctx)
     for (int oi = 0; oi < nops; oi++)
       MARK_TEMP_LIVE(irop_get_vreg(src_ops[oi]));
     if (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED ||
-        q->op == TCCIR_OP_STORE_POSTINC)
+        q->op == TCCIR_OP_STORE_POSTINC || tcc_ir_op_dest_is_lval(ir, q))
       MARK_TEMP_LIVE(tcc_ir_op_dest_vreg(ir, q));
   }
 
-  int changed = 1;
-  while (changed) {
-    changed = 0;
-    for (int i = 0; i < ir->next_instruction_index; i++) {
-      IRQuadCompact *q = &ir->compact_instructions[i];
-      if (q->op != TCCIR_OP_ASSIGN)
-        continue;
-      int32_t dv = tcc_ir_op_dest_vreg(ir, q);
-      if (dv < 0 || TCCIR_DECODE_VREG_TYPE(dv) != TCCIR_VREG_TYPE_TEMP)
-        continue;
-      int dp = TCCIR_DECODE_VREG_POSITION(dv);
-      if (dp >= cap || !BM_TEST(dp))
-        continue;
-      int32_t sv = tcc_ir_op_src1_vreg(ir, q);
-      if (sv < 0 || TCCIR_DECODE_VREG_TYPE(sv) != TCCIR_VREG_TYPE_TEMP)
-        continue;
-      int sp = TCCIR_DECODE_VREG_POSITION(sv);
-      if (sp >= cap || BM_TEST(sp))
-        continue;
-      BM_SET(sp);
-      changed = 1;
-    }
-    for (int b = 0; b < cfg->num_blocks; b++) {
-      for (IRPhiNode *phi = ssa->block_phis[b]; phi; phi = phi->next) {
-        int32_t dv = phi->dest_vreg;
+  for (;;) {
+    int changed = 1;
+    while (changed) {
+      changed = 0;
+      for (int i = 0; i < ir->next_instruction_index; i++) {
+        IRQuadCompact *q = &ir->compact_instructions[i];
+        if (q->op != TCCIR_OP_ASSIGN)
+          continue;
+        int32_t dv = tcc_ir_op_dest_vreg(ir, q);
         if (dv < 0 || TCCIR_DECODE_VREG_TYPE(dv) != TCCIR_VREG_TYPE_TEMP)
           continue;
         int dp = TCCIR_DECODE_VREG_POSITION(dv);
         if (dp >= cap || !BM_TEST(dp))
           continue;
-        for (int pi = 0; pi < phi->num_operands; pi++) {
-          int32_t ov = phi->operands[pi].vreg;
-          if (ov < 0 || TCCIR_DECODE_VREG_TYPE(ov) != TCCIR_VREG_TYPE_TEMP)
+        int32_t sv = tcc_ir_op_src1_vreg(ir, q);
+        if (sv < 0 || TCCIR_DECODE_VREG_TYPE(sv) != TCCIR_VREG_TYPE_TEMP)
+          continue;
+        int sp = TCCIR_DECODE_VREG_POSITION(sv);
+        if (sp >= cap || BM_TEST(sp))
+          continue;
+        BM_SET(sp);
+        changed = 1;
+      }
+      for (int b = 0; b < cfg->num_blocks; b++) {
+        for (IRPhiNode *phi = ssa->block_phis[b]; phi; phi = phi->next) {
+          int32_t dv = phi->dest_vreg;
+          if (dv < 0 || TCCIR_DECODE_VREG_TYPE(dv) != TCCIR_VREG_TYPE_TEMP)
             continue;
-          int op = TCCIR_DECODE_VREG_POSITION(ov);
-          if (op >= cap || BM_TEST(op))
+          int dp = TCCIR_DECODE_VREG_POSITION(dv);
+          if (dp >= cap || !BM_TEST(dp))
             continue;
-          BM_SET(op);
-          changed = 1;
+          for (int pi = 0; pi < phi->num_operands; pi++) {
+            int32_t ov = phi->operands[pi].vreg;
+            if (ov < 0 || TCCIR_DECODE_VREG_TYPE(ov) != TCCIR_VREG_TYPE_TEMP)
+              continue;
+            int op = TCCIR_DECODE_VREG_POSITION(ov);
+            if (op >= cap || BM_TEST(op))
+              continue;
+            BM_SET(op);
+            changed = 1;
+          }
         }
       }
     }
+
+    /* Any dead-marked back-edge phi that the direct-scan / pr95731 guard keeps
+     * will remain in the IR, so its destination (and transitively every phi /
+     * ASSIGN operand feeding it) must be marked live before removing anything. */
+    int vetoed = 0;
+    for (int b = 0; b < cfg->num_blocks; b++) {
+      int in_backedge_region = -1;
+      for (IRPhiNode *phi = ssa->block_phis[b]; phi; phi = phi->next) {
+        int32_t dv = phi->dest_vreg;
+        if (dv < 0 || TCCIR_DECODE_VREG_TYPE(dv) != TCCIR_VREG_TYPE_TEMP)
+          continue;
+        int dp = TCCIR_DECODE_VREG_POSITION(dv);
+        if (dp >= cap || BM_TEST(dp))
+          continue;
+        if (in_backedge_region < 0)
+          in_backedge_region = ssa_dce_block_in_backedge_region(cfg, b);
+        if (in_backedge_region && (!ssa_dce_phi_dest_unread(ctx, phi) ||
+                                   !ssa_dce_phi_operands_unread(ctx, phi))) {
+          BM_SET(dp);
+          vetoed = 1;
+        }
+      }
+    }
+    if (!vetoed)
+      break;
   }
 
   int changes = 0;
-  int round_removed;
-  do {
-    round_removed = 0;
-    for (int b = 0; b < cfg->num_blocks; b++) {
-      /* Asked only of a dead phi: the scan walks every edge of the CFG. */
-      int in_backedge_region = -1;
-      IRPhiNode **pp = &ssa->block_phis[b];
-      while (*pp) {
-        IRPhiNode *phi = *pp;
-        int32_t dv = phi->dest_vreg;
-        if (dv >= 0 && TCCIR_DECODE_VREG_TYPE(dv) == TCCIR_VREG_TYPE_TEMP) {
-          int dp = TCCIR_DECODE_VREG_POSITION(dv);
-          if (dp < cap && !BM_TEST(dp)) {
-            /* Graph liveness can call a back-edge phi dead while a use remains, so demand direct-scan proof (seed 18960, pr49049). */
-            if (in_backedge_region < 0)
-              in_backedge_region = ssa_dce_block_in_backedge_region(cfg, b);
-            if (in_backedge_region && (!ssa_dce_phi_dest_unread(ctx, phi) ||
-                                       !ssa_dce_phi_operands_unread(ctx, phi))) {
-              pp = &phi->next;
-              continue;
-            }
-            TCC_DBG_BLOCK(dbg_phi_cycles) {
-              fprintf(stderr, "[phi_cycles] remove phi block=%d dest=T%d ops:", b, dp);
-              for (int pi = 0; pi < phi->num_operands; pi++)
-                fprintf(stderr, " %d", phi->operands[pi].vreg);
-              fprintf(stderr, "\n");
-            }
-            if (!opt_dsl_phi_remove(ctx, b, pp)) {
-              pp = &phi->next;
-              continue;
-            }
-            round_removed++;
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    IRPhiNode **pp = &ssa->block_phis[b];
+    while (*pp) {
+      IRPhiNode *phi = *pp;
+      int32_t dv = phi->dest_vreg;
+      if (dv >= 0 && TCCIR_DECODE_VREG_TYPE(dv) == TCCIR_VREG_TYPE_TEMP) {
+        int dp = TCCIR_DECODE_VREG_POSITION(dv);
+        if (dp < cap && !BM_TEST(dp)) {
+          TCC_DBG_BLOCK(dbg_phi_cycles) {
+            fprintf(stderr, "[phi_cycles] remove phi block=%d dest=T%d ops:", b, dp);
+            for (int pi = 0; pi < phi->num_operands; pi++)
+              fprintf(stderr, " %d", phi->operands[pi].vreg);
+            fprintf(stderr, "\n");
+          }
+          if (!opt_dsl_phi_remove(ctx, b, pp)) {
+            pp = &phi->next;
             continue;
           }
+          changes++;
+          continue;
         }
-        pp = &phi->next;
       }
+      pp = &phi->next;
     }
-    changes += round_removed;
-  } while (round_removed);
+  }
 
   if (changes) {
     ssa_opt_rebuild_uses(ctx);

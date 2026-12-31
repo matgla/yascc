@@ -20,6 +20,7 @@
 
 #define USING_GLOBALS
 #include "ir.h"
+#include "opt_utils.h"
 #include "ssa_opt.h"
 #include "dce_common.h"
 #include "dce_passes.h"
@@ -36,6 +37,15 @@ static int vl_var_pos(IROperand op, int num_vars)
     return -1;
   int pos = TCCIR_DECODE_VREG_POSITION(vr);
   return pos < num_vars ? pos : -1;
+}
+
+static int vl_param_pos(IROperand op, int num_params)
+{
+  int32_t vr = irop_get_vreg(op);
+  if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_PARAM)
+    return -1;
+  int pos = TCCIR_DECODE_VREG_POSITION(vr);
+  return pos < num_params ? pos : -1;
 }
 
 /* ============================================================================
@@ -71,15 +81,151 @@ static int var_temp_dest_is_safe(IRSSAOptCtx *ctx, int32_t dvr)
          (!sl_temp_has_live_uses(ctx, dvr) || var_addr_is_write_only(ctx, dvr));
 }
 
+static int dce_dead_param_addr_stores(IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  int n = ir->next_instruction_index;
+  int num_params = ir->next_parameter;
+  int changes = 0;
+
+  if (num_params <= 0 || ir->is_variadic || dce_has_chain_op(ir))
+    return 0;
+
+  for (int i = 0; i < n; i++) {
+    TccIrOp op = ir->compact_instructions[i].op;
+    if (op == TCCIR_OP_INLINE_ASM || op == TCCIR_OP_ASM_INPUT || op == TCCIR_OP_ASM_OUTPUT ||
+        op == TCCIR_OP_BUILTIN_APPLY_ARGS)
+      return 0;
+  }
+
+  uint8_t *param_used = tcc_mallocz((num_params + 7) / 8);
+  uint8_t *param_addrtaken = tcc_mallocz((num_params + 7) / 8);
+
+  for (int p = 0; p < num_params && p < ir->parameters_live_intervals_size; p++) {
+    IRLiveInterval *li = &ir->parameters_live_intervals[p];
+    if (li->is_volatile || li->is_struct || li->nested_home)
+      param_used[p / 8] |= (1 << (p % 8));
+  }
+
+  if (ctx->ssa && ctx->ssa->block_phis && ctx->cfg) {
+    for (int b = 0; b < ctx->cfg->num_blocks; b++)
+      for (IRPhiNode *phi = ctx->ssa->block_phis[b]; phi; phi = phi->next)
+        for (int k = 0; k < phi->num_operands; k++) {
+          int32_t vr = phi->operands[k].vreg;
+          if (vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_PARAM) {
+            int pos = TCCIR_DECODE_VREG_POSITION(vr);
+            if (pos < num_params)
+              param_used[pos / 8] |= (1 << (pos % 8));
+          }
+        }
+  }
+
+  for (int i = 0; i < n; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+
+    IROperand src_ops[3];
+    int nops = dce_collect_src_ops(ir, q, src_ops);
+    for (int oi = 0; oi < nops; oi++) {
+      IROperand s = src_ops[oi];
+      int pos = vl_param_pos(s, num_params);
+      if (pos < 0)
+        continue;
+      if (q->op == TCCIR_OP_LEA || (irop_is_local(s) && !s.is_lval)) {
+        int safe = (q->op == TCCIR_OP_LEA || q->op == TCCIR_OP_ASSIGN) && oi == 0 &&
+                   irop_config[q->op].has_dest &&
+                   var_temp_dest_is_safe(ctx, tcc_ir_op_dest_vreg(ir, q));
+        if (!safe)
+          param_addrtaken[pos / 8] |= (1 << (pos % 8));
+      } else {
+        param_used[pos / 8] |= (1 << (pos % 8));
+      }
+    }
+
+    if (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC) {
+      IROperand dest = tcc_ir_op_get_dest(ir, q);
+      int pos = vl_param_pos(dest, num_params);
+      if (pos >= 0 &&
+          (q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC ||
+           (dest.is_lval && !irop_is_local(dest))))
+        param_used[pos / 8] |= (1 << (pos % 8));
+    }
+  }
+
+  for (int i = 0; i < n; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op != TCCIR_OP_LEA && q->op != TCCIR_OP_ASSIGN)
+      continue;
+    IROperand src1 = tcc_ir_op_get_src1(ir, q);
+    if (!(irop_is_local(src1) && !src1.is_lval))
+      continue;
+    int pos = vl_param_pos(src1, num_params);
+    if (pos < 0)
+      continue;
+    if ((param_addrtaken[pos / 8] & (1 << (pos % 8))) ||
+        (param_used[pos / 8] & (1 << (pos % 8))))
+      continue;
+    int32_t dvr = tcc_ir_op_dest_vreg(ir, q);
+    if (dvr < 0 || TCCIR_DECODE_VREG_TYPE(dvr) != TCCIR_VREG_TYPE_TEMP)
+      continue;
+    if (!var_addr_is_write_only(ctx, dvr))
+      continue;
+    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, dvr);
+    if (!vi)
+      continue;
+    int keeps_volatile = 0;
+    for (int u = 0; u < vi->use_count; u++)
+      if (vi->uses[u].kind == SSA_USE_INSTR &&
+          (dce_instr_reads_volatile(ir, &ir->compact_instructions[vi->uses[u].idx]) ||
+           tcc_ir_instr_access_is_volatile(ir, &ir->compact_instructions[vi->uses[u].idx])))
+        keeps_volatile = 1;
+    if (keeps_volatile)
+      continue;
+    for (int u = vi->use_count - 1; u >= 0; u--) {
+      if (vi->uses[u].kind != SSA_USE_INSTR)
+        continue;
+      int si = vi->uses[u].idx;
+      if (ir->compact_instructions[si].op == TCCIR_OP_NOP)
+        continue;
+      ssa_opt_nop_instr(ctx, si);
+      changes++;
+    }
+    ssa_opt_nop_instr(ctx, i);
+    changes++;
+
+    /* Clear addrtaken when no remaining instruction takes &Pp so the prologue
+     * drops the dead incoming-register home spill. */
+    int still_addr = 0;
+    for (int j = 0; j < n && !still_addr; j++) {
+      IRQuadCompact *jq = &ir->compact_instructions[j];
+      if (jq->op == TCCIR_OP_NOP)
+        continue;
+      IROperand sops[3];
+      int ns = dce_collect_src_ops(ir, jq, sops);
+      for (int oi = 0; oi < ns; oi++)
+        if (vl_param_pos(sops[oi], num_params) == pos &&
+            (jq->op == TCCIR_OP_LEA || (irop_is_local(sops[oi]) && !sops[oi].is_lval)))
+          still_addr = 1;
+    }
+    if (!still_addr && pos < ir->parameters_live_intervals_size)
+      ir->parameters_live_intervals[pos].addrtaken = 0;
+  }
+
+  tcc_free(param_used);
+  tcc_free(param_addrtaken);
+  return changes;
+}
+
 int dce_dead_var_stores(IRSSAOptCtx *ctx)
 {
   TCCIRState *ir = ctx->ir;
   int n = ir->next_instruction_index;
   int num_vars = ir->next_local_variable;
-  int changes = 0;
+  int changes = dce_dead_param_addr_stores(ctx);
 
   if (num_vars <= 0)
-    return 0;
+    return changes;
 
   /* Nested functions read parent VARs via the frame pointer, invisibly to this scan. */
   if (dce_has_chain_op(ir))

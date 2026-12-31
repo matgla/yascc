@@ -117,7 +117,7 @@ void tcc_pass_timing_init(void)
   }
 }
 
-unsigned long tcc_pass_clk_us(void)
+static unsigned long tcc_pass_clk_us(void)
 {
   struct timeval tv;
   if (gettimeofday(&tv, NULL) == 0)

@@ -22,8 +22,5 @@
 #undef RA_DEADCOPY_IDX
 #undef RA_DEADCOPY_MARK
 #undef RA_LIVE_OUT_FOR_EACH
-#undef SSA_COPY_VARS_MAX
-#undef SSA_DC_LIVE_OUT
 #undef UF_FIND
 #undef VIDX
-#undef VREMAP

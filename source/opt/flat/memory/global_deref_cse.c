@@ -23,6 +23,8 @@
 #include "ir.h"
 #include "opt.h"
 #include "opt_utils.h"
+#include "opt_loop_utils.h"
+#include "cfg.h"
 
 extern int gsym_cse_insert_before(TCCIRState *ir, int before_idx, IRQuadCompact *new_q);
 
@@ -156,16 +158,18 @@ static void gdcse_record(TCCIRState *ir, GDCseEntry *entries, int *num_entries,
 
 /* Materialize one entry: insert `Tv <- <read>` before its first use and
  * rewrite every recorded use to Tv.  Returns 1 if applied. */
-static int gdcse_apply(TCCIRState *ir, GDCseEntry *e)
+static int gdcse_apply(TCCIRState *ir, IRCFG *cfg, GDCseEntry *e)
 {
   int first = e->use_idx[0];
-  /* Inserting before a jump target would place the load outside the block the
-   * incoming edge lands in (gsym_cse_insert_before repoints the edge past the
-   * new instruction), leaving Tv undefined on that path. */
-  if (ir->compact_instructions[first].is_jump_target)
+  int blk = cfg ? cfg->instr_to_block[first] : -1;
+  /* Inserting before a jump target without tcc_ir_keep_label_ahead would place
+   * the load outside the block the incoming edge lands in, leaving Tv
+   * undefined on that path. */
+  if (!cfg && ir->compact_instructions[first].is_jump_target)
     return 0;
 
   IRQuadCompact *fq = &ir->compact_instructions[first];
+  int line = fq->line_num;
   IROperand read = tcc_ir_op_get_src1_or_2(ir, fq, e->use_src2[0]);
 
   int32_t vreg = tcc_ir_vreg_alloc_temp(ir);
@@ -174,12 +178,23 @@ static int gdcse_apply(TCCIRState *ir, GDCseEntry *e)
   IROperand tmp = irop_make_vreg(vreg, read.btype);
   tmp.is_unsigned = read.is_unsigned;
 
-  IRQuadCompact assign = {0};
-  assign.op = TCCIR_OP_ASSIGN;
-  assign.operand_base = tcc_ir_pool_add(ir, tmp);
-  tcc_ir_pool_add(ir, read);
-  if (gsym_cse_insert_before(ir, first, &assign) < 0)
-    return 0;
+  if (cfg)
+  {
+    if (insert_instr_at(ir, first, TCCIR_OP_ASSIGN, tmp, read, irop_make_none()) < 0)
+      return 0;
+    tcc_ir_keep_label_ahead(ir, first);
+    tcc_ir_cfg_note_insert_in_block(cfg, first, blk);
+    ir->compact_instructions[first].line_num = line;
+  }
+  else
+  {
+    IRQuadCompact assign = {0};
+    assign.op = TCCIR_OP_ASSIGN;
+    assign.operand_base = tcc_ir_pool_add(ir, tmp);
+    tcc_ir_pool_add(ir, read);
+    if (gsym_cse_insert_before(ir, first, &assign) < 0)
+      return 0;
+  }
 
   for (int u = 0; u < e->num_uses; u++)
   {
@@ -195,7 +210,7 @@ static int gdcse_apply(TCCIRState *ir, GDCseEntry *e)
 /* Materialize every entry read more than once, then clear the table.  Each
  * insertion shifts the instruction array, so *cur (the scan cursor) and *n are
  * bumped along with the still-pending entries' recorded indices. */
-static int gdcse_flush(TCCIRState *ir, GDCseEntry *entries, int *num_entries, int *cur, int *n)
+static int gdcse_flush(TCCIRState *ir, IRCFG *cfg, GDCseEntry *entries, int *num_entries, int *cur, int *n)
 {
   int changes = 0;
   for (int k = 0; k < *num_entries; k++)
@@ -203,7 +218,7 @@ static int gdcse_flush(TCCIRState *ir, GDCseEntry *entries, int *num_entries, in
     if (entries[k].num_uses < 2)
       continue;
     int at = entries[k].use_idx[0];
-    if (!gdcse_apply(ir, &entries[k]))
+    if (!gdcse_apply(ir, cfg, &entries[k]))
       continue;
     changes++;
     for (int m = k + 1; m < *num_entries; m++)
@@ -217,7 +232,7 @@ static int gdcse_flush(TCCIRState *ir, GDCseEntry *entries, int *num_entries, in
   return changes;
 }
 
-int tcc_ir_opt_global_deref_cse(TCCIRState *ir)
+int tcc_ir_opt_global_deref_cse_cfg(TCCIRState *ir, IRCFG *cfg)
 {
   int n = ir->next_instruction_index;
   if (n < 2 || tcc_ir_opt_pass_disabled("global_deref_cse"))
@@ -226,6 +241,56 @@ int tcc_ir_opt_global_deref_cse(TCCIRState *ir)
   GDCseEntry entries[GDCSE_MAX_ENTRIES];
   int num_entries = 0;
   int changes = 0;
+
+  if (cfg)
+  {
+    for (int b = 0; b < cfg->num_blocks; b++)
+    {
+      if (b > 0)
+      {
+        int single_ft = (cfg->blocks[b].num_preds == 1 && cfg->blocks[b].preds[0] == b - 1 &&
+                         cfg->blocks[b - 1].end_idx == cfg->blocks[b].start_idx);
+        if (single_ft && cfg->blocks[b - 1].end_idx > cfg->blocks[b - 1].start_idx)
+        {
+          IRQuadCompact *lq = &ir->compact_instructions[cfg->blocks[b - 1].end_idx - 1];
+          if (gdcse_ends_region(lq))
+            single_ft = 0;
+        }
+        if (!single_ft)
+        {
+          int dummy = 0;
+          changes += gdcse_flush(ir, cfg, entries, &num_entries, &dummy, &n);
+        }
+      }
+      int end = cfg->blocks[b].end_idx;
+      for (int i = cfg->blocks[b].start_idx; i < end; i++)
+      {
+        IRQuadCompact *q = &ir->compact_instructions[i];
+        if (q->op == TCCIR_OP_NOP)
+          continue;
+        if (gdcse_clobbers(ir, q))
+        {
+          changes += gdcse_flush(ir, cfg, entries, &num_entries, &i, &end);
+          n = ir->next_instruction_index;
+          q = &ir->compact_instructions[i];
+        }
+        if (ir_opt_op_reads_alu_values(q->op))
+        {
+          if (irop_config[q->op].has_src1)
+            gdcse_record(ir, entries, &num_entries, tcc_ir_op_get_src1(ir, q), i, 0);
+          if (irop_config[q->op].has_src2)
+            gdcse_record(ir, entries, &num_entries, tcc_ir_op_get_src2(ir, q), i, 1);
+        }
+        if (gdcse_ends_region(q))
+        {
+          changes += gdcse_flush(ir, cfg, entries, &num_entries, &i, &end);
+          n = ir->next_instruction_index;
+        }
+      }
+    }
+    changes += gdcse_flush(ir, cfg, entries, &num_entries, &n, &n);
+    return changes;
+  }
 
   for (int i = 0; i < n; i++)
   {
@@ -239,7 +304,7 @@ int tcc_ir_opt_global_deref_cse(TCCIRState *ir)
      * predecessor defines. */
     if (i > 0 && q->is_jump_target)
     {
-      changes += gdcse_flush(ir, entries, &num_entries, &i, &n);
+      changes += gdcse_flush(ir, NULL, entries, &num_entries, &i, &n);
       q = &ir->compact_instructions[i];
     }
 
@@ -249,7 +314,7 @@ int tcc_ir_opt_global_deref_cse(TCCIRState *ir)
     /* A clobber can rewrite what was read: it ends the region too. */
     if (gdcse_clobbers(ir, q))
     {
-      changes += gdcse_flush(ir, entries, &num_entries, &i, &n);
+      changes += gdcse_flush(ir, NULL, entries, &num_entries, &i, &n);
       q = &ir->compact_instructions[i];
     }
 
@@ -262,9 +327,9 @@ int tcc_ir_opt_global_deref_cse(TCCIRState *ir)
     }
 
     if (gdcse_ends_region(q))
-      changes += gdcse_flush(ir, entries, &num_entries, &i, &n);
+      changes += gdcse_flush(ir, NULL, entries, &num_entries, &i, &n);
   }
 
-  changes += gdcse_flush(ir, entries, &num_entries, &n, &n);
+  changes += gdcse_flush(ir, NULL, entries, &num_entries, &n, &n);
   return changes;
 }

@@ -3,7 +3,7 @@
  *  already covered by test_opt_memory.c (sl_forward guard cases) or
  *  test_opt_store_fwd.c (byte_store_merge, store_redundant,
  *  dead_static_store, dead_local_slot, dead_temp_local, global_base_share) or
- *  test_opt_global_sl_fwd.c (global_sl_fwd).  (deref_fwd was retired 2026-07-14 —
+ *  ssa:load_cse (global_sl_fwd moved there).  (deref_fwd was retired 2026-07-14 —
  *  subsumed by ssa:load_cse.)
  *
  *  This file adds coverage for the remaining bare `int tcc_ir_opt_<name>
@@ -14,7 +14,6 @@
  *  contract this still follows):
  *
  *    - addrof_var_fwd            (tcc_ir_opt_addrof_var_fwd)
- *    - invariant_global_load_hoist (tcc_ir_opt_invariant_global_load_hoist)
  *    - rmw_byte_clear            (tcc_ir_opt_rmw_byte_clear)
  *    - struct_copy_roundtrip_elim (tcc_ir_opt_struct_copy_roundtrip_elim)
  *    - const_memcpy_to_dest      (tcc_ir_opt_const_memcpy_to_dest)
@@ -38,17 +37,19 @@
 
 /* Pass entry points (defined in ir/opt_memory.c; forward-declared here to
  * avoid pulling in the optimizer engine headers). */
-int tcc_ir_opt_invariant_global_load_hoist(TCCIRState *ir);
 int tcc_ir_opt_rmw_byte_clear(TCCIRState *ir);
-int tcc_ir_opt_struct_copy_roundtrip_elim(TCCIRState *ir);
 int tcc_ir_opt_const_memcpy_to_dest(TCCIRState *ir);
 int tcc_ir_opt_deref_operand_cse(TCCIRState *ir);
+int tcc_ir_opt_stack_addr_simplify(TCCIRState *ir);
+int tcc_ir_opt_sra(TCCIRState *ir);
+int tcc_ir_opt_block_copy_init(TCCIRState *ir);
 
 #define I8  IROP_BTYPE_INT8
 #define I32 IROP_BTYPE_INT32
 
 #define TOK_MEMCPY4 70
 #define TOK_FOO 71
+#define TOK_MEMSET 72
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -117,74 +118,6 @@ static int emit_call3(TCCIRState *ir, IROperand callee, int call_id,
            utb_imm((int32_t)TCCIR_ENCODE_PARAM(call_id, 2), I32));
   return utb_emit(ir, TCCIR_OP_FUNCCALLVOID, UTB_NONE, callee,
                   utb_imm((int32_t)TCCIR_ENCODE_CALL(call_id, 3), I32));
-}
-
-/* ================================================================ invariant_global_load_hoist */
-
-/* POSITIVE: the same non-volatile, never-directly-stored global is loaded
- * twice with only a pure ALU op between -- the second load is replaced by an
- * ASSIGN from the first load's result temp. */
-UT_TEST(test_invariant_global_load_hoist_second_load_becomes_assign)
-{
-  TCCIRState *ir = utb_new();
-  utb_pools_init(ir);
-
-  Sym sym_g;
-  memset(&sym_g, 0, sizeof(sym_g));
-  sym_g.type.t = I32;
-
-  uint32_t sidx1 = tcc_ir_pool_add_symref(ir, &sym_g, 0, 0);
-  IROperand g1 = irop_make_symref(0, sidx1, 1, I32);
-  uint32_t sidx2 = tcc_ir_pool_add_symref(ir, &sym_g, 0, 0);
-  IROperand g2 = irop_make_symref(0, sidx2, 1, I32);
-
-  int load1 = utb_emit(ir, TCCIR_OP_LOAD, utb_temp(0, I32), g1, UTB_NONE);
-  utb_emit(ir, TCCIR_OP_ADD, utb_temp(1, I32), utb_temp(0, I32), utb_imm(1, I32));
-  int load2 = utb_emit(ir, TCCIR_OP_LOAD, utb_temp(2, I32), g2, UTB_NONE);
-  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(2, I32), UTB_NONE);
-
-  int changes = tcc_ir_opt_invariant_global_load_hoist(ir);
-
-  UT_ASSERT(changes > 0);
-  UT_ASSERT_EQ(utb_op(ir, load1), TCCIR_OP_LOAD);
-  UT_ASSERT_EQ(utb_op(ir, load2), TCCIR_OP_ASSIGN);
-  IROperand s1 = utb_src1(ir, load2);
-  UT_ASSERT_EQ(utb_vreg(s1), utb_vreg(utb_temp(0, I32)));
-
-  utb_free(ir);
-  return 0;
-}
-
-/* NEGATIVE (guard): the global is directly STORE-written somewhere in the
- * function, so the two loads may observe different values -- no hoist. */
-UT_TEST(test_invariant_global_load_hoist_written_global_kept)
-{
-  TCCIRState *ir = utb_new();
-  utb_pools_init(ir);
-
-  Sym sym_g;
-  memset(&sym_g, 0, sizeof(sym_g));
-  sym_g.type.t = I32;
-
-  uint32_t sidx1 = tcc_ir_pool_add_symref(ir, &sym_g, 0, 0);
-  IROperand g1 = irop_make_symref(0, sidx1, 1, I32);
-  uint32_t sidx2 = tcc_ir_pool_add_symref(ir, &sym_g, 0, 0);
-  IROperand g2 = irop_make_symref(0, sidx2, 1, I32);
-  uint32_t sidx3 = tcc_ir_pool_add_symref(ir, &sym_g, 0, 0);
-  IROperand g3 = irop_make_symref(0, sidx3, 1, I32);
-
-  utb_emit(ir, TCCIR_OP_LOAD, utb_temp(0, I32), g1, UTB_NONE);
-  utb_emit(ir, TCCIR_OP_STORE, g3, utb_imm(9, I32), UTB_NONE);
-  int load2 = utb_emit(ir, TCCIR_OP_LOAD, utb_temp(2, I32), g2, UTB_NONE);
-  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(2, I32), UTB_NONE);
-
-  int changes = tcc_ir_opt_invariant_global_load_hoist(ir);
-
-  UT_ASSERT_EQ(changes, 0);
-  UT_ASSERT_EQ(utb_op(ir, load2), TCCIR_OP_LOAD);
-
-  utb_free(ir);
-  return 0;
 }
 
 /* ================================================================ deref_operand_cse */
@@ -403,71 +336,6 @@ UT_TEST(test_rmw_byte_clear_multi_use_and_result_kept)
   return 0;
 }
 
-/* ================================================================ struct_copy_roundtrip_elim */
-
-/* POSITIVE: memcpy(&B, &A, N) immediately followed (straight-line, no writes
- * in between) by memcpy(&A, &B, N), with B referenced nowhere else -- both
- * calls (A:=B:=A round trip through the private buffer B) are dead. */
-UT_TEST(test_struct_copy_roundtrip_elim_removes_both_calls)
-{
-  TCCIRState *ir = utb_new();
-  utb_pools_init(ir);
-
-  static Sym mc;
-  utb_set_tok_str(TOK_MEMCPY4, "__aeabi_memcpy4");
-  IROperand callee1 = utb_callee(ir, &mc, TOK_MEMCPY4);
-
-  /* C1: B(200) := A(100), 16 bytes. */
-  int c1 = emit_call3(ir, callee1, 1, utb_slot_addr(200, I32), utb_slot_addr(100, I32), utb_imm(16, I32));
-
-  static Sym mc2;
-  IROperand callee2 = utb_callee(ir, &mc2, TOK_MEMCPY4);
-  /* C2: A(100) := B(200), 16 bytes -- exact reverse copy, same size. */
-  int c2 = emit_call3(ir, callee2, 2, utb_slot_addr(100, I32), utb_slot_addr(200, I32), utb_imm(16, I32));
-
-  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(0, I32), UTB_NONE);
-
-  int changes = tcc_ir_opt_struct_copy_roundtrip_elim(ir);
-
-  UT_ASSERT_EQ(changes, 1);
-  UT_ASSERT_EQ(utb_op(ir, c1), TCCIR_OP_NOP);
-  UT_ASSERT_EQ(utb_op(ir, c2), TCCIR_OP_NOP);
-
-  utb_free(ir);
-  return 0;
-}
-
-/* NEGATIVE (guard): a STORE into region A between the two copies invalidates
- * the "A unchanged across the round trip" premise -- neither call is removed. */
-UT_TEST(test_struct_copy_roundtrip_elim_intervening_store_blocks)
-{
-  TCCIRState *ir = utb_new();
-  utb_pools_init(ir);
-
-  static Sym mc;
-  utb_set_tok_str(TOK_MEMCPY4, "__aeabi_memcpy4");
-  IROperand callee1 = utb_callee(ir, &mc, TOK_MEMCPY4);
-
-  int c1 = emit_call3(ir, callee1, 1, utb_slot_addr(200, I32), utb_slot_addr(100, I32), utb_imm(16, I32));
-  /* An unrelated store sits between the two calls -- disqualifying. */
-  utb_emit(ir, TCCIR_OP_STORE, utb_slot_lval(300, I32), utb_imm(1, I32), UTB_NONE);
-
-  static Sym mc2;
-  IROperand callee2 = utb_callee(ir, &mc2, TOK_MEMCPY4);
-  int c2 = emit_call3(ir, callee2, 2, utb_slot_addr(100, I32), utb_slot_addr(200, I32), utb_imm(16, I32));
-
-  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(0, I32), UTB_NONE);
-
-  int changes = tcc_ir_opt_struct_copy_roundtrip_elim(ir);
-
-  UT_ASSERT_EQ(changes, 0);
-  UT_ASSERT_EQ(utb_op(ir, c1), TCCIR_OP_FUNCCALLVOID);
-  UT_ASSERT_EQ(utb_op(ir, c2), TCCIR_OP_FUNCCALLVOID);
-
-  utb_free(ir);
-  return 0;
-}
-
 /* ================================================================ const_memcpy_to_dest */
 
 /* POSITIVE: a stack buffer at offset 100 is fully established by two constant
@@ -560,6 +428,134 @@ UT_TEST(test_const_memcpy_to_dest_incomplete_coverage_kept)
 
   UT_ASSERT_EQ(changes, 0);
   UT_ASSERT_EQ(utb_op(ir, icall), TCCIR_OP_FUNCCALLVOID);
+
+  utb_free(ir);
+  return 0;
+}
+
+/* Pre-SSA inlined pointer parameter: V0 <-- T0 (&StackLoc[-16]) via STORE,
+ * T1 <-- V0 via LOAD, *(T1 + 4) <-- #42 via STORE, T3 <-- *(T1 + 4) via LOAD.
+ * stack_addr_simplify resolves the single-def VAR STORE/LOAD chain to
+ * StackLoc[-12], and sra promotes the 8-byte frame object even when accessed
+ * through a VAR pointer defined by TCCIR_OP_STORE. */
+UT_TEST(test_stack_addr_simplify_and_sra_pre_ssa_var_store_ptr)
+{
+  TCCIRState *ir = utb_hoist_new(8);
+  utb_pools_init(ir);
+  ir->variables_live_intervals_size = 16;
+  ir->variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 16);
+  ir->next_local_variable = 1;
+  int saved_opt = tcc_state->optimize;
+  TCCIRState *saved_ir = tcc_state->ir;
+  tcc_state->optimize = 2;
+  tcc_state->ir = ir;
+  int obj_off = tcc_ir_frame_alloc(0, 8, -4);
+
+  IROperand v0_home = irop_make_stackoff(utb_vreg(utb_var(0, I32)), -24, 1, 0, I32);
+  utb_emit(ir, TCCIR_OP_LEA, utb_temp(0, I32), irop_make_stackoff(-1, obj_off, 0, 0, I32), UTB_NONE);
+  utb_emit(ir, TCCIR_OP_STORE, v0_home, utb_temp(0, I32), UTB_NONE);
+  utb_emit(ir, TCCIR_OP_LOAD, utb_temp(1, I32), v0_home, UTB_NONE);
+  utb_emit(ir, TCCIR_OP_ADD, utb_temp(2, I32), utb_temp(1, I32), utb_imm(4, I32));
+  int st = utb_emit(ir, TCCIR_OP_STORE, utb_deref_temp_nv(2, I32), utb_imm(42, I32), UTB_NONE);
+  int ld = utb_emit(ir, TCCIR_OP_LOAD, utb_temp(3, I32), utb_deref_temp_nv(2, I32), UTB_NONE);
+  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(3, I32), UTB_NONE);
+
+  int sa_ch = tcc_ir_opt_stack_addr_simplify(ir);
+  UT_ASSERT(sa_ch >= 2);
+  UT_ASSERT_EQ(irop_get_tag(utb_dest(ir, st)), IROP_TAG_STACKOFF);
+  UT_ASSERT_EQ(irop_get_stack_offset(utb_dest(ir, st)), obj_off + 4);
+  UT_ASSERT_EQ(irop_get_tag(utb_src1(ir, ld)), IROP_TAG_STACKOFF);
+  UT_ASSERT_EQ(irop_get_stack_offset(utb_src1(ir, ld)), obj_off + 4);
+
+  /* Also verify sra promotes an object reached directly via a VAR pointer
+   * defined by TCCIR_OP_STORE without prior stack_addr_simplify. */
+  TCCIRState *ir2 = utb_hoist_new(8);
+  utb_pools_init(ir2);
+  ir2->variables_live_intervals_size = 16;
+  ir2->variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 16);
+  ir2->next_local_variable = 1;
+  tcc_state->ir = ir2;
+  int obj2_off = tcc_ir_frame_alloc(0, 8, -4);
+  utb_emit(ir2, TCCIR_OP_LEA, utb_temp(0, I32), irop_make_stackoff(-1, obj2_off, 0, 0, I32), UTB_NONE);
+  utb_emit(ir2, TCCIR_OP_STORE, v0_home, utb_temp(0, I32), UTB_NONE);
+  utb_emit(ir2, TCCIR_OP_LOAD, utb_temp(1, I32), v0_home, UTB_NONE);
+  utb_emit(ir2, TCCIR_OP_ADD, utb_temp(2, I32), utb_temp(1, I32), utb_imm(4, I32));
+  utb_emit(ir2, TCCIR_OP_STORE, utb_deref_temp_nv(2, I32), utb_imm(42, I32), UTB_NONE);
+  utb_emit(ir2, TCCIR_OP_LOAD, utb_temp(3, I32), utb_deref_temp_nv(2, I32), UTB_NONE);
+  utb_emit(ir2, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(3, I32), UTB_NONE);
+
+  int sra_ch = tcc_ir_opt_sra(ir2);
+  UT_ASSERT(sra_ch > 0);
+  UT_ASSERT(ir2->sra_var_hi > ir2->sra_var_lo);
+
+  tcc_state->ir = saved_ir;
+  tcc_state->optimize = saved_opt;
+  utb_free(ir2);
+  utb_free(ir);
+  return 0;
+}
+
+/* Pre-SSA backward conditional branch (`do { x.b = 2; ... } while (...)`)
+ * targets `s2` without `is_jump_target` set yet: block_copy_init must still
+ * recognize `s2` as a live branch target and refuse to fold `s2` into the
+ * preceding memset initializer. */
+UT_TEST(test_block_copy_init_stops_at_unmarked_backward_jumpif_target)
+{
+  TCCIRState *ir = utb_new();
+  utb_pools_init(ir);
+
+  static Sym ms;
+  utb_set_tok_str(TOK_MEMSET, "memset");
+  IROperand callee = utb_callee(ir, &ms, TOK_MEMSET);
+
+  int call_i = emit_call3(ir, callee, 1,
+                          irop_make_stackoff(-1, -16, 0, 0, I32),
+                          utb_imm(0, I32),
+                          utb_imm(16, I32));
+  int s1 = utb_emit(ir, TCCIR_OP_STORE, irop_make_stackoff(-1, -16, 1, 0, I32), utb_imm(1, I32), UTB_NONE);
+  int s2 = utb_emit(ir, TCCIR_OP_STORE, irop_make_stackoff(-1, -12, 1, 0, I32), utb_imm(2, I32), UTB_NONE);
+  ir->compact_instructions[s2].is_jump_target = 0;
+  utb_emit(ir, TCCIR_OP_CMP, UTB_NONE, utb_temp(0, I32), utb_imm(0, I32));
+  utb_emit(ir, TCCIR_OP_JUMPIF, utb_imm(s2, I32), utb_imm(0x95, I32), UTB_NONE);
+  utb_emit(ir, TCCIR_OP_RETURNVOID, UTB_NONE, UTB_NONE, UTB_NONE);
+
+  UT_ASSERT_EQ(tcc_ir_opt_block_copy_init(ir), 0);
+  UT_ASSERT_EQ(utb_op(ir, call_i), TCCIR_OP_FUNCCALLVOID);
+  UT_ASSERT_EQ(utb_op(ir, s1), TCCIR_OP_STORE);
+  UT_ASSERT_EQ(utb_op(ir, s2), TCCIR_OP_STORE);
+
+  utb_free(ir);
+  return 0;
+}
+
+/* Pre-SSA struct field store (`short year = 4`, signed INT16) followed by
+ * mem_inline's unsigned UINT16 copy load (`950628-1.c`): store signedness does
+ * not affect the stored bytes, so sra promotes the narrow field as unsigned. */
+UT_TEST(test_sra_narrow_signed_store_unsigned_copy_load)
+{
+  TCCIRState *ir = utb_hoist_new(6);
+  utb_pools_init(ir);
+  ir->variables_live_intervals_size = 16;
+  ir->variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 16);
+  ir->next_local_variable = 0;
+  int saved_opt = tcc_state->optimize;
+  TCCIRState *saved_ir = tcc_state->ir;
+  tcc_state->optimize = 2;
+  tcc_state->ir = ir;
+  int obj_off = tcc_ir_frame_alloc(0, 8, -4);
+
+  IROperand st_s16 = irop_make_stackoff(-1, obj_off + 4, 1, 0, IROP_BTYPE_INT16);
+  IROperand ld_u16 = utb_unsigned(irop_make_stackoff(-1, obj_off + 4, 1, 0, IROP_BTYPE_INT16));
+  utb_emit(ir, TCCIR_OP_STORE, st_s16, utb_imm(4, IROP_BTYPE_INT16), UTB_NONE);
+  utb_emit(ir, TCCIR_OP_LOAD, utb_temp(0, I32), ld_u16, UTB_NONE);
+  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_temp(0, I32), UTB_NONE);
+
+  int ch = tcc_ir_opt_sra(ir);
+  tcc_state->ir = saved_ir;
+  tcc_state->optimize = saved_opt;
+
+  UT_ASSERT(ch > 0);
+  UT_ASSERT(ir->sra_var_hi > ir->sra_var_lo);
 
   utb_free(ir);
   return 0;

@@ -371,26 +371,6 @@
 
 **Open.**  Weak: the function is 30 lines, 14 to 26 lines ran in every program; no new bug. Not run: x86_64. (Verification: the judge's line data shows b2.c, the nested function with a non-local goto, ran 537-538 and the marking loop 543-555 except 547 (the NOP skip), so the NL_SETJMP path ran there, with `same`.) The permanent lowering of registers_for_allocator across functions was not measured.
 
-## `run_post_ra_optimizations`
-
-- hash: e5aaa75e6c
-- status: draft
-- report: none
-- by: qwen3.8-flash-next + qwen4-35b-a3b (local next35), verified by qwen3.8-flash-next, 2026-12-09
-- kind: fact
-
-**Says.** Invokes bitfield-to-BFI, barrel-shift fusion, shift-pair-to-UBFX, and narrow-store optimizations when optimization level > 0.
-
-**Needs.**
-1. Each invoked optimization pass preserves program semantics for the IR it receives.
-
-**Checked by.**
-1. NOTHING — no guard in this function validates the safety of the passes it invokes.
-
-**Tried.** All programs reached the function (10 of 10 lines, fully exercised); all verdicts "same". r1_8.c reached the bitfield fusion but did not produce an address-taken parameter modified between the bit operations.
-
-**Open.** The bitfield fusion's address-taken-variable safety condition was not exercised (matches open report bfi-insert-reads-param-after-store-through-its-address.md).
-
 ## `run_ssa_and_post_ra_passes`
 
 - hash: 2fbda9a4dd

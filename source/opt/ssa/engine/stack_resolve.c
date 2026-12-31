@@ -90,11 +90,17 @@ int ssa_opt_resolve_lea_stackloc_ex(IRSSAOptCtx *ctx, int32_t vr, int32_t *out_b
     if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB) {
       IROperand src1 = tcc_ir_op_get_src1(ir, dq);
       if (!src1.is_lval && tcc_ir_op_src2_is_imm(ir, dq)) {
+        int delta = tcc_ir_op_src2_imm32(ir, dq);
+        /* wraparound add/subtract (delta may be INT_MIN): unsigned, no UB */
+        int next_acc = (int)((unsigned)acc + ((dq->op == TCCIR_OP_ADD) ? (unsigned)delta : 0u - (unsigned)delta));
+        if (src1.tag == IROP_TAG_STACKOFF && !irop_is_llocal(src1)) {
+          if (out_base_var)
+            *out_base_var = irop_get_vreg(src1);
+          return irop_get_stack_offset(src1) + next_acc;
+        }
         int32_t s1vr = irop_get_vreg(src1);
         if (s1vr >= 0) {
-          int delta = tcc_ir_op_src2_imm32(ir, dq);
-          /* wraparound add/subtract (delta may be INT_MIN): unsigned, no UB */
-          acc = (int)((unsigned)acc + ((dq->op == TCCIR_OP_ADD) ? (unsigned)delta : 0u - (unsigned)delta));
+          acc = next_acc;
           vr = s1vr;
           continue;
         }
@@ -261,7 +267,7 @@ int ssa_opt_resolve_frame_addr(IRSSAOptCtx *ctx, int32_t vr, int *out_off, int32
       return 0;
     IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
     IROperand src = tcc_ir_op_get_src1(ir, dq);
-    int direct = irop_get_tag(src) == IROP_TAG_STACKOFF && irop_get_vreg(src) < 0 && irop_is_local(src) &&
+    int direct = irop_get_tag(src) == IROP_TAG_STACKOFF && irop_get_vreg(src) < 0 &&
                  !src.is_lval && !irop_is_llocal(src) && !src.is_param;
     int copy = irop_get_tag(src) == IROP_TAG_VREG && !src.is_lval && !irop_is_local(src) && !irop_is_llocal(src);
     if (dq->op == TCCIR_OP_ASSIGN || dq->op == TCCIR_OP_LEA) {
@@ -304,15 +310,51 @@ int ssa_opt_stack_deref_fold(IRSSAOptCtx *ctx)
   for (int i = 0; i < ir->next_instruction_index; i++) {
     IRQuadCompact *q = &ir->compact_instructions[i];
     int op = q->op;
-    if (op != TCCIR_OP_STORE && op != TCCIR_OP_LOAD && op != TCCIR_OP_STORE_INDEXED && op != TCCIR_OP_LOAD_INDEXED)
+    if (op == TCCIR_OP_NOP || op == TCCIR_OP_LEA || op == TCCIR_OP_VLA_ALLOC || op == TCCIR_OP_BLOCK_COPY ||
+        op == TCCIR_OP_FUNCCALLVAL || op == TCCIR_OP_FUNCCALLVOID ||
+        op == TCCIR_OP_LOAD_POSTINC || op == TCCIR_OP_STORE_POSTINC)
       continue;
+    if (op != TCCIR_OP_LOAD && op != TCCIR_OP_STORE_INDEXED && op != TCCIR_OP_LOAD_INDEXED) {
+      for (int side = 0; side < 2; side++) {
+        if (side == 0 ? !irop_config[op].has_src1 : !irop_config[op].has_src2)
+          continue;
+        IROperand s = tcc_ir_op_get_src1_or_2(ir, q, side != 0);
+        if (irop_get_tag(s) != IROP_TAG_VREG || !s.is_lval || irop_is_local(s) || irop_is_llocal(s))
+          continue;
+        if (irop_get_btype(s) == IROP_BTYPE_STRUCT || s.is_complex || tcc_ir_access_is_volatile(ir, s))
+          continue;
+        int32_t svr = irop_get_vreg(s), slot_vr;
+        int off;
+        if (!ssa_opt_resolve_frame_addr(ctx, svr, &off, &slot_vr))
+          continue;
+        IROperand slot = irop_make_stackoff(slot_vr, off, 1, 0, irop_get_btype(s));
+        slot.is_unsigned = s.is_unsigned;
+        slot.aux = s.aux;
+        if (side == 0)
+          tcc_ir_set_src1(ir, i, slot);
+        else
+          tcc_ir_set_src2(ir, i, slot);
+        int still = 0;
+        if (irop_config[op].has_dest)
+          still |= tcc_ir_op_dest_vreg(ir, q) == svr;
+        if (irop_config[op].has_src1)
+          still |= tcc_ir_op_src1_vreg(ir, q) == svr;
+        if (irop_config[op].has_src2)
+          still |= tcc_ir_op_src2_vreg(ir, q) == svr;
+        if (!still)
+          ssa_opt_remove_use_instr(ssa_opt_vinfo(ctx, svr), i);
+        changes++;
+      }
+      if (op != TCCIR_OP_STORE)
+        continue;
+    }
     int is_store = op == TCCIR_OP_STORE || op == TCCIR_OP_STORE_INDEXED;
     int indexed = op == TCCIR_OP_STORE_INDEXED || op == TCCIR_OP_LOAD_INDEXED;
     IROperand base = tcc_ir_op_get_dest_or_src1(ir, q, !is_store);
     /* an indexed access may name the frame address itself (`buf[k]` once
        unrolling made k a constant) */
     const int direct = indexed && irop_get_tag(base) == IROP_TAG_STACKOFF && irop_get_vreg(base) < 0 &&
-                       irop_is_local(base) && !base.is_lval && !irop_is_llocal(base) && !base.is_param;
+                       !base.is_lval && !irop_is_llocal(base) && !base.is_param;
     int32_t bvr = -1, slot_vr;
     int off;
     if (direct)

@@ -1878,73 +1878,90 @@ static int sccp_materialize_const_phis(SCCPState *s)
                     ? TCCIR_DECODE_VREG_POSITION(dvr)
                     : -1;
       IRSSAVregInfo *dvi = (pos >= 0) ? ssa_opt_vinfo(ctx, dvr) : NULL;
-      if (pos < 0 || pos >= s->cells_cap || s->cells[pos].state != SCCP_CONST || !dvi) {
-        pp = &phi->next;
-        continue;
-      }
-
-      /* Every use must read the dest as an immediate-capable src1/src2 operand. */
-      int ok = 1;
-      for (int u = 0; u < dvi->use_count; u++) {
-        IRSSAUse use = dvi->uses[u];
-        if (use.kind != SSA_USE_INSTR) { ok = 0; break; }
-        IRQuadCompact *uq = &ir->compact_instructions[use.idx];
-        if (tcc_ir_barrel_shift_at(ir, uq)) { ok = 0; break; }
-        /* MLA's accumulator lives at operand_base+3, which
-         * sccp_set_instr_operands_imm below does not rewrite.  A `T = X*P + P`
-         * MLA reads the phi in BOTH src2 and the accumulator, so it passes the
-         * src1/src2 admission test below, gets its src slots rewritten, and
-         * then outlives the phi we delete -- leaving the accumulator naming a
-         * defless temp that codegen resolves to an undefined register:
-         *   T77 <- #545302529 MLA #820016041 + T92     (T92 has no def)
-         * (fuzz seeds volatile:82433 and bitfield:88932; tests 398/399).
-         * Bailing rather than extending the rewrite: an immediate accumulator
-         * is representable (ssa:var_imm_prop installs one) but needs a
-         * materializing register at codegen, and skipping these costs 0 bytes
-         * across the ir_tests corpus. */
-        if (uq->op == TCCIR_OP_MLA &&
-            tcc_ir_op_accum_vreg(ir, uq) == dvr) { ok = 0; break; }
-        int in_src = 0;
-        if (irop_config[uq->op].has_src1 &&
-            tcc_ir_op_src1_vreg(ir, uq) == dvr)
-          in_src = 1;
-        if (irop_config[uq->op].has_src2 &&
-            tcc_ir_op_src2_vreg(ir, uq) == dvr)
-          in_src = 1;
-        if (!in_src) { ok = 0; break; }   /* dest/accum/other position */
-        /* a use as an address must keep its dereference */
-        if ((irop_config[uq->op].has_src1 && tcc_ir_op_src1_vreg(ir, uq) == dvr && tcc_ir_op_get_src1(ir, uq).is_lval) ||
-            (irop_config[uq->op].has_src2 && tcc_ir_op_src2_vreg(ir, uq) == dvr && tcc_ir_op_get_src2(ir, uq).is_lval))
-        { ok = 0; break; }
-        /* the base of a store is not rewritten, even when the value is */
-        if ((uq->op == TCCIR_OP_STORE_INDEXED || uq->op == TCCIR_OP_STORE_POSTINC ||
-             (uq->op == TCCIR_OP_STORE && tcc_ir_op_dest_is_lval(ir, uq))) &&
-            tcc_ir_op_dest_vreg(ir, uq) == dvr)
-        { ok = 0; break; }
-      }
-      if (!ok) {
+      if (!s->block_reachable[b] || pos < 0 || pos >= s->cells_cap ||
+          s->cells[pos].state != SCCP_CONST || !dvi) {
         pp = &phi->next;
         continue;
       }
 
       int64_t val = s->cells[pos].value;
-      IROperand imm;
-      if (val == (int64_t)(int32_t)val)
-        imm = irop_make_imm32(0, (int32_t)val, phi->btype);
-      else
-        imm = irop_make_i64(0, tcc_ir_pool_add_i64(ir, val), phi->btype);
+      IROperand imm = {0};
+      int imm_ready = 0;
+      int phi_rewrote = 0;
 
-      while (dvi->use_count > 0) {
-        IRSSAUse use = dvi->uses[--dvi->use_count];
+      /* Rewrite every immediate-capable instruction use; if PHI or address uses
+       * remain, keep the PHI node valid while folding the scalar readers so
+       * constant loop-PHI branches break unreachable cyclic back-edges. */
+      for (int u = 0; u < dvi->use_count;) {
+        IRSSAUse use = dvi->uses[u];
+        if (use.kind != SSA_USE_INSTR) { u++; continue; }
+        IRQuadCompact *uq = &ir->compact_instructions[use.idx];
+        if (tcc_ir_barrel_shift_at(ir, uq)) { u++; continue; }
+        /* MLA's accumulator lives at operand_base+3, which
+         * sccp_set_instr_operands_imm below does not rewrite. */
+        if (uq->op == TCCIR_OP_MLA &&
+            tcc_ir_op_accum_vreg(ir, uq) == dvr) { u++; continue; }
+        if ((uq->op == TCCIR_OP_LOAD_INDEXED || uq->op == TCCIR_OP_LOAD_POSTINC ||
+             uq->op == TCCIR_OP_BLOCK_COPY || uq->op == TCCIR_OP_PREFETCH ||
+             uq->op == TCCIR_OP_IJUMP || uq->op == TCCIR_OP_SWITCH_TABLE) &&
+            irop_config[uq->op].has_src1 && tcc_ir_op_src1_vreg(ir, uq) == dvr)
+        { u++; continue; }
+        int in_src = 0, bad_src = 0;
+        const int wide_dest = irop_config[uq->op].has_dest &&
+                              irop_is_64bit(tcc_ir_op_get_dest(ir, uq));
+        if (irop_config[uq->op].has_src1 && tcc_ir_op_src1_vreg(ir, uq) == dvr) {
+          IROperand s1 = tcc_ir_op_get_src1(ir, uq);
+          if (s1.is_lval || irop_is_local(s1) || irop_is_llocal(s1) ||
+              s1.btype == IROP_BTYPE_FLOAT32 || s1.btype == IROP_BTYPE_FLOAT64 ||
+              (wide_dest && s1.is_unsigned && s1.btype == IROP_BTYPE_INT32 && (int32_t)val < 0))
+            bad_src = 1;
+          in_src = 1;
+        }
+        if (irop_config[uq->op].has_src2 && tcc_ir_op_src2_vreg(ir, uq) == dvr) {
+          IROperand s2 = tcc_ir_op_get_src2(ir, uq);
+          if (s2.is_lval || irop_is_local(s2) || irop_is_llocal(s2) ||
+              s2.btype == IROP_BTYPE_FLOAT32 || s2.btype == IROP_BTYPE_FLOAT64 ||
+              (wide_dest && s2.is_unsigned && s2.btype == IROP_BTYPE_INT32 && (int32_t)val < 0))
+            bad_src = 1;
+          in_src = 1;
+        }
+        if (!in_src || bad_src) { u++; continue; }
+        /* the base of a store is not rewritten, even when the value is */
+        if ((uq->op == TCCIR_OP_STORE_INDEXED || uq->op == TCCIR_OP_STORE_POSTINC ||
+             (uq->op == TCCIR_OP_STORE && tcc_ir_op_dest_is_lval(ir, uq))) &&
+            tcc_ir_op_dest_vreg(ir, uq) == dvr)
+        { u++; continue; }
+
+        if (!imm_ready) {
+          if (val == (int64_t)(int32_t)val)
+            imm = irop_make_imm32(0, (int32_t)val, phi->btype);
+          else
+            imm = irop_make_i64(0, tcc_ir_pool_add_i64(ir, val), phi->btype);
+          imm_ready = 1;
+        }
         sccp_set_instr_operands_imm(ctx, use.idx, dvr, imm);
+        uq = &ir->compact_instructions[use.idx];
+        if (uq->op == TCCIR_OP_LOAD) {
+          uq->op = TCCIR_OP_ASSIGN;
+          tcc_ir_set_src2_none(ir, use.idx);
+        }
+        dvi->uses[u] = dvi->uses[--dvi->use_count];
+        phi_rewrote = 1;
       }
-      sccp_drop_phi_operand_uses(ctx, b, phi);
-      if (dvi->def_phi_block == b)
-        dvi->def_phi_block = -1;
-      *pp = phi->next;
-      tcc_free(phi->operands);
-      tcc_free(phi);
-      changes++;
+
+      if (dvi->use_count == 0) {
+        sccp_drop_phi_operand_uses(ctx, b, phi);
+        if (dvi->def_phi_block == b)
+          dvi->def_phi_block = -1;
+        *pp = phi->next;
+        tcc_free(phi->operands);
+        tcc_free(phi);
+        changes++;
+      } else {
+        if (phi_rewrote)
+          changes++;
+        pp = &phi->next;
+      }
     }
   }
   return changes;

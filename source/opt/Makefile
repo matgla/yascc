@@ -16,8 +16,7 @@ $(OPT_PIPELINE_OBJ): \
 	source/opt/function_pipeline.h \
 	source/include/tcc.h source/ir/tccir.h source/opt/include/opt.h source/opt/include/opt_utils.h source/opt/include/opt_engine.h \
 	source/opt/include/opt_pipeline.h source/opt/include/opt_gens_fusion.h source/opt/flat/include/opt/flat/bool.h \
-	source/opt/flat/include/opt/flat/call_result.h \
-	source/opt/flat/include/opt/flat/symaddr_cse.h source/ir/core.h \
+	source/ir/core.h \
 	source/opt/include/licm.h source/opt/include/opt_loop_utils.h \
 	source/opt/ssa/include/ssa_opt.h source/opt/ssa/memory/load_cse.h \
 	$(TCC_CORE_DEPS)
@@ -44,7 +43,6 @@ CORE_OPT_SRC = \
 	source/opt/util/ir_insert.c \
 	source/opt/analysis/du_chains.c \
 	source/opt/analysis/alias.c \
-	source/opt/analysis/frame_ptr.c \
 	source/opt/analysis/memref.c \
 	source/opt/analysis/mem_ssa.c \
 	source/opt/engine/ctx.c \
@@ -52,9 +50,7 @@ CORE_OPT_SRC = \
 	source/opt/engine/pipeline_run.c \
 	source/opt/engine/pipeline_table.c \
 	source/opt/engine/gen_adapters.c \
-	source/opt/engine/pass_timing.c \
-	source/opt/engine/fp_cache_shim.c \
-	source/opt/engine/fp_mat_cache.c
+	source/opt/engine/pass_timing.c
 
 # Interface headers these units depend on.  $(TCC_CORE_DEPS) is not optional:
 # these TUs include source/include/tcc.h, so configure's defines decide struct TCCState's
@@ -69,6 +65,7 @@ RA_OPT_SRC = \
 	source/opt/ra/exit_sink.c \
 	source/opt/ra/fma_fusion.c \
 	source/opt/ra/incomplete_calls.c \
+	source/opt/ra/licm_late.c \
 	source/opt/ra/load_sink.c \
 	source/opt/ra/phi_const_chain.c \
 	source/opt/ra/return_sink.c \

@@ -165,11 +165,37 @@ int tcc_ir_opt_block_copy_init(TCCIRState *ir)
   uint8_t *image = NULL, *is_reloc = NULL;
   BciReloc *rel = NULL;
   int image_cap = 0;
+  uint8_t *jt = tcc_mallocz((size_t)n);
+  for (int i = 0; i < n; i++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->is_jump_target)
+      jt[i] = 1;
+    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF)
+    {
+      int t = (int)tcc_ir_op_dest_imm(ir, q);
+      if (t >= 0 && t < n)
+        jt[t] = 1;
+    }
+    else if (q->op == TCCIR_OP_SWITCH_TABLE)
+    {
+      int tid = (int)tcc_ir_op_src2_imm(ir, q);
+      if (tid >= 0 && tid < ir->num_switch_tables)
+      {
+        TCCIRSwitchTable *tbl = &ir->switch_tables[tid];
+        if (tbl->default_target >= 0 && tbl->default_target < n)
+          jt[tbl->default_target] = 1;
+        for (int k = 0; k < tbl->num_entries; k++)
+          if (tbl->targets[k] >= 0 && tbl->targets[k] < n)
+            jt[tbl->targets[k]] = 1;
+      }
+    }
+  }
 
   for (int i = 0; i < n; i++)
   {
     IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op != TCCIR_OP_FUNCCALLVOID || q->is_jump_target)
+    if (q->op != TCCIR_OP_FUNCCALLVOID || jt[i])
       continue;
 
     Sym *callee = tcc_ir_op_src1_sym(ir, q);
@@ -224,7 +250,7 @@ int tcc_ir_opt_block_copy_init(TCCIRState *ir)
     {
       IRQuadCompact *sq = &ir->compact_instructions[j];
       /* A jump target may enter without running the memset/earlier stores. */
-      if (sq->is_jump_target)
+      if (jt[j])
         break;
       if (sq->op == TCCIR_OP_NOP)
         continue;
@@ -321,6 +347,7 @@ int tcc_ir_opt_block_copy_init(TCCIRState *ir)
     changes++;
   }
 
+  tcc_free(jt);
   tcc_free(store_indices);
   tcc_free(rel);
   tcc_free(image);

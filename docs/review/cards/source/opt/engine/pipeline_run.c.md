@@ -196,25 +196,3 @@
 **Tried.**  v1.c: only the early return ran (flag off), same.
 
 **Open.**  nothing
-
-## `tcc_ir_opt_run_pipeline`
-
-- hash: ff7f5c8b56
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Runs every pass group over the IR with one fresh context and returns the total change count.
-
-**Needs.**  1. ctx is initialised before and freed after, so opt_generation and fn_features_gen are reset.
-2. Analyses are invalidated after a group that compacts NOPs.
-3. The group's own run handles its fixpoint.
-
-**Checked by.**  1. lines 265, 276 (ctx_init/ctx_free reset both).
-2. lines 272-273.
-3. tcc_ir_opt_run_group (not in this group).
-
-**Tried.**  v1.c: did not run.
-
-**Open.**  Never run (verifier): dead code, no caller in source/ (only the declaration in opt_pipeline.h); the driver calls tcc_ir_opt_run_group directly.

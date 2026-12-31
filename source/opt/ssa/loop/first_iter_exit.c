@@ -1,7 +1,7 @@
 /*
  *  TCC IR - SSA loop: first-iteration exit elimination
  *
- *  Copyright (c) 2025 Mateusz Stadnik
+ *  Copyright (c) 2025-2026 Mateusz Stadnik
  *
  * This library is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -20,11 +20,8 @@
 
 #include "ir.h"
 #include "ssa_opt.h"
-#include "opt_utils.h"      /* evaluate_compare_condition */
-#include "loop_cand.h"
-
-#define LD_MAX_VARS 256
-#define LD_MAX_TMPS 512
+#include "opt_utils.h"
+#include "iv.h"
 
 typedef enum {
   LD_UNKNOWN = 0,
@@ -34,27 +31,55 @@ typedef enum {
 
 typedef struct {
   LdKind  kind;
-  int64_t value;     /* LD_CONST */
-  int     target;    /* LD_LEA_VAR: VAR position */
+  int64_t value;
+  int     target; /* LD_LEA_VAR: VAR position */
 } LdInfo;
 
 typedef struct {
-  LdInfo  var_state[LD_MAX_VARS];
-  LdInfo  tmp_state[LD_MAX_TMPS];
-  uint8_t var_addrtaken[(LD_MAX_VARS + 7) / 8];
+  LdInfo  *var_state;
+  int      nvars;
+  LdInfo  *tmp_state;
+  int      ntmps;
+  uint8_t *var_addrtaken;
 } LdState;
+
+#define SSA_FIRST_ITER_EXIT_MAX_PASSES 4
+#define FIE_EXIT_TEST_LOOKAHEAD        6
+#define LD_TOK_EQ                      0x94
+#define LD_TOK_NE                      0x95
+
+static void ld_state_init(LdState *st, IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  st->nvars = ir->next_local_variable > 64 ? ir->next_local_variable + 1 : 64;
+  int nt = ctx->vinfo_cap > ir->next_temporary_variable ? ctx->vinfo_cap : ir->next_temporary_variable;
+  st->ntmps = nt > 64 ? nt + 1 : 64;
+  st->var_state = tcc_mallocz(sizeof(LdInfo) * (size_t)st->nvars);
+  st->tmp_state = tcc_mallocz(sizeof(LdInfo) * (size_t)st->ntmps);
+  st->var_addrtaken = tcc_mallocz((size_t)((st->nvars + 7) / 8));
+  for (int v = 0; v < ir->next_local_variable && v < st->nvars; v++) {
+    if (tcc_ir_vreg_flag_addrtaken_get(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, v)))
+      st->var_addrtaken[v / 8] |= (uint8_t)(1u << (v % 8));
+  }
+}
+
+static void ld_state_free(LdState *st)
+{
+  tcc_free(st->var_state);
+  tcc_free(st->tmp_state);
+  tcc_free(st->var_addrtaken);
+}
 
 static void ld_clear_all_addrtaken(LdState *st)
 {
-  for (int v = 0; v < LD_MAX_VARS; v++) {
+  for (int v = 0; v < st->nvars; v++) {
     if (st->var_addrtaken[v / 8] & (1u << (v % 8)))
       st->var_state[v] = (LdInfo){0};
   }
 }
 
-static int ld_decode_vreg(IROperand op, int *out_kind, int *out_pos)
+static int ld_decode_vreg_id(int32_t vr, int *out_kind, int *out_pos)
 {
-  int32_t vr = irop_get_vreg(op);
   if (vr < 0)
     return 0;
   int kind = TCCIR_DECODE_VREG_TYPE(vr);
@@ -66,16 +91,22 @@ static int ld_decode_vreg(IROperand op, int *out_kind, int *out_pos)
   return 1;
 }
 
+static int ld_decode_vreg(IROperand op, int *out_kind, int *out_pos)
+{
+  return ld_decode_vreg_id(irop_get_vreg(op), out_kind, out_pos);
+}
+
 static LdInfo *ld_slot(LdState *st, int kind, int pos)
 {
-  if (kind == TCCIR_VREG_TYPE_VAR && pos < LD_MAX_VARS)
+  if (pos < 0)
+    return NULL;
+  if (kind == TCCIR_VREG_TYPE_VAR && pos < st->nvars)
     return &st->var_state[pos];
-  if (kind == TCCIR_VREG_TYPE_TEMP && pos < LD_MAX_TMPS)
+  if (kind == TCCIR_VREG_TYPE_TEMP && pos < st->ntmps)
     return &st->tmp_state[pos];
   return NULL;
 }
 
-/* An access of OP's width covers the whole of VAR number POS. */
 static int ld_covers_var(TCCIRState *ir, IROperand op, int pos)
 {
   IRLiveInterval *li = tcc_ir_try_get_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, pos));
@@ -83,7 +114,6 @@ static int ld_covers_var(TCCIRState *ir, IROperand op, int pos)
   return irop_get_btype(op) == (wide ? IROP_BTYPE_INT64 : IROP_BTYPE_INT32);
 }
 
-/* Returns 0 when the operand's value is unknown. */
 static int ld_resolve(TCCIRState *ir, LdState *st, IROperand op, LdInfo *out)
 {
   if (irop_is_immediate(op)) {
@@ -92,15 +122,12 @@ static int ld_resolve(TCCIRState *ir, LdState *st, IROperand op, LdInfo *out)
   }
 
   int tag = irop_get_tag(op);
-
-  /* STACKOFF: is_lval=0 is the address "&V", is_lval=1 the value in V's slot. */
   if (tag == IROP_TAG_STACKOFF) {
     int kind, pos;
-    if (!ld_decode_vreg(op, &kind, &pos))
-      return 0;
-    if (kind != TCCIR_VREG_TYPE_VAR || pos >= LD_MAX_VARS)
+    if (!ld_decode_vreg(op, &kind, &pos) || kind != TCCIR_VREG_TYPE_VAR || pos >= st->nvars)
       return 0;
     if (!op.is_lval) {
+      st->var_addrtaken[pos / 8] |= (uint8_t)(1u << (pos % 8));
       *out = (LdInfo){.kind = LD_LEA_VAR, .target = pos};
       return 1;
     }
@@ -110,7 +137,6 @@ static int ld_resolve(TCCIRState *ir, LdState *st, IROperand op, LdInfo *out)
     return out->kind != LD_UNKNOWN;
   }
 
-  /* VREG-tagged operand: is_lval=1 means "load via this TEMP/VAR address". */
   int kind, pos;
   if (!ld_decode_vreg(op, &kind, &pos))
     return 0;
@@ -123,299 +149,193 @@ static int ld_resolve(TCCIRState *ir, LdState *st, IROperand op, LdInfo *out)
     return out->kind != LD_UNKNOWN;
   }
 
-  if (slot->kind != LD_LEA_VAR || slot->target >= LD_MAX_VARS || !ld_covers_var(ir, op, slot->target))
+  if (slot->kind != LD_LEA_VAR || slot->target < 0 || slot->target >= st->nvars ||
+      !ld_covers_var(ir, op, slot->target))
     return 0;
   *out = st->var_state[slot->target];
   return out->kind != LD_UNKNOWN;
 }
 
-/* Returns 0 when the instruction breaks the linear walk and it must bail. */
 static int ld_step(TCCIRState *ir, LdState *st, IRQuadCompact *q)
 {
-  if (q->op != TCCIR_OP_NOP && irop_config[q->op].has_dest &&
-      tcc_ir_operand_names_volatile_var(ir, tcc_ir_op_get_dest(ir, q)))
-  {
+  int op = q->op;
+  if (op == TCCIR_OP_NOP)
+    return 1;
+
+  if (irop_config[op].has_dest &&
+      tcc_ir_operand_names_volatile_var(ir, tcc_ir_op_get_dest(ir, q))) {
     int kind, pos;
-    if (ld_decode_vreg(tcc_ir_op_get_dest(ir, q), &kind, &pos))
-    {
+    if (ld_decode_vreg(tcc_ir_op_get_dest(ir, q), &kind, &pos)) {
       LdInfo *slot = ld_slot(st, kind, pos);
       if (slot)
         *slot = (LdInfo){0};
     }
     return 1;
   }
-  int op = q->op;
 
   switch (op) {
-    case TCCIR_OP_NOP:
-      return 1;
+  case TCCIR_OP_JUMP:
+  case TCCIR_OP_JUMPIF:
+  case TCCIR_OP_IJUMP:
+  case TCCIR_OP_SWITCH_TABLE:
+  case TCCIR_OP_RETURNVOID:
+  case TCCIR_OP_RETURNVALUE:
+  case TCCIR_OP_TRAP:
+    return 0;
 
-    /* Any branch or hard control flow ends the linear walk's validity. */
-    case TCCIR_OP_JUMP:
-    case TCCIR_OP_JUMPIF:
-    case TCCIR_OP_IJUMP:
-    case TCCIR_OP_SWITCH_TABLE:
-    case TCCIR_OP_RETURNVOID:
-    case TCCIR_OP_RETURNVALUE:
-      return 0;
-
-    /* Calls may write address-taken locals through previously stored pointers. */
-    case TCCIR_OP_FUNCCALLVAL:
-    case TCCIR_OP_FUNCCALLVOID:
-    case TCCIR_OP_VLA_ALLOC:
-    case TCCIR_OP_VLA_SP_SAVE:
-    case TCCIR_OP_VLA_SP_RESTORE:
-    case TCCIR_OP_INLINE_ASM:
-    case TCCIR_OP_SETJMP:
-    case TCCIR_OP_LONGJMP:
-    case TCCIR_OP_NL_SETJMP:
-    case TCCIR_OP_NL_LONGJMP:
-    case TCCIR_OP_BUILTIN_APPLY:
-    case TCCIR_OP_BUILTIN_APPLY_ARGS:
-    case TCCIR_OP_BUILTIN_RETURN:
-      ld_clear_all_addrtaken(st);
-      if (irop_config[op].has_dest) {
-        IROperand dest = tcc_ir_op_get_dest(ir, q);
-        int kind, pos;
-        if (ld_decode_vreg(dest, &kind, &pos)) {
-          LdInfo *s = ld_slot(st, kind, pos);
-          if (s) *s = (LdInfo){0};
-        }
+  case TCCIR_OP_FUNCCALLVAL:
+  case TCCIR_OP_FUNCCALLVOID:
+  case TCCIR_OP_VLA_ALLOC:
+  case TCCIR_OP_VLA_SP_SAVE:
+  case TCCIR_OP_VLA_SP_RESTORE:
+  case TCCIR_OP_INLINE_ASM:
+  case TCCIR_OP_SETJMP:
+  case TCCIR_OP_LONGJMP:
+  case TCCIR_OP_NL_SETJMP:
+  case TCCIR_OP_NL_LONGJMP:
+  case TCCIR_OP_BUILTIN_APPLY:
+  case TCCIR_OP_BUILTIN_APPLY_ARGS:
+  case TCCIR_OP_BUILTIN_RETURN:
+    ld_clear_all_addrtaken(st);
+    if (irop_config[op].has_dest) {
+      int kind, pos;
+      if (ld_decode_vreg(tcc_ir_op_get_dest(ir, q), &kind, &pos)) {
+        LdInfo *s = ld_slot(st, kind, pos);
+        if (s)
+          *s = (LdInfo){0};
       }
-      return 1;
-
-    case TCCIR_OP_LEA: {
-      IROperand dest = tcc_ir_op_get_dest(ir, q);
-      IROperand src1 = tcc_ir_op_get_src1(ir, q);
-      int d_kind, d_pos, s_kind, s_pos;
-      if (ld_decode_vreg(src1, &s_kind, &s_pos) && s_kind == TCCIR_VREG_TYPE_VAR && s_pos < LD_MAX_VARS)
-        st->var_addrtaken[s_pos / 8] |= (uint8_t)(1u << (s_pos % 8));
-      if (!ld_decode_vreg(dest, &d_kind, &d_pos))
-        return 1;
-      LdInfo *dslot = ld_slot(st, d_kind, d_pos);
-      if (!dslot)
-        return 1;
-      if (ld_decode_vreg(src1, &s_kind, &s_pos) &&
-          s_kind == TCCIR_VREG_TYPE_VAR && s_pos < LD_MAX_VARS) {
-        st->var_addrtaken[s_pos / 8] |= (uint8_t)(1u << (s_pos % 8));
-        *dslot = (LdInfo){.kind = LD_LEA_VAR, .target = s_pos};
-      } else {
-        *dslot = (LdInfo){0};
-      }
-      return 1;
     }
+    return 1;
 
-    case TCCIR_OP_ASSIGN: {
-      IROperand dest = tcc_ir_op_get_dest(ir, q);
-      IROperand src1 = tcc_ir_op_get_src1(ir, q);
-      int d_kind, d_pos;
-      if (!ld_decode_vreg(dest, &d_kind, &d_pos))
-        return 1;
-      /* A TEMP dest with is_lval=1 is a store-through-pointer. */
-      if (d_kind == TCCIR_VREG_TYPE_TEMP && dest.is_lval) {
-        ld_clear_all_addrtaken(st);
-        return 1;
-      }
-      LdInfo *dslot = ld_slot(st, d_kind, d_pos);
-      if (!dslot)
-        return 1;
-      LdInfo v;
-      if (ld_resolve(ir, st, src1, &v))
-        *dslot = v;
-      else
-        *dslot = (LdInfo){0};
+  case TCCIR_OP_LEA: {
+    IROperand dest = tcc_ir_op_get_dest(ir, q);
+    IROperand src1 = tcc_ir_op_get_src1(ir, q);
+    int d_kind, d_pos, s_kind, s_pos;
+    int src_is_var = ld_decode_vreg(src1, &s_kind, &s_pos) &&
+                     s_kind == TCCIR_VREG_TYPE_VAR && s_pos < st->nvars;
+    if (src_is_var)
+      st->var_addrtaken[s_pos / 8] |= (uint8_t)(1u << (s_pos % 8));
+    if (!ld_decode_vreg(dest, &d_kind, &d_pos) || !irop_dest_defines_vreg(dest))
       return 1;
-    }
+    LdInfo *dslot = ld_slot(st, d_kind, d_pos);
+    if (!dslot)
+      return 1;
+    *dslot = src_is_var ? (LdInfo){.kind = LD_LEA_VAR, .target = s_pos} : (LdInfo){0};
+    return 1;
+  }
 
-    case TCCIR_OP_LOAD: {
-      IROperand dest = tcc_ir_op_get_dest(ir, q);
-      IROperand src1 = tcc_ir_op_get_src1(ir, q);
+  case TCCIR_OP_ASSIGN:
+  case TCCIR_OP_LOAD:
+  case TCCIR_OP_STORE: {
+    IROperand dest = tcc_ir_op_get_dest(ir, q);
+    IROperand src1 = tcc_ir_op_get_src1(ir, q);
+
+    if (irop_dest_defines_vreg(dest)) {
       int d_kind, d_pos;
       if (!ld_decode_vreg(dest, &d_kind, &d_pos))
         return 1;
       LdInfo *dslot = ld_slot(st, d_kind, d_pos);
       if (!dslot)
         return 1;
-      LdInfo v;
-      if (ld_resolve(ir, st, src1, &v))
-        *dslot = v;
-      else
+      if (d_kind == TCCIR_VREG_TYPE_VAR && irop_get_tag(dest) == IROP_TAG_STACKOFF &&
+          !ld_covers_var(ir, dest, d_pos)) {
         *dslot = (LdInfo){0};
+        return 1;
+      }
+      LdInfo v;
+      *dslot = ld_resolve(ir, st, src1, &v) ? v : (LdInfo){0};
       return 1;
     }
 
-    case TCCIR_OP_STORE: {
-      IROperand dest = tcc_ir_op_get_dest(ir, q);
-      IROperand src1 = tcc_ir_op_get_src1(ir, q);
-
-      int d_tag = irop_get_tag(dest);
-
-      if (d_tag == IROP_TAG_STACKOFF && dest.is_lval) {
-        int d_kind, d_pos;
-        if (ld_decode_vreg(dest, &d_kind, &d_pos) &&
-            d_kind == TCCIR_VREG_TYPE_VAR && d_pos < LD_MAX_VARS) {
+    if (irop_get_tag(dest) == IROP_TAG_VREG && dest.is_lval) {
+      int d_kind, d_pos;
+      if (ld_decode_vreg(dest, &d_kind, &d_pos)) {
+        LdInfo *aslot = ld_slot(st, d_kind, d_pos);
+        if (aslot && aslot->kind == LD_LEA_VAR &&
+            aslot->target >= 0 && aslot->target < st->nvars) {
           LdInfo v;
-          if (ld_covers_var(ir, dest, d_pos) && ld_resolve(ir, st, src1, &v))
-            st->var_state[d_pos] = v;
+          if (ld_covers_var(ir, dest, aslot->target) && ld_resolve(ir, st, src1, &v))
+            st->var_state[aslot->target] = v;
           else
-            st->var_state[d_pos] = (LdInfo){0};
+            st->var_state[aslot->target] = (LdInfo){0};
           return 1;
         }
       }
+    }
 
-      /* Store through a TEMP pointer: only a known LEA(&V) keeps V tracked. */
-      if (d_tag == IROP_TAG_VREG && dest.is_lval) {
+    ld_clear_all_addrtaken(st);
+    return 1;
+  }
+
+  case TCCIR_OP_STORE_INDEXED:
+  case TCCIR_OP_STORE_POSTINC:
+  case TCCIR_OP_BLOCK_COPY:
+    ld_clear_all_addrtaken(st);
+    if (op == TCCIR_OP_STORE_POSTINC) {
+      int d_kind, d_pos;
+      if (ld_decode_vreg(tcc_ir_op_get_dest(ir, q), &d_kind, &d_pos)) {
+        LdInfo *dslot = ld_slot(st, d_kind, d_pos);
+        if (dslot)
+          *dslot = (LdInfo){0};
+      }
+    }
+    return 1;
+
+  case TCCIR_OP_TEST_ZERO:
+  case TCCIR_OP_CMP:
+    return 1;
+
+  default:
+    if (irop_config[op].has_dest) {
+      IROperand dest = tcc_ir_op_get_dest(ir, q);
+      if (!irop_dest_defines_vreg(dest)) {
+        ld_clear_all_addrtaken(st);
+      } else {
         int d_kind, d_pos;
         if (ld_decode_vreg(dest, &d_kind, &d_pos)) {
-          LdInfo *aslot = ld_slot(st, d_kind, d_pos);
-          if (aslot && aslot->kind == LD_LEA_VAR && aslot->target < LD_MAX_VARS) {
-            LdInfo v;
-            if (ld_covers_var(ir, dest, aslot->target) && ld_resolve(ir, st, src1, &v))
-              st->var_state[aslot->target] = v;
-            else
-              st->var_state[aslot->target] = (LdInfo){0};
-            return 1;
-          }
+          LdInfo *dslot = ld_slot(st, d_kind, d_pos);
+          if (dslot)
+            *dslot = (LdInfo){0};
         }
       }
-
-      ld_clear_all_addrtaken(st);
-      return 1;
     }
-
-    case TCCIR_OP_TEST_ZERO:
-    case TCCIR_OP_CMP:
-      return 1;
-
-    default: {
-      if (irop_config[op].has_dest) {
-        IROperand dest = tcc_ir_op_get_dest(ir, q);
-        if (dest.is_lval) {
-          /* Unmodelled store-like form: pessimize. */
-          ld_clear_all_addrtaken(st);
-        } else {
-          int d_kind, d_pos;
-          if (ld_decode_vreg(dest, &d_kind, &d_pos)) {
-            LdInfo *dslot = ld_slot(st, d_kind, d_pos);
-            if (dslot) *dslot = (LdInfo){0};
-          }
-        }
-      }
-      return 1;
-    }
+    return 1;
   }
 }
 
-/* JUMPIF condition tokens; must match the arm-thumb token values. */
-#define LD_TOK_EQ 0x94
-#define LD_TOK_NE 0x95
-
-/* Returns 1 if the branch is proven taken, 0 if proven not-taken, -1 unknown. */
-static int ld_eval_branch(TCCIRState *ir, LdState *st, int test_idx,
-                          int jumpif_idx)
+static int ld_eval_branch(TCCIRState *ir, LdState *st, int test_idx, int jumpif_idx)
 {
   IRQuadCompact *test_q = &ir->compact_instructions[test_idx];
   IRQuadCompact *jump_q = &ir->compact_instructions[jumpif_idx];
-  int64_t jcond_imm = tcc_ir_op_src1_imm(ir, jump_q);
-  int tok = (int)jcond_imm;
+  int tok = (int)tcc_ir_op_src1_imm(ir, jump_q);
 
   if (test_q->op == TCCIR_OP_TEST_ZERO) {
-    IROperand src1 = tcc_ir_op_get_src1(ir, test_q);
     LdInfo v;
-    if (!ld_resolve(ir, st, src1, &v) || v.kind != LD_CONST)
+    if (!ld_resolve(ir, st, tcc_ir_op_get_src1(ir, test_q), &v) || v.kind != LD_CONST)
       return -1;
-    if (tok == LD_TOK_EQ) return v.value == 0;
-    if (tok == LD_TOK_NE) return v.value != 0;
+    if (tok == LD_TOK_EQ)
+      return v.value == 0;
+    if (tok == LD_TOK_NE)
+      return v.value != 0;
     return -1;
   }
 
   if (test_q->op == TCCIR_OP_CMP) {
-    IROperand s1 = tcc_ir_op_get_src1(ir, test_q);
-    IROperand s2 = tcc_ir_op_get_src2(ir, test_q);
     LdInfo a, b;
-    if (!ld_resolve(ir, st, s1, &a) || a.kind != LD_CONST)
+    if (!ld_resolve(ir, st, tcc_ir_op_get_src1(ir, test_q), &a) || a.kind != LD_CONST)
       return -1;
-    if (!ld_resolve(ir, st, s2, &b) || b.kind != LD_CONST)
+    if (!ld_resolve(ir, st, tcc_ir_op_get_src2(ir, test_q), &b) || b.kind != LD_CONST)
       return -1;
-    int r = evaluate_compare_condition(a.value, b.value, tok);
-    if (r < 0) return -1;
-    return r;
+    return evaluate_compare_condition(a.value, b.value, tok);
   }
 
   return -1;
 }
 
-/* Returns 0 if the entry path to stop_at is not straight-line. */
-static int ld_walk_linear_to(TCCIRState *ir, LdState *st, int stop_at)
-{
-  for (int i = 0; i < stop_at; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if (!ld_step(ir, st, q))
-      return 0;
-  }
-  return 1;
-}
-
-/* Returns 1 only when the exit branch is provably TAKEN on first entry. */
-static int ld_first_iter_prove(TCCIRState *ir, int test_idx, int jumpif_idx)
-{
-  if (!ir || test_idx < 0 || jumpif_idx <= test_idx ||
-      jumpif_idx >= ir->next_instruction_index)
-    return 0;
-
-  /* ~18 KB: a stack local here overflows the 32 KB target process stack. */
-  LdState *st = tcc_malloc(sizeof(*st));
-  memset(st, 0, sizeof(*st));
-  /* A call writes what a nested function captures as well as what `&v` reaches. */
-  for (int v = 0; v < ir->next_local_variable && v < LD_MAX_VARS; v++)
-    if (tcc_ir_vreg_flag_addrtaken_get(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, v)))
-      st->var_addrtaken[v / 8] |= (uint8_t)(1u << (v % 8));
-  int ok = !tcc_ir_calls_returns_twice(ir) && ld_walk_linear_to(ir, st, jumpif_idx);
-  int taken = ok ? ld_eval_branch(ir, st, test_idx, jumpif_idx) : -1;
-  tcc_free(st);
-
-  if (!ok) {
-    LOG_LOOP_OPT("first_iter_exit: bail (non-straight-line path before jumpif)");
-    return 0;
-  }
-  if (taken != 1) {
-    LOG_LOOP_OPT("first_iter_exit: branch outcome=%d (need 1=taken)", taken);
-    return 0;
-  }
-  return 1;
-}
-
-/* NOP any unconditional JUMP whose target is its own next non-NOP successor. */
-static void ld_nop_fallthrough_jumps(TCCIRState *ir)
-{
-  int n = ir->next_instruction_index;
-  for (int i = 0; i < n; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op != TCCIR_OP_JUMP)
-      continue;
-    int64_t dest_imm = tcc_ir_op_dest_imm(ir, q);
-    int target = (int)dest_imm;
-    int next_live = i + 1;
-    while (next_live < n && ir->compact_instructions[next_live].op == TCCIR_OP_NOP)
-      next_live++;
-    if (target == next_live)
-      q->op = TCCIR_OP_NOP;
-  }
-}
-
-/* One elimination per CFG build: the rewrite makes the CFG stale. */
-#define SSA_FIRST_ITER_EXIT_MAX_PASSES 4
-
-/* The header must test-and-exit within this many instructions of its start. */
-#define FIE_EXIT_TEST_LOOKAHEAD 6
-
-/* Whether the code at T may still use the flags it is entered with. */
 static int fie_flags_read(TCCIRState *ir, int t)
 {
-  for (int steps = 0; t >= 0 && t < ir->next_instruction_index && steps <= ir->next_instruction_index; steps++)
-  {
-    switch (ir->compact_instructions[t].op)
-    {
+  for (int steps = 0; t >= 0 && t < ir->next_instruction_index && steps <= ir->next_instruction_index; steps++) {
+    switch (ir->compact_instructions[t].op) {
     case TCCIR_OP_JUMPIF:
     case TCCIR_OP_SETIF:
     case TCCIR_OP_SELECT:
@@ -437,55 +357,146 @@ static int fie_flags_read(TCCIRState *ir, int t)
   return 1;
 }
 
-/* Returns 1 if the loop was eliminated. `member` is num_blocks caller scratch. */
-static int fie_try_candidate(TCCIRState *ir, IRCFG *cfg, int header_b,
-                             int latch_b, uint8_t *member)
+static void fie_nop_dead_instr(IRSSAOptCtx *ctx, int idx)
 {
-  IRBasicBlock *hb = &cfg->blocks[header_b];
+  TCCIRState *ir = ctx->ir;
+  IRQuadCompact *q = &ir->compact_instructions[idx];
+  if (q->op == TCCIR_OP_NOP)
+    return;
+  if (irop_config[q->op].has_dest && q->op != TCCIR_OP_STORE_INDEXED &&
+      q->op != TCCIR_OP_STORE_POSTINC && q->op != TCCIR_OP_FUNCPARAMVAL &&
+      q->op != TCCIR_OP_FUNCPARAMVOID) {
+    IROperand d = tcc_ir_op_get_dest(ir, q);
+    if (irop_dest_defines_vreg(d)) {
+      IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, irop_get_vreg(d));
+      if (dvi && dvi->def_instr == idx) {
+        dvi->def_instr = -1;
+        if (dvi->def_count > 0)
+          dvi->def_count--;
+      }
+    }
+  }
+  ssa_opt_nop_instr(ctx, idx);
+}
 
-  fie_collect_members(cfg, header_b, latch_b, member);
+static void fie_clear_dead_block_phis(IRSSAOptCtx *ctx, int b)
+{
+  IRPhiNode *phi = ctx->ssa->block_phis[b];
+  while (phi) {
+    IRPhiNode *nx = phi->next;
+    for (int k = 0; k < phi->num_operands; k++) {
+      IRSSAVregInfo *uvi = ssa_opt_vinfo(ctx, phi->operands[k].vreg);
+      if (uvi) {
+        for (int u = 0; u < uvi->use_count; u++) {
+          if (uvi->uses[u].kind == SSA_USE_PHI &&
+              uvi->uses[u].idx == b && uvi->uses[u].slot == k) {
+            uvi->uses[u] = uvi->uses[--uvi->use_count];
+            break;
+          }
+        }
+      }
+    }
+    IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, phi->dest_vreg);
+    if (dvi && dvi->def_phi_block == b)
+      dvi->def_phi_block = -1;
+    tcc_free(phi->operands);
+    tcc_free(phi);
+    phi = nx;
+  }
+  ctx->ssa->block_phis[b] = NULL;
+}
 
-  /* Header preds must be {function-entry, latch}: no jump target may sit
-   * between the walked entry code and the header. */
-  int entry_pred = fie_entry_pred(hb, latch_b, member);
-  if (entry_pred < 0)
+static int fie_collect_entry_path(const IRCFG *cfg, const SsaLoop *lp, int *path)
+{
+  if (lp->preheader < 0 || cfg->num_instrs <= 0)
+    return -1;
+  int entry_b = cfg->instr_to_block[0];
+  if (entry_b < 0 || entry_b >= cfg->num_blocks || lp->in_loop[entry_b])
+    return -1;
+  if (cfg->blocks[lp->preheader].num_succs != 1)
+    return -1;
+
+  uint8_t *seen = tcc_mallocz((size_t)cfg->num_blocks);
+  int npath = 0, cur = entry_b;
+  while (1) {
+    if (cur < 0 || cur >= cfg->num_blocks || seen[cur] || lp->in_loop[cur]) {
+      npath = -1;
+      break;
+    }
+    seen[cur] = 1;
+    path[npath++] = cur;
+    if (cur == lp->preheader)
+      break;
+    const IRBasicBlock *cb = &cfg->blocks[cur];
+    if (cb->num_succs != 1) {
+      npath = -1;
+      break;
+    }
+    int next = cb->succs[0];
+    if (next < 0 || next >= cfg->num_blocks) {
+      npath = -1;
+      break;
+    }
+    const IRBasicBlock *nb = &cfg->blocks[next];
+    int reach_preds = 0;
+    for (int pi = 0; pi < nb->num_preds; pi++) {
+      int p = nb->preds[pi];
+      if (p >= 0 && p < cfg->num_blocks && (!cfg->dom_tin || cfg->dom_tin[p] >= 0))
+        reach_preds++;
+    }
+    if (reach_preds != 1) {
+      npath = -1;
+      break;
+    }
+    cur = next;
+  }
+  tcc_free(seen);
+  return npath;
+}
+
+static int fie_try_loop(IRSSAOptCtx *ctx, const SsaLoop *lp)
+{
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  if (lp->preheader < 0)
     return 0;
-  if (cfg->blocks[entry_pred].start_idx != 0)
-    return 0;
 
-  /* No other member block may be entered from outside the loop. */
+  /* No non-header loop block may have a reachable entry from outside. */
   for (int b = 0; b < cfg->num_blocks; b++) {
-    if (!member[b] || b == header_b)
+    if (!lp->in_loop[b] || b == lp->header)
       continue;
-    IRBasicBlock *bb = &cfg->blocks[b];
-    for (int i = 0; i < bb->num_preds; i++)
-      if (!member[bb->preds[i]])
+    const IRBasicBlock *bb = &cfg->blocks[b];
+    for (int pi = 0; pi < bb->num_preds; pi++) {
+      int p = bb->preds[pi];
+      if (p >= 0 && p < cfg->num_blocks &&
+          (!cfg->dom_tin || cfg->dom_tin[p] >= 0) && !lp->in_loop[p])
         return 0;
+    }
   }
 
-  /* Exit branch: TEST_ZERO/CMP then a JUMPIF targeting a non-member block. */
-  int test_idx = -1, jumpif_idx = -1;
-  for (int i = hb->start_idx;
-       i < hb->end_idx && i <= hb->start_idx + FIE_EXIT_TEST_LOOKAHEAD; i++) {
+  const IRBasicBlock *hb = &cfg->blocks[lp->header];
+  int test_idx = -1, jumpif_idx = -1, exit_b = -1, non_nop = 0;
+  for (int i = hb->start_idx; i < hb->end_idx && non_nop <= FIE_EXIT_TEST_LOOKAHEAD; i++) {
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
+    non_nop++;
     if (q->op == TCCIR_OP_TEST_ZERO || q->op == TCCIR_OP_CMP) {
       test_idx = i;
       continue;
     }
     if (q->op == TCCIR_OP_JUMPIF) {
       int above = i - 1;
-      while (above >= 0 && ir->compact_instructions[above].op == TCCIR_OP_NOP)
+      while (above >= hb->start_idx && ir->compact_instructions[above].op == TCCIR_OP_NOP)
         above--;
       if (test_idx < 0 || above != test_idx)
         return 0;
-      int64_t dest_imm = tcc_ir_op_dest_imm(ir, q);
-      int target = (int)dest_imm;
+      int target = (int)tcc_ir_op_dest_imm(ir, q);
       if (target < 0 || target >= cfg->num_instrs)
         return 0;
-      if (member[cfg->instr_to_block[target]])
-        return 0; /* not an exit branch */
+      exit_b = cfg->instr_to_block[target];
+      if (exit_b < 0 || lp->in_loop[exit_b])
+        return 0;
       jumpif_idx = i;
       break;
     }
@@ -493,46 +504,144 @@ static int fie_try_candidate(TCCIRState *ir, IRCFG *cfg, int header_b,
   if (jumpif_idx < 0)
     return 0;
 
-  if (!ld_first_iter_prove(ir, test_idx, jumpif_idx))
-    return 0;
-
-  /* The JUMPIF dest already holds the exit target. */
-  IRQuadCompact *jump_q = &ir->compact_instructions[jumpif_idx];
-  IROperand exit_dest = tcc_ir_op_get_dest(ir, jump_q);
-  jump_q->op = TCCIR_OP_JUMP;
-  tcc_ir_set_dest(ir, jumpif_idx, exit_dest);
-
-  /* The header code ahead of the exit test runs exactly once before the
-   * exit is taken: keep it, and drop the rest of the loop -- the compare too,
-   * unless its flags are read beyond the exit. */
-  const int keep_test = fie_flags_read(ir, (int)irop_get_imm64_ex(ir, exit_dest));
-  for (int b = 0; b < cfg->num_blocks; b++) {
-    if (!member[b])
-      continue;
-    for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
-      if (i == jumpif_idx)
-        continue;
-      if (b == header_b && i < jumpif_idx && (i != test_idx || keep_test))
-        continue;
-      ir->compact_instructions[i].op = TCCIR_OP_NOP;
+  int ft_b = -1;
+  for (int si = 0; si < hb->num_succs; si++) {
+    if (hb->succs[si] != exit_b) {
+      ft_b = hb->succs[si];
+      break;
     }
   }
-  return 1;
-}
-
-static int fie_cand_step(TCCIRState *ir, IRCFG *cfg, const FieCand *cand,
-                         uint8_t *member, int *out_stop_pass, int *out_repeat)
-{
-  if (!fie_try_candidate(ir, cfg, cand->header_b, cand->latch_b, member))
+  if (ft_b < 0 || !lp->in_loop[ft_b])
     return 0;
-  /* Stop at the first elimination: the rewrite invalidates this CFG. */
-  *out_stop_pass = 1;
-  *out_repeat = 1;
+
+  int *path = tcc_malloc(sizeof(int) * (size_t)cfg->num_blocks);
+  int npath = fie_collect_entry_path(cfg, lp, path);
+  if (npath <= 0) {
+    tcc_free(path);
+    return 0;
+  }
+
+  LdState st;
+  ld_state_init(&st, ctx);
+  int ok = 1;
+  for (int k = 0; k < npath && ok; k++) {
+    const IRBasicBlock *bb = &cfg->blocks[path[k]];
+    int last_i = -1;
+    for (int i = bb->end_idx - 1; i >= bb->start_idx; i--) {
+      if (ir->compact_instructions[i].op != TCCIR_OP_NOP) {
+        last_i = i;
+        break;
+      }
+    }
+    for (int i = bb->start_idx; i < bb->end_idx; i++) {
+      if (i == last_i && ir->compact_instructions[i].op == TCCIR_OP_JUMP)
+        continue;
+      if (!ld_step(ir, &st, &ir->compact_instructions[i])) {
+        ok = 0;
+        break;
+      }
+    }
+  }
+  tcc_free(path);
+
+  if (ok) {
+    for (IRPhiNode *phi = ctx->ssa->block_phis[lp->header]; phi; phi = phi->next) {
+      int d_kind, d_pos;
+      if (!ld_decode_vreg_id(phi->dest_vreg, &d_kind, &d_pos))
+        continue;
+      LdInfo *dslot = ld_slot(&st, d_kind, d_pos);
+      if (!dslot)
+        continue;
+      LdInfo val = {0};
+      for (int r = 0; r < phi->num_operands; r++) {
+        if (phi->operands[r].pred_block == lp->preheader) {
+          int s_kind, s_pos;
+          if (ld_decode_vreg_id(phi->operands[r].vreg, &s_kind, &s_pos)) {
+            LdInfo *sslot = ld_slot(&st, s_kind, s_pos);
+            if (sslot)
+              val = *sslot;
+          }
+          break;
+        }
+      }
+      *dslot = val;
+    }
+    for (int i = hb->start_idx; i < jumpif_idx && ok; i++) {
+      if (!ld_step(ir, &st, &ir->compact_instructions[i]))
+        ok = 0;
+    }
+  }
+
+  int taken = ok ? ld_eval_branch(ir, &st, test_idx, jumpif_idx) : -1;
+  ld_state_free(&st);
+  if (taken != 1)
+    return 0;
+
+  /* Drop PHI operands on edges dying with the loop body before NOPing defs. */
+  if (ft_b != exit_b)
+    ssa_drop_phi_edge(ctx, lp->header, ft_b);
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    if (!lp->in_loop[b] || b == lp->header)
+      continue;
+    for (int si = 0; si < cfg->blocks[b].num_succs; si++) {
+      int sb = cfg->blocks[b].succs[si];
+      if (sb == lp->header || !lp->in_loop[sb])
+        ssa_drop_phi_edge(ctx, b, sb);
+    }
+  }
+
+  IRQuadCompact *jump_q = &ir->compact_instructions[jumpif_idx];
+  IROperand exit_dest = tcc_ir_op_get_dest(ir, jump_q);
+  int exit_target = (int)irop_get_imm64_ex(ir, exit_dest);
+  const int keep_test = fie_flags_read(ir, exit_target);
+
+  jump_q->op = TCCIR_OP_JUMP;
+  tcc_ir_set_src1_none(ir, jumpif_idx);
+  tcc_ir_set_src2_none(ir, jumpif_idx);
+  tcc_ir_set_dest(ir, jumpif_idx, exit_dest);
+
+  if (!keep_test)
+    fie_nop_dead_instr(ctx, test_idx);
+  for (int i = jumpif_idx + 1; i < hb->end_idx; i++)
+    fie_nop_dead_instr(ctx, i);
+
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    if (!lp->in_loop[b] || b == lp->header)
+      continue;
+    fie_clear_dead_block_phis(ctx, b);
+    for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++)
+      fie_nop_dead_instr(ctx, i);
+  }
+
+  ssa_opt_prune_unreachable_phis(ctx);
+  ssa_opt_phi_simplify(ctx);
+  if (!ssa_opt_refresh_cfg(ctx))
+    tcc_ir_ssa_opt_rebuild(ctx);
   return 1;
 }
 
-int ssa_opt_first_iter_exit(TCCIRState *ir)
+int ssa_opt_first_iter_exit(IRSSAOptCtx *ctx)
 {
-  return fie_run_cands(ir, SSA_FIRST_ITER_EXIT_MAX_PASSES, fie_cand_step,
-                       ld_nop_fallthrough_jumps);
+  if (!ctx || !ctx->ir || !ctx->cfg || !ctx->ssa ||
+      tcc_ir_calls_returns_twice(ctx->ir) ||
+      ctx->ir->func_has_asm_goto || ctx->cfg->label_block)
+    return 0;
+
+  int total = 0;
+  for (int pass = 0; pass < SSA_FIRST_ITER_EXIT_MAX_PASSES; pass++) {
+    SsaLoop *loops = NULL;
+    int nloops = ssa_iv_collect_loops(ctx, &loops);
+    int changed = 0;
+    for (int li = 0; li < nloops; li++) {
+      if (fie_try_loop(ctx, &loops[li])) {
+        changed = 1;
+        total++;
+        break;
+      }
+    }
+    ssa_iv_free_loops(loops, nloops);
+    if (!changed)
+      break;
+  }
+  return total;
 }
