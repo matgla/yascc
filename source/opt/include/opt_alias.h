@@ -81,6 +81,7 @@ enum
   IR_AW_ANY_VREG = 1 << 2,   /* step through any non-lvalue operand with a vreg, not only a TAG_VREG one */
   IR_AW_LATEST_DEF = 1 << 3, /* the reaching def is the latest before the use (tcc_ir_find_defining_instruction),
                                 the walk moving its "before" to each def it passes */
+  IR_AW_SINGLE_DEF = 1 << 5, /* tcc_ir_vreg_has_single_def vouches for each step: no def_at / def_count */
   IR_AW_TEMP_SLOT = 1 << 4,  /* a StackLoc carrying a frontend temporary's negative vreg (`&?NNN`, an
                                 anonymous aggregate) is a frame slot too; without it only a vreg-less one is */
 };

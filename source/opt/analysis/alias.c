@@ -142,7 +142,7 @@ int ir_opt_addr_walk(TCCIRState *ir, int32_t vr, int before_idx, const IRAddrWal
     if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
       return 0;
     int p = TCCIR_DECODE_VREG_POSITION(vr);
-    if (p >= w->n_temps)
+    if (!(w->flags & IR_AW_SINGLE_DEF) ? p >= w->n_temps : !tcc_ir_vreg_has_single_def(ir, vr))
       return 0;
     int d;
     if (w->flags & IR_AW_LATEST_DEF)
@@ -158,6 +158,8 @@ int ir_opt_addr_walk(TCCIRState *ir, int32_t vr, int before_idx, const IRAddrWal
     IRQuadCompact *dq = &ir->compact_instructions[d];
     int sub = dq->op == TCCIR_OP_SUB && (w->flags & IR_AW_SUB);
     if (dq->op != TCCIR_OP_ADD && dq->op != TCCIR_OP_LEA && dq->op != TCCIR_OP_ASSIGN && !sub)
+      return 0;
+    if (tcc_ir_barrel_shift_at(ir, dq))
       return 0;
     if (dq->op == TCCIR_OP_ADD || sub)
     {
