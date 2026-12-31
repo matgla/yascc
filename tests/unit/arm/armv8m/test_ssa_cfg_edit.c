@@ -19,6 +19,7 @@
 
 #define USING_GLOBALS
 #include "tcc.h"
+#include <limits.h>
 
 #define I32 IROP_BTYPE_INT32
 
@@ -780,6 +781,45 @@ UT_TEST(test_resolve_const_copies)
   UT_ASSERT(!resolve_one(TCCIR_OP_ASSIGN, wide, mk_tmp(0), mk_imm(-3), 0, &v));
   /* the copy shifts its source */
   UT_ASSERT(!resolve_one(TCCIR_OP_ASSIGN, mk_tmp(1), mk_tmp(0), mk_imm(5), 1, &v));
+  return 0;
+}
+
+UT_TEST(test_addr_root)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 8;
+  IROperand slot = irop_make_stackoff(-1, -32, 0, 0, I32), held = irop_make_stackoff(-1, -32, 1, 0, I32);
+  add_raw(ir, TCCIR_OP_LEA, mk_tmp(0), slot, IROP_NONE);
+  add_raw(ir, TCCIR_OP_ADD, mk_tmp(1), mk_tmp(0), mk_imm(12));
+  add_raw(ir, TCCIR_OP_SUB, mk_tmp(2), mk_tmp(1), mk_imm(4));
+  add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(3), held, IROP_NONE); /* the address is in the slot */
+  add_raw(ir, TCCIR_OP_MUL, mk_tmp(4), mk_tmp(0), mk_imm(3));
+  add_raw(ir, TCCIR_OP_ADD, mk_tmp(5), mk_tmp(4), mk_imm(8));
+  add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(6), mk_tmp(2), IROP_NONE);
+  add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(6), mk_tmp(1), IROP_NONE);
+  add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, mk_tmp(6), IROP_NONE);
+  IRCFG *cfg;
+  IRSSAState *ssa;
+  IRSSAOptCtx *ctx = make_ctx(ir, &cfg, &ssa);
+
+  IROperand root;
+  int64_t off;
+  int frame = 0;
+  int32_t slot_vr;
+  UT_ASSERT(ssa_opt_addr_root(ctx, tmp_vr(2), &root, &off));
+  UT_ASSERT_EQ(irop_get_tag(root), IROP_TAG_STACKOFF);
+  UT_ASSERT_EQ((int)off, 8);
+  UT_ASSERT(ssa_opt_resolve_frame_addr(ctx, tmp_vr(2), &frame, &slot_vr));
+  UT_ASSERT_EQ(frame, -24);
+  UT_ASSERT_EQ(ssa_opt_resolve_lea_stackloc(ctx, tmp_vr(2)), -24);
+  UT_ASSERT(!ssa_opt_resolve_frame_addr(ctx, tmp_vr(3), &frame, &slot_vr));
+  UT_ASSERT_EQ(ssa_opt_resolve_lea_stackloc(ctx, tmp_vr(3)), INT_MIN);
+  /* no address instruction: the TEMP is the root */
+  UT_ASSERT(ssa_opt_addr_root(ctx, tmp_vr(5), &root, &off));
+  UT_ASSERT_EQ(irop_get_vreg(root), tmp_vr(4));
+  UT_ASSERT_EQ((int)off, 8);
+  UT_ASSERT(!ssa_opt_addr_root(ctx, tmp_vr(6), &root, &off));
+  free_ctx(ctx, ir);
   return 0;
 }
 

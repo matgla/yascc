@@ -254,6 +254,12 @@ int ssa_opt_resolve_vreg_const(IRSSAOptCtx *ctx, int32_t vr, const uint8_t *memb
 int ssa_opt_resolve_vreg_const32(IRSSAOptCtx *ctx, int32_t vr, int32_t *out);
 /* The constant every operand of `phi` holds, but those from `skip` blocks (a loop: the value on entry). */
 int ssa_opt_resolve_phi_const(IRSSAOptCtx *ctx, const IRPhiNode *phi, const uint8_t *skip, int64_t *out);
+/* Where the address TEMP `vr` holds comes from, through copies, LEA and constant offsets: *root is
+ * a stack slot or a symbol as an address, a VAR/PARAM, or the TEMP no such instruction defines.
+ * 0 when a value on the way has no single definition. */
+int ssa_opt_addr_root(IRSSAOptCtx *ctx, int32_t vr, IROperand *root, int64_t *off);
+/* The frame offset `off` bytes past such a root; 0 unless it is an unnamed slot, no parameter's. */
+int ssa_opt_frame_root_offset(IROperand root, int64_t off, int *out);
 #endif
 /* Non-zero if `vr` holds one value across the function: a single-def (or
  * zero-def) TEMP, or a PARAM never directly written and never address-taken. */
