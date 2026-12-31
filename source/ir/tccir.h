@@ -1410,6 +1410,7 @@ typedef struct TCCIRState
   struct IRSSAState *held_ssa;
   int *held_shuffle_key;
   int held_shuffle_key_n;
+  int held_ssa_unopt;
 } TCCIRState;
 
 /* The constant temp VREG is rematerialized as (remat_kind 1). */

@@ -63,6 +63,13 @@ typedef struct IRSSAState
   int block_after_len;
   int pad_orig_lo;        /* half-open orig_index range of NOPs added by ssa_pad_fallthrough_joins */
   int pad_orig_hi;
+  uint32_t run_gen;       /* unified SSA pass generation counter across early/loop/late tiers */
+  uint32_t dse_clean_gen; /* generation at which dce_unified_dead_stores last ran clean */
+  uint32_t uds_ran_gen;   /* generation right after heavy store-DCE last ran */
+  uint8_t  did_reroll;    /* 1 once ssa:reroll already ran on this SSA form */
+  uint8_t  has_shuffle;   /* 1 while TCC_SHUFFLE_BLOCKS permutation is active */
+  uint8_t  uncompacted;   /* 1 when handed straight to unified SSA without pre-compaction */
+  uint32_t clean_at[64];  /* per-SSA_SLOT generation last verified clean */
 } IRSSAState;
 
 IRSSAState *tcc_ir_ssa_construct(struct TCCIRState *ir, IRCFG *cfg);

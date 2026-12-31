@@ -1773,6 +1773,7 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
   if (n <= 0)
     return 0;
 
+  int has_write = 0;
   for (int i = 0; i < n; i++) {
     switch (ir->compact_instructions[i].op) {
     case TCCIR_OP_IJUMP:
@@ -1784,22 +1785,26 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
     case TCCIR_OP_BUILTIN_APPLY:
     case TCCIR_OP_BUILTIN_RETURN:
       return 0;
+    case TCCIR_OP_STORE:
+    case TCCIR_OP_STORE_INDEXED:
+    case TCCIR_OP_STORE_POSTINC:
+    case TCCIR_OP_BLOCK_COPY:
+    case TCCIR_OP_FUNCCALLVAL:
+    case TCCIR_OP_FUNCCALLVOID:
+      has_write = 1;
+      break;
     default:
       break;
     }
   }
-
-  IRCFG *cfg = tcc_ir_cfg_build(ir);
-  if (!cfg || cfg->num_blocks == 0) {
-    tcc_ir_cfg_free(cfg);
+  if (!has_write)
     return 0;
-  }
 
+  IRCFG *cfg = NULL;
   SdsState s;
   memset(&s, 0, sizeof(s));
   s.ctx = ctx;
   s.ir = ir;
-  s.cfg = cfg;
   s.allow_frame = !ir->has_static_chain && ir->captured_count == 0 &&
                   !dce_has_chain_op(ir) && !tcc_ir_frame_shared_with_nested(ir);
 
@@ -2410,8 +2415,47 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
     }
   }
 
+  size_t bmsz = (size_t)s.nwords * sizeof(uint32_t);
+  int single_block = !ir->func_has_asm_goto && !ir->func_has_label_addr;
+  if (single_block) {
+    int last_real = n - 1;
+    while (last_real >= 0 && ir->compact_instructions[last_real].op == TCCIR_OP_NOP)
+      last_real--;
+    for (int i = 0; i <= last_real; i++) {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (q->is_jump_target && i > 0) {
+        single_block = 0;
+        break;
+      }
+      if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF ||
+          q->op == TCCIR_OP_IJUMP || q->op == TCCIR_OP_SWITCH_TABLE) {
+        single_block = 0;
+        break;
+      }
+      if (i < last_real &&
+          (q->op == TCCIR_OP_RETURNVALUE || q->op == TCCIR_OP_RETURNVOID ||
+           q->op == TCCIR_OP_TRAP ||
+           ((q->op == TCCIR_OP_FUNCCALLVAL || q->op == TCCIR_OP_FUNCCALLVOID) &&
+            tcc_ir_callee_is_noreturn(tcc_ir_op_src1_sym(ir, q))))) {
+        single_block = 0;
+        break;
+      }
+    }
+  }
+  if (single_block) {
+    uint32_t live_buf[SDS_MAX_WORDS];
+    memcpy(live_buf, s.mask_exit, bmsz);
+    for (int i = n - 1; i >= 0; i--)
+      changes += sds_transfer_instr(&s, i, live_buf, 1);
+    goto cleanup;
+  }
+
   /* Backward BFS from exit blocks (num_succs == 0) so dead-end infinite loops
    * preserve global/pointer stores at -O1 unless overwritten before the loop. */
+  cfg = tcc_ir_cfg_build(ir);
+  if (!cfg || cfg->num_blocks == 0)
+    goto cleanup;
+  s.cfg = cfg;
   int nb = cfg->num_blocks;
   uint8_t *can_exit = tcc_mallocz((size_t)nb);
   {
@@ -2436,21 +2480,8 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
     tcc_free(q_bfs);
   }
 
-  /* Precompute per-block summary (USE[b], NKILL[b]):
-   * LIVE_IN[b] = USE[b] | (LIVE_OUT[b] & NKILL[b]).
-   * Computed cleanly by running sds_transfer_instr(do_delete=0) once on 0..0 (giving USE[b])
-   * and once on 1..1 (giving USE[b] | NKILL[b], so NKILL[b] = full_run & ~USE[b] | USE[b] = full_run!).
-   * Wait: check monotonicity & distributivity of sds_transfer_instr(do_delete=0)!
-   * Every step is `live = (live & ~KILL_i) | GEN_i`!
-   * Therefore `T_b(X) = USE_b | (X & NKILL_b)` where:
-   *   `USE_b = T_b(0)`
-   *   `T_b(ALL_ONES) = USE_b | NKILL_b` => `T_b(X) = USE_b | (X & T_b(ALL_ONES))`!!
-   * Check that algebra:
-   *   `(USE_b | (X & NKILL_b)) = USE_b | (X & (USE_b | NKILL_b))`!
-   *   Bitwise identity: `A | (X & B) == A | (X & (A | B))` for ALL A, B, X!! */
-  size_t bmsz = (size_t)s.nwords * sizeof(uint32_t);
-  uint32_t *b_use = tcc_mallocz((size_t)nb * bmsz);
-  uint32_t *b_pass = tcc_mallocz((size_t)nb * bmsz);
+  uint32_t *b_use = tcc_malloc((size_t)nb * bmsz);
+  uint32_t *b_pass = tcc_malloc((size_t)nb * bmsz);
   uint32_t *live_in = tcc_mallocz((size_t)nb * bmsz);
   uint32_t *live = tcc_malloc((size_t)s.nwords * sizeof(uint32_t));
 
@@ -2591,6 +2622,9 @@ int dce_unified_dead_stores(IRSSAOptCtx *ctx)
   if (!tcc_state || !TCC_OPT(tcc_state, opt_dead_store) ||
       tcc_ir_opt_pass_disabled("ssa:dce:dead_stores"))
     return 0;
+  if (ctx->ssa && ctx->ssa->run_gen > 0 &&
+      ctx->ssa->dse_clean_gen == ctx->ssa->run_gen)
+    return 0;
 
   int total = 0;
   for (int round = 0; round < 4; round++) {
@@ -2599,18 +2633,24 @@ int dce_unified_dead_stores(IRSSAOptCtx *ctx)
     if (dse > 0) {
       ssa_opt_rebuild_uses(ctx);
       dse += dce_temp_worklist(ctx);
-      dse += dce_orphan_params(ctx);
-      ssa_opt_rebuild_uses(ctx);
-      dse += dce_temp_worklist(ctx);
+      int op_ch = dce_orphan_params(ctx);
+      if (op_ch > 0) {
+        ssa_opt_rebuild_uses(ctx);
+        dse += op_ch + dce_temp_worklist(ctx);
+      }
     }
     total += ch + dse;
     if (ch + dse == 0)
       break;
   }
 
-  if (total > 0 && !ctx->ir->has_static_chain && ctx->ir->captured_count == 0 &&
-      !dce_has_chain_op(ctx->ir))
-    sds_refresh_addrtaken_flags(ctx->ir);
+  if (total > 0) {
+    if (!ctx->ir->has_static_chain && ctx->ir->captured_count == 0 &&
+        !dce_has_chain_op(ctx->ir))
+      sds_refresh_addrtaken_flags(ctx->ir);
+  } else if (ctx->ssa && ctx->ssa->run_gen > 0) {
+    ctx->ssa->dse_clean_gen = ctx->ssa->run_gen;
+  }
 
   return total;
 }

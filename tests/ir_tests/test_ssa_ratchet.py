@@ -145,6 +145,19 @@ def test_rotate_disabled_keeps_top_test(tmp_path, monkeypatch):
 
 
 def test_fallback_ssa_construction_paths(tmp_path, monkeypatch):
+    # Computed goto and asm goto join the single-SSA path (1 construction at -O1/-O2/-Os).
+    cgoto_c = (
+        "int f(const int *ops, int n) { static const void *t[] = { &&L0, &&L1 }; int s = 0, i = 0;"
+        " goto *t[ops[0] & 1]; L0: s += 3; if (++i < n) goto *t[ops[i] & 1]; return s;"
+        " L1: s ^= 7; if (++i < n) goto *t[ops[i] & 1]; return s; }"
+    )
+    asmgoto_c = (
+        'int f(int x) { __asm__ goto("cmp %0, #0\\n\\tbeq %l[zero]" : : "r"(x) : "cc" : zero);'
+        " return x * 3 + 1; zero: return 0; }"
+    )
+    for lvl in LEVELS:
+        assert constructions(cgoto_c, tmp_path, lvl) == 1
+        assert constructions(asmgoto_c, tmp_path, lvl) == 1
     # -O0 with inline asm still builds SSA via regalloc's fallback path.
     asm_c = 'int f(int x) { int y; __asm__ volatile("mov %0, %1" : "=r"(y) : "r"(x)); return y + 1; }'
     assert constructions(asm_c, tmp_path, "-O0") == 1

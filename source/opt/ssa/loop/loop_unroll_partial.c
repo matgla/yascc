@@ -2001,7 +2001,10 @@ int ssa_opt_loop_unroll_partial(IRSSAOptCtx *ctx)
   if (!ctx || !ctx->ir || !ctx->cfg || !ctx->ssa || ctx->ir->next_instruction_index == 0)
     return 0;
   TCCIRState *ir = ctx->ir;
-  if (ir->func_has_asm_goto || pu_factor_env() == 1 || (!pu_body_env() && !pu_factor_env()))
+  if (ir->func_has_asm_goto || ir->func_has_label_addr || ctx->cfg->label_block ||
+      pu_factor_env() == 1 || (!pu_body_env() && !pu_factor_env()))
+    return 0;
+  if (!ssa_opt_cfg_has_loop(ctx->cfg))
     return 0;
   for (int i = 0; i < ir->next_instruction_index; i++)
     if (ir->compact_instructions[i].op == TCCIR_OP_IJUMP)

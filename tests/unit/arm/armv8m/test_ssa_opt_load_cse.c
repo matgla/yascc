@@ -1928,16 +1928,24 @@ UT_TEST(test_slot_const_forwards_addrof_param_store)
   ssa_ctx_build_ssa_plain(&c);
   ssa_ctx_rebuild(&c);
 
-  UT_ASSERT(ssa_opt_slot_const(c.ctx) >= 1);
-  UT_ASSERT(irop_is_immediate(utb_src1(c.ir, ret_i)));
-  UT_ASSERT_EQ((int)irop_get_imm64_ex(c.ir, utb_src1(c.ir, ret_i)), 42);
-  UT_ASSERT(ssa_opt_dce(c.ctx) >= 2);
-  UT_ASSERT_EQ(utb_op(c.ir, lea_i), TCCIR_OP_NOP);
-  UT_ASSERT_EQ(utb_op(c.ir, st_i), TCCIR_OP_NOP);
-  UT_ASSERT_EQ(c.ir->parameters_live_intervals[0].addrtaken, 0);
+  int sc_ch = ssa_opt_slot_const(c.ctx);
+  int ret_is_imm = irop_is_immediate(utb_src1(c.ir, ret_i));
+  int ret_imm = ret_is_imm ? (int)irop_get_imm64_ex(c.ir, utb_src1(c.ir, ret_i)) : -1;
+  int dce_ch = ssa_opt_dce(c.ctx);
+  TccIrOp op_lea = utb_op(c.ir, lea_i);
+  TccIrOp op_st = utb_op(c.ir, st_i);
+  int at_after = c.ir->parameters_live_intervals[0].addrtaken;
 
   ssa_ctx_free(&c);
   teardown_tcc_state();
+
+  UT_ASSERT(sc_ch >= 1);
+  UT_ASSERT(ret_is_imm);
+  UT_ASSERT_EQ(ret_imm, 42);
+  UT_ASSERT(dce_ch >= 2);
+  UT_ASSERT_EQ(op_lea, TCCIR_OP_NOP);
+  UT_ASSERT_EQ(op_st, TCCIR_OP_NOP);
+  UT_ASSERT_EQ(at_after, 0);
   return 0;
 }
 

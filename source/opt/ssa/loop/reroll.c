@@ -524,6 +524,36 @@ static int reroll_run_is_safe(IRSSAOptCtx *ctx, const int *live, int nlive,
   return 1;
 }
 
+static int block_has_4x_op_period(const TCCIRState *ir, int start_idx, int end_idx)
+{
+  const int span = end_idx - start_idx;
+  if (span < REROLL_MIN_PERIOD * REROLL_MIN_REPEATS)
+    return 0;
+  uint8_t stack_ops[256];
+  uint8_t *ops = (span <= 256) ? stack_ops : tcc_malloc((size_t)span);
+  int nlive = 0;
+  for (int i = start_idx; i < end_idx; i++) {
+    int op = ir->compact_instructions[i].op;
+    if (op != TCCIR_OP_NOP)
+      ops[nlive++] = (uint8_t)op;
+  }
+  int hit = 0;
+  for (int pos = 0; pos + REROLL_MIN_PERIOD * REROLL_MIN_REPEATS <= nlive && !hit; pos++) {
+    int max_P = REROLL_MAX_PERIOD;
+    if (pos + REROLL_MIN_REPEATS * max_P > nlive)
+      max_P = (nlive - pos) / REROLL_MIN_REPEATS;
+    for (int P = REROLL_MIN_PERIOD; P <= max_P; P++) {
+      if (memcmp(&ops[pos], &ops[pos + P], (size_t)(REROLL_MIN_REPEATS - 1) * (size_t)P) == 0) {
+        hit = 1;
+        break;
+      }
+    }
+  }
+  if (ops != stack_ops)
+    tcc_free(ops);
+  return hit;
+}
+
 static int reroll_try_block(IRSSAOptCtx *ctx, int b, VregRenameMap *map, VregSet *defs)
 {
   TCCIRState *ir = ctx->ir;
@@ -533,12 +563,17 @@ static int reroll_try_block(IRSSAOptCtx *ctx, int b, VregRenameMap *map, VregSet
     return 0;
 
   int *live = tcc_malloc((size_t)span * sizeof(int));
+  uint8_t *ops = tcc_malloc((size_t)span);
   int nlive = 0;
   for (int i = bb->start_idx; i < bb->end_idx; i++) {
-    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
+    int op = ir->compact_instructions[i].op;
+    if (op != TCCIR_OP_NOP) {
+      ops[nlive] = (uint8_t)op;
       live[nlive++] = i;
+    }
   }
   if (nlive < REROLL_MIN_PERIOD * REROLL_MIN_REPEATS) {
+    tcc_free(ops);
     tcc_free(live);
     return 0;
   }
@@ -550,20 +585,21 @@ static int reroll_try_block(IRSSAOptCtx *ctx, int b, VregRenameMap *map, VregSet
     if (pos + REROLL_MIN_REPEATS * max_P > nlive)
       max_P = (nlive - pos) / REROLL_MIN_REPEATS;
 
+    int any_op_period = 0;
+    for (int P = REROLL_MIN_PERIOD; P <= max_P; P++) {
+      if (memcmp(&ops[pos], &ops[pos + P], (size_t)(REROLL_MIN_REPEATS - 1) * (size_t)P) == 0) {
+        any_op_period = 1;
+        break;
+      }
+    }
+    if (!any_op_period)
+      continue;
+
     uint8_t safe[REROLL_MAX_PERIOD + 1];
     body_safe_periods_live(ir, live, pos, max_P, safe);
     for (int P = REROLL_MIN_PERIOD; P <= max_P; P++) {
-      if (!safe[P])
-        continue;
-      int opmatch = 1;
-      for (int k = 0; k < P; k++) {
-        if (ir->compact_instructions[live[pos + k]].op !=
-            ir->compact_instructions[live[pos + P + k]].op) {
-          opmatch = 0;
-          break;
-        }
-      }
-      if (!opmatch)
+      if (!safe[P] ||
+          memcmp(&ops[pos], &ops[pos + P], (size_t)(REROLL_MIN_REPEATS - 1) * (size_t)P) != 0)
         continue;
       if (reroll_body_moves_only_data_live(ir, live, pos, P))
         continue;
@@ -602,6 +638,7 @@ static int reroll_try_block(IRSSAOptCtx *ctx, int b, VregRenameMap *map, VregSet
     }
   }
 
+  tcc_free(ops);
   tcc_free(live);
   return found;
 }
@@ -612,6 +649,16 @@ int ssa_opt_reroll(IRSSAOptCtx *ctx)
       ctx->ir->func_has_asm_goto || ctx->cfg->label_block)
     return 0;
   if (ctx->ir->next_instruction_index < REROLL_MIN_PERIOD * REROLL_MIN_REPEATS)
+    return 0;
+  int any_cand_blk = 0;
+  for (int b = 0; b < ctx->cfg->num_blocks; b++) {
+    if (block_has_4x_op_period(ctx->ir, ctx->cfg->blocks[b].start_idx,
+                               ctx->cfg->blocks[b].end_idx)) {
+      any_cand_blk = 1;
+      break;
+    }
+  }
+  if (!any_cand_blk)
     return 0;
 
   VregRenameMap map;

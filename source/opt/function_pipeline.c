@@ -89,8 +89,10 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
   int did_lge = 0;
   int did_fie = 0;
   int did_reroll = 0;
+  int did_pu = 0;
+  const int has_loops = ssa_opt_cfg_has_loop(ectx->cfg);
   ectx->is_early = 0;
-  if (!tcc_ir_opt_pass_disabled("ssa:rotate")) {
+  if (has_loops && !tcc_ir_opt_pass_disabled("ssa:rotate")) {
     did_rotate = ssa_opt_rotate(ectx);
     DUMP_IR_AFTER_PASS(ir, "ssa:rotate");
     if (did_rotate) {
@@ -115,7 +117,7 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
   } else {
     DUMP_IR_AFTER_PASS(ir, "ssa:rotate");
   }
-  if (TCC_OPT(tcc_state, opt_licm) && !tcc_ir_opt_pass_disabled("ssa:licm")) {
+  if (has_loops && TCC_OPT(tcc_state, opt_licm) && !tcc_ir_opt_pass_disabled("ssa:licm")) {
     TCC_PASS_TIMED(did_licm, "ssa:licm", ssa_opt_licm(ectx));
     if (did_licm > 0) {
       if (TCC_OPT(tcc_state, opt_const_prop)) {
@@ -159,7 +161,7 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
     }
   }
   DUMP_IR_AFTER_PASS(ir, "ssa:licm");
-  if (TCC_OPT(tcc_state, opt_iv_strength_red) &&
+  if (has_loops && TCC_OPT(tcc_state, opt_iv_strength_red) &&
       !tcc_ir_opt_pass_disabled("ssa:iv_strength_reduction")) {
     TCC_PASS_TIMED(did_ivsr, "ssa:iv_strength_reduction", ssa_opt_iv_strength(ectx));
     if (did_ivsr > 0) {
@@ -179,7 +181,7 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
     }
   }
   DUMP_IR_AFTER_PASS(ir, "ssa:iv_strength_reduction");
-  if (TCC_OPT(tcc_state, optimize) >= 1 &&
+  if (has_loops && TCC_OPT(tcc_state, optimize) >= 1 &&
       !tcc_ir_opt_pass_disabled("ssa:loop_guard_elim")) {
     TCC_PASS_TIMED(did_lge, "ssa:loop_guard_elim", ssa_opt_loop_guard_elim(ectx));
     if (did_lge > 0) {
@@ -191,7 +193,7 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
     }
   }
   DUMP_IR_AFTER_PASS(ir, "ssa:loop_guard_elim");
-  if (TCC_OPT(tcc_state, optimize) >= 1 && TCC_OPT(tcc_state, opt_const_prop) &&
+  if (has_loops && TCC_OPT(tcc_state, optimize) >= 1 && TCC_OPT(tcc_state, opt_const_prop) &&
       !tcc_ir_opt_pass_disabled("ssa:first_iter_exit")) {
     TCC_PASS_TIMED(did_fie, "ssa:first_iter_exit", ssa_opt_first_iter_exit(ectx));
     if (did_fie > 0) {
@@ -206,9 +208,11 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
       !tcc_ir_opt_pass_disabled("ssa:reroll")) {
     TCC_PASS_TIMED(did_reroll, "ssa:reroll", ssa_opt_reroll(ectx));
   }
+  if (ectx->ssa)
+    ectx->ssa->did_reroll = 1;
   DUMP_IR_AFTER_PASS(ir, "ssa:reroll");
-  int did_pu = 0;
-  if (TCC_OPT(tcc_state, opt_loop_unroll) && TCC_OPT(tcc_state, opt_unroll_loops) &&
+  if ((has_loops || did_reroll > 0) &&
+      TCC_OPT(tcc_state, opt_loop_unroll) && TCC_OPT(tcc_state, opt_unroll_loops) &&
       TCC_OPT(tcc_state, optimize) >= 2 && !TCC_OPT(tcc_state, optimize_size) &&
       !tcc_ir_opt_pass_disabled("ssa:loop_unroll_partial")) {
     TCC_PASS_TIMED(did_pu, "ssa:loop_unroll_partial", ssa_opt_loop_unroll_partial(ectx));
@@ -229,6 +233,11 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
     }
   }
   DUMP_IR_AFTER_PASS(ir, "ssa:loop_unroll_partial");
+  if (did_rotate || did_licm > 0 || did_ivsr > 0 ||
+      did_lge > 0 || did_fie > 0 || did_reroll > 0 || did_pu > 0) {
+    if (ectx->ssa)
+      ectx->ssa->run_gen++;
+  }
   if ((did_rotate || did_unroll || did_licm > 0 || did_ivsr > 0 ||
        did_lge > 0 || did_fie > 0 || did_reroll > 0 || did_pu > 0) && !key)
     ssa_opt_lay_out_ssa(ectx);
@@ -248,12 +257,39 @@ static void run_early_ssa_stage(TCCIRState *ir)
   IRCFG *cfg = NULL;
   IRSSAState *ssa = NULL;
   ir->clt_done = 0;
+  ir->held_ssa_unopt = 0;
   if (!ir || !tcc_state || TCC_OPT(tcc_state, optimize) < 1 || tcc_ir_opt_pass_disabled("ssa:early"))
     return;
 
   int key_n = 0, *key = ssa_opt_shuffle_blocks(ir, &key_n);
+  if (!key && TCC_OPT(tcc_state, opt_jump_threading) && !tcc_ir_opt_pass_disabled("ssa:cfg_cleanup")) {
+    tcc_ir_opt_jumpif_invert(ir, 0);
+    tcc_ir_opt_eliminate_fallthrough(ir);
+  }
+  tcc_ir_opt_compact_nops(ir);
   if (!tcc_ir_ssa_prepare(ir, &cfg, &ssa)) {
     tcc_free(key);
+    return;
+  }
+  ssa->has_shuffle = (key != NULL);
+
+  /* Loop-free functions have nothing to unroll, rotate, LICM, or strength-
+   * reduce: hand (cfg, ssa) straight to the single unified SSA pass schedule
+   * in tcc_ir_opt_run_ssa_stage (which runs ssa:reroll post-propagation). */
+  if (!ssa_opt_cfg_has_loop(cfg)) {
+    DUMP_IR_AFTER_PASS(ir, "ssa:rotate");
+    DUMP_IR_AFTER_PASS(ir, "ssa:licm");
+    DUMP_IR_AFTER_PASS(ir, "ssa:iv_strength_reduction");
+    DUMP_IR_AFTER_PASS(ir, "ssa:loop_guard_elim");
+    DUMP_IR_AFTER_PASS(ir, "ssa:first_iter_exit");
+    DUMP_IR_AFTER_PASS(ir, "ssa:loop_unroll_partial");
+    ssa->uncompacted = 1;
+    ir->held_ssa_cfg = cfg;
+    ir->held_ssa = ssa;
+    ir->held_shuffle_key = key;
+    ir->held_shuffle_key_n = key_n;
+    ir->held_ssa_unopt = 1;
+    DUMP_IR_AFTER_PASS(ir, "ssa:early");
     return;
   }
 
@@ -279,6 +315,8 @@ static void run_early_ssa_stage(TCCIRState *ir)
       if (!lcs_ch && !eu_ch)
         break;
       did_any_unroll = 1;
+      if (ectx.ssa)
+        ectx.ssa->run_gen++;
       if (!key)
         ssa_opt_lay_out_ssa(&ectx);
       ir->clt_done = 0;
@@ -617,12 +655,17 @@ int tcc_ir_opt_run_ssa_stage(TCCIRState *ir, struct IRCFG **out_cfg,
     *out_ssa = ir->held_ssa;
     key = ir->held_shuffle_key;
     key_n = ir->held_shuffle_key_n;
+    int was_unopt = ir->held_ssa_unopt;
     ir->held_ssa_cfg = NULL;
     ir->held_ssa = NULL;
     ir->held_shuffle_key = NULL;
     ir->held_shuffle_key_n = 0;
-    ssa_opt_compact_nops_keep_ssa(ir, out_cfg, *out_ssa, key != NULL);
-    tcc_ir_compact_temps_ssa(ir, *out_ssa);
+    ir->held_ssa_unopt = 0;
+    if (!was_unopt) {
+      if (ssa_opt_compact_nops_keep_ssa(ir, out_cfg, *out_ssa, key != NULL))
+        (*out_ssa)->run_gen++;
+      tcc_ir_compact_temps_ssa(ir, *out_ssa);
+    }
   } else {
     tcc_ir_opt_run_pre_ssa_passes(ir);
     key = ssa_opt_shuffle_blocks(ir, &key_n);
@@ -726,7 +769,7 @@ void tcc_ir_opt_run_function_pipeline(TCCIRState *ir, Sym *sym, int func_var,
     (void)pre_ch;
   }
   run_early_ssa_stage(ir);
-  tcc_state->ir_post_float_narrow = 1;
+  tcc_state->ir_post_float_narrow = !ir->held_ssa_unopt;
 #ifdef CONFIG_TCC_DEBUG
   if (tcc_state->dump_ir) {
     printf("=== IR AFTER LOOP ROTATION ===\n");

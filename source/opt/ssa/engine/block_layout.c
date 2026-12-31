@@ -609,16 +609,19 @@ static void compact_replace_temp_vreg(TCCIRState *ir, IRSSAState *ssa, int nb,
 }
 
 /* Prune unreachable blocks, drop trivial JUMPs to the next live instruction,
- * compact NOPs, and rebuild the CFG while keeping IRSSAState valid. */
-void ssa_opt_compact_nops_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa, int has_shuffle)
+ * compact NOPs, and rebuild the CFG while keeping IRSSAState valid.
+ * Returns 1 if any CFG edge, block count, branch, or PHI changed; 0 if only
+ * internal NOPs were stripped without altering the CFG structure. */
+int ssa_opt_compact_nops_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa, int has_shuffle)
 {
   if (!ir || !cfgp || !*cfgp || !ssa || ir->func_has_label_addr || ir->func_has_asm_goto || (*cfgp)->label_block)
-    return;
+    return 0;
   IRCFG *cfg = *cfgp;
   const int n = ir->next_instruction_index;
   const int nb = cfg->num_blocks;
   if (n <= 0 || nb <= 0)
-    return;
+    return 0;
+  int cfg_edited = 0;
 
   /* 1. Live block reachability from current IR terminators (ignoring phantom
    * fallthrough edges out of dead NOP'd blocks). */
@@ -694,8 +697,11 @@ void ssa_opt_compact_nops_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa
 
   /* Clear instructions and PHIs in unreachable blocks; prune unreachable PHI
    * operands on reachable blocks. */
+  int all_reach = 1;
   for (int b = 0; b < nb; b++) {
     if (!reach[b]) {
+      all_reach = 0;
+      cfg_edited = 1;
       for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++)
         ir->compact_instructions[i].op = TCCIR_OP_NOP;
       IRPhiNode *phi = ssa->block_phis[b];
@@ -713,6 +719,8 @@ void ssa_opt_compact_nops_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa
           int p = phi->operands[k].pred_block;
           if (p >= 0 && p < nb && reach[p])
             phi->operands[w_op++] = phi->operands[k];
+          else
+            cfg_edited = 1;
         }
         phi->num_operands = w_op;
       }
@@ -738,6 +746,7 @@ void ssa_opt_compact_nops_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa
           if (old_vr != new_vr)
             compact_replace_temp_vreg(ir, ssa, nb, old_vr, new_vr);
           folded_phi = 1;
+          cfg_edited = 1;
         } else {
           pp = &phi->next;
         }
@@ -860,6 +869,8 @@ void ssa_opt_compact_nops_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa
                          irop_make_imm32(-1, inv, IROP_BTYPE_INT32));
       ir->compact_instructions[jmp_idx].op = TCCIR_OP_NOP;
       reach[jb] = 0;
+      all_reach = 0;
+      cfg_edited = 1;
       for (int i = jmp_idx; i >= cfg->blocks[jb].start_idx; i--)
         next_real[i] = next_real[jmp_idx + 1];
     }
@@ -891,6 +902,7 @@ void ssa_opt_compact_nops_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa
       }
       if (!blocked_by_phi) {
         ir->compact_instructions[last].op = TCCIR_OP_NOP;
+        cfg_edited = 1;
         for (int i = last; i >= cfg->blocks[b].start_idx && ir->compact_instructions[i].op == TCCIR_OP_NOP; i--)
           next_real[i] = next_real[last + 1];
       }
@@ -956,15 +968,26 @@ void ssa_opt_compact_nops_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa
   }
 
   /* Ensure at least one instruction survives so tcc_ir_cfg_build returns >= 1 block. */
-  int any_kept = 0;
+  int any_kept = 0, any_dropped = 0;
   for (int i = 0; i < n; i++) {
-    if (!drop[i]) {
+    if (!drop[i])
       any_kept = 1;
-      break;
-    }
+    else
+      any_dropped = 1;
   }
-  if (!any_kept)
+  if (!any_kept) {
     drop[0] = 0;
+    any_dropped = (n > 1);
+  }
+  if (all_reach && !cfg_edited && !any_dropped) {
+    tcc_free(old_end);
+    tcc_free(old_start);
+    tcc_free(drop);
+    tcc_free(keep_start);
+    tcc_free(is_phi_pred);
+    tcc_free(reach);
+    return 0;
+  }
 
   tcc_ir_label_sync(ir);
   int *map = tcc_malloc(sizeof(int) * (size_t)(n + 1));
@@ -1013,6 +1036,37 @@ void ssa_opt_compact_nops_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa
   tcc_ir_frame_scope_remap(ir, map, n, w);
   tcc_ir_mark_hidden_targets(ir);
 
+  /* Fast in-place CFG index update when no block died, merged, or collapsed. */
+  if (all_reach && !cfg_edited) {
+    int non_empty = 1;
+    for (int b = 0; b < nb; b++) {
+      int ms = map[old_start[b] > n ? n : old_start[b]];
+      int me = map[old_end[b] > n ? n : old_end[b]];
+      if (me <= ms) {
+        non_empty = 0;
+        break;
+      }
+    }
+    if (non_empty) {
+      for (int b = 0; b < nb; b++) {
+        IRBasicBlock *bb = &cfg->blocks[b];
+        bb->start_idx = map[old_start[b] > n ? n : old_start[b]];
+        bb->end_idx = map[old_end[b] > n ? n : old_end[b]];
+        for (int i = bb->start_idx; i < bb->end_idx; i++)
+          cfg->instr_to_block[i] = (ir_block_idx_t)b;
+      }
+      cfg->num_instrs = w;
+      tcc_free(map);
+      tcc_free(old_end);
+      tcc_free(old_start);
+      tcc_free(drop);
+      tcc_free(keep_start);
+      tcc_free(is_phi_pred);
+      tcc_free(reach);
+      return 0;
+    }
+  }
+
   /* 4. Rebuild CFG and remap block_phis to the merged/compacted block IDs. */
   int *keep_arr = tcc_malloc(sizeof(int) * (size_t)nb);
   int keep_cnt = 0;
@@ -1035,7 +1089,7 @@ void ssa_opt_compact_nops_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa
     tcc_free(keep_start);
     tcc_free(is_phi_pred);
     tcc_free(reach);
-    return;
+    return cfg_edited;
   }
   tcc_ir_cfg_compute_dominators(new_cfg);
 
@@ -1110,4 +1164,5 @@ void ssa_opt_compact_nops_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa
   tcc_free(keep_start);
   tcc_free(is_phi_pred);
   tcc_free(reach);
+  return cfg_edited || (nnb != nb);
 }

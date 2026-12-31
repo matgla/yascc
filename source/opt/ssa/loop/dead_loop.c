@@ -1402,7 +1402,9 @@ int ssa_opt_dead_loop(IRSSAOptCtx *ctx)
 
   /* A volatile access is not a side effect in ssa_opt_has_side_effects, so the
    * purity test below would happily delete a `while (n--) x = *mmio;` poll. */
-  if (ir->func_has_volatile_access)
+  if (ir->func_has_volatile_access || ir->func_has_asm_goto ||
+      ir->func_has_label_addr || ctx->cfg->label_block ||
+      !ssa_opt_cfg_has_loop(ctx->cfg))
     return 0;
 
   IRLoops *loops = tcc_ir_detect_loops(ir);

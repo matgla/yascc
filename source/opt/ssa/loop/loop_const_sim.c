@@ -1781,6 +1781,8 @@ int ssa_opt_loop_const_sim_ssa(IRSSAOptCtx *ctx)
   TCCIRState *ir = ctx->ir;
   if (ir->func_has_asm_goto || ctx->cfg->label_block)
     return 0;
+  if (!ssa_opt_cfg_has_loop(ctx->cfg))
+    return 0;
   ssa_opt_refresh_cfg(ctx);
   if (!ssa_opt_cfg_has_loop(ctx->cfg))
     return 0;

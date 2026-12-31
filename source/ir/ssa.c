@@ -985,6 +985,7 @@ IRSSAState *tcc_ir_ssa_construct(TCCIRState *ir, IRCFG *cfg)
   }
 
   IRSSAState *ssa = tcc_mallocz(sizeof(IRSSAState));
+  ssa->run_gen = 1;
   ssa->cfg = cfg;
   ssa->block_phis = tcc_mallocz(nb * sizeof(IRPhiNode *));
   ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
@@ -1991,6 +1992,7 @@ int tcc_ir_ssa_prepare(TCCIRState *ir, IRCFG **out_cfg, IRSSAState **out_ssa)
   IRSSAState *ssa = o0_direct ? NULL : tcc_ir_ssa_construct(ir, cfg);
   if (!ssa) {
     ssa = tcc_mallocz(sizeof(IRSSAState));
+    ssa->run_gen = 1;
     ssa->cfg = cfg;
     ssa->block_phis = tcc_mallocz(cfg->num_blocks * sizeof(IRPhiNode *));
     ssa->num_vars = ir->next_local_variable;

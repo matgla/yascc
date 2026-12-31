@@ -88,16 +88,23 @@ int dce_has_chain_op(const TCCIRState *ir)
 int dce_temp_worklist(IRSSAOptCtx *ctx)
 {
   int cap = ctx->vinfo_cap;
-  int *worklist = tcc_mallocz(cap * sizeof(int));
+  if (cap <= 0)
+    return 0;
+  int *worklist = NULL;
   int wl_count = 0;
   int changes = 0;
   TCCIRState *ir = ctx->ir;
 
   for (int pos = 0; pos < cap; pos++) {
     IRSSAVregInfo *vi = &ctx->vinfo[pos];
-    if (vi->use_count == 0 && vi->def_instr >= 0)
+    if (vi->use_count == 0 && vi->def_instr >= 0) {
+      if (!worklist)
+        worklist = tcc_malloc((size_t)cap * sizeof(int));
       worklist[wl_count++] = pos;
+    }
   }
+  if (!worklist)
+    return 0;
 
   while (wl_count > 0) {
     int pos = worklist[--wl_count];
@@ -174,8 +181,40 @@ int dce_unreachable(IRSSAOptCtx *ctx)
   for (int i = 0; i < n; i++)
     if (ir->compact_instructions[i].op == TCCIR_OP_IJUMP)
       return 0;
-  /* This instruction worklist does not enumerate the CFG's asm-goto edges. */
-  if (ir->func_has_asm_goto)
+  /* This instruction worklist does not enumerate the CFG's asm-goto or label-address edges. */
+  if (ir->func_has_asm_goto || ir->func_has_label_addr)
+    return 0;
+
+  /* Fast linear check: if no instruction before the last live op can stop
+   * fall-through, every live op is reachable from 0 without allocating a BFS. */
+  int last_real = n - 1;
+  while (last_real >= 0 && ir->compact_instructions[last_real].op == TCCIR_OP_NOP)
+    last_real--;
+  if (last_real <= 0)
+    return 0;
+  int may_break_fallthrough = 0;
+  for (int i = 0; i < last_real; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    switch (q->op) {
+    case TCCIR_OP_JUMP:
+    case TCCIR_OP_SWITCH_TABLE:
+    case TCCIR_OP_RETURNVALUE:
+    case TCCIR_OP_RETURNVOID:
+    case TCCIR_OP_TRAP:
+      may_break_fallthrough = 1;
+      break;
+    case TCCIR_OP_FUNCCALLVAL:
+    case TCCIR_OP_FUNCCALLVOID:
+      if (tcc_ir_callee_is_noreturn(tcc_ir_op_src1_sym(ir, q)))
+        may_break_fallthrough = 1;
+      break;
+    default:
+      break;
+    }
+    if (may_break_fallthrough)
+      break;
+  }
+  if (!may_break_fallthrough)
     return 0;
 
   uint8_t *reach = tcc_mallocz((n + 7) / 8);
@@ -401,6 +440,8 @@ static int dce_pure_void_calls(IRSSAOptCtx *ctx)
 
 int ssa_opt_dce_light(IRSSAOptCtx *ctx)
 {
+  if (tcc_ir_opt_pass_disabled("ssa:dce"))
+    return 0;
   int changes = dce_unreachable(ctx);
   changes += dce_temp_worklist(ctx);
   return changes;
@@ -413,48 +454,107 @@ int ssa_opt_dce(IRSSAOptCtx *ctx)
   changes += dce_temp_worklist(ctx);
   changes += dce_unreachable(ctx);
   if (tcc_state && TCC_OPT(tcc_state, optimize) >= 1) {
-    changes += dce_dead_pre_inf(ctx);
-    changes += dce_vla_passes(ctx);
-    int inner;
-    do {
-      inner = 0;
-      inner += dce_dead_var_stores(ctx);
-      if (inner)
-        inner += dce_temp_worklist(ctx);
-      changes += inner;
-    } while (inner > 0);
-    int uds = dce_unified_dead_stores(ctx);
-    changes += uds;
-    if (uds > 0)
-      changes += dce_vla_passes(ctx);
-    changes += dce_dead_overwrite_stores(ctx);
-    if (!tcc_ir_opt_pass_disabled("ssa:dce:global_store"))
-      changes += dce_dead_global_stores(ctx);
-    if (!tcc_ir_opt_pass_disabled("ssa:dce:pure_void_call"))
-      changes += dce_pure_void_calls(ctx);
-    if (!tcc_ir_opt_pass_disabled("ssa:dce:orphan_params"))
-      changes += dce_orphan_params(ctx);
-    changes += dce_dead_stackloc_stores(ctx);
-    if (!tcc_ir_opt_pass_disabled("ssa:dce:ret_store"))
-      changes += dce_ret_path_frame_store(ctx);
-    if (!tcc_ir_opt_pass_disabled("ssa:dce:var_live")) {
+    TCCIRState *ir = ctx->ir;
+    const int n = ir->next_instruction_index;
+    int has_store = 0, has_call = 0, has_vla = 0, has_backedge = 0;
+    for (int i = 0; i < n; i++) {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      switch (q->op) {
+      case TCCIR_OP_STORE:
+      case TCCIR_OP_STORE_INDEXED:
+      case TCCIR_OP_STORE_POSTINC:
+      case TCCIR_OP_BLOCK_COPY:
+        has_store = 1;
+        break;
+      case TCCIR_OP_FUNCCALLVAL:
+      case TCCIR_OP_FUNCCALLVOID:
+      case TCCIR_OP_FUNCPARAMVAL:
+      case TCCIR_OP_FUNCPARAMVOID:
+        has_call = 1;
+        break;
+      case TCCIR_OP_VLA_ALLOC:
+      case TCCIR_OP_VLA_SP_SAVE:
+      case TCCIR_OP_VLA_SP_RESTORE:
+        has_vla = 1;
+        break;
+      case TCCIR_OP_JUMP:
+      case TCCIR_OP_JUMPIF:
+        if ((int)tcc_ir_op_dest_imm(ir, q) <= i)
+          has_backedge = 1;
+        break;
+      default:
+        break;
+      }
+    }
+
+    const int run_heavy_dse = !ctx->uds_done;
+    ctx->uds_done = 1;
+    int need_rebuild = 0;
+    if (has_backedge)
+      need_rebuild += dce_dead_pre_inf(ctx);
+    if (has_vla)
+      need_rebuild += dce_vla_passes(ctx);
+    if (has_store && (ir->next_local_variable > 0 || ir->next_parameter > 0)) {
+      int inner;
+      do {
+        inner = 0;
+        inner += dce_dead_var_stores(ctx);
+        if (inner)
+          inner += dce_temp_worklist(ctx);
+        need_rebuild += inner;
+      } while (inner > 0);
+    }
+    if (run_heavy_dse && (has_store || has_call)) {
+      int uds = dce_unified_dead_stores(ctx);
+      changes += uds;
+      if (uds > 0 && has_vla)
+        need_rebuild += dce_vla_passes(ctx);
+    }
+    if (run_heavy_dse && has_store) {
+      need_rebuild += dce_dead_overwrite_stores(ctx);
+      if (!tcc_ir_opt_pass_disabled("ssa:dce:global_store"))
+        need_rebuild += dce_dead_global_stores(ctx);
+    }
+    if (has_call) {
+      if (!tcc_ir_opt_pass_disabled("ssa:dce:pure_void_call"))
+        need_rebuild += dce_pure_void_calls(ctx);
+      if (!tcc_ir_opt_pass_disabled("ssa:dce:orphan_params"))
+        need_rebuild += dce_orphan_params(ctx);
+    }
+    if (run_heavy_dse && has_store) {
+      need_rebuild += dce_dead_stackloc_stores(ctx);
+      if (!tcc_ir_opt_pass_disabled("ssa:dce:ret_store"))
+        need_rebuild += dce_ret_path_frame_store(ctx);
+    }
+    if (run_heavy_dse && (ir->next_local_variable > 0 || ir->next_parameter > 0) &&
+        !tcc_ir_opt_pass_disabled("ssa:dce:var_live")) {
       int vl = dce_var_liveness(ctx);
       if (vl)
-        changes += vl + dce_temp_worklist(ctx);
+        need_rebuild += vl + dce_temp_worklist(ctx);
     }
-    if (changes) {
+    changes += need_rebuild;
+    if (need_rebuild > 0) {
       ssa_opt_rebuild_uses(ctx);
       changes += dce_temp_worklist(ctx);
-      changes += dce_call_result(ctx);
-      if (!tcc_ir_opt_pass_disabled("ssa:dce:pure_void_call"))
-        changes += dce_pure_void_calls(ctx);
-      if (!tcc_ir_opt_pass_disabled("ssa:dce:orphan_params"))
-        changes += dce_orphan_params(ctx);
-      ssa_opt_rebuild_uses(ctx);
-      changes += dce_temp_worklist(ctx);
+    }
+    if (changes > 0 && has_call) {
+      int cr = dce_call_result(ctx);
+      if (cr > 0) {
+        changes += cr;
+        int c2 = 0;
+        if (!tcc_ir_opt_pass_disabled("ssa:dce:pure_void_call"))
+          c2 += dce_pure_void_calls(ctx);
+        if (!tcc_ir_opt_pass_disabled("ssa:dce:orphan_params"))
+          c2 += dce_orphan_params(ctx);
+        if (c2 > 0)
+          ssa_opt_rebuild_uses(ctx);
+        changes += c2 + dce_temp_worklist(ctx);
+      }
     }
     if (!tcc_ir_opt_pass_disabled("ssa:dce:phi_cycles"))
       changes += dce_dead_phi_cycles(ctx);
+    if (run_heavy_dse && ctx->ssa)
+      ctx->ssa->uds_ran_gen = ctx->ssa->run_gen + (changes > 0 ? 1u : 0u);
   }
 
   return changes;
