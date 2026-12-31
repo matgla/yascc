@@ -300,30 +300,6 @@ Widths. Judged `out/g1.c`- `out/g4.c` (signed short -300, unsigned short 65535, 
 - Conditions 4 and 15 rest on known bugs (`dead-loop-proves-trip-of-loop-that-never-runs`,
   `dead-loop-endless-loops-proven-and-rotated-arm`); no program in this review hit either.
 
-## `resolve_const_through_copies`
-
-- hash: 46dda9ced7
-- status: draft
-- report: none
-- by: GLM-5.4 (low), 2026-12-05
-- kind: fact
-
-**Says.**  Returns 1 and the immediate when `vr` is a single-def chain of TEMP `ASSIGN vreg` copies that ends in an immediate operand; 0 otherwise (after 8 hops too).
-
-**Needs.**
-1. Every link is a TEMP with one instruction definition, so the value is the same on every path to the use.
-2. No link loads memory (`is_lval`) or stops in something that is not an immediate.
-3. The callers that compare or re-emit the value treat it at the right width and sign (int64 from `irop_get_imm64_ex`, IMM32 sign-extended).
-
-**Checked by.**
-1. 57-61 (`def_count > 1` is the instruction count; a phi-defined vreg has `def_instr < 0`).
-2. 63-73.
-3. `dead_loop.c: rewrite_loop_exit_phis` (INT64/FLOAT phi skipped, `ssa_cprop_imm_for_use` at the use) and `dead_loop.c: analyze_loop_entry` (NOTHING: `proven_runs` compares the sign-extended values as signed int64; unsigned entry tests — open report dead-loop-proves-trip-of-loop-that-never-runs.md).
-
-**Tried.**  Nothing new for 3: the unsigned entry case is the open report and was not reproduced.
-
-**Open.**  A chain of copies through a *narrower* ASSIGN (btype of the link differs from the source) is followed without truncating the constant; not seen in a dump (narrow counters come as UBFX, not ASSIGN).
-
 ## `loop_max_idx`
 
 - hash: 127e6a18a8

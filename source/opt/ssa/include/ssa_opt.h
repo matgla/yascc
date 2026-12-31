@@ -241,6 +241,20 @@ int ssa_opt_jump_target_block(IRSSAOptCtx *ctx, int jidx);
 int ssa_opt_other_succ(const IRBasicBlock *bb, int taken_blk);
 
 IRSSAVregInfo *ssa_opt_vinfo(IRSSAOptCtx *ctx, int32_t vreg);
+
+#ifdef PREG_SPILLED /* IROperand is known */
+/* The copy that is TEMP `vr`'s one definition, its operand in *src: PLAIN moves the bits,
+ * EXTENDS is a narrow LOAD from a register, which extends as *src's type says. */
+enum { SSA_COPY_NONE, SSA_COPY_PLAIN, SSA_COPY_EXTENDS };
+int ssa_opt_copy_src(IRSSAOptCtx *ctx, int32_t vr, IROperand *src);
+/* The constant `op` holds, through copies, masks and phis of equal constants; a 32-bit one
+ * comes sign-extended.  With `member`, no definition may lie in those blocks. */
+int ssa_opt_resolve_const(IRSSAOptCtx *ctx, IROperand op, const uint8_t *member, int64_t *out);
+int ssa_opt_resolve_vreg_const(IRSSAOptCtx *ctx, int32_t vr, const uint8_t *member, int64_t *out);
+int ssa_opt_resolve_vreg_const32(IRSSAOptCtx *ctx, int32_t vr, int32_t *out);
+/* The constant every operand of `phi` holds, but those from `skip` blocks (a loop: the value on entry). */
+int ssa_opt_resolve_phi_const(IRSSAOptCtx *ctx, const IRPhiNode *phi, const uint8_t *skip, int64_t *out);
+#endif
 /* Non-zero if `vr` holds one value across the function: a single-def (or
  * zero-def) TEMP, or a PARAM never directly written and never address-taken. */
 int ssa_opt_vreg_is_stable(IRSSAOptCtx *ctx, int32_t vr);

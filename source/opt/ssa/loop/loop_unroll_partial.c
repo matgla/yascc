@@ -942,29 +942,6 @@ static int pu_scan_body(IRSSAOptCtx *ctx, const uint8_t *member, PuLoop *L, int 
   return L->ncopy > 0;
 }
 
-static int pu_resolve_temp_const(IRSSAOptCtx *ctx, int32_t vr, int64_t *val)
-{
-  for (int hop = 0; hop < 8 && vr >= 0; hop++) {
-    if (TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-      return 0;
-    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-    if (ssa_opt_def_total(vi) != 1 || vi->def_instr < 0)
-      return 0;
-    IRQuadCompact *dq = &ctx->ir->compact_instructions[vi->def_instr];
-    if (dq->op != TCCIR_OP_ASSIGN)
-      return 0;
-    IROperand s1 = tcc_ir_op_get_src1(ctx->ir, dq);
-    if (irop_is_immediate(s1)) {
-      *val = irop_get_imm64_ex(ctx->ir, s1);
-      return 1;
-    }
-    if (!irop_is_vreg_value(s1))
-      return 0;
-    vr = irop_get_vreg(s1);
-  }
-  return 0;
-}
-
 static int pu_init_const(IRSSAOptCtx *ctx, const uint8_t *member, const PuLoop *L, int64_t *val)
 {
   TCCIRState *ir = ctx->ir;
@@ -982,24 +959,7 @@ static int pu_init_const(IRSSAOptCtx *ctx, const uint8_t *member, const PuLoop *
       }
     if (!cphi)
       return 0;
-    int seen = 0;
-    int64_t common = 0;
-    for (int k = 0; k < cphi->num_operands; k++) {
-      int pb = cphi->operands[k].pred_block;
-      if (pb < 0 || pb >= cfg->num_blocks || (cfg->dom_tin && cfg->dom_tin[pb] < 0) || member[pb])
-        continue;
-      int64_t v = 0;
-      if (!pu_resolve_temp_const(ctx, cphi->operands[k].vreg, &v))
-        return 0;
-      if (!seen)
-        common = v, seen = 1;
-      else if (v != common)
-        return 0;
-    }
-    if (!seen)
-      return 0;
-    *val = common;
-    return 1;
+    return ssa_opt_resolve_phi_const(ctx, cphi, member, val);
   }
 
   /* Non-PHI VAR/PARAM BIV: require a sole reachable outside predecessor. */

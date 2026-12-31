@@ -100,33 +100,19 @@ static int lge_lookup_fact(IRCFG *cfg, const LgeFact *facts, int nfacts,
 static int lge_resolve_const32(IRSSAOptCtx *ctx, const LgeFact *facts, int nfacts,
                                int at_blk, IROperand op, int32_t *out_val)
 {
-  TCCIRState *ir = ctx->ir;
-  for (int hop = 0; hop < 6; hop++) {
-    if (irop_is_none(op) || irop_is_64bit(op))
-      return 0;
-    if (irop_is_immediate(op)) {
-      *out_val = (int32_t)irop_get_imm64_ex(ir, op);
-      return 1;
-    }
-    if (!irop_is_vreg_value(op))
-      return 0;
-    int32_t vr = irop_get_vreg(op);
+  IROperand cur = op;
+  for (int hop = 0; hop < 6 && irop_is_vreg_value(cur) && !irop_is_64bit(cur); hop++) {
+    int32_t vr = irop_get_vreg(cur);
     if (lge_lookup_fact(ctx->cfg, facts, nfacts, at_blk, vr, out_val))
       return 1;
-    if (TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-      return 0;
-    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-    if (!vi || ssa_opt_def_total(vi) != 1 || vi->def_instr < 0)
-      return 0;
-    IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-    if (tcc_ir_instr_access_is_volatile(ir, dq) || tcc_ir_barrel_shift_at(ir, dq))
-      return 0;
-    if (dq->op != TCCIR_OP_ASSIGN &&
-        !(dq->op == TCCIR_OP_STORE && irop_dest_defines_vreg(tcc_ir_op_get_dest(ir, dq))))
-      return 0;
-    op = tcc_ir_op_get_src1(ir, dq);
+    if (ssa_opt_copy_src(ctx, vr, &cur) != SSA_COPY_PLAIN)
+      break;
   }
-  return 0;
+  int64_t v = 0;
+  if (irop_is_none(op) || irop_is_64bit(op) || !ssa_opt_resolve_const(ctx, op, NULL, &v))
+    return 0;
+  *out_val = (int32_t)v;
+  return 1;
 }
 
 static int lge_vreg_is_immutable(IRSSAOptCtx *ctx, int32_t vr)

@@ -80,6 +80,7 @@ SSA_OPT_SRC = \
 	source/opt/ssa/engine/block_layout.c \
 	source/opt/ssa/engine/cfg_edit.c \
 	source/opt/ssa/engine/rewrite.c \
+	source/opt/ssa/engine/const_resolve.c \
 	source/opt/ssa/engine/stack_resolve.c \
 	source/opt/ssa/engine/driver.c
 

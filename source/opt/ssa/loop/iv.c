@@ -289,39 +289,6 @@ static int iv_is_i64_repack_of(IRSSAOptCtx *ctx, int32_t vr, int32_t target_vr)
   return 0;
 }
 
-static int iv_resolve_const_op(IRSSAOptCtx *ctx, const uint8_t *in_loop, IROperand op, int64_t *out, int depth)
-{
-  TCCIRState *ir = ctx->ir;
-  if (depth > 6 || op.is_lval)
-    return 0;
-  if (irop_is_immediate(op) && !irop_is_sym(op)) {
-    *out = irop_get_imm64_ex(ir, op);
-    return 1;
-  }
-  if (!irop_is_vreg_value(op))
-    return 0;
-  int32_t vr = irop_get_vreg(op);
-  if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-    return 0;
-  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-  if (!vi || ssa_opt_def_total(vi) != 1 || vi->def_instr < 0)
-    return 0;
-  int dblk = ctx->cfg->instr_to_block[vi->def_instr];
-  if (in_loop && dblk >= 0 && dblk < ctx->cfg->num_blocks && in_loop[dblk])
-    return 0;
-  IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-  if (dq->op == TCCIR_OP_ASSIGN)
-    return iv_resolve_const_op(ctx, in_loop, tcc_ir_op_get_src1(ir, dq), out, depth + 1);
-  if (dq->op == TCCIR_OP_AND && tcc_ir_op_src2_is_imm(ir, dq)) {
-    int64_t v = 0;
-    if (iv_resolve_const_op(ctx, in_loop, tcc_ir_op_get_src1(ir, dq), &v, depth + 1)) {
-      *out = v & tcc_ir_op_src2_imm(ir, dq);
-      return 1;
-    }
-  }
-  return 0;
-}
-
 static int64_t iv_normalize_width(int64_t v, uint8_t width, uint8_t is_unsigned)
 {
   if (width == 8)
@@ -383,7 +350,7 @@ int ssa_iv_find_counters(IRSSAOptCtx *ctx, const SsaLoop *lp, SsaIV *ivs, int ma
         IROperand pop = irop_make_vreg(ovr, phi->btype);
         pop.is_unsigned = phi->is_unsigned;
         int64_t cv = 0;
-        int is_c = iv_resolve_const_op(ctx, lp->in_loop, pop, &cv, 0);
+        int is_c = ssa_opt_resolve_const(ctx, pop, lp->in_loop, &cv);
         if (!have_init) {
           have_init = 1;
           common_init_vr = ovr;
@@ -497,7 +464,7 @@ int ssa_iv_find_counters(IRSSAOptCtx *ctx, const SsaLoop *lp, SsaIV *ivs, int ma
       if (!ok_base)
         continue;
       int64_t imm_v = 0;
-      if (!iv_resolve_const_op(ctx, lp->in_loop, imm_cand, &imm_v, 0))
+      if (!ssa_opt_resolve_const(ctx, imm_cand, lp->in_loop, &imm_v))
         continue;
       step_val = (sq->op == TCCIR_OP_SUB) ? -imm_v : imm_v;
       matched = 1;
@@ -913,9 +880,9 @@ static int iv_reg_limit_nonneg_on_entry(IRSSAOptCtx *ctx, const SsaLoop *lp, IRO
             int32_t v2 = irop_is_vreg_value(s2) ? iv_chase_copies(ctx, irop_get_vreg(s2), 4) : -1;
             int64_t cval = 0;
             int has_c = 0, swapped = 0;
-            if (v1 == lim_vr && iv_resolve_const_op(ctx, lp->in_loop, s2, &cval, 0)) {
+            if (v1 == lim_vr && ssa_opt_resolve_const(ctx, s2, lp->in_loop, &cval)) {
               has_c = 1;
-            } else if (v2 == lim_vr && iv_resolve_const_op(ctx, lp->in_loop, s1, &cval, 0)) {
+            } else if (v2 == lim_vr && ssa_opt_resolve_const(ctx, s1, lp->in_loop, &cval)) {
               has_c = 1;
               swapped = 1;
             }

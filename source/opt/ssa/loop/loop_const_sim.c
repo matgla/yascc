@@ -410,91 +410,6 @@ static int slcs_is_def_quad(const TCCIRState *ir, const IRQuadCompact *q)
   return irop_get_vreg(d) >= 0 && irop_dest_defines_vreg(d);
 }
 
-/* Resolve an SSA TEMP defined outside `member[]` to a constant value. */
-static int slcs_resolve_ext_temp(IRSSAOptCtx *ctx, const uint8_t *member,
-                                 int32_t vr, int64_t *out, int depth)
-{
-  if (depth > 8 || vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-    return 0;
-  TCCIRState *ir = ctx->ir;
-  IRCFG *cfg = ctx->cfg;
-  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-  if (!vi || ssa_opt_def_total(vi) != 1)
-    return 0;
-
-  if (vi->def_phi_block >= 0) {
-    int pb = vi->def_phi_block;
-    if (pb < 0 || pb >= cfg->num_blocks || member[pb])
-      return 0;
-    for (IRPhiNode *phi = ctx->ssa->block_phis[pb]; phi; phi = phi->next) {
-      if (phi->dest_vreg != vr)
-        continue;
-      if (phi->is_complex || phi->ldbl || phi->num_operands <= 0)
-        return 0;
-      int seen = 0;
-      int64_t common = 0;
-      for (int k = 0; k < phi->num_operands; k++) {
-        int pred = phi->operands[k].pred_block;
-        if (pred < 0 || pred >= cfg->num_blocks || cfg->dom_tin[pred] < 0)
-          continue;
-        int64_t ov = 0;
-        if (!slcs_resolve_ext_temp(ctx, member, phi->operands[k].vreg, &ov, depth + 1))
-          return 0;
-        ov = slcs_truncate(ov, phi->btype);
-        if (!seen) {
-          common = ov;
-          seen = 1;
-        } else if (common != ov) {
-          return 0;
-        }
-      }
-      if (!seen)
-        return 0;
-      *out = common;
-      return 1;
-    }
-    return 0;
-  }
-
-  int di = vi->def_instr;
-  if (di < 0 || di >= cfg->num_instrs || member[cfg->instr_to_block[di]])
-    return 0;
-  IRQuadCompact *dq = &ir->compact_instructions[di];
-  if (dq->op != TCCIR_OP_ASSIGN && dq->op != TCCIR_OP_LOAD)
-    return 0;
-  IROperand d = tcc_ir_op_get_dest(ir, dq);
-  IROperand s = tcc_ir_op_get_src1(ir, dq);
-  if (d.is_lval || irop_is_llocal(d) || d.is_complex || irop_is_ldouble(d) ||
-      tcc_ir_operand_names_volatile_var(ir, d))
-    return 0;
-  int dbt = irop_get_btype(d);
-  if (irop_is_immediate(s) && !s.is_lval) {
-    int64_t v = irop_get_imm64_ex(ir, s);
-    int sbt = irop_get_btype(s);
-    int is_fp = (sbt == IROP_BTYPE_FLOAT32 || sbt == IROP_BTYPE_FLOAT64 ||
-                 dbt == IROP_BTYPE_FLOAT32 || dbt == IROP_BTYPE_FLOAT64);
-    *out = is_fp ? v : slcs_truncate(v, dbt);
-    return 1;
-  }
-  if (!s.is_lval && irop_get_tag(s) == IROP_TAG_VREG && !irop_is_llocal(s) &&
-      !irop_is_sym(s) && !s.is_complex && !irop_is_ldouble(s)) {
-    int64_t sv = 0;
-    if (!slcs_resolve_ext_temp(ctx, member, irop_get_vreg(s), &sv, depth + 1))
-      return 0;
-    int sbt = irop_get_btype(s);
-    int is_fp = (sbt == IROP_BTYPE_FLOAT32 || sbt == IROP_BTYPE_FLOAT64 ||
-                 dbt == IROP_BTYPE_FLOAT32 || dbt == IROP_BTYPE_FLOAT64);
-    if (!is_fp) {
-      if (dq->op == TCCIR_OP_LOAD)
-        sv = slcs_fit_int(sv, sbt, s.is_unsigned);
-      sv = slcs_truncate(sv, dbt);
-    }
-    *out = sv;
-    return 1;
-  }
-  return 0;
-}
-
 static int slcs_read_vreg(IRSSAOptCtx *ctx, const uint8_t *member, const SlcsState *st,
                           int32_t vr, int btype, int is_unsigned, int64_t *out)
 {
@@ -507,7 +422,7 @@ static int slcs_read_vreg(IRSSAOptCtx *ctx, const uint8_t *member, const SlcsSta
   if (ty == TCCIR_VREG_TYPE_TEMP) {
     if (pos >= 0 && pos < st->n_tmps && st->tmps[pos].known) {
       raw = st->tmps[pos].value;
-    } else if (!slcs_resolve_ext_temp(ctx, member, vr, &raw, 0)) {
+    } else if (!ssa_opt_resolve_vreg_const(ctx, vr, member, &raw)) {
       return 0;
     }
   } else if (ty == TCCIR_VREG_TYPE_VAR) {
@@ -806,7 +721,7 @@ static int slcs_eval_ext_const_op(IRSSAOptCtx *ctx, const uint8_t *member,
   if (!s.is_lval && irop_get_tag(s) == IROP_TAG_VREG && !irop_is_llocal(s) &&
       !irop_is_sym(s) && !s.is_complex && !irop_is_ldouble(s)) {
     int64_t v = 0;
-    if (!slcs_resolve_ext_temp(ctx, member, irop_get_vreg(s), &v, 0))
+    if (!ssa_opt_resolve_vreg_const(ctx, irop_get_vreg(s), member, &v))
       return 0;
     *out = slcs_truncate(v, IROP_BTYPE_INT32);
     return 1;

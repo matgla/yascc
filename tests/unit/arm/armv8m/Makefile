@@ -318,6 +318,7 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/opt/ssa/engine/block_layout.c \
 	$(TOP)/source/opt/ssa/engine/cfg_edit.c \
 	$(TOP)/source/opt/ssa/engine/rewrite.c \
+	$(TOP)/source/opt/ssa/engine/const_resolve.c \
 	$(TOP)/source/opt/ssa/engine/stack_resolve.c \
 	$(TOP)/source/opt/ssa/engine/driver.c \
 	$(TOP)/source/opt/ssa/cfg/branch.c \
@@ -1366,6 +1367,7 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/engine/block_layout.c \
 	$(TOP)/source/opt/ssa/engine/cfg_edit.c \
 	$(TOP)/source/opt/ssa/engine/rewrite.c \
+	$(TOP)/source/opt/ssa/engine/const_resolve.c \
 	$(TOP)/source/opt/ssa/engine/stack_resolve.c \
 	$(TOP)/source/opt/ssa/engine/driver.c \
 	$(TOP)/source/opt/ssa/scalar/cprop.c \

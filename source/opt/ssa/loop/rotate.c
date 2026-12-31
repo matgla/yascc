@@ -303,56 +303,18 @@ static int rot_zero_indexed_blocks(IRSSAOptCtx *ctx, int instr_idx, const IRQuad
 /* Resolve `op` to a known integer constant on entry to `header` (ignoring
  * back-edges from `in_loop`).  Returns 1 with *out set when provably constant. */
 static int rot_resolve_entry_const(IRSSAOptCtx *ctx, int header, const uint8_t *in_loop,
-                                   IROperand op, int64_t *out, int depth)
+                                   IROperand op, int64_t *out)
 {
-  TCCIRState *ir = ctx->ir;
-  if (depth > 4 || op.is_lval)
-    return 0;
-  if (irop_is_immediate(op)) {
-    *out = irop_get_imm64_ex(ir, op);
-    return 1;
+  IROperand cur = op;
+  for (int hop = 0; hop < 4 && irop_is_vreg_value(cur); hop++) {
+    int32_t vr = irop_get_vreg(cur);
+    for (const IRPhiNode *phi = ctx->ssa->block_phis[header]; phi; phi = phi->next)
+      if (phi->dest_vreg == vr)
+        return ssa_opt_resolve_phi_const(ctx, phi, in_loop, out);
+    if (ssa_opt_copy_src(ctx, vr, &cur) != SSA_COPY_PLAIN)
+      break;
   }
-  int32_t vr = irop_get_vreg(op);
-  if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-    return 0;
-  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-  if (!vi)
-    return 0;
-  if (vi->def_phi_block == header) {
-    for (IRPhiNode *phi = ctx->ssa->block_phis[header]; phi; phi = phi->next) {
-      if (phi->dest_vreg != vr)
-        continue;
-      int have = 0;
-      int64_t common = 0;
-      for (int k = 0; k < phi->num_operands; k++) {
-        int p = phi->operands[k].pred_block;
-        if (p >= 0 && p < ctx->cfg->num_blocks && in_loop[p])
-          continue;
-        int64_t v = 0;
-        IROperand pop = irop_make_vreg(phi->operands[k].vreg, phi->btype);
-        if (!rot_resolve_entry_const(ctx, header, in_loop, pop, &v, depth + 1))
-          return 0;
-        if (!have) {
-          common = v;
-          have = 1;
-        } else if (v != common) {
-          return 0;
-        }
-      }
-      if (have) {
-        *out = common;
-        return 1;
-      }
-      return 0;
-    }
-    return 0;
-  }
-  if (ssa_opt_def_total(vi) == 1 && vi->def_instr >= 0) {
-    IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-    if (dq->op == TCCIR_OP_ASSIGN)
-      return rot_resolve_entry_const(ctx, header, in_loop, tcc_ir_op_get_src1(ir, dq), out, depth + 1);
-  }
-  return 0;
+  return ssa_opt_resolve_const(ctx, op, NULL, out);
 }
 
 /* True when the header's exit branch is provably NOT taken on loop entry, so
@@ -379,8 +341,8 @@ static int rot_guard_provably_folds(IRSSAOptCtx *ctx, int header, int h_end, int
                      ? irop_make_imm32(-1, 0, IROP_BTYPE_INT32)
                      : tcc_ir_op_get_src2(ir, cmp_q);
   int64_t v1 = 0, v2 = 0;
-  if (!rot_resolve_entry_const(ctx, header, in_loop, s1, &v1, 0) ||
-      !rot_resolve_entry_const(ctx, header, in_loop, s2, &v2, 0))
+  if (!rot_resolve_entry_const(ctx, header, in_loop, s1, &v1) ||
+      !rot_resolve_entry_const(ctx, header, in_loop, s2, &v2))
     return 0;
   int cond = (int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[h_last]);
   int eval = evaluate_compare_condition_cmp_annotated(ir, cmp_q, v1, v2, cond, s1, s2);

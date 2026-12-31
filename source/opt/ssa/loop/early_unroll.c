@@ -46,55 +46,6 @@
 #define EU_MX_MAX_FWD      8
 #define EU_MX_MAX_FWD_RD   4
 
-/* Resolve an SSA TEMP (chasing up to 6 single-def ASSIGN/LOAD copies) to a
- * 32-bit integer constant. */
-static int eu_resolve_const_i32(IRSSAOptCtx *ctx, int32_t vr, int32_t *out)
-{
-  TCCIRState *ir = ctx->ir;
-  uint8_t load_bt[6];
-  uint8_t load_uns[6];
-  int nloads = 0;
-  for (int hop = 0; hop < 6; hop++) {
-    if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-      return 0;
-    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-    if (!vi || ssa_opt_def_total(vi) != 1 || vi->def_instr < 0)
-      return 0;
-    IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-    if (dq->op != TCCIR_OP_ASSIGN && dq->op != TCCIR_OP_LOAD)
-      return 0;
-    IROperand d = tcc_ir_op_get_dest(ir, dq);
-    IROperand s = tcc_ir_op_get_src1(ir, dq);
-    if (d.is_lval || irop_is_llocal(d) || tcc_ir_operand_names_volatile_var(ir, d))
-      return 0;
-    int dbt = irop_get_btype(d);
-    if (dbt != IROP_BTYPE_INT32 && dbt != IROP_BTYPE_INT16 && dbt != IROP_BTYPE_INT8)
-      return 0;
-    if (irop_is_immediate(s) && !s.is_lval) {
-      int32_t v = (int32_t)irop_get_imm64_ex(ir, s);
-      for (int k = nloads - 1; k >= 0; k--) {
-        if (load_bt[k] == IROP_BTYPE_INT8)
-          v = load_uns[k] ? (int32_t)(uint8_t)v : (int32_t)(int8_t)v;
-        else if (load_bt[k] == IROP_BTYPE_INT16)
-          v = load_uns[k] ? (int32_t)(uint16_t)v : (int32_t)(int16_t)v;
-      }
-      *out = v;
-      return 1;
-    }
-    int sbt = irop_get_btype(s);
-    if (irop_get_tag(s) != IROP_TAG_VREG || s.is_lval || irop_is_llocal(s) || irop_is_sym(s) ||
-        (sbt != IROP_BTYPE_INT32 && sbt != IROP_BTYPE_INT16 && sbt != IROP_BTYPE_INT8))
-      return 0;
-    if (dq->op == TCCIR_OP_LOAD && (sbt == IROP_BTYPE_INT8 || sbt == IROP_BTYPE_INT16)) {
-      load_bt[nloads] = (uint8_t)sbt;
-      load_uns[nloads] = (uint8_t)s.is_unsigned;
-      nloads++;
-    }
-    vr = irop_get_vreg(s);
-  }
-  return 0;
-}
-
 /* Unwrap single-def `T <- X` / `T <- X & #-1` value copies in SSA. */
 static int32_t eu_unwrap_value_copies(IRSSAOptCtx *ctx, int32_t vr)
 {
@@ -121,7 +72,7 @@ static int32_t eu_unwrap_value_copies(IRSSAOptCtx *ctx, int32_t vr)
       int32_t m = 0;
       if (irop_is_immediate(s2) && !s2.is_lval)
         m = (int32_t)irop_get_imm64_ex(ir, s2);
-      else if (!s2.is_lval && !eu_resolve_const_i32(ctx, irop_get_vreg(s2), &m))
+      else if (!s2.is_lval && !ssa_opt_resolve_vreg_const32(ctx, irop_get_vreg(s2), &m))
         break;
       if ((uint32_t)m != 0xffffffffu)
         break;
@@ -194,7 +145,7 @@ static int eu_thread_leaving_back_edges(IRSSAOptCtx *ctx)
       }
     }
     int32_t c_val = 0;
-    if (latch_iv < 0 || nphis > EU_MAX_PHIS || !eu_resolve_const_i32(ctx, latch_iv, &c_val))
+    if (latch_iv < 0 || nphis > EU_MAX_PHIS || !ssa_opt_resolve_vreg_const32(ctx, latch_iv, &c_val))
       continue;
 
     int cond = (int)tcc_ir_op_src1_imm(ir, jq);
@@ -316,7 +267,7 @@ static int eu_match_iv(IRSSAOptCtx *ctx, IRPhiNode *phi, int h, int l,
       latch_vr = ov;
     } else if (!member[pb]) {
       int32_t cv = 0;
-      if (!eu_resolve_const_i32(ctx, ov, &cv)) {
+      if (!ssa_opt_resolve_vreg_const32(ctx, ov, &cv)) {
         has_init = 0;
       } else if (!seen_out) {
         init_val = cv;
@@ -360,7 +311,7 @@ static int eu_match_iv(IRSSAOptCtx *ctx, IRPhiNode *phi, int h, int l,
       int32_t base_vr = -1, imm = 0;
       if (!s1.is_lval && irop_get_tag(s1) == IROP_TAG_VREG &&
           ((irop_is_immediate(s2) && !s2.is_lval) ||
-           (!s2.is_lval && eu_resolve_const_i32(ctx, irop_get_vreg(s2), &imm)))) {
+           (!s2.is_lval && ssa_opt_resolve_vreg_const32(ctx, irop_get_vreg(s2), &imm)))) {
         base_vr = irop_get_vreg(s1);
         if (irop_is_immediate(s2))
           imm = (int32_t)irop_get_imm64_ex(ir, s2);
@@ -368,7 +319,7 @@ static int eu_match_iv(IRSSAOptCtx *ctx, IRPhiNode *phi, int h, int l,
           imm = (int32_t)(-(uint32_t)imm);
       } else if (sq->op == TCCIR_OP_ADD && !s2.is_lval && irop_get_tag(s2) == IROP_TAG_VREG &&
                  ((irop_is_immediate(s1) && !s1.is_lval) ||
-                  (!s1.is_lval && eu_resolve_const_i32(ctx, irop_get_vreg(s1), &imm)))) {
+                  (!s1.is_lval && ssa_opt_resolve_vreg_const32(ctx, irop_get_vreg(s1), &imm)))) {
         base_vr = irop_get_vreg(s2);
         if (irop_is_immediate(s1))
           imm = (int32_t)irop_get_imm64_ex(ir, s1);
@@ -556,7 +507,7 @@ static int eu_residual_insns(IRSSAOptCtx *ctx, const uint8_t *member,
           if (ovi && ssa_opt_def_total(ovi) == 1 && ovi->def_instr >= 0 &&
               ovi->def_instr < ctx->cfg->num_instrs &&
               !member[ctx->cfg->instr_to_block[ovi->def_instr]]) {
-            if (eu_resolve_const_i32(ctx, vr, &ext_c))
+            if (ssa_opt_resolve_vreg_const32(ctx, vr, &ext_c))
               continue;
             if (eu_stackoff_temp_ssa(ctx, o, &ext_off)) {
               if (tcc_ir_is_const_local_table(ir, ext_off))
@@ -727,13 +678,13 @@ static int eu_guarded_positive_limit(IRSSAOptCtx *ctx, int h, const uint8_t *mem
     int32_t z = 0;
     if (!s1.is_lval && eu_unwrap_value_copies(ctx, irop_get_vreg(s1)) == limit_vr &&
         ((irop_is_immediate(s2) && !s2.is_lval && (z = (int32_t)irop_get_imm64_ex(ir, s2)) == 0) ||
-         (!s2.is_lval && eu_resolve_const_i32(ctx, irop_get_vreg(s2), &z) && z == 0))) {
+         (!s2.is_lval && ssa_opt_resolve_vreg_const32(ctx, irop_get_vreg(s2), &z) && z == 0))) {
       if (enter_cond == TOK_GT)
         return 1;
     }
     if (!s2.is_lval && eu_unwrap_value_copies(ctx, irop_get_vreg(s2)) == limit_vr &&
         ((irop_is_immediate(s1) && !s1.is_lval && (z = (int32_t)irop_get_imm64_ex(ir, s1)) == 0) ||
-         (!s1.is_lval && eu_resolve_const_i32(ctx, irop_get_vreg(s1), &z) && z == 0))) {
+         (!s1.is_lval && ssa_opt_resolve_vreg_const32(ctx, irop_get_vreg(s1), &z) && z == 0))) {
       if (enter_cond == TOK_LT)
         return 1;
     }
@@ -1091,7 +1042,7 @@ static int eu_try_counted_loop(IRSSAOptCtx *ctx, const SsaLoopInfo *li, const ui
 
       int32_t lv = 0;
       if ((irop_is_immediate(lim_side) && !lim_side.is_lval) ||
-          (!lim_side.is_lval && eu_resolve_const_i32(ctx, irop_get_vreg(lim_side), &lv))) {
+          (!lim_side.is_lval && ssa_opt_resolve_vreg_const32(ctx, irop_get_vreg(lim_side), &lv))) {
         if (irop_is_immediate(lim_side))
           lv = (int32_t)irop_get_imm64_ex(ir, lim_side);
         primary = &ivs[k];
@@ -1604,7 +1555,7 @@ static int mx_read_ssa(IRSSAOptCtx *ctx, const uint8_t *member, const EuMxState 
       if (!vi || ssa_opt_def_total(vi) != 1 || vi->def_instr < 0 ||
           vi->def_instr >= ctx->cfg->num_instrs ||
           member[ctx->cfg->instr_to_block[vi->def_instr]] ||
-          !eu_resolve_const_i32(ctx, vr, out))
+          !ssa_opt_resolve_vreg_const32(ctx, vr, out))
         return 0;
     } else {
       return 0;

@@ -3,6 +3,9 @@
 #undef USING_GLOBALS
 #include "../opt/ssa/engine/cfg_edit.c"
 #undef USING_GLOBALS
+#include "../opt/ssa/engine/const_resolve.c"
+#undef CONST_RESOLVE_BUDGET
+#undef USING_GLOBALS
 #include "../opt/ssa/engine/driver.c"
 #undef P
 #undef SSA_COUNTOF
