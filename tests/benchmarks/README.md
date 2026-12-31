@@ -65,7 +65,7 @@ python3 run_benchmark.py 192.168.0.113 --skip-build
 
 ### Requirements
 
-- CMake 3.13+, arm-none-eabi-gcc, armv8m-tcc
+- CMake 3.13+, arm-none-eabi-gcc, armv8m-yasc
 - Python 3 with paramiko: `pip install -r requirements.txt`
 - RP2350 board with CMSIS-DAP probe
 - Remote Linux host with OpenOCD and SSH access

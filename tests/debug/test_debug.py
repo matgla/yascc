@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).parent.parent.parent  # libs/tinycc
-TCC = ROOT / "armv8m-tcc"
+ROOT = Path(__file__).parent.parent.parent  # apps/yascc
+TCC = ROOT / "armv8m-yasc"
 DEBUG_DIR = Path(__file__).parent
 BUILD_DIR = DEBUG_DIR / "build"
 

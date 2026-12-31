@@ -35,7 +35,7 @@ static IRLiveInterval *machine_op_interval_for_vreg(TCCIRState *ir, int vreg)
     break;
   case TCCIR_VREG_TYPE_TEMP:
     if ((unsigned)position < (unsigned)ir->temporary_variables_live_intervals_size)
-      return &ir->temporary_variables_live_intervals[position];
+      return tcc_ir_temp_interval(ir, position);
     break;
   case TCCIR_VREG_TYPE_PARAM:
     if ((unsigned)position < (unsigned)ir->parameters_live_intervals_size)

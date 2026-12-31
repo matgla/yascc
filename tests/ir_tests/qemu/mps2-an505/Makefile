@@ -1,7 +1,7 @@
 # Get the directory where this Makefile is located
 MAKEFILE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-CC ?= $(MAKEFILE_DIR)../../../../armv8m-tcc
+CC ?= $(MAKEFILE_DIR)../../../../armv8m-yasc
 NEWLIB_CC ?= arm-none-eabi-gcc
 TEST_FILES ?= $(MAKEFILE_DIR)main.c
 OUTPUT ?= $(MAKEFILE_DIR)build/
@@ -88,7 +88,7 @@ EXTRA_OBJS ?=
 # Test programs are regular C: -ccompat, unless CC is gcc (comparison runs).
 # CCOMPAT= compiles them in tcc's safe default (yasc, strict lifetimes).
 CCOMPAT ?= -ccompat
-CFLAGS += $(if $(findstring tcc,$(notdir $(CC))),$(CCOMPAT))
+CFLAGS += $(if $(findstring yasc,$(notdir $(CC))),$(CCOMPAT))
 CFLAGS += -nostdlib -fvisibility=hidden $(GCC_ABI_FLAGS) -ffunction-sections $(EXTRA_CFLAGS)
 
 # Two-phase compilation support (reduces memory usage)
@@ -116,7 +116,7 @@ LDFLAGS_TAIL :=
 # The libtcc1-bm rule below sits before `all`, so pin the default goal.
 .DEFAULT_GOAL := all
 
-ifneq (,$(findstring armv8m-tcc,$(CC)))
+ifneq (,$(findstring armv8m-yasc,$(CC)))
 # System headers (-isystem), as in a real sysroot: quiet like gcc's.  Without
 # __GNUC__ (an ARM Linux cross) newlib turns its `static __inline` helpers into
 # plain statics, which -Wunused-function would report in every test.
@@ -163,7 +163,7 @@ $(LIBTCC1_BM_A): $(wildcard $(TCC_PATH)/lib/*.c) $(wildcard $(TCC_PATH)/lib/*.S)
 	for f in $(LIBTCC1_BM_MEMBERS); do \
 	  src=$(TCC_PATH)/lib/$$f.c; \
 	  [ -f "$$src" ] || src=$(TCC_PATH)/lib/$$f.S; \
-	  $(CC_WRAPPER) $(CC) $(if $(findstring tcc,$(notdir $(CC))),-ccompat) -fno-pic -mno-sb-relative-got -mfpu=none \
+	  $(CC_WRAPPER) $(CC) $(if $(findstring yasc,$(notdir $(CC))),-ccompat) -fno-pic -mno-sb-relative-got -mfpu=none \
 	    -I$(TCC_PATH)/include -I$(TCC_PATH)/lib -c $$src -o $$tmp/$$f.o || { rm -rf $$tmp; exit 1; }; \
 	done; \
 	ar rcs $$tmp/armv8m-libtcc1.a $(addprefix $$tmp/,$(addsuffix .o,$(LIBTCC1_BM_MEMBERS))) && \

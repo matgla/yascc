@@ -118,6 +118,31 @@ static void ir_vreg_intervals_grow(IRLiveInterval **intervals, int *size, int ne
   ir_vreg_intervals_resize(intervals, size, cap);
 }
 
+void tcc_ir_temp_intervals_resize(TCCIRState *ir, int count)
+{
+  const int old_n = ir->temporary_variables_live_intervals_size >> IR_TEMP_INTERVAL_CHUNK_BITS;
+  const int new_n = (count + IR_TEMP_INTERVAL_CHUNK - 1) >> IR_TEMP_INTERVAL_CHUNK_BITS;
+  IRLiveInterval **chunks = ir->temporary_variables_live_intervals;
+  if (new_n == old_n)
+    return;
+  for (int i = new_n; i < old_n; i++)
+    tcc_free(chunks[i]);
+  if (new_n == 0)
+  {
+    tcc_free(chunks);
+    chunks = NULL;
+  }
+  else
+    chunks = tcc_realloc(chunks, sizeof *chunks * new_n);
+  for (int i = old_n; i < new_n; i++)
+  {
+    chunks[i] = tcc_mallocz(sizeof(IRLiveInterval) * IR_TEMP_INTERVAL_CHUNK);
+    ir_vreg_intervals_init(chunks[i], IR_TEMP_INTERVAL_CHUNK);
+  }
+  ir->temporary_variables_live_intervals = chunks;
+  ir->temporary_variables_live_intervals_size = new_n << IR_TEMP_INTERVAL_CHUNK_BITS;
+}
+
 /* Allocate a temporary virtual register */
 static void ir_vreg_check_position(int next)
 {
@@ -131,9 +156,10 @@ int tcc_ir_vreg_alloc_temp(TCCIRState *ir)
     return -1;
   ir_vreg_check_position(ir->next_temporary_variable);
 
+  /* The chunk table grows by an eighth: a realloc of it per chunk would be
+   * quadratic, and it is a pointer for every 32 temps. */
   if (ir->next_temporary_variable >= ir->temporary_variables_live_intervals_size)
-    ir_vreg_intervals_grow(&ir->temporary_variables_live_intervals, &ir->temporary_variables_live_intervals_size,
-                           ir->next_temporary_variable + 1);
+    tcc_ir_temp_intervals_resize(ir, ir->next_temporary_variable + 1 + (ir->next_temporary_variable >> 3));
 
   const int next_temp_vr = ir->next_temporary_variable;
   ++ir->next_temporary_variable;
@@ -237,7 +263,6 @@ static void ir_vreg_intervals_fit(IRLiveInterval **intervals, int *size, int cou
  * tcc_ir_vreg_fit_intervals then gives it back. */
 void tcc_ir_vreg_compact_temps(TCCIRState *ir, const int *map, int old_n, int new_n)
 {
-  IRLiveInterval *iv = ir->temporary_variables_live_intervals;
   const int size = ir->temporary_variables_live_intervals_size;
   for (int i = 0; i < old_n; i++)
   {
@@ -246,18 +271,14 @@ void tcc_ir_vreg_compact_temps(TCCIRState *ir, const int *map, int old_n, int ne
       continue; /* dead, or past the array: fit's growth initialises it */
     if (i >= size)
     {
-      memset(&iv[d], 0, sizeof(IRLiveInterval));
-      ir_vreg_intervals_init(&iv[d], 1);
+      tcc_ir_vreg_interval_default(tcc_ir_temp_interval(ir, d));
     }
     else if (d != i)
-      iv[d] = iv[i];
+      *tcc_ir_temp_interval(ir, d) = *tcc_ir_temp_interval(ir, i);
   }
   const int n = old_n < size ? old_n : size;
-  if (new_n < n)
-  {
-    memset(&iv[new_n], 0, sizeof(IRLiveInterval) * (n - new_n));
-    ir_vreg_intervals_init(&iv[new_n], n - new_n);
-  }
+  for (int i = new_n; i < n; i++)
+    tcc_ir_vreg_interval_default(tcc_ir_temp_interval(ir, i));
 }
 
 /* Renumber the vars after SSA renaming (ssa_compact_vars): MAP gives each old
@@ -304,8 +325,9 @@ void tcc_ir_vreg_fit_intervals(TCCIRState *ir, int temp_count)
   const int temp_headroom = (temp_count >> 3) + 32;
   const int var_headroom = (ir->next_local_variable >> 3) + 16;
 #endif
-  ir_vreg_intervals_fit(&ir->temporary_variables_live_intervals, &ir->temporary_variables_live_intervals_size,
-                        temp_count, temp_headroom);
+  if (ir->temporary_variables_live_intervals_size < temp_count ||
+      ir->temporary_variables_live_intervals_size > temp_count + temp_headroom)
+    tcc_ir_temp_intervals_resize(ir, temp_count + temp_headroom);
   ir_vreg_intervals_fit(&ir->variables_live_intervals, &ir->variables_live_intervals_size, ir->next_local_variable,
                         var_headroom);
 }
@@ -351,7 +373,7 @@ IRLiveInterval *tcc_ir_vreg_live_interval(TCCIRState *ir, int vreg)
       fprintf(stderr, "Getting out of bounds live interval for vreg %d\n", vreg);
       exit(1);
     }
-    return &ir->temporary_variables_live_intervals[decoded_vreg_position];
+    return tcc_ir_temp_interval(ir, decoded_vreg_position);
   }
   case TCCIR_VREG_TYPE_PARAM:
   {

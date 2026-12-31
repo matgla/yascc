@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-TCC = os.getenv("TEST_CC") or str(ROOT / "armv8m-tcc")
+TCC = os.getenv("TEST_CC") or str(ROOT / "armv8m-yasc")
 if not os.path.exists(TCC):
-    TCC = str(ROOT / "bin" / "armv8m-tcc")
+    TCC = str(ROOT / "bin" / "armv8m-yasc")
 OBJDUMP = os.getenv("TEST_OBJDUMP") or "arm-none-eabi-objdump"
 OBJCOPY = os.getenv("TEST_OBJCOPY") or "arm-none-eabi-objcopy"
 AS = "arm-none-eabi-as"

@@ -9,7 +9,7 @@ The index of an array of structs also stays `lsls; add; ldr` where gcc has one `
 
 ## Reproducer
 
-[`repro/perf-loop-with-call-or-inlined-search-not-rotated.c`](repro/perf-loop-with-call-or-inlined-search-not-rotated.c), `armv8m-tcc -ccompat -O2 -c`:
+[`repro/perf-loop-with-call-or-inlined-search-not-rotated.c`](repro/perf-loop-with-call-or-inlined-search-not-rotated.c), `armv8m-yasc -ccompat -O2 -c`:
 
 ```c
 typedef struct { const char *ptr; unsigned len; } W;

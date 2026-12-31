@@ -18,11 +18,11 @@ from qemu_run import CompileConfig, build_qemu_command, compile_testcase
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 RUNS = {
     "u8_ok": 255,

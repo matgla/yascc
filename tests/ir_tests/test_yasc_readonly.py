@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-tcc"
+TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 GONE = ("readonly is gone: a view parameter's target is read-only already (inout or out to write it); "
         "elsewhere write 'const T *view'")

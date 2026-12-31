@@ -5,7 +5,7 @@
 ## Goal
 
 Before the backend: `make test-aarch64` runs the IR programs and the GCC
-torture suite with `aarch64-tcc`, executes them, and compares against a
+torture suite with `aarch64-yasc`, executes them, and compares against a
 baseline that may only grow.  It is the x86_64 gate
 ([`scripts/x86_64_gate.py`](../../../scripts/x86_64_gate.py),
 `tests/ir_tests/tcc_target.py`) with an executor in front.
@@ -45,7 +45,7 @@ Rules for the remote runner:
 
 ## Harness
 
-- `tests/ir_tests/tcc_target.py`: target `aarch64` -> `aarch64-tcc`, an
+- `tests/ir_tests/tcc_target.py`: target `aarch64` -> `aarch64-yasc`, an
   executor prefix from `TCC_TEST_EXEC` (`qemu-aarch64-static -L ...` or
   `scripts/rig_exec.py`), `.expect` lookup `<test>.aarch64.expect` ->
   `<test>.lp64.expect` -> `<test>.expect`.
@@ -80,7 +80,7 @@ agree and gcc exits 0 (the x86_64 rule).
 generated programs (struct arguments and returns of every size 1..40, HFAs of
 float/double with 1..5 members, mixed int/FP, varargs, `_Complex`, aligned
 structs, `long double`, `__int128` after step 6), half compiled by
-`aarch64-tcc`, half by gcc, linked by gcc, at -O0..-O2, both directions.
+`aarch64-yasc`, half by gcc, linked by gcc, at -O0..-O2, both directions.
 gcc: `aarch64-linux-gnu-gcc` on the dev box when installed, otherwise the
 objects are built on the Pi (the runner compiles the gcc half there).
 

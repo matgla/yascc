@@ -66,16 +66,16 @@ def cmd_build(a):
     log = out / "build.log"
     with open(log, "w") as f:
         r = subprocess.run(["make", f"-j{os.cpu_count()}", "AR=ar", f"CROSS_FLAGS=-I{YASOS}/libs/libc/include",
-                            f"INC-armv8m={sysroot}/usr/include:{{B}}/include", "armv8m-tcc"],
+                            f"INC-armv8m={sysroot}/usr/include:{{B}}/include", "armv8m-yasc"],
                            cwd=src, stdout=f, stderr=subprocess.STDOUT)
     if r.returncode:
         sys.exit(f"build failed, see {log}")
-    shutil.copy(src / "armv8m-tcc", out / "armv8m-tcc-trace")
-    print(out / "armv8m-tcc-trace")
+    shutil.copy(src / "armv8m-yasc", out / "armv8m-yasc-trace")
+    print(out / "armv8m-yasc-trace")
 
 
 def cmd_record(a):
-    tcc = Path(a.out) / "armv8m-tcc-trace"
+    tcc = Path(a.out) / "armv8m-yasc-trace"
     if not tcc.exists():
         sys.exit(f"{tcc} missing: run `build` first")
     env = dict(os.environ, TCC_ALLOCTRACE=str(Path(a.trace).resolve()))
@@ -161,7 +161,7 @@ def cmd_report(a):
     stacks = read_stacks(a.trace + ".stacks")
     binary = Path(a.trace + ".bin")
     if not binary.exists():
-        binary = Path(a.out) / "armv8m-tcc-trace"
+        binary = Path(a.out) / "armv8m-yasc-trace"
     pcs = {pc for sid in per_stack for pc in stacks.get(sid, ())}
     sym = symbolize(binary, pcs)
 

@@ -1,6 +1,6 @@
-# armv8m-tcc Test Suite
+# armv8m-yasc Test Suite
 
-This directory contains the comprehensive test suite for armv8m-tcc.
+This directory contains the comprehensive test suite for armv8m-yasc.
 
 ## Test Structure
 
@@ -159,13 +159,13 @@ IR-level tests from `ir_tests/` using the IR test infrastructure.
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `GCC_TORTURE_PATH` | Path to GCC torture tests | `/tmp/gcc-testsuite/gcc/testsuite/gcc.c-torture` |
-| `TCC_PATH` | Path to armv8m-tcc | `../bin/armv8m-tcc` |
+| `TCC_PATH` | Path to armv8m-yasc | `../bin/armv8m-yasc` |
 
 ## Requirements
 
 - Python 3.8+
 - pytest (`pip install pytest pytest-xdist pytest-timeout`)
-- armv8m-tcc compiler (built)
+- armv8m-yasc compiler (built)
 - QEMU ARM (`qemu-system-arm`)
 - GCC torture tests (optional, via `git submodule update --init` or `make download-gcc-tests`)
 

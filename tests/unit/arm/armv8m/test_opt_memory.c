@@ -35,8 +35,7 @@ static void utb_alloc_var_intervals(TCCIRState *ir, int count)
 
 static void utb_alloc_tmp_intervals(TCCIRState *ir, int count)
 {
-  ir->temporary_variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * count);
-  ir->temporary_variables_live_intervals_size = count;
+  tcc_ir_temp_intervals_resize(ir, count);
   ir->next_temporary_variable = count - 1;
 }
 

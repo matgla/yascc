@@ -26,6 +26,7 @@
 #include "opt.h"
 #include "opt_engine.h"
 #include "opt_utils.h"
+#include "memory/chunk_map.h"
 #include "memory/small_sequence.h"
 
 /* The value in two words: with an int64_t member the entry was 16 bytes, one
@@ -50,6 +51,7 @@ static inline void tci_set(TmpConstInfo *e, int gen, int64_t v)
 }
 
 /* Inline-first scratch (caps match the old hand-rolled stack-then-heap split). */
+TCC_CHUNK_MAP_DEFINE(TmpInfoMap, TmpConstInfo)
 TCC_SMALL_SEQUENCE_DEFINE(TmpInfoSeq, TmpConstInfo, 64)
 TCC_SMALL_SEQUENCE_DEFINE(CptIntSeq, int, 256)
 TCC_SMALL_SEQUENCE_DEFINE(CptByteSeq, uint8_t, 64)
@@ -57,7 +59,7 @@ TCC_SMALL_SEQUENCE_DEFINE(CptByteSeq, uint8_t, 64)
 typedef struct
 {
   TCCIRState *ir;
-  TmpConstInfo *tmp_info;
+  TmpInfoMap *tmp_info;
   TmpConstInfo *var_info;
   uint8_t *var_addrtaken;
   int max_tmp_pos;
@@ -129,9 +131,9 @@ static int cpt_operand_const(CPTCtx *c, IROperand op, int64_t *out)
   if (TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP)
   {
     int pos = TCCIR_DECODE_VREG_POSITION(vr);
-    if (pos <= c->max_tmp_pos && c->tmp_info[pos].gen == c->current_gen)
+    if (pos <= c->max_tmp_pos && TmpInfoMap_get(c->tmp_info, pos)->gen == c->current_gen)
     {
-      *out = tci_value(&c->tmp_info[pos]);
+      *out = tci_value(TmpInfoMap_get(c->tmp_info, pos));
       return 1;
     }
     return 0;
@@ -213,9 +215,9 @@ static int cpt_try_switch_table_fold(CPTCtx *c, int i)
   if (TCCIR_DECODE_VREG_TYPE(src1_vr) != TCCIR_VREG_TYPE_TEMP)
     return 0;
   int pos = TCCIR_DECODE_VREG_POSITION(src1_vr);
-  if (pos > c->max_tmp_pos || c->tmp_info[pos].gen != c->current_gen)
+  if (pos > c->max_tmp_pos || TmpInfoMap_get(c->tmp_info, pos)->gen != c->current_gen)
     return 0;
-  int64_t index_val = tci_value(&c->tmp_info[pos]);
+  int64_t index_val = tci_value(TmpInfoMap_get(c->tmp_info, pos));
   int table_id = (int)tcc_ir_op_src2_imm(ir, q);
   if (table_id < 0 || table_id >= ir->num_switch_tables)
     return 0;
@@ -497,7 +499,7 @@ static int cpt_try_softfp_cmp_fold(CPTCtx *c, int i, int *out_continue)
     int dp = TCCIR_DECODE_VREG_POSITION(dv);
     if (dp <= c->max_tmp_pos)
     {
-      tci_set(&c->tmp_info[dp], c->current_gen, result);
+      tci_set(TmpInfoMap_mut(c->tmp_info, dp), c->current_gen, result);
     }
   }
   return 1;
@@ -523,7 +525,7 @@ static void cpt_track_tmp_def(CPTCtx *c, int i)
    * double bits. */
   if (irop_is_ldouble(dest))
   {
-    c->tmp_info[pos].gen = 0;
+    TmpInfoMap_mut(c->tmp_info, pos)->gen = 0;
     return;
   }
   if ((q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_CVT_FTOF ||
@@ -553,14 +555,14 @@ static void cpt_track_tmp_def(CPTCtx *c, int i)
       }
       else
       {
-        c->tmp_info[pos].gen = 0;
+        TmpInfoMap_mut(c->tmp_info, pos)->gen = 0;
         return;
       }
     }
-    tci_set(&c->tmp_info[pos], c->current_gen, ir_opt_fit_const_to_operand(v, dest));
+    tci_set(TmpInfoMap_mut(c->tmp_info, pos), c->current_gen, ir_opt_fit_const_to_operand(v, dest));
   }
   else
-    c->tmp_info[pos].gen = 0;
+    TmpInfoMap_mut(c->tmp_info, pos)->gen = 0;
 }
 
 /* Multi-def VAR tracking: keep the most recent constant, invalidate on non-const redefinition. */
@@ -603,12 +605,12 @@ int tcc_ir_opt_const_prop_tmp_core(TCCIRState *ir)
   if (max_tmp_pos == 0 && max_var_pos < 0)
     return 0;
 
-  small_sequence(TmpInfoSeq) tmp_info_owner = {0};
+  TmpConstInfo tmp_info_first[TCC_CHUNK_MAP_CHUNK] = {0};
+  chunk_map(TmpInfoMap) tmp_info = {0};
   small_sequence(CptIntSeq) block_start_owner = {0};
-  if (TmpInfoSeq_init(&tmp_info_owner, (size_t)(max_tmp_pos + 1)) != 0 ||
-      CptIntSeq_init(&block_start_owner, (size_t)n) != 0)
+  if (CptIntSeq_init(&block_start_owner, (size_t)n) != 0)
     return 0;
-  TmpConstInfo *tmp_info = TmpInfoSeq_data(&tmp_info_owner);
+  TmpInfoMap_init(&tmp_info, max_tmp_pos + 1, tmp_info_first);
   int *block_start_seen = CptIntSeq_data(&block_start_owner);
 
   small_sequence(TmpInfoSeq) var_info_owner = {0};
@@ -647,7 +649,7 @@ int tcc_ir_opt_const_prop_tmp_core(TCCIRState *ir)
 
   CPTCtx ctx;
   ctx.ir = ir;
-  ctx.tmp_info = tmp_info;
+  ctx.tmp_info = &tmp_info;
   ctx.var_info = var_info;
   ctx.var_addrtaken = var_addrtaken;
   ctx.max_tmp_pos = max_tmp_pos;

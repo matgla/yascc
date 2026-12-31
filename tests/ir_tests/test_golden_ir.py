@@ -30,9 +30,9 @@ TINYCC_DIR = CURRENT_DIR / "../.."
 # so the practical debug compiler is the armv8m cross-compiler rebuilt with
 # --debug.  The runner tolerates either.
 DEBUG_COMPILER_CANDIDATES = [
-    TINYCC_DIR / "armv8m-tcc.debug",
-    TINYCC_DIR / "armv8m-tcc",
-    TINYCC_DIR / "tcc",
+    TINYCC_DIR / "armv8m-yasc.debug",
+    TINYCC_DIR / "armv8m-yasc",
+    TINYCC_DIR / "yasc",
 ]
 
 # SSA passes targeted by Phase C of plan_optimizer_test_coverage.md.
@@ -95,7 +95,7 @@ def _find_debug_compiler(compiler_override=None):
             return cand
     raise FileNotFoundError(
         "No debug-enabled TCC found. Build one with CONFIG_TCC_DEBUG "
-        "(e.g. ./configure --debug && make armv8m-tcc in libs/tinycc)."
+        "(e.g. ./configure --debug && make armv8m-yasc in apps/yascc)."
     )
 
 

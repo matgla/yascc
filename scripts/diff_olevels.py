@@ -6,7 +6,7 @@ at ``-O0``, ``-O1`` and ``-O2``.  Any divergence means an optimization changed
 behaviour -> a candidate miscompile, with the offending O-level pinned.
 
 For each seed we generate a UB-free random C program (``tests/fuzz/gen_c.py``),
-compile it with ``armv8m-tcc`` at each O-level, run each under QEMU
+compile it with ``armv8m-yasc`` at each O-level, run each under QEMU
 ``mps2-an505`` (reusing the ``tests/ir_tests`` plumbing via
 ``tests/fuzz/fuzz_harness.py``), and compare the (stdout, exit) signatures.
 

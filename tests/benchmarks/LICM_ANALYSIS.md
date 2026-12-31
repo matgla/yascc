@@ -217,7 +217,7 @@ int test(int n) {
 
 Compile with:
 ```bash
-./armv8m-tcc -O1 -dump-ir -c test_licm_pure.c
+./armv8m-yasc -O1 -dump-ir -c test_licm_pure.c
 ```
 
 Look for the `pure_add` call to be BEFORE the loop, not inside it.

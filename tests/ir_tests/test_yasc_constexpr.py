@@ -17,11 +17,11 @@ import pytest
 
 from cross_includes import INCLUDE_FLAGS, ROOT
 
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 NM = shutil.which("arm-none-eabi-nm")
 GCC = shutil.which("gcc")
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 
 def _compile(tmp_path, body, *flags):
@@ -226,7 +226,7 @@ int f(void) { return M_LIM + PRIV + NEG + ALIAS; }
 """
 
 HEADER = """\
-/* C header of yasc module m (m.yc), written by tcc -fmodule-header.
+/* C header of yasc module m (m.yc), written by yasc -fmodule-header.
    Do not edit: it is written again when the module's interface changes. */
 #ifndef YASC_MODULE_M_H
 #define YASC_MODULE_M_H

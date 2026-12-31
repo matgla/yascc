@@ -1324,7 +1324,7 @@ static int yh_run(YhState *st, const char *include_as)
     ;
   lead = i < (int)v->size ? v->data[i].start : st->len;
   yh_cat(&body, st->out.data, lead);
-  yh_cat(&body, "/* Written by `tcc -yasc-c-header` from ", -1);
+  yh_cat(&body, "/* Written by `yasc -yasc-c-header` from ", -1);
   yh_cat(&body, include_as, -1);
   yh_cat(&body, ": edit that file, not this one.\n   A yasc unit reads the yasc header itself. */\n#ifdef __YASC__\n#include \"",
          -1);
@@ -1346,7 +1346,7 @@ static int yh_run(YhState *st, const char *include_as)
 
 static int yh_usage(int ret)
 {
-  fprintf(stderr, "usage: tcc -yasc-c-header IN.h [-o OUT.h]\n"
+  fprintf(stderr, "usage: yasc -yasc-c-header IN.h [-o OUT.h]\n"
                   "  IN is under a directory named yasc; OUT gets the C declarations (written when they change)\n");
   return ret;
 }

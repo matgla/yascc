@@ -13,9 +13,9 @@ import pytest
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 ATTRS = """\
 #pragma once
@@ -77,7 +77,7 @@ int rec_count(const char *names, int n);
 EXPECTED = """\
 /* the license */
 
-/* Written by `tcc -yasc-c-header` from yasc/rec.h: edit that file, not this one.
+/* Written by `yasc -yasc-c-header` from yasc/rec.h: edit that file, not this one.
    A yasc unit reads the yasc header itself. */
 #ifdef __YASC__
 #include "yasc/rec.h"

@@ -152,22 +152,19 @@ UNITY_MEMBERS_frontend_gen_value = \
 	source/frontend/gen/value/strlit_pool.c \
 	source/frontend/gen/value/vstack.c
 
-UNITY_GROUPS_ir = ir ir_check ir_frame ir_gen ir_regalloc ir_regalloc_ssa
+UNITY_GROUPS_ir = ir ir_check ir_frame ir_gen ir_regalloc ir_regalloc_ssa ir_static_check
 UNITY_MEMBERS_ir = \
-	source/ir/bounds.c \
 	source/ir/capi_check.c \
 	source/ir/cfg.c \
 	source/ir/dead_def.c \
 	source/ir/dump.c \
 	source/ir/known_ext.c \
-	source/ir/lifetime.c \
 	source/ir/machine_op.c \
 	source/ir/op_props.c \
 	source/ir/pool.c \
 	source/ir/regaccess.c \
 	source/ir/self_store.c \
 	source/ir/ssa.c \
-	source/ir/taint.c \
 	source/ir/type.c \
 	source/ir/vreg.c
 UNITY_MEMBERS_ir_check = \
@@ -199,6 +196,9 @@ UNITY_MEMBERS_ir_regalloc = \
 UNITY_MEMBERS_ir_regalloc_ssa = \
 	source/ir/regalloc_entry.c \
 	source/ir/regalloc_phi.c
+UNITY_MEMBERS_ir_static_check = \
+	source/ir/bounds.c \
+	source/ir/taint.c
 
 UNITY_GROUPS_machine = machine_s1
 UNITY_MEMBERS_machine_s1 = \

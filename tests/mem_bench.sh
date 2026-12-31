@@ -1,5 +1,5 @@
 #!/bin/bash
-# Heap-footprint measurement harness for the armv8m-tcc cross compiler.
+# Heap-footprint measurement harness for the armv8m-yasc cross compiler.
 # Uses massif on the host cross binary (identical tcc_malloc allocator + code
 # path as the device, just 8-byte vs 4-byte pointers) so we can iterate fast
 # without a device round-trip. Reports peak useful-heap for:
@@ -7,7 +7,7 @@
 #   - real:   tests2/129_scopes.c    (realistic small compile)
 set -u
 cd "$(dirname "$0")/.." || exit 1
-TCC=./armv8m-tcc
+TCC=./armv8m-yasc
 TMP=$(mktemp -d)
 printf 'int main(void){return 0;}\n' > "$TMP/empty.c"
 

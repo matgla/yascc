@@ -25,7 +25,7 @@ import pytest
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 LIBTCC1 = ROOT / "armv8m-libtcc1.a"
 TO_ELF = ROOT / "scripts" / "yaff_debug_to_elf.py"
 

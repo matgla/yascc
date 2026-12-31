@@ -87,7 +87,7 @@ generated for the conversion. The compiler refuses:
   the yasc type does not. `c_api` on the callback pointer's own `*` (inside the
   parentheses) is not supported.
 - **Two yasc declarations** that give different `c_api(...)` are an error.
-- **`tcc -yasc-c-header`** (docs/yasc/c_headers.md) writes T in place of the
+- **`yasc -yasc-c-header`** (docs/yasc/c_headers.md) writes T in place of the
   replaced part. On a prototype it also adds
   `__yl_c_api(n, the yasc type without its words)`, where n is 0 for the result
   and k for parameter k (an `in` parameter's type with the `const` of every

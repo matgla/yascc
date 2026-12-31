@@ -683,7 +683,7 @@ def remove_worktree(worktree_path: Path, repo_path: Path = REPO_ROOT) -> None:
 
 
 def build_tinycc(source_path: Path, build_path: Path = None, *, debug: bool = False) -> Path:
-    """Build TinyCC from source (in-tree build), returns path to armv8m-tcc binary."""
+    """Build TinyCC from source (in-tree build), returns path to armv8m-yasc binary."""
     print(f"\nBuilding TinyCC from {source_path}")
 
     # TinyCC requires in-tree build, so we build directly in the source directory
@@ -705,10 +705,10 @@ def build_tinycc(source_path: Path, build_path: Path = None, *, debug: bool = Fa
     nproc = os.cpu_count() or 4
     run_cmd(["make", f"-j{nproc}"], cwd=source_path)
 
-    # Return path to armv8m-tcc binary (cross compiler for ARM Cortex-M)
-    tcc_path = source_path / "armv8m-tcc"
+    # Return path to armv8m-yasc binary (cross compiler for ARM Cortex-M)
+    tcc_path = source_path / "armv8m-yasc"
     if not tcc_path.exists():
-        raise FileNotFoundError(f"armv8m-tcc binary not found at {tcc_path}")
+        raise FileNotFoundError(f"armv8m-yasc binary not found at {tcc_path}")
 
     return tcc_path
 

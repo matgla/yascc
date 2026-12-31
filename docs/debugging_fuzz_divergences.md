@@ -5,7 +5,7 @@ seed produces different output at two optimization levels. This complements
 `docs/fuzz_triage_guide.md` (which covers the *sweep* + triage infrastructure);
 this document is the **per-bug investigation → fix → regression-test** loop.
 
-Golden rule: **tcc -O0 is the trusted oracle.** If O1/O2/Os disagree with O0, an
+Golden rule: **yasc -O0 is the trusted oracle.** If O1/O2/Os disagree with O0, an
 optimizer is broken. Ground truth is `gcc -m32 -funsigned-char` (ARM ABI:
 unsigned char, 32-bit long) — never plain `gcc`.
 
@@ -14,8 +14,8 @@ unsigned char, 32-bit long) — never plain `gcc`.
 ## 0. Before you start
 
 ```bash
-cd libs/tinycc
-make cross -j$(nproc)          # armv8m-tcc must be current after every edit
+cd apps/yascc
+make cross -j$(nproc)          # armv8m-yasc must be current after every edit
 ```
 
 ## 1. Recollect everything for one sweep-report seed (start here)
@@ -56,7 +56,7 @@ re-run each piece by hand when iterating on a fix).
 ```bash
 # one seed, all O-levels self-consistency:
 python3 scripts/diff_olevels.py --seed N --require-qemu
-# ground truth (must equal tcc -O0):
+# ground truth (must equal yasc -O0):
 bash tests/fuzz/runseed.sh tests/fuzz/fuzz_triage_repros/seedN.c -O0
 ```
 
@@ -120,7 +120,7 @@ read, naming `ir/opt_jump_thread.c` (`tcc_ir_opt_jump_threading`).
 If you prefer, dump the full pass sequence directly:
 
 ```bash
-./armv8m-tcc -dump-ir-passes=all -O1 -nostdlib -mcpu=cortex-m33 -mthumb \
+./armv8m-yasc -dump-ir-passes=all -O1 -nostdlib -mcpu=cortex-m33 -mthumb \
     -mfloat-abi=soft -ffunction-sections \
     -Itests/ir_tests/libc_includes -Itests/ir_tests/libc_imports \
     -Itests/ir_tests/libc_includes/newlib -Iinclude \

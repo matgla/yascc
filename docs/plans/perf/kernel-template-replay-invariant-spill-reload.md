@@ -46,7 +46,7 @@ Reproduce it from the exact benchmarked C. The register-pressure-dependent parts
 ```
 cd /home/mateusz/repos/yasos.zig
 K=.zig-cache/o/a92895f5d98b120da02d78e7ec8a01eb/kernel.c
-libs/tinycc/bin/armv8m-tcc -O2 -fno-pic -ffunction-sections -fdata-sections -DYASLIBC_REAL_BOOL \
+apps/yascc/bin/armv8m-yasc -O2 -fno-pic -ffunction-sections -fdata-sections -DYASLIBC_REAL_BOOL \
   -mfloat-abi=hard -mfpu=fpv5-sp-d16 -fvisibility=hidden -minline-atomics -include apps/zig/zig_c_prelude.h \
   -I ~/.zvm/master/lib -c $K -o k.o
 arm-none-eabi-objdump -d --no-show-raw-insn -j .text.loader_Loader_load_from_template__8907 k.o

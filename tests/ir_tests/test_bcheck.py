@@ -27,7 +27,7 @@ from qemu_run import CompileConfig, build_qemu_command, compile_testcase
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 CASES = CURRENT_DIR / "bcheck" / "bcheck_cases.c"
@@ -99,7 +99,7 @@ def _has_b():
     return proc.returncode == 0
 
 
-pytestmark = pytest.mark.skipif(not _has_b(), reason="needs armv8m-tcc with -b (configure without --disable-bcheck-cross)")
+pytestmark = pytest.mark.skipif(not _has_b(), reason="needs armv8m-yasc with -b (configure without --disable-bcheck-cross)")
 
 
 def _includes():

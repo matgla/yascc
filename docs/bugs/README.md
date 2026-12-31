@@ -37,6 +37,11 @@ Found while recovering the bench code-size corpus (`optdiff.py`). The four type 
 ## Open reports — fresh-clone `make test` (2026-12-03)
 
 
+## Open reports — object files (2026-12-28)
+
+- [object-with-more-than-65279-sections-is-corrupt.md](object-with-more-than-65279-sections-is-corrupt.md): the
+  section count overflows `e_shnum` silently; linking the object crashes.
+
 ## Not here: performance
 
 Slow but correct code is not a bug report: it goes to [../plans/perf/](../plans/perf/README.md).

@@ -1646,7 +1646,7 @@ typedef struct BufferedFile
   unsigned char yasc;      /* this file is yasc (see TCCState.yasc) */
   unsigned char sys;       /* found on a system include path (or next to such a header) */
   unsigned char pp_sys;    /* tcc -E: the sys of the last line marker written (flag 3) */
-  unsigned char yasc_dir;  /* found through -iyasc (1), its #pragma yasc written by tcc -E (2) */
+  unsigned char yasc_dir;  /* found through -iyasc (1), its #pragma yasc written by yasc -E (2) */
   unsigned char bom_checked; /* 1 once initial UTF-8 BOM check ran at offset 0 */
   unsigned char unget[8];  /* what is put back before buffer[0]: next to it */
   unsigned char buffer[1]; /* extra size for CH_EOB char */
@@ -1934,7 +1934,7 @@ typedef struct InlineFunc
   TokenString *func_str;
   Sym *sym;
   int *pack;        /* #pragma pack state at the body (pp_pack_snapshot), NULL = default */
-  OptSnap opts;     /* option state at the body (opt_snap_take) */
+  const OptSnap *opts; /* option state at the body (opt_snap_intern) */
   int caller_gen;   /* expansions into the function being compiled (tcc_state->inline_caller_gen) */
   struct InlineFuncRare *rare; /* NULL but for a guard head, a nested function, a va_arg_pack clone */
   const char *filename; /* tcc_filename_intern */
@@ -1983,7 +1983,7 @@ typedef struct DeferredFunc
   Section *section;
   TokenString *body;
   int *pack; /* #pragma pack state at the body (pp_pack_snapshot), NULL = default */
-  OptSnap opts; /* option state at the body (opt_snap_take) */
+  const OptSnap *opts; /* option state at the body (opt_snap_intern) */
   /* A static function referenced only by this many direct calls (>= 2), none
    * from itself and none from code emitted before the end of the TU; else 0. */
   int call_sites;
@@ -1998,7 +1998,7 @@ typedef struct DeferredData
 {
   Sym *sym;
   CType type;
-  AttributeDef ad;
+  const AttributeDef *ad; /* shared: deferred_attrs */
   int r;
   TokenString *init;
   int *pack; /* #pragma pack state at the initializer (pp_pack_snapshot), NULL = default */
@@ -2834,6 +2834,8 @@ struct TCCState
                                  #pragma comment(option) directives are in, a
                                  pragma after '}' is not.  save_function_body
                                  copies it to its snapshot and clears valid. */
+  OptSnap **opt_snaps;         /* the states the unit's saved bodies had, one copy of each (opt_snap_intern) */
+  int nb_opt_snaps;
   char *save_body_msg;         /* the lexer's error, said when the parse reaches it */
   int save_body_line;
   struct DeferredFunc *save_body_deferred; /* defer_function_body's entry while its body is
@@ -2906,6 +2908,8 @@ struct TCCState
   /* Initialized static objects saved for -fdrop-unused-statics. */
   struct DeferredData **deferred_data;
   int nb_deferred_data;
+  AttributeDef **deferred_attrs; /* their attributes, one copy of what several share */
+  int nb_deferred_attrs;
   /* The statics prune_unused_statics dropped: parsed at the end of the TU for
    * their diagnostics only (check_dropped_statics), never emitted. */
   struct DeferredFunc **dropped_fns;
@@ -4563,6 +4567,7 @@ ST_FUNC int *pp_pack_snapshot(TCCState *s1);
 ST_FUNC void pp_pack_enter(TCCState *s1, const int *snap, int *saved);
 ST_FUNC void pp_pack_leave(TCCState *s1, const int *saved);
 ST_FUNC void opt_snap_take(TCCState *s1, OptSnap *snap);
+ST_FUNC const OptSnap *opt_snap_intern(TCCState *s1, const OptSnap *snap);
 ST_FUNC void opt_snap_enter(TCCState *s1, const OptSnap *snap, OptSnap *saved);
 ST_FUNC void opt_snap_leave(TCCState *s1, const OptSnap *saved);
 ST_INLN void define_push(int v, int macro_type, int *str, Sym *first_arg);
@@ -5026,9 +5031,9 @@ ST_FUNC int section_spill_write(TCCState *s1, Section *s, FILE *f, unsigned long
 ST_FUNC void section_spill_free(Section *s);
 ST_FUNC SectionAux *section_aux(Section *s);
 ST_FUNC const char *deferred_path(TCCState *s1, const char *path);
-ST_FUNC ElfW_Rel *lazy_rels_read(TCCState *s1, Section *s, int *count);
-ST_FUNC int lazy_rels_count(Section *s);
-ST_FUNC void lazy_rels_free(Section *s);
+ST_FUNC ElfW_Rel *lazy_rels_read(TCCState *s1, const LazyRels *list, const char *name, int *count);
+ST_FUNC int lazy_rels_count(const LazyRels *list);
+ST_FUNC void lazy_rels_free(LazyRels **list);
 ST_FUNC void *link_arena_alloc(TCCState *s1, unsigned long size);
 ST_FUNC int link_arena_owns(const TCCState *s1, const void *p);
 ST_FUNC char **tcc_name_list_read(TCCState *s1, const char *path, const char *option, int *count);

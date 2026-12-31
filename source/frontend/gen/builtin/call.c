@@ -3294,7 +3294,7 @@ static void unary_funcall_body(void)
       int saved_pack[PACK_STACK_SIZE + 1];
       pp_pack_enter(tcc_state, inline_fn->pack, saved_pack);
       OptSnap saved_snap;
-      opt_snap_enter(tcc_state, &inline_fn->opts, &saved_snap);
+      opt_snap_enter(tcc_state, inline_fn->opts, &saved_snap);
       const int saved_anchor = tcc_diag_anchor_enter(tcc_state, inline_fn->anchor); /* the callee speaks */
       replay_body_recovering(inline_ts, call_func_sym); /* begin_macro, block(0), end_macro */
       opt_snap_leave(tcc_state, &saved_snap);

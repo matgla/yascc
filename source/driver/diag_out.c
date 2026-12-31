@@ -289,7 +289,7 @@ static void diag_out_head(void)
   dout.started = 1;
   if (dout.format == DIAG_FMT_SARIF)
     fputs("{\"version\":\"2.1.0\",\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\","
-          "\"runs\":[{\"tool\":{\"driver\":{\"name\":\"tcc\",\"version\":\"" TCC_VERSION "\"}},"
+          "\"runs\":[{\"tool\":{\"driver\":{\"name\":\"yasc\",\"version\":\"" TCC_VERSION "\"}},"
           "\"columnKind\":\"unicodeCodePoints\",\"results\":[",
           stderr);
   else

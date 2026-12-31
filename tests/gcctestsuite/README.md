@@ -1,6 +1,6 @@
 # GCC Torture Test Suite
 
-This directory contains the GCC torture test suite integration for armv8m-tcc.
+This directory contains the GCC torture test suite integration for armv8m-yasc.
 
 ## Overview
 
@@ -60,7 +60,7 @@ make test-all              # Run GCC torture tests
 
 - Python 3.8+
 - pytest (`pip install pytest pytest-xdist`)
-- armv8m-tcc compiler (built)
+- armv8m-yasc compiler (built)
 - QEMU ARM (`qemu-system-arm`) - for execute tests
 - GCC torture tests (via submodule or manual download)
 

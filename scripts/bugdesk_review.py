@@ -32,7 +32,7 @@
         the same command as a user unit (bugdesk-review), log ~/.cache/tinycc-review/fsec/bugdesk-review.log
 
 One model on the card at a time (bugdesk_ai.Engine, claim bugdesk-review); the chat service waits while it runs.
-The compiler and its sources are the shared tree's (TCC_REVIEW_ROOT, default yasos.zig/libs/tinycc); the judge is
+The compiler and its sources are the shared tree's (TCC_REVIEW_ROOT, default yasos.zig/apps/yascc); the judge is
 this branch's review_pipeline.py (irexec verdict, --ir-dump)."""
 import glob, json, os, re, shutil, subprocess, sys, time
 

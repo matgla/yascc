@@ -71,8 +71,54 @@ static IRPhiNode *ssa_alloc_phi(int32_t orig_vreg, int32_t dest_vreg, int num_pr
   return phi;
 }
 
+/* For each VAR, the blocks something happens to it in, ascending.  A VAR is
+ * written in a block or two of hundreds: a bit per VAR and block was 0.76 MB in
+ * the largest function of a Zig kernel, at the peak of its compile. */
 typedef struct {
-  uint8_t *def_blocks;
+  int block, next; /* next: a node, -1 the last */
+} SSABlockNode;
+TCC_VECTOR_DEFINE(SSABlockNodes, SSABlockNode)
+
+typedef struct {
+  int *first, *last; /* [num_vars] nodes, -1 none */
+  SSABlockNodes nodes;
+} SSAVarBlocks;
+
+static void ssa_var_blocks_init(SSAVarBlocks *vb, int num_vars)
+{
+  vb->first = tcc_malloc(sizeof(int) * 2 * (num_vars > 0 ? num_vars : 1));
+  vb->last = vb->first + num_vars;
+  for (int i = 0; i < 2 * num_vars; i++)
+    vb->first[i] = -1;
+  SSABlockNodes_init(&vb->nodes);
+}
+
+static void ssa_var_blocks_free(SSAVarBlocks *vb)
+{
+  tcc_free(vb->first);
+  vb->first = vb->last = NULL;
+  SSABlockNodes_cleanup(&vb->nodes);
+}
+
+/* Blocks come in ascending order: the callers walk the instructions. */
+static void ssa_var_blocks_add(SSAVarBlocks *vb, int v, int block)
+{
+  const int last = vb->last[v], at = (int)vb->nodes.size;
+  if (last >= 0 && vb->nodes.data[last].block == block)
+    return;
+  SSABlockNode node = { block, -1 };
+  SSABlockNodes_push_back(&vb->nodes, node);
+  if (last >= 0)
+    vb->nodes.data[last].next = at;
+  else
+    vb->first[v] = at;
+  vb->last[v] = at;
+}
+
+#define SSA_FOR_VAR_BLOCKS(vb, v, k) for (int k = (vb)->first[v]; k >= 0; k = (vb)->nodes.data[k].next)
+
+typedef struct {
+  SSAVarBlocks *defs;      /* the blocks of the writes that take a fresh name */
   SSABitset *addrtaken;
   SSABitset *multi_block_def;
   SSABitset *global; /* upward-exposed somewhere: a read may observe a cross-block value */
@@ -91,7 +137,6 @@ typedef struct {
   int prom_const;       /* promote store-only VARs whose every def stores a constant */
   int *var_btype;
   const uint8_t *store_def_ok; /* per VAR: an INT32 slot STORE covers every read */
-  int block_bitset_bytes;
   int num_vars;
 } SSAVarInfo;
 
@@ -212,7 +257,6 @@ static int ssa_scan_var_defs(TCCIRState *ir, IRCFG *cfg, SSAVarInfo *info)
 {
   int n = ir->next_instruction_index;
   int num_vars = info->num_vars;
-  int bitset_bytes = info->block_bitset_bytes;
   dynamic_bitset(SSABitset) has_def = {0};
 
   if (SSABitset_init(&has_def, num_vars) != 0)
@@ -267,13 +311,10 @@ static int ssa_scan_var_defs(TCCIRState *ir, IRCFG *cfg, SSAVarInfo *info)
     int blk = cfg->instr_to_block[i];
     if (blk != 0)
       SSABitset_set(info->def_outside_entry, pos);
-    uint8_t *def_bits = &info->def_blocks[pos * bitset_bytes];
-    if (SSABitset_test(&has_def, pos)) {
-      if (!raw_bitset_test(def_bits, blk))
-        SSABitset_set(info->multi_block_def, pos);
-    }
+    ssa_var_blocks_add(info->defs, pos, blk);
+    if (info->defs->first[pos] != info->defs->last[pos])
+      SSABitset_set(info->multi_block_def, pos);
     SSABitset_set(&has_def, pos);
-    raw_bitset_set(def_bits, blk);
     if (q->op != TCCIR_OP_STORE)
       SSABitset_set(info->nonstore_def, pos);
     if (q->op != TCCIR_OP_STORE || !irop_is_plain_imm(tcc_ir_op_get_src1(ir, q)))
@@ -427,7 +468,7 @@ static void ssa_scan_dominating_defs(TCCIRState *ir, IRCFG *cfg, SSAVarInfo *inf
  *
  * The "global" bit is a whole-function verdict, so it still admits dead phis
  * for a var that is upward-exposed in one block yet dead at the join a phi
- * lands on.  ssa_compute_live_in below prunes those per block; this scan stays
+ * lands on.  ssa_var_live_in below prunes those per block; this scan stays
  * as the cheap early-out that skips phi placement for a var entirely.
  *
  * Def/read semantics mirror tcc_ir_ssa_rename exactly:
@@ -599,42 +640,29 @@ static void ssa_scan_var_global(TCCIRState *ir, IRCFG *cfg, SSAVarInfo *info,
  *  - USE is every operand the renamer resolves through the name stack, which
  *    includes a STORE dest that is *not* a covering slot def (the renamer
  *    rewrites such a store in place, so the incoming value is read);
- *  - KILL is exactly info->def_blocks, the writes that take a fresh name.  An
+ *  - KILL is exactly info->defs, the writes that take a fresh name.  An
  *    in-place write is therefore not a kill and keeps both the value and the
  *    phi alive.
  * Over-approximating USE or under-approximating KILL only places extra phis,
  * so both sets err towards the previous behaviour. */
-static void ssa_live_mark_use(uint8_t *ue_b, const uint8_t *kill_b, IROperand op,
-                              int num_vars, const int *live_idx)
+static void ssa_live_mark_use(SSAVarBlocks *exposed, const int *killed, IROperand op, int blk,
+                              int num_vars, const uint8_t *wanted)
 {
   int pos = ssa_global_var_pos(irop_get_vreg(op), num_vars);
-  if (pos < 0 || (pos = live_idx[pos]) < 0 || raw_bitset_test(kill_b, pos))
+  if (pos < 0 || !raw_bitset_test(wanted, pos) || killed[pos] == blk + 1)
     return;
-  raw_bitset_set(ue_b, pos);
+  ssa_var_blocks_add(exposed, pos, blk);
 }
 
-/* Returns an nb x var_bytes block-major bitmap of live-in vars, or NULL when
- * liveness is unavailable (callers then keep semi-pruned placement).  A var's
- * bit is LIVE_IDX[var]: only the vars phi placement asks about have one (-1
- * for the rest), and each var's liveness is its own, so leaving the others out
- * changes no bit. */
-static uint8_t *ssa_compute_live_in(TCCIRState *ir, IRCFG *cfg,
-                                    const SSAVarInfo *info, int var_bytes, const int *live_idx)
+/* The blocks that read each WANTED var before writing it.  With the blocks that
+ * write it (info->defs) they give where it is live (ssa_var_live_in), one var
+ * at a time: a bit per block for each var at once was two bitmaps of 0.17 MB. */
+static void ssa_scan_exposed(TCCIRState *ir, IRCFG *cfg, const SSAVarInfo *info,
+                             const uint8_t *wanted, SSAVarBlocks *exposed)
 {
   int nb = cfg->num_blocks;
   int num_vars = info->num_vars;
-
-  if (!cfg->instr_to_block || nb <= 0 || var_bytes <= 0)
-    return NULL;
-
-  size_t sz = (size_t)nb * var_bytes;
-  /* USE becomes live-in in place: the dataflow below only ever adds to a
-   * block's bits, so live-in starts as USE and never drops one.  A third
-   * bitmap beside the two held this pass's peak (0.21 MB each in the largest
-   * function of a Zig kernel compile). */
-  uint8_t *ue = tcc_mallocz(sz);
-  uint8_t *kill = tcc_mallocz(sz);
-  uint8_t *const live = ue;
+  int *killed = tcc_mallocz(sizeof(int) * (num_vars > 0 ? num_vars : 1)); /* block id + 1 */
 
   int n = ir->next_instruction_index;
   for (int i = 0; i < n; i++) {
@@ -644,15 +672,13 @@ static uint8_t *ssa_compute_live_in(TCCIRState *ir, IRCFG *cfg,
     int blk = cfg->instr_to_block[i];
     if (blk < 0 || blk >= nb)
       continue;
-    uint8_t *ue_b = &ue[(size_t)blk * var_bytes];
-    uint8_t *kill_b = &kill[(size_t)blk * var_bytes];
 
     if (irop_config[q->op].has_src1)
-      ssa_live_mark_use(ue_b, kill_b, tcc_ir_op_get_src1(ir, q), num_vars, live_idx);
+      ssa_live_mark_use(exposed, killed, tcc_ir_op_get_src1(ir, q), blk, num_vars, wanted);
     if (irop_config[q->op].has_src2)
-      ssa_live_mark_use(ue_b, kill_b, tcc_ir_op_get_src2(ir, q), num_vars, live_idx);
+      ssa_live_mark_use(exposed, killed, tcc_ir_op_get_src2(ir, q), blk, num_vars, wanted);
     if (q->op == TCCIR_OP_MLA)
-      ssa_live_mark_use(ue_b, kill_b, tcc_ir_op_get_accum(ir, q), num_vars, live_idx);
+      ssa_live_mark_use(exposed, killed, tcc_ir_op_get_accum(ir, q), blk, num_vars, wanted);
 
     if (!irop_config[q->op].has_dest)
       continue;
@@ -667,48 +693,38 @@ static uint8_t *ssa_compute_live_in(TCCIRState *ir, IRCFG *cfg,
     if (q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC ||
         (q->op == TCCIR_OP_STORE &&
          ssa_store_slot_def_pos(ir, q, info->store_def_ok, num_vars) < 0)) {
-      ssa_live_mark_use(ue_b, kill_b, d, num_vars, live_idx);
+      ssa_live_mark_use(exposed, killed, d, blk, num_vars, wanted);
       continue;
     }
     int pos = ssa_global_var_pos(irop_get_vreg(d), num_vars);
-    if (pos >= 0 && live_idx[pos] >= 0)
-      raw_bitset_set(kill_b, live_idx[pos]);
+    if (pos >= 0)
+      killed[pos] = blk + 1;
   }
+  tcc_free(killed);
+}
 
-
-  /* Backward dataflow: live_in(b) = ue(b) | (U live_in(succ) & ~kill(b)).
-   * Blocks are visited in reverse RPO so a loop settles in ~2 sweeps; when the
-   * RPO does not cover every block (unreachable code) fall back to reverse
-   * index order, which is program order here. */
-  const int *order = (cfg->rpo_order && cfg->rpo_count == nb) ? cfg->rpo_order : NULL;
-  int changed = 1;
-  while (changed) {
-    changed = 0;
-    for (int oi = nb - 1; oi >= 0; oi--) {
-      int b = order ? order[oi] : oi;
-      if (b < 0 || b >= nb)
+/* LIVE: the blocks var V is live into, those that read it first and, backwards
+ * from them, every block that does not write it.  IS_DEF: the blocks that do;
+ * STACK holds one int per block. */
+static void ssa_var_live_in(IRCFG *cfg, const SSAVarBlocks *exposed, int v,
+                            const SSABitset *is_def, SSABitset *live, int *stack)
+{
+  int sp = 0;
+  SSABitset_clear(live);
+  SSA_FOR_VAR_BLOCKS(exposed, v, k) {
+    SSABitset_set(live, exposed->nodes.data[k].block);
+    stack[sp++] = exposed->nodes.data[k].block;
+  }
+  while (sp > 0) {
+    IRBasicBlock *bb = &cfg->blocks[stack[--sp]];
+    for (int i = 0; i < bb->num_preds; i++) {
+      int p = bb->preds[i];
+      if (SSABitset_test(live, p) || SSABitset_test(is_def, p))
         continue;
-      IRBasicBlock *bb = &cfg->blocks[b];
-      uint8_t *live_b = &live[(size_t)b * var_bytes];
-      const uint8_t *kill_b = &kill[(size_t)b * var_bytes];
-      for (int si = 0; si < bb->num_succs; si++) {
-        int s = bb->succs[si];
-        if (s < 0 || s >= nb || s == b)
-          continue;
-        const uint8_t *live_s = &live[(size_t)s * var_bytes];
-        for (int k = 0; k < var_bytes; k++) {
-          uint8_t nv = (uint8_t)(live_b[k] | (live_s[k] & ~kill_b[k]));
-          if (nv != live_b[k]) {
-            live_b[k] = nv;
-            changed = 1;
-          }
-        }
-      }
+      SSABitset_set(live, p);
+      stack[sp++] = p;
     }
   }
-
-  tcc_free(kill);
-  return live;
 }
 
 /* Decide whether a local VAR should be promoted to SSA (and get phi nodes).
@@ -791,11 +807,9 @@ static int ssa_var_promotable(const SSAVarInfo *info, IRCFG *cfg, int nb, int v,
     return 1;
   /* Single-block-def: promote iff a phi would actually be placed, i.e. some
    * def-block has a non-empty dominance frontier. */
-  const uint8_t *def_bits = &info->def_blocks[v * info->block_bitset_bytes];
-  for (int b = 0; b < nb; b++) {
-    if (raw_bitset_test(def_bits, b) && cfg->blocks[b].num_df > 0)
+  SSA_FOR_VAR_BLOCKS(info->defs, v, k)
+    if (cfg->blocks[info->defs->nodes.data[k].block].num_df > 0)
       return 1;
-  }
   return 0;
 }
 
@@ -825,9 +839,7 @@ static uint8_t *ssa_build_promotable(const SSAVarInfo *info, IRCFG *cfg, int nb,
       TCC_DBG_BLOCK(ssa_prom_dbg)
       {
         extern const char *funcname;
-        int has_def = 0;
-        for (int b = 0; b < info->block_bitset_bytes && !has_def; b++)
-          has_def = info->def_blocks[v * info->block_bitset_bytes + b] != 0;
+        int has_def = info->defs->first[v] >= 0;
         fprintf(stderr, "[PROM] %s v=%d sra=%d defs=%d %s\n", funcname, v,
                 v >= info->sra_lo && v < info->sra_hi, has_def, ssa_refuse_reason(info, cfg, nb, v));
       }
@@ -845,22 +857,19 @@ static uint8_t *ssa_build_promotable(const SSAVarInfo *info, IRCFG *cfg, int nb,
 }
 
 static int ssa_place_phis_for_var(IRSSAState *ssa, TCCIRState *ir, IRCFG *cfg, int v, int var_btype,
-                                  uint8_t *def_bits, SSABitset *has_phi,
-                                  SSABitset *in_worklist, int *worklist,
-                                  int phi_counter,
-                                  const uint8_t *live_in, int var_bytes, int live_bit)
+                                  const SSAVarBlocks *defs, const SSAVarBlocks *exposed,
+                                  SSABitset *has_phi, SSABitset *in_worklist,
+                                  SSABitset *live_in, int *worklist, int phi_counter)
 {
-  int nb = cfg->num_blocks;
   int wl_count = 0;
   SSABitset_clear(has_phi);
   SSABitset_clear(in_worklist);
 
-  for (int b = 0; b < nb; b++) {
-    if (raw_bitset_test(def_bits, b)) {
-      worklist[wl_count++] = b;
-      SSABitset_set(in_worklist, b);
-    }
-  }
+  SSA_FOR_VAR_BLOCKS(defs, v, k)
+    SSABitset_set(in_worklist, defs->nodes.data[k].block);
+  ssa_var_live_in(cfg, exposed, v, in_worklist, live_in, worklist);
+  SSA_FOR_VAR_BLOCKS(defs, v, k)
+    worklist[wl_count++] = defs->nodes.data[k].block;
 
   int32_t orig_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, v);
 
@@ -875,7 +884,7 @@ static int ssa_place_phis_for_var(IRSSAState *ssa, TCCIRState *ir, IRCFG *cfg, i
        * either, so it must not seed further frontier expansion -- every use
        * reachable from it is preceded by a real def whose block is already on
        * the worklist. */
-      if (live_in && !raw_bitset_test(&live_in[(size_t)df * var_bytes], live_bit))
+      if (!SSABitset_test(live_in, df))
         continue;
       SSABitset_set(has_phi, df);
 
@@ -914,8 +923,6 @@ IRSSAState *tcc_ir_ssa_construct(TCCIRState *ir, IRCFG *cfg)
   if (ssa_has_unsupported_ops(ir))
     return NULL;
 
-  int bitset_bytes = (nb + 7) / 8;
-  scoped_vector(uint8_t) def_blocks_owner = {0};
   scoped_vector(int) var_btype_owner = {0};
   dynamic_bitset(SSABitset) addrtaken = {0};
   dynamic_bitset(SSABitset) multi_block_def = {0};
@@ -927,8 +934,7 @@ IRSSAState *tcc_ir_ssa_construct(TCCIRState *ir, IRCFG *cfg)
   dynamic_bitset(SSABitset) def_outside_entry = {0};
   dynamic_bitset(SSABitset) dom_def = {0};
 
-  if (vector_resize(&def_blocks_owner, (size_t)num_vars * bitset_bytes) != 0 ||
-      vector_resize(&var_btype_owner, num_vars) != 0 ||
+  if (vector_resize(&var_btype_owner, num_vars) != 0 ||
       SSABitset_init(&addrtaken, num_vars) != 0 ||
       SSABitset_init(&multi_block_def, num_vars) != 0 ||
       SSABitset_init(&global, num_vars) != 0 ||
@@ -940,8 +946,10 @@ IRSSAState *tcc_ir_ssa_construct(TCCIRState *ir, IRCFG *cfg)
       SSABitset_init(&dom_def, num_vars) != 0)
     return NULL;
 
+  SSAVarBlocks defs, exposed;
+  ssa_var_blocks_init(&defs, num_vars);
   SSAVarInfo info = {
-    .def_blocks = vector_data(&def_blocks_owner),
+    .defs = &defs,
     .addrtaken = &addrtaken,
     .multi_block_def = &multi_block_def,
     .global = &global,
@@ -958,12 +966,11 @@ IRSSAState *tcc_ir_ssa_construct(TCCIRState *ir, IRCFG *cfg)
     .prom_domdef = !tcc_ir_opt_pass_disabled("ssa_prom_domdef"),
     .prom_const = !tcc_ir_opt_pass_disabled("ssa_prom_const"),
     .var_btype = vector_data(&var_btype_owner),
-    .block_bitset_bytes = bitset_bytes,
     .num_vars = num_vars,
   };
   /* Read widths first: whether a slot STORE counts as a fresh definition is a
    * per-var property the def scan below needs, and the upward-exposure scan
-   * does not depend on def_blocks.  One byte per var, its widest read: a
+   * does not depend on defs.  One byte per var, its widest read: a
    * STORE at least that wide covers every read (the 0xFF non-scalar sentinel
    * fails every width). */
   uint8_t *var_max_read = tcc_mallocz(num_vars);
@@ -971,6 +978,7 @@ IRSSAState *tcc_ir_ssa_construct(TCCIRState *ir, IRCFG *cfg)
   info.store_def_ok = var_max_read;
 
   if (ssa_scan_var_defs(ir, cfg, &info) != 0) {
+    ssa_var_blocks_free(&defs);
     tcc_free(var_max_read);
     return NULL;
   }
@@ -980,6 +988,7 @@ IRSSAState *tcc_ir_ssa_construct(TCCIRState *ir, IRCFG *cfg)
   int promotable_count;
   uint8_t *is_promotable = ssa_build_promotable(&info, cfg, nb, &promotable_count);
   if (!is_promotable) {
+    ssa_var_blocks_free(&defs);
     tcc_free(var_max_read);
     return NULL;
   }
@@ -995,42 +1004,43 @@ IRSSAState *tcc_ir_ssa_construct(TCCIRState *ir, IRCFG *cfg)
 
   dynamic_bitset(SSABitset) has_phi = {0};
   dynamic_bitset(SSABitset) in_worklist = {0};
+  dynamic_bitset(SSABitset) live_in = {0};
   scoped_vector(int) worklist_owner = {0};
   if (SSABitset_init(&has_phi, nb) != 0 ||
       SSABitset_init(&in_worklist, nb) != 0 ||
+      SSABitset_init(&live_in, nb) != 0 ||
       vector_resize(&worklist_owner, nb) != 0) {
+    ssa_var_blocks_free(&defs);
     tcc_ir_ssa_free(ssa);
     return NULL;
   }
   int *worklist = vector_data(&worklist_owner);
   int phi_counter = 0;
-  /* Live-in only for the vars that get phis: promoted and live across a
-   * block boundary (the loop below). */
-  int *live_idx = tcc_malloc(sizeof(int) * (num_vars ? num_vars : 1)), nlive = 0;
+  /* Only the vars that get phis: promoted and live across a block boundary
+   * (the loop below). */
+  uint8_t *wanted = tcc_mallocz((num_vars + 7) / 8);
   for (int v = 0; v < num_vars; v++)
-    live_idx[v] = raw_bitset_test(is_promotable, v) && SSABitset_test(&global, v) ? nlive++ : -1;
-  int var_bytes = (nlive + 7) / 8;
-  uint8_t *live_in = ssa_compute_live_in(ir, cfg, &info, var_bytes, live_idx);
+    if (raw_bitset_test(is_promotable, v) && SSABitset_test(&global, v))
+      raw_bitset_set(wanted, v);
+  ssa_var_blocks_init(&exposed, num_vars);
+  ssa_scan_exposed(ir, cfg, &info, wanted, &exposed);
 
   for (int v = 0; v < num_vars; v++) {
     /* Place phis for every promoted var (is_promotable already excludes
      * addrtaken). For single-block-def vars this now also covers the ones kept
      * as VARs before — loop-carried / branch-merge-live values that need a phi.
      * In a single-block CFG the def-block has an empty DF, so this places none. */
-    if (!raw_bitset_test(is_promotable, v))
-      continue;
     /* Semi-pruned: a block-local var never carries a value across an edge —
      * every phi for it would be dead, so place none. */
-    if (!SSABitset_test(&global, v))
+    if (!raw_bitset_test(wanted, v))
       continue;
-    uint8_t *def_bits = &info.def_blocks[v * bitset_bytes];
-    phi_counter = ssa_place_phis_for_var(ssa, ir, cfg, v, info.var_btype[v], def_bits,
-                                         &has_phi, &in_worklist, worklist,
-                                         phi_counter, live_in, var_bytes, live_idx[v]);
+    phi_counter = ssa_place_phis_for_var(ssa, ir, cfg, v, info.var_btype[v], &defs, &exposed,
+                                         &has_phi, &in_worklist, &live_in, worklist, phi_counter);
   }
 
-  tcc_free(live_in);
-  tcc_free(live_idx);
+  ssa_var_blocks_free(&exposed);
+  ssa_var_blocks_free(&defs);
+  tcc_free(wanted);
 
   ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP,
                                           ir->next_temporary_variable + phi_counter);

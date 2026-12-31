@@ -18,9 +18,9 @@ import pytest
 from cross_includes import INCLUDE_FLAGS
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-tcc"
+TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 WARN_SRC = """\
 int f(void) { g(); return; }
@@ -74,7 +74,7 @@ def _sarif(tmp_path, src, *flags, name="t.c"):
     doc = json.loads(proc.stderr)
     assert doc["version"] == "2.1.0"
     assert len(doc["runs"]) == 1
-    assert doc["runs"][0]["tool"]["driver"]["name"] == "tcc"
+    assert doc["runs"][0]["tool"]["driver"]["name"] == "yasc"
     return proc, doc["runs"][0]["results"]
 
 

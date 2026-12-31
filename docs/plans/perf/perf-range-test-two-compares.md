@@ -8,7 +8,7 @@ A range test with constant bounds keeps both compares. gcc uses one subtraction 
 
 ## Reproducer
 
-[`repro/perf-range-test-two-compares.c`](repro/perf-range-test-two-compares.c), `armv8m-tcc -ccompat -O2 -c`:
+[`repro/perf-range-test-two-compares.c`](repro/perf-range-test-two-compares.c), `armv8m-yasc -ccompat -O2 -c`:
 
 ```c
 int f(int c) { return c >= 'a' && c <= 'z'; }

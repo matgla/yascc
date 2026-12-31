@@ -784,8 +784,7 @@ UT_TEST(test_ssa_global_deref_cse_and_bitfield_narrow_keep_ssa)
 {
   TCCIRState *ir = utb_new();
   utb_pools_init(ir);
-  ir->temporary_variables_live_intervals_size = 16;
-  ir->temporary_variables_live_intervals = tcc_mallocz(16 * sizeof(IRLiveInterval));
+  tcc_ir_temp_intervals_resize(ir, 16);
   ir->next_temporary_variable = 10;
   Sym gsym = {0};
   uint32_t sidx = tcc_ir_pool_add_symref(ir, &gsym, 0, 0);

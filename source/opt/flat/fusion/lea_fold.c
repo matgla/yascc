@@ -54,7 +54,7 @@ extern int gsym_cse_insert_before(TCCIRState *ir, int before_idx, IRQuadCompact 
  * STORE dest through the pointer (indistinguishable from a direct stack store).
  */
 
-/* Where each TEMP occurs (as dest, src1 or src2), for the pass's use scans.
+/* Where each TEMP occurs (as dest, src1, src2 or accumulator), for the pass's use scans.
  * The fold only ever takes vregs out of instructions -- it NOPs the LEA and
  * the ADD and replaces the consumer's operand with a StackLoc -- so a TEMP can
  * appear nowhere but the instructions listed here when the pass starts, and
@@ -80,11 +80,19 @@ static int lf_temp_pos(int32_t vr, int npos)
   return p;
 }
 
-/* The TEMP positions instruction `q` names, at most three. */
-static int lf_insn_temps(TCCIRState *ir, IRQuadCompact *q, int npos, int out[3])
+/* The vreg in the fourth operand, -1 for none: `p + i * j` as an MLA adds the
+ * address there.  A use the fold cannot rewrite, only count: uncounted, the
+ * address went and the MLA read a register nothing had set. */
+static int32_t lf_accum_vreg(TCCIRState *ir, IRQuadCompact *q)
+{
+  return tcc_ir_op_has_value_slot3(q->op) ? tcc_ir_op_accum_vreg(ir, q) : -1;
+}
+
+/* The TEMP positions instruction `q` names, at most four. */
+static int lf_insn_temps(TCCIRState *ir, IRQuadCompact *q, int npos, int out[4])
 {
   const IRRegistersConfig *cfg = &irop_config[q->op];
-  int32_t v[3] = {-1, -1, -1};
+  int32_t v[4] = {-1, -1, -1, lf_accum_vreg(ir, q)};
   int m = 0;
   if (cfg->has_src1)
     v[0] = tcc_ir_op_src1_vreg(ir, q);
@@ -92,7 +100,7 @@ static int lf_insn_temps(TCCIRState *ir, IRQuadCompact *q, int npos, int out[3])
     v[1] = tcc_ir_op_src2_vreg(ir, q);
   if (cfg->has_dest)
     v[2] = tcc_ir_op_dest_vreg(ir, q);
-  for (int k = 0; k < 3; k++)
+  for (int k = 0; k < 4; k++)
   {
     int p = lf_temp_pos(v[k], npos);
     if (p < 0)
@@ -115,10 +123,10 @@ static void lf_occ_build(TCCIRState *ir, int n, LfOcc *o)
     if (q->op == TCCIR_OP_NOP)
       continue;
     const IRRegistersConfig *cfg = &irop_config[q->op];
-    int32_t v[3] = {cfg->has_src1 ? tcc_ir_op_src1_vreg(ir, q) : -1,
+    int32_t v[4] = {cfg->has_src1 ? tcc_ir_op_src1_vreg(ir, q) : -1,
                     cfg->has_src2 ? tcc_ir_op_src2_vreg(ir, q) : -1,
-                    cfg->has_dest ? tcc_ir_op_dest_vreg(ir, q) : -1};
-    for (int k = 0; k < 3; k++)
+                    cfg->has_dest ? tcc_ir_op_dest_vreg(ir, q) : -1, lf_accum_vreg(ir, q)};
+    for (int k = 0; k < 4; k++)
       if (v[k] >= 0 && TCCIR_DECODE_VREG_TYPE(v[k]) == TCCIR_VREG_TYPE_TEMP &&
           TCCIR_DECODE_VREG_POSITION(v[k]) >= npos)
         npos = TCCIR_DECODE_VREG_POSITION(v[k]) + 1;
@@ -126,7 +134,7 @@ static void lf_occ_build(TCCIRState *ir, int n, LfOcc *o)
   o->npos = npos;
   o->start = tcc_mallocz(sizeof(int) * (npos + 1));
   o->jumps = tcc_malloc(sizeof(int) * (n + 1));
-  int t[3];
+  int t[4];
   o->jumps[0] = 0;
   for (int i = 0; i < n; i++)
   {
@@ -296,6 +304,7 @@ int tcc_ir_opt_lea_fold(TCCIRState *ir)
         if (uq->op == TCCIR_OP_NOP)
           continue;
         const IRRegistersConfig *cfg = &irop_config[uq->op];
+        total_uses += lf_accum_vreg(ir, uq) == lea_vr;
         if (cfg->has_src1)
         {
           if (tcc_ir_op_src1_has_vreg(ir, uq) && tcc_ir_op_src1_vreg(ir, uq) == lea_vr)
@@ -413,6 +422,7 @@ int tcc_ir_opt_lea_fold(TCCIRState *ir)
             if (uq2->op == TCCIR_OP_NOP)
               continue;
             const IRRegistersConfig *cfg2 = &irop_config[uq2->op];
+            add_uses_real += lf_accum_vreg(ir, uq2) == add_vr;
             if (cfg2->has_src1)
             {
               if (tcc_ir_op_src1_has_vreg(ir, uq2) && tcc_ir_op_src1_vreg(ir, uq2) == add_vr)

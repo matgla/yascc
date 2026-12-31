@@ -4,7 +4,7 @@
 
 ## Goal
 
-`make aarch64-tcc` builds a compiler with Linux aarch64 predefines, glibc
+`make aarch64-yasc` builds a compiler with Linux aarch64 predefines, glibc
 headers from a sysroot and a backend whose every code-generation hook aborts
 with its name.  Measured over `tests/ir_tests`: how far each file gets.  The
 x86_64 spike ([step 1 there](../x86_64_target.md#1-spike-lp64-frontend--ir-no-backend))
@@ -51,11 +51,11 @@ found the LP64 list; this one should find only what is new: unsigned plain
       debootstrap), path in `AARCH64_SYSROOT`; document in `docs/native_build.md`.
 - [ ] `arm64-defs.h`, `arm64.c`, `arm64-stubs.c`, `arm64-neutral.c`,
       `source/backend/arch/arm64/Makefile`.
-- [ ] Makefile: `aarch64-tcc` target (`UNITY=no` first), `make aarch64-tcc
+- [ ] Makefile: `aarch64-yasc` target (`UNITY=no` first), `make aarch64-yasc
       AR=ar UNITY=no` builds on the dev box.
-- [ ] Predefines from the target header; diff `aarch64-tcc -dM -E - </dev/null`
+- [ ] Predefines from the target header; diff `aarch64-yasc -dM -E - </dev/null`
       against the Pi's `gcc -dM -E`, list every difference as kept or fixed.
-- [ ] `aarch64-tcc -fsyntax-only` over `tests/ir_tests/*.c`: count, then sort
+- [ ] `aarch64-yasc -fsyntax-only` over `tests/ir_tests/*.c`: count, then sort
       the failures (asm, `long double`, `char` signedness, varargs, other).
 - [ ] `-c -O0` and `-c -O2`: which stub each file reaches first (a histogram,
       as the x86_64 table).
@@ -65,5 +65,5 @@ found the LP64 list; this one should find only what is new: unsigned plain
 
 ## Done when
 
-`aarch64-tcc` builds both ways, the three measurements are recorded here, the
+`aarch64-yasc` builds both ways, the three measurements are recorded here, the
 two existing corpora are identical.

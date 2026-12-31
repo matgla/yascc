@@ -438,6 +438,9 @@ ST_FUNC int tccgen_compile(TCCState *s1)
   regpair_adapt_pending_aliases();
   gfunc_regpair_emit_adapters(s1);
   /* What the optimizer left unreferenced goes too. */
+  /* Nothing is parsed or declared from here on. */
+  decl_place_free();
+  inline_fn_index_free(s1);
   gc_unreferenced_statics(s1);
   resolve_pending_aliases();
   yasc_errors_emit(s1); /* the error names this file used */
@@ -606,8 +609,6 @@ ST_FUNC void tccgen_finish(TCCState *s1)
   free_defines(NULL);
   sym_pointer_nodes_free();
   sym_short_pools_free();
-  /* the spill file of saved bodies */
-  tok_str_spill_close();
   /* free sym_pools */
   dynarray_reset(&sym_pools, &nb_sym_pools);
   sym_heads_free();

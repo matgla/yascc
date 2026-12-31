@@ -54,7 +54,7 @@ static inline void utb_free(TCCIRState *ir)
     return;
   tcc_free(ir->compact_instructions);
   tcc_free(ir->iroperand_pool);
-  tcc_free(ir->temporary_variables_live_intervals);
+  tcc_ir_temp_intervals_resize(ir, 0);
   tcc_free(ir->variables_live_intervals);
   tcc_free(ir->parameters_live_intervals);
   tcc_free(ir->pool_i64);

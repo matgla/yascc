@@ -2,7 +2,7 @@
  * backend emits them (kernel.c 100738 / 100981; type names shortened).  Report:
  * ../kernel-componentiterator-marshalling-blocks-inlining.md
  *
- *   armv8m-tcc -O2 -fno-pic -ffunction-sections -mfloat-abi=hard -mfpu=fpv5-sp-d16 \
+ *   armv8m-yasc -O2 -fno-pic -ffunction-sections -mfloat-abi=hard -mfpu=fpv5-sp-d16 \
  *     -c kernel-componentiterator-inline-2026-10-12.c -o /tmp/ci.o
  *   TCC_INL_DBG=1 ... (same command) 2>&1 | grep -v INLSITE
  *

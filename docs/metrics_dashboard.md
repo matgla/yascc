@@ -65,7 +65,7 @@ register. Two things to check:
 `ci.yml` builds the cross compiler exactly once, in a dedicated `build` job
 on a regular GitHub-hosted runner (`runs-on: ubuntu-latest`, same container
 image `build-and-test` uses) — compiling on the Pi is much slower than a
-cloud runner. `build` uploads `armv8m-tcc`/`armv8m-libtcc1.a` as a GitHub
+cloud runner. `build` uploads `armv8m-yasc`/`armv8m-libtcc1.a` as a GitHub
 Actions artifact; `build-and-measure` (`needs: build`) downloads it to
 measure code size/compile time (no board needed) and uploads a scratch
 metrics db of its own; `rp2350-perf` (`needs: build-and-measure`) downloads
@@ -77,7 +77,7 @@ separate detail db via `--detail-db` (see "What CI does" below).
 `build-and-test` (the actual test suite) does **not** consume the `build`
 artifact — `make test` depends on `cross`, which reaches through object
 files and checksum/fp-libs/PCH stamp files, not just the final binary, so a
-pre-built `armv8m-tcc` wouldn't save it a recompile; it stays fully
+pre-built `armv8m-yasc` wouldn't save it a recompile; it stays fully
 self-contained and runs in parallel with `build`.
 
 A self-hosted runner executes one job at a time, so `rp2350-perf` still
@@ -111,7 +111,7 @@ trigger or require maintainer approval for external-contributor workflow runs
 On every push and PR to `mob`, `ci.yml` runs four jobs (no schedule/cron, no
 fuzz sweep in any of them):
 
-1. `build` (cloud runner) builds `armv8m-tcc`/`armv8m-libtcc1.a` once and
+1. `build` (cloud runner) builds `armv8m-yasc`/`armv8m-libtcc1.a` once and
    uploads them as an artifact.
 2. `build-and-test` (cloud runner, runs in parallel with `build` -- does
    its own independent build, see the "Runner" section above for why it
@@ -196,7 +196,7 @@ reporting **both** improvements and regressions:
 python3 metrics/compare_worktree.py --url http://<pi>:8008
 ```
 
-That does four things: builds `armv8m-tcc` from the working tree (`make cross`,
+That does four things: builds `armv8m-yasc` from the working tree (`make cross`,
 skip with `--no-build`), measures it into a throwaway scratch `metrics.db` under
 a synthetic `worktree` identity (reusing `record.py` verbatim), fetches the
 server's baseline `metrics.db` over HTTP (see the `/metrics.db` route below),

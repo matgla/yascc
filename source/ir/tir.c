@@ -727,7 +727,7 @@ static void tir_emit_struct(TirWriter *w, int i)
     fprintf(w->out, "};\n");
   if (pack)
     fprintf(w->out, "#pragma pack()\n");
-  /* s->c is a tcc_size_t: long long on a 64-bit target (x86_64-tcc) */
+  /* s->c is a tcc_size_t: long long on a 64-bit target (x86_64-yasc) */
   fprintf(w->out, "_Static_assert(sizeof(%s) == %lld, \"tir: %s has another layout\");\n", (char *)tb.data,
           (long long)s->c, (char *)tb.data);
   cstr_free(&tb);
@@ -825,17 +825,18 @@ static const char *tir_ir_name(int k)
   return NULL;
 }
 
-static void tir_write_ivs(TirWriter *w, IRLiveInterval *ivs, int n, int type)
+static void tir_write_ivs(TirWriter *w, int n, int type)
 {
   IRLiveInterval d;
   tcc_ir_vreg_interval_default(&d);
   char nb[32];
   for (int i = 0; i < n; i++)
   {
+    IRLiveInterval *iv = tcc_ir_vreg_live_interval(w->ir, TCCIR_ENCODE_VREG(type, i));
     int first = 1;
     for (int k = 0; tir_iv_name(k); k++)
     {
-      int v = tir_iv_get(&ivs[i], k);
+      int v = tir_iv_get(iv, k);
       if (v == tir_iv_get(&d, k))
         continue;
       if (first)
@@ -1230,9 +1231,9 @@ void tcc_ir_tir_save(TCCIRState *ir, Sym *sym)
     if (!first)
       fprintf(o, ";\n");
   }
-  tir_write_ivs(&w, ir->parameters_live_intervals, ir->next_parameter, TCCIR_VREG_TYPE_PARAM);
-  tir_write_ivs(&w, ir->variables_live_intervals, ir->next_local_variable, TCCIR_VREG_TYPE_VAR);
-  tir_write_ivs(&w, ir->temporary_variables_live_intervals, ir->next_temporary_variable, TCCIR_VREG_TYPE_TEMP);
+  tir_write_ivs(&w, ir->next_parameter, TCCIR_VREG_TYPE_PARAM);
+  tir_write_ivs(&w, ir->next_local_variable, TCCIR_VREG_TYPE_VAR);
+  tir_write_ivs(&w, ir->next_temporary_variable, TCCIR_VREG_TYPE_TEMP);
   for (int i = 0; i < ir->parameters_count && ir->param_forms; i++)
   {
     IRParamForm *pf = &ir->param_forms[i];
@@ -1792,7 +1793,7 @@ static void tir_read_directive(TirReader *r)
     for (int i = 0; i < ir->next_local_variable; i++)
       tcc_ir_vreg_interval_default(&ir->variables_live_intervals[i]);
     for (int i = 0; i < ir->next_temporary_variable; i++)
-      tcc_ir_vreg_interval_default(&ir->temporary_variables_live_intervals[i]);
+      tcc_ir_vreg_interval_default(tcc_ir_temp_interval(ir, i));
     for (int i = 0; i < ir->parameters_count && ir->param_forms; i++)
       memset(&ir->param_forms[i], 0, sizeof ir->param_forms[i]);
     ir->frame_pad_count = ir->frame_pad_bits_len = 0;

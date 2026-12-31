@@ -10,7 +10,7 @@ instructions in vi's own code are such `uxtb` (24.8 M in `completion_add_row`).
 
 ## Reproducer
 
-[`repro/perf-uxtb-after-ldrb-inlined-char-param.c`](repro/perf-uxtb-after-ldrb-inlined-char-param.c), `armv8m-tcc -ccompat -O2 -c`:
+[`repro/perf-uxtb-after-ldrb-inlined-char-param.c`](repro/perf-uxtb-after-ldrb-inlined-char-param.c), `armv8m-yasc -ccompat -O2 -c`:
 
 ```c
 static inline _Bool digit(char c) { return c >= '0' && c <= '9'; }

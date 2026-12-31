@@ -44,7 +44,7 @@ def compile_code(filepath):
         os.makedirs(output_dir, exist_ok=True)
         assert compiler is not None, "TEST_CC environment variable must be set to the ARM compiler path."
         cmd = [compiler, filepath, "-g", "-march=armv8-m.main+dsp", "-mfpu=fpv5-d16", "-nodefaultlibs", "-Wl,--oformat=elf32-littlearm", "-o", output_file]
-        if "gcc" in os.path.basename(compiler) and "tcc" not in os.path.basename(compiler):
+        if "gcc" in os.path.basename(compiler) and "yasc" not in os.path.basename(compiler):
             cmd.append("-nostartfiles")
         result = subprocess.run(
             cmd,

@@ -1,10 +1,10 @@
 #!/bin/sh
-# build_sanitized_cross.sh -- build an instrumented armv8m-tcc OUT OF TREE.
+# build_sanitized_cross.sh -- build an instrumented armv8m-yasc OUT OF TREE.
 #
 #   scripts/build_sanitized_cross.sh DEST [VARIANT]
 #
 # Copies the compiler sources (not tests/, not build products) into DEST and
-# builds DEST/armv8m-tcc there, so the tree's own armv8m-tcc -- and everyone
+# builds DEST/armv8m-yasc there, so the tree's own armv8m-yasc -- and everyone
 # running tests against it -- never sees reconfigured flags or stale,
 # differently-instrumented objects.  Run it again to refresh DEST after a
 # source change (rsync keeps it incremental).
@@ -16,7 +16,7 @@
 #   valgrind  no sanitizer, -O2 -g          (the normal build, with symbols)
 #
 # The resulting compiler is used with -B<tree> so it finds the tree's include/
-# (scripts/asan_sweep.py --compiler DEST/armv8m-tcc does that).
+# (scripts/asan_sweep.py --compiler DEST/armv8m-yasc does that).
 set -eu
 
 [ $# -ge 1 ] || { sed -n '2,20p' "$0"; exit 2; }
@@ -40,7 +40,7 @@ mkdir -p "$DEST"
 rsync -a --delete \
   --exclude=/.git --exclude=/tests/ --exclude=/.venv/ \
   --exclude=/armv8m-source/ --exclude='/armv8m-*.o' --exclude='/armv8m-*.a' \
-  --exclude=/armv8m-tcc --exclude=/lib/fp/build/ --exclude='*.o' \
+  --exclude=/armv8m-yasc --exclude=/lib/fp/build/ --exclude='*.o' \
   --exclude=/config.mak --exclude=/config.h --exclude=/config.texi \
   --exclude='/build-*.stamp' \
   "$TOP/" "$DEST/"
@@ -56,6 +56,6 @@ if [ ! -f config.mak ] || [ "$(cat .sanitize-variant 2>/dev/null)" != "$want" ];
   echo "$want" > .sanitize-variant
   rm -rf armv8m-source armv8m-*.o
 fi
-rm -f armv8m-tcc
-make -j"$JOBS" armv8m-tcc >build.log 2>&1 || { tail -30 build.log >&2; exit 1; }
-echo "$DEST/armv8m-tcc ($VARIANT)"
+rm -f armv8m-yasc
+make -j"$JOBS" armv8m-yasc >build.log 2>&1 || { tail -30 build.log >&2; exit 1; }
+echo "$DEST/armv8m-yasc ($VARIANT)"

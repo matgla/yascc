@@ -21,10 +21,10 @@ import pytest
 
 from cross_includes import INCLUDE_FLAGS, ROOT
 
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 GCC = shutil.which("gcc")
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 ALLOC = "module lib.alloc export public {\n  char *?owned lib_alloc(int n);\n  void lib_free(drop char *?owned p);\n}\n\n"
 TMP = "module lib.tmp export public {\n  int lib_tmp(int x);\n}\n\nint lib_tmp(int x) { return x + 1; }\n"

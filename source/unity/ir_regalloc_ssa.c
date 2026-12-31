@@ -21,5 +21,6 @@
 #undef RA_CO_NOTE_USE
 #undef RA_DEADCOPY_IDX
 #undef RA_DEADCOPY_MARK
+#undef RA_LIVE_OUT_FOR_EACH
 #undef UF_FIND
 #undef VIDX

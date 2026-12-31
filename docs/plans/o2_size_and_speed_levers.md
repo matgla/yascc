@@ -36,7 +36,7 @@ python3 metrics/compare_worktree.py
 Single-idiom probes were compiled both ways and disassembled:
 
 ```bash
-./armv8m-tcc -O2 -c probe.c -o t.o
+./armv8m-yasc -O2 -c probe.c -o t.o
 arm-none-eabi-gcc -O2 -mcpu=cortex-m33 -mthumb -w -c probe.c -o g.o
 arm-none-eabi-objdump -d t.o g.o
 ```
@@ -1466,7 +1466,7 @@ different register allocation; the improvements include `pr92904::main` −923 a
 `scripts/diff_olevels.py --seeds 0-2000 --require-qemu` reports only the four
 divergences (seeds 945, 1356, 1759, 1795) that are **pre-existing at
 `bc0e02ce`**, confirmed by re-running the same seeds with every change stashed.
-Do not rebuild `armv8m-tcc` while a sweep is running — it makes the sweep
+Do not rebuild `armv8m-yasc` while a sweep is running — it makes the sweep
 report spurious `Permission denied` divergences.
 
 ### Graph-coalescer coverage: latch + loop-entry phi copies — landed

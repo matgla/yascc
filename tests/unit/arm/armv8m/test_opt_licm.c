@@ -239,9 +239,7 @@ UT_TEST(test_detect_loops_filters_switch_break_subset)
 static TCCIRState *utb_budget_new(void)
 {
   TCCIRState *ir = utb_loop_new();
-  ir->temporary_variables_live_intervals_size = 64;
-  ir->temporary_variables_live_intervals =
-      (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 64);
+  tcc_ir_temp_intervals_resize(ir, 64);
   return ir;
 }
 

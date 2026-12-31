@@ -86,7 +86,7 @@ def main():
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--store", metavar="FILE")
     g.add_argument("--check", metavar="FILE")
-    ap.add_argument("--compiler", default=str(TOP / "armv8m-tcc"))
+    ap.add_argument("--compiler", default=str(TOP / "armv8m-yasc"))
     ap.add_argument("--levels", default=",".join(LEVELS))
     ap.add_argument("-j", type=int, default=os.cpu_count())
     a = ap.parse_args()

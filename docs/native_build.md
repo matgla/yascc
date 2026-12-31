@@ -4,12 +4,12 @@ On the target, in a copy of this repository:
 
 ```sh
 ./configure            # add --enable-O0 for a faster build of a bigger compiler
-make                   # armv8m-tcc, armv8m-libtcc1.a, lib/fp/*
-./armv8m-tcc -v
+make                   # armv8m-yasc, armv8m-libtcc1.a, lib/fp/*
+./armv8m-yasc -v
 ```
 
 `configure` sees `uname` = YasOS and fills in everything else: tcc as the compiler
-and archiver, the rootfs paths, the target flags. `tcc -dumpdefaults` tells it which
+and archiver, the rootfs paths, the target flags. `yasc -dumpdefaults` tells it which
 FPU and FP runtime the new compiler should default to, so it matches the board the
 running compiler was built for.
 

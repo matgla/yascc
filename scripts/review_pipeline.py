@@ -40,11 +40,11 @@ import urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import review_list  # noqa: E402
 
-# TCC_REVIEW_ROOT: the tree whose armv8m-tcc and tests/ir_tests the judge uses (a worktree of this script without a build)
+# TCC_REVIEW_ROOT: the tree whose armv8m-yasc and tests/ir_tests the judge uses (a worktree of this script without a build)
 ROOT = pathlib.Path(os.environ["TCC_REVIEW_ROOT"]).resolve() if os.environ.get("TCC_REVIEW_ROOT") else review_list.ROOT
 WORK = pathlib.Path(CFG.CACHE)
 PAUSE = WORK / "PAUSE"
-TCC = ROOT / "armv8m-tcc"
+TCC = ROOT / "armv8m-yasc"
 JOBS = 4
 LEVELS = ("1", "2", "s")
 
@@ -272,7 +272,7 @@ def module_dir(cc=None, fabi=""):
         if not (d / ".ok").exists():
             shutil.rmtree(d, ignore_errors=True); d.mkdir(parents=True)
             base = [str(cc), "-mcpu=cortex-m33", "-mthumb", *(HARD if fabi else ["-mfloat-abi=soft"]), "-nostdlib",
-                    "-nostdinc", "-Ilibs", "-Iinclude", "-I../../source/sys/include", "-I../tinycc/include",
+                    "-nostdinc", "-Ilibs", "-Iinclude", "-I../../source/sys/include", "-I../../apps/yascc/include",
                     "-D__YL_LIBC_SOURCE", "-U_FORTIFY_SOURCE", "-fmodule-dir=%s" % d, "-fsyntax-only"]
             left = srcs
             while left:   # an import builds what it needs; a pass more for any order it could not
@@ -305,9 +305,9 @@ def tcc_run(src, job, level, env=None, opts=None):
     return (rc, out.replace("\r", "")), err
 
 
-# ---- x86_64 mode (USER 2026-12-08: a review of the x86_64 backend could not be judged, the judge ran armv8m-tcc only) ----
-# source/backend/arch/x86_64/ is judged with x86_64-tcc on the host: the instrumented build in WORK/cov-x86 both compiles
-# the program and counts the lines, so what is judged is what is measured (the tree's x86_64-tcc can be days older)
+# ---- x86_64 mode (USER 2026-12-08: a review of the x86_64 backend could not be judged, the judge ran armv8m-yasc only) ----
+# source/backend/arch/x86_64/ is judged with x86_64-yasc on the host: the instrumented build in WORK/cov-x86 both compiles
+# the program and counts the lines, so what is judged is what is measured (the tree's x86_64-yasc can be days older)
 X86_DIR = "source/backend/arch/x86_64/"
 # -Og: at -O0 gcc keeps calls of ARM-only functions in dead branches (docs/bugs/x86-64-build-at-o0-references-arm-only-
 # lbuild.md); -Og's maybe-uninitialized breaks -Werror (lifetime-c-maybe-uninitialized-addr-at-og.md); -Wno-error=format
@@ -316,7 +316,7 @@ X86_CFLAGS = "-Wno-error=format -Wno-error=maybe-uninitialized -Og"
 
 
 def x86_target(target):
-    """judged on x86_64-tcc: the x86_64 backend, or a function of a shared file that only the x86_64 compiler runs
+    """judged on x86_64-yasc: the x86_64 backend, or a function of a shared file that only the x86_64 compiler runs
     (review_reach: e.g. tcc_ir_opt_x86_sum_idiom, #ifdef TCC_TARGET_X86_64)"""
     ts = [] if not target else [target] if isinstance(target[0], str) else list(target)
     if not ts: return False
@@ -325,9 +325,9 @@ def x86_target(target):
 
 
 def coverage_compiler_x86():
-    """x86_64-tcc with line counters in WORK/cov-x86, rebuilt when a source of the tree is newer: no x86_64-tcc of the
-    tree is kept up to date to compare with (the ARM coverage compiler follows armv8m-tcc).  Checked once a process."""
-    tcc, stamp = WORK / "cov-x86" / "x86_64-tcc", WORK / "cov-x86" / ".instrumented-all"
+    """x86_64-yasc with line counters in WORK/cov-x86, rebuilt when a source of the tree is newer: no x86_64-yasc of the
+    tree is kept up to date to compare with (the ARM coverage compiler follows armv8m-yasc).  Checked once a process."""
+    tcc, stamp = WORK / "cov-x86" / "x86_64-yasc", WORK / "cov-x86" / ".instrumented-all"
     if _X86_CHECKED:
         return tcc
     import importlib.util
@@ -353,7 +353,7 @@ _X86_CHECKED = []
 
 
 def tcc_run_x86(src, job, level, env=None, opts=None):
-    """tcc_run for x86_64: build with the instrumented x86_64-tcc (its counters go to JOB), run on the host.  -ccompat
+    """tcc_run for x86_64: build with the instrumented x86_64-yasc (its counters go to JOB), run on the host.  -ccompat
     as the ARM build has it: without it tcc takes the file as yasc (C23, strict lifetimes; 2026-12-08)"""
     tcc, exe, g = coverage_compiler_x86(), job / ("x86-O" + level), job / "gx"
     g.mkdir(parents=True, exist_ok=True)
@@ -446,7 +446,7 @@ def diag_flags(text):
 
 
 def arm_cc(cc=None, fabi=None):
-    """armv8m-tcc as the judge's direct compiles call it (-c, no make): the target flags, and for the coverage
+    """armv8m-yasc as the judge's direct compiles call it (-c, no make): the target flags, and for the coverage
     compiler its own headers and the tests' libc headers"""
     cmd = [cc or TCC, "-mcpu=cortex-m33", "-mthumb"] + (HARD if fabi else ["-mfloat-abi=soft"])
     if cc:
@@ -607,7 +607,7 @@ def judge_tir_roundtrip(src, job, text, o):
 
 def judge(src, job, x86=False):
     """(verdict, detail).  hit, same, o0 (tcc -O0 differs from the hosts), unclean, rejected, error.
-    x86: the program is compiled by x86_64-tcc and run on the host (x86_64 mode) instead of armv8m-tcc under QEMU."""
+    x86: the program is compiled by x86_64-yasc and run on the host (x86_64 mode) instead of armv8m-yasc under QEMU."""
     job.mkdir(parents=True, exist_ok=True)
     text = src.read_text()
     src = pathlib.Path(shutil.copy(src, job))  # the sandbox has a /tmp of its own
@@ -617,17 +617,17 @@ def judge(src, job, x86=False):
     o = program_opts(text)
     if isinstance(o, str): return "rejected", o
     if x86 and (o["fabi"] or o["mode"]):
-        return "rejected", "float-abi and judge: format|tir are ARM modes; this pack is judged on x86_64-tcc"
+        return "rejected", "float-abi and judge: format|tir are ARM modes; this pack is judged on x86_64-yasc"
     if o["mode"] == "format": return judge_format(src, job, text, o)
     if o["mode"] == "tir": return judge_tir_roundtrip(src, job, text, o)
     run = lambda s, j, l: (tcc_run_x86 if x86 else tcc_run)(s, j, l, opts=o)
     d = diag_flags(text)
     if d:
         if d[1]: return "rejected", "diag: only -W and -f flags: %s" % " ".join(d[1])
-        if x86 and yasc_program(src, text): return "rejected", "yasc programs are judged on armv8m-tcc only"
+        if x86 and yasc_program(src, text): return "rejected", "yasc programs are judged on armv8m-yasc only"
         return judge_diag(src, job, text, d[0], x86, o["fabi"] or "")
     if yasc_program(src, text):
-        if x86: return "rejected", "yasc programs are judged on armv8m-tcc only"
+        if x86: return "rejected", "yasc programs are judged on armv8m-yasc only"
         return judge_yasc(src, job, text)
     # a printf whose format does not match its argument is UB that depends on the ABI: on ARM a 64-bit vararg takes an
     # aligned register pair, so %llu given a u32 prints garbage under tcc and not on x86_64, a false o0 (2026-12-06,
@@ -838,7 +838,7 @@ def coverage_compiler():
     import importlib.util   # ROOT's coverage_opt.py, the tree measured (this checkout's may be older)
     spec = importlib.util.spec_from_file_location("coverage_opt", ROOT / "scripts" / "coverage_opt.py")
     coverage_opt = importlib.util.module_from_spec(spec); spec.loader.exec_module(coverage_opt)
-    tcc = WORK / "cov" / "armv8m-tcc"
+    tcc = WORK / "cov" / "armv8m-yasc"
     # 2026-12-06: the whole compiler, not only opt/ir/backend: a frontend pack (decl) measured nothing and was called
     # incomplete.  The stamp says the copy was built so; an older one is rebuilt
     stamp = WORK / "cov" / ".instrumented-all"
@@ -914,26 +914,26 @@ def lines_run_many(src, targets, job):
     if o["mode"] == "format":   # as judge_format: tcc -format on the program and on what it wrote
         styles = FORMAT_STYLE.findall(text)
         if styles: (job / ".tcc-format").write_text("".join(s + "\n" for s in styles))
-        rc, out, _ = tcc_format(src, job, cov / "armv8m-tcc", genv)
+        rc, out, _ = tcc_format(src, job, cov / "armv8m-yasc", genv)
         if rc == 0:
             (job / ("fmt1" + src.suffix)).write_text(out)
-            tcc_format(job / ("fmt1" + src.suffix), job, cov / "armv8m-tcc", genv)
+            tcc_format(job / ("fmt1" + src.suffix), job, cov / "armv8m-yasc", genv)
     elif o["mode"] == "tir":    # as judge_tir_roundtrip: the writer and the loader at every level
         for level in ("0",) + LEVELS:
-            tir_roundtrip_level(src, job, level, o, cov / "armv8m-tcc", genv)
+            tir_roundtrip_level(src, job, level, o, cov / "armv8m-yasc", genv)
     # 2026-12-10: -O0 too: the judge runs it (the program against the hosts), and -O0-only code was "unreachable"
     for level in () if o["mode"] else ("0",) + LEVELS:
         if d:   # diagnostics mode: compiled as judge_diag does, with its flags and no -w
-            diag_compile(src, job, level, d[0], x86, coverage_compiler_x86() if x86 else cov / "armv8m-tcc", genv,
+            diag_compile(src, job, level, d[0], x86, coverage_compiler_x86() if x86 else cov / "armv8m-yasc", genv,
                          "" if x86 else o["fabi"] or "")
             continue
         if x86:   # compiled and linked as tcc_run_x86 does
             sandbox([coverage_compiler_x86(), "-ccompat", "-B%s" % ROOT, "-w", "-O" + level, *o["flags"], src, "-o", job / "x",
                      "-lm"], job, 60, genv)
             continue
-        ensure_hard_libs(cov / "armv8m-tcc", o["fabi"] or "")
-        sandbox([RUN_PY, "-c", COV_BUILD, src, job / ("b" + level), level, cov / "armv8m-tcc",
-                 " ".join(o["flags"] + mod_flags(src, job, cov / "armv8m-tcc", o["fabi"] or "")),
+        ensure_hard_libs(cov / "armv8m-yasc", o["fabi"] or "")
+        sandbox([RUN_PY, "-c", COV_BUILD, src, job / ("b" + level), level, cov / "armv8m-yasc",
+                 " ".join(o["flags"] + mod_flags(src, job, cov / "armv8m-yasc", o["fabi"] or "")),
                  o["fabi"] or ""], job, 120, genv)
 
     # OPT_GEN_SSA(gen, OP) / OPT_GEN_FLAT(gen, OP) put the body in opt_dsl_body_gen / opt_dsl_body_gen_flat: the macro's
@@ -1114,7 +1114,7 @@ def cmd_run(db, args):
         sys.exit("a manager is running")
     stale = stale_compiler()
     if stale:
-        sys.exit("armv8m-tcc is older than %s: build first" % ", ".join(stale[:3]))
+        sys.exit("armv8m-yasc is older than %s: build first" % ", ".join(stale[:3]))
     coverage_compiler()
     db.execute("UPDATE task SET state='todo' WHERE state='running'")  # left by a manager that died
     db.commit()

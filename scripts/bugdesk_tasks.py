@@ -101,7 +101,7 @@ def spec(name):
 
 
 # No "\n5. " / "\n6. " / "\n7. " and no path of a bug report here: batch.py rewrites those lines of a bug's prompt.
-PROMPT = """Do the task described in docs/tasks/@NAME@.md in this TinyCC (armv8m-tcc) tree. It is a planned change, not a bug: read the
+PROMPT = """Do the task described in docs/tasks/@NAME@.md in this TinyCC (armv8m-yasc) tree. It is a planned change, not a bug: read the
 whole file first, then the section of the plan it links to and docs/tasks/README.md (what visible and hidden tests are).
 
 (a) The names, signatures, files and pass names in the task file are exact: hidden tests use them.

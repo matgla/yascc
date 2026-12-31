@@ -9,7 +9,7 @@ All compiler code lives under `source/`, one module per directory, each with its
 ## Build & Test
 
 ```bash
-./configure && make cross          # build armv8m-tcc cross compiler
+./configure && make cross          # build armv8m-yasc cross compiler
 make test -j16                     # primary IR test suite (pytest + QEMU)
 make test-asm -j16                 # assembly instruction tests
 make test-all                      # IR + GCC torture tests
@@ -79,7 +79,7 @@ make cross CFLAGS+='-DTCC_LS_DEBUG'       # register allocator tracing
 make cross CFLAGS+='-DPARSE_DEBUG'        # parser debug output
 ```
 
-Runtime: `./armv8m-tcc -dump-ir -c test.c` or `./armv8m-tcc -vv -c test.c`.
+Runtime: `./armv8m-yasc -dump-ir -c test.c` or `./armv8m-yasc -vv -c test.c`.
 
 ## Test Infrastructure
 

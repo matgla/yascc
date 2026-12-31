@@ -872,7 +872,7 @@ void ra_resolve_phis(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
        * Surface it loudly instead. */
       if (target_count + fallthrough_count < copies_per_block[b])
         fprintf(stderr,
-                "tcc: internal warning: %d phi cop%s dropped at block %d "
+                "yasc: internal warning: %d phi cop%s dropped at block %d "
                 "(JUMPIF target %d -> block %d, fallthrough block %d) — "
                 "CFG/phi desync, expect wrong code\n",
                 copies_per_block[b] - target_count - fallthrough_count,
@@ -1312,9 +1312,47 @@ void ra_build_narrow_weights(TCCIRState *ir, const RegAllocTarget *target,
   tcc_free(iv_of);
 }
 
-/* Backward-liveness bit matrix: nb blocks x tbl vreg-slots, one allocation,
- * auto-freed on every exit path. Rows feed the tcc_bitspan_* word kernels. */
-TCC_BIT_MATRIX_DEFINE(RaLiveMatrix)
+/* The live-out set of every block, as its non-zero 64-bit words only: a block
+ * of a large function sees few of the function's values live, and the full
+ * matrix (429 KB for the largest function of lifetime.c) stays allocated for
+ * the whole of the coalescer.  Computed a strip of STRIP words at a time;
+ * strip s's words of block b are word/bits[off[k] .. off[k] + len[k]) with
+ * k = s * nb + b.  Blocks of one region mostly agree on what is live, so equal
+ * strips share their words. */
+typedef struct RaLiveOut {
+  int nb, nstrips;
+  int *off;
+  uint16_t *len;
+  uint16_t *word;
+  uint64_t *bits;
+  int count, cap;
+} RaLiveOut;
+
+static void RaLiveOut_cleanup(RaLiveOut *lo)
+{
+  tcc_free(lo->off);
+  tcc_free(lo->len);
+  tcc_free(lo->word);
+  tcc_free(lo->bits);
+}
+
+static void ra_live_out_push(RaLiveOut *lo, int word, uint64_t bits)
+{
+  if (lo->count == lo->cap) {
+    lo->cap = lo->cap ? lo->cap + lo->cap / 2 : 256;
+    lo->word = tcc_realloc(lo->word, sizeof(*lo->word) * lo->cap);
+    lo->bits = tcc_realloc(lo->bits, sizeof(*lo->bits) * lo->cap);
+  }
+  lo->word[lo->count] = (uint16_t)word;
+  lo->bits[lo->count++] = bits;
+}
+
+/* Every value (dense number G_) live out of block B_, in increasing order. */
+#define RA_LIVE_OUT_FOR_EACH(lo_, b_, g_)                                       \
+  for (int s_ = 0; s_ < (lo_)->nstrips; s_++)                                   \
+    for (int k_ = s_ * (lo_)->nb + (b_), e_ = (lo_)->off[k_]; e_ < (lo_)->off[k_] + (lo_)->len[k_]; e_++) \
+      for (uint64_t w_ = (lo_)->bits[e_]; w_; w_ &= w_ - 1)                     \
+        for (int g_ = ((lo_)->word[e_] << 6) + tcc_bitspan_ctz64(w_), go_ = 1; go_; go_ = 0)
 
 /* Refine live_regs_by_instruction (the interval-derived approximation the
  * scratch-register picker consults) with ACCURATE per-instruction liveness from
@@ -1411,73 +1449,74 @@ void ra_refine_live_regs_accurate(TCCIRState *ir)
   for (int i = 0; i < tbl; i++)
     if (dense[i] >= 0)
       dense_slot[dense[i]] = i;
-  int nw = (ndense + 63) / 64;
-  bit_matrix(RaLiveMatrix) useb = {0};
-  bit_matrix(RaLiveMatrix) defbk = {0};
-  bit_matrix(RaLiveMatrix) livein = {0};
-  bit_matrix(RaLiveMatrix) liveout = {0};
-  RaLiveMatrix_init(&useb, nb, ndense);
-  RaLiveMatrix_init(&defbk, nb, ndense);
-  RaLiveMatrix_init(&livein, nb, ndense);
-  RaLiveMatrix_init(&liveout, nb, ndense);
-  for (int b = 0; b < nb; b++) {
-    uint64_t *ub = RaLiveMatrix_row(&useb, b), *db = RaLiveMatrix_row(&defbk, b);
-    int s = cfg->blocks[b].start_idx, e = cfg->blocks[b].end_idx;
-    for (int i = s; i < e && i < n; i++) {
-      int32_t def=-1, hd=0, uses[4], nu=0;
-      ra_co_ops(ir, &ir->compact_instructions[i], &def, &hd, uses, &nu);
-      for (int k=0;k<nu;k++){ if(!tcc_ir_vreg_is_valid(ir,uses[k]))continue; int u=DVIDX(uses[k]); if(u<0||u>=tbl)continue; int ud=dense[u]; if(ud<0)continue; if(!tcc_bitspan_test(db,ud)) tcc_bitspan_set(ub,ud);}
-      if (hd && tcc_ir_vreg_is_valid(ir,def)){int d=DVIDX(def); if(d>=0&&d<tbl && dense[d]>=0) tcc_bitspan_set(db,dense[d]);}
+  /* A strip of the slots at a time, see RA_LIVE_STRIP_WORDS. */
+  const int strip = ra_live_strip(3, nb, (ndense + 63) / 64);
+  uint64_t *useb = tcc_malloc(sizeof(uint64_t) * nb * strip);
+  uint64_t *defb = tcc_malloc(sizeof(uint64_t) * nb * strip);
+  uint64_t *livein = tcc_malloc(sizeof(uint64_t) * nb * strip);
+  uint64_t *lo = tcc_malloc(sizeof(uint64_t) * strip); /* live-out of one block */
+  for (int k0 = 0; k0 < ndense; k0 += strip * 64) {
+    const int nk = ndense - k0 < strip * 64 ? ndense - k0 : strip * 64;
+    const int nw = (nk + 63) / 64;
+    memset(useb, 0, sizeof(uint64_t) * nb * nw);
+    memset(defb, 0, sizeof(uint64_t) * nb * nw);
+    memset(livein, 0, sizeof(uint64_t) * nb * nw);
+    for (int b = 0; b < nb; b++) {
+      uint64_t *ub = useb + (size_t)b * nw, *db = defb + (size_t)b * nw;
+      int s = cfg->blocks[b].start_idx, e = cfg->blocks[b].end_idx;
+      for (int i = s; i < e && i < n; i++) {
+        int32_t def=-1, hd=0, uses[4], nu=0;
+        ra_co_ops(ir, &ir->compact_instructions[i], &def, &hd, uses, &nu);
+        for (int k=0;k<nu;k++){ if(!tcc_ir_vreg_is_valid(ir,uses[k]))continue; int u=DVIDX(uses[k]); if(u<0||u>=tbl)continue; int ud=ra_live_strip_bit(dense[u],k0,nk); if(ud<0)continue; if(!tcc_bitspan_test(db,ud)) tcc_bitspan_set(ub,ud);}
+        if (hd && tcc_ir_vreg_is_valid(ir,def)){int d=DVIDX(def); int dd=d>=0&&d<tbl?ra_live_strip_bit(dense[d],k0,nk):-1; if(dd>=0) tcc_bitspan_set(db,dd);}
+      }
+    }
+    int changed=1, guard=0;
+    while (changed && guard++ < nb+4) {
+      changed=0;
+      for (int ri=cfg->rpo_count-1; ri>=0; ri--) {
+        int b = cfg->rpo_order ? cfg->rpo_order[ri] : ri;
+        if (b<0||b>=nb) continue;
+        uint64_t *li = livein + (size_t)b * nw;
+        uint64_t *ub = useb + (size_t)b * nw, *db = defb + (size_t)b * nw;
+        tcc_bitspan_zero(lo, nw);
+        for (int si=0;si<cfg->blocks[b].num_succs;si++){int sb=cfg->blocks[b].succs[si]; if(sb<0||sb>=nb)continue; tcc_bitspan_or(lo, livein + (size_t)sb * nw, nw);}
+        changed |= tcc_bitspan_or_andnot(li, ub, lo, db, nw);
+      }
+    }
+    /* Loop-liveness completion.  A value live at a loop header is live throughout
+     * the ENTIRE loop body (it round-trips the back-edge), but the interval model
+     * gives it a single [def,last-use] range that leaves the loop-header prefix
+     * uncovered — the scratch picker then reuses its register inside the loop and
+     * clobbers the loop-carried value (seed 244).  For each back-edge, OR the
+     * registers live-IN at the loop header across the whole loop body [header,
+     * back-edge].  Scoped to loop bodies on purpose: a blanket per-instruction
+     * live-out refinement also marks straight-line liveness the interval model
+     * intentionally omits, which over-constrains the scratch picker and perturbs
+     * unrelated functions into latent-bug territory (seed 221). */
+    for (int bi = 0; bi < n; bi++) {
+      IRQuadCompact *q = &ir->compact_instructions[bi];
+      if (q->op != TCCIR_OP_JUMP && q->op != TCCIR_OP_JUMPIF) continue;
+      int t = (int)tcc_ir_op_dest_u_imm32(ir, q);
+      if (t < 0 || t >= bi) continue; /* not a back-edge */
+      /* live-in at the loop header t: find the block starting at t. */
+      int hb = cfg->instr_to_block[t];
+      if (hb < 0 || cfg->blocks[hb].start_idx != t) continue;
+      uint64_t *hli = livein + (size_t)hb * nw;
+      uint32_t mask = 0;
+      tcc_bitspan_for_each_set(hli, nw, nk, di) {
+        const int vi = dense_slot[k0 + di];
+        if (vr0[vi]>=0 && vr0[vi]<16) mask |= (1u<<vr0[vi]);
+        if (vr1[vi]>=0 && vr1[vi]<16) mask |= (1u<<vr1[vi]);
+      }
+      mask &= (1u << RA_NUM_INT_REGS) - 1; /* R0-R12 (x86: all 16) */
+      if (!mask || !ir->ls.live_regs_by_instruction) continue;
+      int e = bi; if (e >= ir->ls.live_regs_by_instruction_size) e = ir->ls.live_regs_by_instruction_size - 1;
+      for (int k = t; k <= e; k++)
+        ir->ls.live_regs_by_instruction[k] |= mask;
     }
   }
-  int changed=1, guard=0;
-  while (changed && guard++ < nb+4) {
-    changed=0;
-    for (int ri=cfg->rpo_count-1; ri>=0; ri--) {
-      int b = cfg->rpo_order ? cfg->rpo_order[ri] : ri;
-      if (b<0||b>=nb) continue;
-      uint64_t *lo = RaLiveMatrix_row(&liveout, b), *li = RaLiveMatrix_row(&livein, b);
-      uint64_t *ub = RaLiveMatrix_row(&useb, b), *db = RaLiveMatrix_row(&defbk, b);
-      tcc_bitspan_zero(lo, nw);
-      for (int si=0;si<cfg->blocks[b].num_succs;si++){int sb=cfg->blocks[b].succs[si]; if(sb<0||sb>=nb)continue; tcc_bitspan_or(lo, RaLiveMatrix_row(&livein, sb), nw);}
-      changed |= tcc_bitspan_or_andnot(li, ub, lo, db, nw);
-    }
-  }
-  /* Only live_in is read from here on. */
-  RaLiveMatrix_cleanup(&useb);
-  RaLiveMatrix_cleanup(&defbk);
-  RaLiveMatrix_cleanup(&liveout);
-  /* Loop-liveness completion.  A value live at a loop header is live throughout
-   * the ENTIRE loop body (it round-trips the back-edge), but the interval model
-   * gives it a single [def,last-use] range that leaves the loop-header prefix
-   * uncovered — the scratch picker then reuses its register inside the loop and
-   * clobbers the loop-carried value (seed 244).  For each back-edge, OR the
-   * registers live-IN at the loop header across the whole loop body [header,
-   * back-edge].  Scoped to loop bodies on purpose: a blanket per-instruction
-   * live-out refinement also marks straight-line liveness the interval model
-   * intentionally omits, which over-constrains the scratch picker and perturbs
-   * unrelated functions into latent-bug territory (seed 221). */
-  for (int bi = 0; bi < n; bi++) {
-    IRQuadCompact *q = &ir->compact_instructions[bi];
-    if (q->op != TCCIR_OP_JUMP && q->op != TCCIR_OP_JUMPIF) continue;
-    int t = (int)tcc_ir_op_dest_u_imm32(ir, q);
-    if (t < 0 || t >= bi) continue; /* not a back-edge */
-    /* live-in at the loop header t: find the block starting at t. */
-    int hb = cfg->instr_to_block[t];
-    if (hb < 0 || cfg->blocks[hb].start_idx != t) continue;
-    uint64_t *hli = RaLiveMatrix_row(&livein, hb);
-    uint32_t mask = 0;
-    tcc_bitspan_for_each_set(hli, nw, ndense, di) {
-      const int vi = dense_slot[di];
-      if (vr0[vi]>=0 && vr0[vi]<16) mask |= (1u<<vr0[vi]);
-      if (vr1[vi]>=0 && vr1[vi]<16) mask |= (1u<<vr1[vi]);
-    }
-    mask &= (1u << RA_NUM_INT_REGS) - 1; /* R0-R12 (x86: all 16) */
-    if (!mask || !ir->ls.live_regs_by_instruction) continue;
-    int e = bi; if (e >= ir->ls.live_regs_by_instruction_size) e = ir->ls.live_regs_by_instruction_size - 1;
-    for (int k = t; k <= e; k++)
-      ir->ls.live_regs_by_instruction[k] |= mask;
-  }
+  tcc_free(useb); tcc_free(defb); tcc_free(livein); tcc_free(lo);
   #undef DVIDX
   tcc_free(vr0);tcc_free(vr1);tcc_free(dense);tcc_free(dense_slot);
   tcc_ir_cfg_free(cfg);
@@ -1730,42 +1769,81 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
   tcc_free(g_use_blk);
   tcc_free(glob_of);
 
-  bit_matrix(RaLiveMatrix) liveout = {0};
-  RaLiveMatrix_init(&liveout, nb, ng);
-  uint64_t *in_row = tcc_malloc(sizeof(uint64_t) * (ngw + 1));
-  uint64_t *out_row = tcc_malloc(sizeof(uint64_t) * (ngw + 1));
+  /* A strip of the globals at a time, see RA_LIVE_STRIP_WORDS (half of
+   * it: the sparse result grows beside the strip). */
+  const int strip = ra_live_strip(2, nb, ngw);
+  __attribute__((cleanup(RaLiveOut_cleanup))) RaLiveOut liveout = {0};
+  liveout.nb = nb;
+  liveout.nstrips = (ngw + strip - 1) / strip;
+  liveout.off = tcc_malloc(sizeof(int) * liveout.nstrips * nb);
+  liveout.len = tcc_malloc(sizeof(uint16_t) * liveout.nstrips * nb);
+  uint64_t *out_b = tcc_malloc(sizeof(uint64_t) * nb * strip);
+  uint64_t *in_row = tcc_malloc(sizeof(uint64_t) * strip);
+  uint64_t *out_row = tcc_malloc(sizeof(uint64_t) * strip);
 
-  /* Fixpoint over reverse-RPO order. */
-  int changed = 1, guard = 0;
-  while (changed && guard++ < nb + 4) {
-    changed = 0;
-    for (int ri = cfg->rpo_count - 1; ri >= 0; ri--) {
-      int b = cfg->rpo_order ? cfg->rpo_order[ri] : ri;
-      if (b < 0 || b >= nb) continue;
-      /* live_out = union of successors' live_in */
-      tcc_bitspan_zero(out_row, ngw);
-      for (int si = 0; si < cfg->blocks[b].num_succs; si++) {
-        int sb = cfg->blocks[b].succs[si];
-        if (sb < 0 || sb >= nb) continue;
-        /* live_in(sb) = use ∪ (live_out − def) */
-        tcc_bitspan_copy(in_row, RaLiveMatrix_row(&liveout, sb), ngw);
-        for (int k = def_off[sb]; k < def_off[sb + 1]; k++) tcc_bitspan_reset(in_row, def_g[k]);
-        for (int k = use_off[sb]; k < use_off[sb + 1]; k++) tcc_bitspan_set(in_row, use_g[k]);
-        tcc_bitspan_or(out_row, in_row, ngw);
-      }
-      uint64_t *lo = RaLiveMatrix_row(&liveout, b);
-      if (ngw && memcmp(lo, out_row, sizeof(uint64_t) * ngw)) {
-        tcc_bitspan_copy(lo, out_row, ngw);
-        changed = 1;
+  for (int st = 0; st < liveout.nstrips; st++) {
+    const int k0 = st * strip * 64;
+    const int nk = ng - k0 < strip * 64 ? ng - k0 : strip * 64;
+    const int sw = (nk + 63) / 64;
+    memset(out_b, 0, sizeof(uint64_t) * nb * sw);
+    /* Fixpoint over reverse-RPO order. */
+    int changed = 1, guard = 0;
+    while (changed && guard++ < nb + 4) {
+      changed = 0;
+      for (int ri = cfg->rpo_count - 1; ri >= 0; ri--) {
+        int b = cfg->rpo_order ? cfg->rpo_order[ri] : ri;
+        if (b < 0 || b >= nb) continue;
+        /* live_out = union of successors' live_in */
+        tcc_bitspan_zero(out_row, sw);
+        for (int si = 0; si < cfg->blocks[b].num_succs; si++) {
+          int sb = cfg->blocks[b].succs[si];
+          if (sb < 0 || sb >= nb) continue;
+          /* live_in(sb) = use ∪ (live_out − def) */
+          tcc_bitspan_copy(in_row, out_b + (size_t)sb * sw, sw);
+          for (int k = def_off[sb]; k < def_off[sb + 1]; k++) {
+            const int g = ra_live_strip_bit(def_g[k], k0, nk);
+            if (g >= 0) tcc_bitspan_reset(in_row, g);
+          }
+          for (int k = use_off[sb]; k < use_off[sb + 1]; k++) {
+            const int g = ra_live_strip_bit(use_g[k], k0, nk);
+            if (g >= 0) tcc_bitspan_set(in_row, g);
+          }
+          tcc_bitspan_or(out_row, in_row, sw);
+        }
+        uint64_t *lo = out_b + (size_t)b * sw;
+        if (memcmp(lo, out_row, sizeof(uint64_t) * sw)) {
+          tcc_bitspan_copy(lo, out_row, sw);
+          changed = 1;
+        }
       }
     }
+    /* seen[h]: the last block whose strip hashed to h, plus one */
+    int seen[64] = {0};
+    for (int b = 0; b < nb; b++) {
+      const uint64_t *lo = out_b + (size_t)b * sw;
+      const int k = st * nb + b;
+      uint64_t h = 0;
+      for (int w = 0; w < sw; w++) h = (h ^ lo[w]) * 0x9E3779B97F4A7C15ull;
+      int *slot = &seen[h >> 58];
+      const int same = *slot - 1;
+      *slot = b + 1;
+      if (same >= 0 && !memcmp(lo, out_b + (size_t)same * sw, sizeof(uint64_t) * sw)) {
+        liveout.off[k] = liveout.off[st * nb + same];
+        liveout.len[k] = liveout.len[st * nb + same];
+        continue;
+      }
+      liveout.off[k] = liveout.count;
+      for (int w = 0; w < sw; w++)
+        if (lo[w]) ra_live_out_push(&liveout, st * strip + w, lo[w]);
+      liveout.len[k] = (uint16_t)(liveout.count - liveout.off[k]);
+    }
   }
-  tcc_free(in_row); tcc_free(out_row);
+  tcc_free(out_b); tcc_free(in_row); tcc_free(out_row);
   tcc_free(use_off); tcc_free(def_off); tcc_free(use_g); tcc_free(def_g);
   #define RA_CO_LIVE_OUT(live_, b_)                                            \
     do {                                                                       \
       tcc_bitspan_zero((live_), nw);                                           \
-      tcc_bitspan_for_each_set(RaLiveMatrix_row(&liveout, (b_)), ngw, ng, g_)  \
+      RA_LIVE_OUT_FOR_EACH(&liveout, b_, g_)                                   \
         tcc_bitspan_set((live_), glob_vidx[g_]);                               \
     } while (0)
 
@@ -1867,8 +1945,7 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
   uint8_t *def_block_count = tcc_mallocz(tbl);
   int *def_last_block = tcc_malloc(sizeof(int) * tbl);
   for (int i = 0; i < tbl; i++) def_last_block[i] = -1;
-  int *instr_block = tcc_malloc(sizeof(int) * n);
-  for (int i = 0; i < n; i++) instr_block[i] = -1;
+  const ir_block_idx_t *instr_block = cfg->instr_to_block;
   /* Per-value linked list of def positions (head/next), so per-edge admission
    * checks walk only that value's defs instead of rescanning all n
    * instructions (quadratic on big functions — 101_cleanup 0.3s -> 19s). */
@@ -1879,7 +1956,6 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
   for (int b = 0; b < nb; b++) {
     int s = cfg->blocks[b].start_idx, e = cfg->blocks[b].end_idx;
     for (int i = s; i < e && i < n; i++) {
-      instr_block[i] = b;
       IRQuadCompact *q = &ir->compact_instructions[i];
       int32_t def = -1, hd = 0, uses[4], nu = 0;
       ra_co_ops(ir, q, &def, &hd, uses, &nu);
@@ -2058,7 +2134,7 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
   tcc_free(def_next);
 
   if (ncand < 2 || ne == 0) {
-    tcc_free(iv_of); tcc_free(glob_vidx); tcc_free(instr_block);
+    tcc_free(iv_of); tcc_free(glob_vidx);
     tcc_free(cand_id); tcc_free(edge_d); tcc_free(edge_s);
     tcc_free(call_param_head); tcc_free(param_sibling);
     tcc_ir_cfg_free(cfg);
@@ -2084,13 +2160,14 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
    * instruction is what this cost before.  So the walk below keeps liveness over
    * candidates alone, numbered by vreg index: it meets them in that same order. */
   uint64_t *live = tcc_malloc(sizeof(uint64_t) * (rw + 1));
-  int *cand_rank = tcc_malloc(sizeof(int) * tbl);
+  int *cand_rank = cand_id; /* takes the table over: from here a candidate's id is rank_cand[its rank] */
   int *rank_cand = tcc_malloc(sizeof(int) * (ncand + 1));
   for (int i = 0, r = 0; i < tbl; i++)
   {
-    cand_rank[i] = cand_id[i] >= 0 ? r : -1;
-    if (cand_id[i] >= 0)
-      rank_cand[r++] = cand_id[i];
+    if (cand_id[i] < 0)
+      continue;
+    rank_cand[r] = cand_id[i];
+    cand_rank[i] = r++;
   }
   #define RA_CO_LIVE_SET(vidx_) do { const int r_ = cand_rank[vidx_]; if (r_ >= 0) tcc_bitspan_set(live, r_); } while (0)
 
@@ -2131,7 +2208,7 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
       } while (0)
     for (int b = 0; b < nb; b++) {
       tcc_bitspan_zero(live, rw);
-      tcc_bitspan_for_each_set(RaLiveMatrix_row(&liveout, b), ngw, ng, g_)
+      RA_LIVE_OUT_FOR_EACH(&liveout, b, g_)
         RA_CO_LIVE_SET(glob_vidx[g_]);
       int s = cfg->blocks[b].start_idx, e = cfg->blocks[b].end_idx;
       for (int i = e - 1; i >= s && i < n; i--) {
@@ -2152,8 +2229,8 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
         }
         if (hd && tcc_ir_vreg_is_valid(ir, def)) {
           int d = VIDX(def);
-          if (d >= 0 && d < tbl && cand_id[d] >= 0) {
-            int cd = cand_id[d];
+          if (d >= 0 && d < tbl && cand_rank[d] >= 0) {
+            int cd = rank_cand[cand_rank[d]];
             int csrc = (copy_src >= 0 && tcc_ir_vreg_is_valid(ir, copy_src)) ? VIDX(copy_src) : -1;
             const int rd = cand_rank[d], rsrc = csrc >= 0 && csrc < tbl ? cand_rank[csrc] : -1;
             tcc_bitspan_for_each_set(live, rw, ncand, ri) {
@@ -2222,7 +2299,7 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
       int merged = 0;
       for (int sweep = 0; sweep < (nested ? 2 : 1); sweep++)
       for (int ei = 0; ei < ne; ei++) {
-        int ca = cand_id[edge_d[ei]], cb = cand_id[edge_s[ei]];
+        int ca = rank_cand[cand_rank[edge_d[ei]]], cb = rank_cand[cand_rank[edge_s[ei]]];
         if (ca < 0 || cb < 0) continue;
         int ra = UF_FIND(ca), rb = UF_FIND(cb);
         if (ra == rb) continue;
@@ -2420,9 +2497,8 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
   #undef ADD_CAND
   #undef VIDX
   #undef RA_CO_LIVE_OUT
-  tcc_free(deg); tcc_free(live); tcc_free(cand_rank); tcc_free(rank_cand);
+  tcc_free(deg); tcc_free(live); tcc_free(rank_cand);
   tcc_free(iv_of); tcc_free(glob_vidx);
-  tcc_free(instr_block);
   tcc_free(cand_id); tcc_free(cand_vidx); tcc_free(edge_d); tcc_free(edge_s);
   tcc_free(call_param_head); tcc_free(param_sibling);
   #undef RA_CO_FOR_CALL_PARAM_USES

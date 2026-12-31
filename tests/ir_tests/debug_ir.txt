@@ -1,9 +1,9 @@
-make: Entering directory '/home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/qemu/mps2-an505'
-mkdir -p /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/build
-/home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/../../armv8m-tcc -nostdlib -fvisibility=hidden -mcpu=cortex-m33 -mthumb -mfloat-abi=soft  -ffunction-sections -O1 -dump-ir -I/home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/libc_includes -I/home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/libc_includes/newlib -I/usr/arm-none-eabi/include -I/home/mateusz/repos/yasos.zig/libs/tinycc/include -c /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/qemu/mps2-an505/boot.S -o /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/build/boot.o
-/home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/../../armv8m-tcc -nostdlib -fvisibility=hidden -mcpu=cortex-m33 -mthumb -mfloat-abi=soft  -ffunction-sections -O1 -dump-ir -I/home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/libc_includes -I/home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/libc_includes/newlib -I/usr/arm-none-eabi/include -I/home/mateusz/repos/yasos.zig/libs/tinycc/include /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/debug_range_init.c /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/build/boot.o /usr/lib/gcc/arm-none-eabi/14.2.0/thumb/v8-m.main/nofp/crti.o /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/qemu/mps2-an505/newlib_build/arm-none-eabi/libgloss/arm/rdimon-crt0.o /usr/lib/gcc/arm-none-eabi/14.2.0/thumb/v8-m.main/nofp/crtend.o /usr/lib/gcc/arm-none-eabi/14.2.0/thumb/v8-m.main/nofp/crtn.o -o /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/build/debug_range_init.elf -Wl,--gc-sections -B/home/mateusz/repos/yasos.zig/libs/tinycc -L/home/mateusz/repos/yasos.zig/libs/tinycc/lib/fp -L/home/mateusz/repos/yasos.zig/libs/tinycc -Wl,--start-group -larmv8m-libtcc1.a -lsoftfp /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/qemu/mps2-an505//newlib_build/arm-none-eabi/newlib/libc.a /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/qemu/mps2-an505/newlib_build/arm-none-eabi/libgloss/arm/librdimon.a /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/qemu/mps2-an505//newlib_build/arm-none-eabi/newlib/libm.a /usr/lib/gcc/arm-none-eabi/14.2.0/thumb/v8-m.main/nofp/libgcc.a -Wl,--end-group -Wl,-oformat=elf32-littlearm -T/home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/qemu/mps2-an505/linker_script.ld -v
+make: Entering directory '/home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/qemu/mps2-an505'
+mkdir -p /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/build
+/home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/../../armv8m-yasc -nostdlib -fvisibility=hidden -mcpu=cortex-m33 -mthumb -mfloat-abi=soft  -ffunction-sections -O1 -dump-ir -I/home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/libc_includes -I/home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/libc_includes/newlib -I/usr/arm-none-eabi/include -I/home/mateusz/repos/yasos.zig/apps/yascc/include -c /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/qemu/mps2-an505/boot.S -o /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/build/boot.o
+/home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/../../armv8m-yasc -nostdlib -fvisibility=hidden -mcpu=cortex-m33 -mthumb -mfloat-abi=soft  -ffunction-sections -O1 -dump-ir -I/home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/libc_includes -I/home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/libc_includes/newlib -I/usr/arm-none-eabi/include -I/home/mateusz/repos/yasos.zig/apps/yascc/include /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/debug_range_init.c /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/build/boot.o /usr/lib/gcc/arm-none-eabi/14.2.0/thumb/v8-m.main/nofp/crti.o /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/qemu/mps2-an505/newlib_build/arm-none-eabi/libgloss/arm/rdimon-crt0.o /usr/lib/gcc/arm-none-eabi/14.2.0/thumb/v8-m.main/nofp/crtend.o /usr/lib/gcc/arm-none-eabi/14.2.0/thumb/v8-m.main/nofp/crtn.o -o /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/build/debug_range_init.elf -Wl,--gc-sections -B/home/mateusz/repos/yasos.zig/apps/yascc -L/home/mateusz/repos/yasos.zig/apps/yascc/lib/fp -L/home/mateusz/repos/yasos.zig/apps/yascc -Wl,--start-group -larmv8m-libtcc1.a -lsoftfp /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/qemu/mps2-an505//newlib_build/arm-none-eabi/newlib/libc.a /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/qemu/mps2-an505/newlib_build/arm-none-eabi/libgloss/arm/librdimon.a /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/qemu/mps2-an505//newlib_build/arm-none-eabi/newlib/libm.a /usr/lib/gcc/arm-none-eabi/14.2.0/thumb/v8-m.main/nofp/libgcc.a -Wl,--end-group -Wl,-oformat=elf32-littlearm -T/home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/qemu/mps2-an505/linker_script.ld -v
 tcc version 0.9.28rc 2026-02-11 mob@8c03f4ae* (ARM Linux)
--> /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/debug_range_init.c
+-> /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/debug_range_init.c
 === IR BEFORE OPTIMIZATIONS ===
 0000: V0 <-- GlobalSym(1622)***DEREF*** [LOAD]
 0001: T1 <-- V0 [ASSIGN]
@@ -282,19 +282,19 @@ tcc version 0.9.28rc 2026-02-11 mob@8c03f4ae* (ARM Linux)
 0030: RETURNVALUE #0
 0031: NOP 
 === END IR AFTER OPTIMIZATIONS ===
--> /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/build/boot.o
+-> /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/build/boot.o
 -> /usr/lib/gcc/arm-none-eabi/14.2.0/thumb/v8-m.main/nofp/crti.o
--> /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/qemu/mps2-an505/newlib_build/arm-none-eabi/libgloss/arm/rdimon-crt0.o
+-> /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/qemu/mps2-an505/newlib_build/arm-none-eabi/libgloss/arm/rdimon-crt0.o
 -> /usr/lib/gcc/arm-none-eabi/14.2.0/thumb/v8-m.main/nofp/crtend.o
 -> /usr/lib/gcc/arm-none-eabi/14.2.0/thumb/v8-m.main/nofp/crtn.o
--> /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/qemu/mps2-an505//newlib_build/arm-none-eabi/newlib/libc.a
--> /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/qemu/mps2-an505/newlib_build/arm-none-eabi/libgloss/arm/librdimon.a
--> /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/qemu/mps2-an505//newlib_build/arm-none-eabi/newlib/libm.a
+-> /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/qemu/mps2-an505//newlib_build/arm-none-eabi/newlib/libc.a
+-> /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/qemu/mps2-an505/newlib_build/arm-none-eabi/libgloss/arm/librdimon.a
+-> /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/qemu/mps2-an505//newlib_build/arm-none-eabi/newlib/libm.a
 -> /usr/lib/gcc/arm-none-eabi/14.2.0/thumb/v8-m.main/nofp/libgcc.a
 Memory region FLASH: ORIGIN=0x10000000
 Memory region RAM: ORIGIN=0x80000000
 GC: removing unused section '.ARM.exidx.text.__udivmoddi4' (8 bytes)
-<- /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/build/debug_range_init.elf
-Build complete: /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/build/debug_range_init.elf
-make: Leaving directory '/home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/qemu/mps2-an505'
-Running QEMU with file: /home/mateusz/repos/yasos.zig/libs/tinycc/tests/ir_tests/build/debug_range_init.elf
+<- /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/build/debug_range_init.elf
+Build complete: /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/build/debug_range_init.elf
+make: Leaving directory '/home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/qemu/mps2-an505'
+Running QEMU with file: /home/mateusz/repos/yasos.zig/apps/yascc/tests/ir_tests/build/debug_range_init.elf

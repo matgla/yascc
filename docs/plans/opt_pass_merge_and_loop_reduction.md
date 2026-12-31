@@ -482,7 +482,7 @@ The November compile-time work this plan measures against is combined on:
     both layouts, so a constructor zeroes every bit it does not name, and a
     pass compares operands through the accessors, not `memcmp`.
 - yasos `perf/combined-2026-11-03` = `zig-on-yasos` + `perf/toybox-sram`
-  6867ab626 (merges f5965960, cd74a1d7; bump d17556c7) with libs/tinycc
+  6867ab626 (merges f5965960, cd74a1d7; bump d17556c7) with apps/yascc
   492ee221, libs/libc `perf/malloc-map-flags` 2343d0d1, apps/toybox
   `perf/low-sram` daf4e943, apps/yasvi `perf/stack-profile` 716f0c18,
   libs/lwext4 `perf/low-stack` 0a485d89.  Needs zig 0.18.0-dev.253 (the

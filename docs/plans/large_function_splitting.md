@@ -1,15 +1,15 @@
 # Plan: Splitting `tcc_ir_codegen_generate` and the Largest Monolithic Functions
 
-**Goal:** Split the five largest functions in `armv8m-tcc` (totaling **191,884 B** of `.text`, ~**4.4%** of the entire host `.text` and an even larger share of hot code against the 16 KiB XIP instruction cache on RP2350) into small, cohesive phase helpers and extracted heavy-opcode handlers. This directly targets three wins:
-1. **Lower register pressure and fewer spills** (especially during self-hosting with `armv8m-tcc`, where 35–53 KiB monolithic bodies produce deep stack frames and repeated callee-saved / spill reloads in loops).
+**Goal:** Split the five largest functions in `armv8m-yasc` (totaling **191,884 B** of `.text`, ~**4.4%** of the entire host `.text` and an even larger share of hot code against the 16 KiB XIP instruction cache on RP2350) into small, cohesive phase helpers and extracted heavy-opcode handlers. This directly targets three wins:
+1. **Lower register pressure and fewer spills** (especially during self-hosting with `armv8m-yasc`, where 35–53 KiB monolithic bodies produce deep stack frames and repeated callee-saved / spill reloads in loops).
 2. **Smaller hot-loop I-cache footprint (XIP)** on the device: moving cold/rare paths (64-bit lowering, inline `ASM`, `-Os` outliner hooks, heavy opcode families) out-of-line lets the core instruction loop fit cleanly in cache and trims `.eh_frame` metadata.
 3. **Readability, maintainability, and finer-grained `-fcallgraph-info=su` / `PASS_TIME` attribution.**
 
 ---
 
-## 1. Baseline (Measured on `armv8m-tcc` with `ENABLE_GC_SECTIONS=yes`)
+## 1. Baseline (Measured on `armv8m-yasc` with `ENABLE_GC_SECTIONS=yes`)
 
-From `nm --size-sort --reverse-sort armv8m-tcc` and source inspection:
+From `nm --size-sort --reverse-sort armv8m-yasc` and source inspection:
 
 | Function | `.text` Size | File & Line Range | Lines | Root Cause of Size |
 |---|---:|---|---:|---|
@@ -19,7 +19,7 @@ From `nm --size-sort --reverse-sort armv8m-tcc` and source inspection:
 | `lt_instr` | `29,550 B` (`0x736e`) | `source/ir/lifetime.c:4164–5270` | ~1,107 | Single-instruction flow-sensitive lifetime transfer function (read-only, inout, borrows, call/return rules) |
 | `ssa_opt_load_cse` | `26,278 B` (`0x66a6`) | `source/opt/ssa/memory/load_cse.c:2486–2522` (+ inlined) | ~1,130 | Wrapper itself is 36 lines, but GCC inlines single-caller `static gload_process_block` (`L1480–2484`) and `lcse_linear_narrow_reloads` (`L1204–1295`) |
 
-> **Compiler observation:** In `ssa_opt_load_cse` (and partially `lt_instr`), the binary symbol bloat comes from `-O2` automatically inlining large single-caller `static` functions (under both host GCC and self-hosted `armv8m-tcc`). When splitting hot/cold phases, use clean phase boundaries (and selective `noinline` only where single-caller fusion would recreate a mega-frame) so the compiler keeps cold/distinct phases in separate stack frames.
+> **Compiler observation:** In `ssa_opt_load_cse` (and partially `lt_instr`), the binary symbol bloat comes from `-O2` automatically inlining large single-caller `static` functions (under both host GCC and self-hosted `armv8m-yasc`). When splitting hot/cold phases, use clean phase boundaries (and selective `noinline` only where single-caller fusion would recreate a mega-frame) so the compiler keeps cold/distinct phases in separate stack frames.
 
 ---
 
@@ -163,4 +163,4 @@ Recommended incremental order (one file / PR per step, keeping refactoring stric
 - `make cross -j16` (clean build under `-Wall -Werror -Wunused-function`)
 - `make test-frontend test-asm test-linker test-selfhost`
 - `make test-ir -j16`
-- Size & stack audit: `nm --size-sort --reverse-sort armv8m-tcc | head -n 20` and `-fstack-usage` / `make test-selfhost-qemu` comparison.
+- Size & stack audit: `nm --size-sort --reverse-sort armv8m-yasc | head -n 20` and `-fstack-usage` / `make test-selfhost-qemu` comparison.

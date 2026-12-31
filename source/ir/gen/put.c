@@ -233,7 +233,9 @@ int tcc_ir_put(TCCIRState *ir, TccIrOp op, SValue *src1, SValue *src2, SValue *d
   const int pos = ir->next_instruction_index;
   if (ir->next_instruction_index >= ir->compact_instructions_size)
   {
-    ir->compact_instructions_size <<= 1;
+    /* Half as much again: both copies are live while it moves, and a doubled
+     * one was the largest block of a Zig kernel compile. */
+    ir->compact_instructions_size += ir->compact_instructions_size / 2 + 16;
     ir->compact_instructions =
         (IRQuadCompact *)tcc_hot_realloc(ir->compact_instructions, sizeof(IRQuadCompact) * ir->compact_instructions_size);
     if (!ir->compact_instructions)
@@ -472,7 +474,9 @@ int tcc_ir_put(TCCIRState *ir, TccIrOp op, SValue *src1, SValue *src2, SValue *d
         tcc_ir_set_dest(ir, pos - 1, new_prev_dest);
       }
 
-      /* Don't increment - the ASSIGN at pos should be overwritten */
+      /* Don't increment - the ASSIGN at pos should be overwritten, and its
+       * operands too: a fifth of a large function's pool was such leftovers. */
+      ir->iroperand_pool_count = cq->operand_base;
       return pos - 1;
     }
   }

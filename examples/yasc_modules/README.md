@@ -30,7 +30,7 @@ make
 test suite builds and runs both on QEMU
 (`tests/ir_tests/test_qemu.py::test_yasc_modules_example`).
 
-With the cross compiler on a PC, `make modules TCC=/path/to/armv8m-tcc` builds the
+With the cross compiler on a PC, `make modules TCC=/path/to/armv8m-yasc` builds the
 modules alone: objects, interfaces and C headers.
 
 ## What happens
@@ -38,20 +38,20 @@ modules alone: objects, interfaces and C headers.
 Compiling a module writes its interface next to the object:
 
 ```sh
-tcc -c vec.c -o vec.o        # also writes lib/vec.ymi   (module lib.vec)
-tcc -c shapes.c -o shapes.o  # reads lib/vec.ymi, writes shapes.ymi
-tcc -c main.c -o main.o      # reads shapes.ymi, and lib/vec.ymi through it
+yasc -c vec.c -o vec.o        # also writes lib/vec.ymi   (module lib.vec)
+yasc -c shapes.c -o shapes.o  # reads lib/vec.ymi, writes shapes.ymi
+yasc -c main.c -o main.o      # reads shapes.ymi, and lib/vec.ymi through it
 tcc main.o shapes.o vec.o -o demo
 ```
 
 These sources are `.c` files (yasc by the compiler's default), so a module is
 compiled before the files that import it. With `.yc` sources the order would not
 matter: an import whose interface is missing builds it from `NAME.yc` first,
-reading the module only up to the end of its export block. `tcc -fmodule-deps
+reading the module only up to the end of its export block. `yasc -fmodule-deps
 FILE` prints what a file is and imports, without compiling anything:
 
 ```sh
-$ tcc -fmodule-deps shapes.c
+$ yasc -fmodule-deps shapes.c
 module shapes
 import lib.vec
 ```

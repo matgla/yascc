@@ -415,11 +415,10 @@ int fp_conformance_tolerated(void)
 void fp_conformance_print_tolerated(void)
 {
   int op;
-  printf("FP conformance: %d double results flushed to zero, accepted:", fp_conformance_tolerated());
+  printf("%d double results flushed to zero, accepted:", fp_conformance_tolerated());
   for (op = 0; op < FP_OP_COUNT; op++)
     if (tolerated_by_op[op])
       printf(" %s %d", op_name(op), tolerated_by_op[op]);
-  printf("\r\n");
 }
 
 int fp_conformance_run(void)

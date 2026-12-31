@@ -1964,7 +1964,7 @@ static void error1(int mode, const char *tag, const char *fmt, va_list ap)
     cstr_printf(&cs, "%s%s:%d:%s ", color ? DIAG_LOCUS : "", fname, line, color ? DIAG_RESET : "");
   else
   {
-    cstr_printf(&cs, "%s%s:%s ", color ? DIAG_LOCUS : "", s1->current_filename ? s1->current_filename : "tcc",
+    cstr_printf(&cs, "%s%s:%s ", color ? DIAG_LOCUS : "", s1->current_filename ? s1->current_filename : "yasc",
                 color ? DIAG_RESET : "");
   }
   if (mode == ERROR_WARN)
@@ -2512,6 +2512,7 @@ static int tcc_compile(TCCState *s1, int filetype, const char *str, int fd)
 {
   unsigned compile_start = 0;
   unsigned phase_start = 0;
+  volatile int gen_finished = 0; /* tccgen_finish has run; read after the setjmp */
 
   /* Here we enter the code section where we use the global variables for
      parsing and code generation (tccpp.c, tccgen.c, <target>-gen.c).
@@ -2607,12 +2608,19 @@ static int tcc_compile(TCCState *s1, int filetype, const char *str, int fd)
       /* the file's last chance for a pending asm `.set` / `name = expr`:
          its target may be defined after the asm unit that wrote it */
       tcc_asm_end_file();
+      /* The merge below doubles the symbol table: the frontend's state (Syms,
+       * saved bodies, summaries) goes first.  The tokens stay: the deferred
+       * symbols' names are still to come from them. */
+      tcc_diag_queue_flush(s1);
+      tccgen_finish(s1);
+      gen_finished = 1;
       tccelf_end_file(s1);
     }
     tcc_init_stamp("elf end");
   }
   tcc_diag_queue_flush(s1); /* the unit's held diagnostics, in order */
-  tccgen_finish(s1);
+  if (!gen_finished)
+    tccgen_finish(s1);
   preprocess_end(s1);
   s1->error_set_jmp_enabled = 0;
   s1->recover = NULL;
@@ -2857,6 +2865,7 @@ LIBTCCAPI void tcc_delete(TCCState *s1)
   tcc_free(s1->diag_once);
   tcc_error_stash_free(s1);
   dynarray_reset(&s1->interned_files, &s1->nb_interned_files);
+  dynarray_reset(&s1->opt_snaps, &s1->nb_opt_snaps);
   dynarray_reset(&s1->hot_text_flash_names, &s1->nb_hot_text_flash_names);
   dynarray_reset(&s1->ram_text_names, &s1->nb_ram_text_names);
   dynarray_reset(&s1->ram_text_section_names, &s1->nb_ram_text_section_names);
@@ -5409,7 +5418,7 @@ PUB_FUNC int tcc_parse_args(TCCState *s, int *pargc, char ***pargv, int optind)
 #ifdef CONFIG_TCC_O0_ONLY
       /* A note, not a warning: a Makefile's -O2 -Werror still has to build. */
       if (s->optimize)
-        fprintf(stderr, "tcc: note: built with --disable-optimizer, -O%s has no effect\n", optarg);
+        fprintf(stderr, "yasc: note: built with --disable-optimizer, -O%s has no effect\n", optarg);
 #endif
       /* -O1: scalar cleanup, cheap ARM addressing-mode fusion, constant/range
        * folding, loop rotation, and light inlining of explicitly-inline / tiny

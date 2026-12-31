@@ -3,11 +3,11 @@
  * Each step below does something C leaves undefined.  Without a sanitizer
  * the program prints a wrong answer and carries on.  With one:
  *
- *   tcc -ccompat -fsanitize=undefined 03_sanitizers.c -o ub
+ *   yasc -ccompat -fsanitize=undefined 03_sanitizers.c -o ub
  *       trap mode (the default): the first bad step stops the program
  *       with `udf #254` (a fault on the board, a UDF stop under ptrace);
  *       no runtime library is needed
- *   tcc -ccompat -fsanitize=undefined -fsanitize-recover=undefined \
+ *   yasc -ccompat -fsanitize=undefined -fsanitize-recover=undefined \
  *       03_sanitizers.c -o ub
  *       handler mode: libtcc1's __ubsan_handle_* say what and where on
  *       stderr, and the program goes on (03_sanitizers.expect)

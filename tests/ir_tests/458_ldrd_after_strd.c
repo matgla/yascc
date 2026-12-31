@@ -12,7 +12,7 @@
  * `addd` is that shape and is why this file is a whole soft-float addition:
  * the round trip needs real `double` parameters and a union written in many
  * branches, and the smaller renderings never produce a `strd` at all.
- * Verified to exercise it: an `armv8m-tcc` whose
+ * Verified to exercise it: an `armv8m-yasc` whose
  * strldr_cache_ldrd_is_redundant() returns 0 unconditionally compiles this
  * file to 8 more bytes of .text.  The corpus files that also reach it are
  * 235_fuzz_retval_reg_share_store_ptr, 252_fuzz_knownbits_imm_subword_sext,

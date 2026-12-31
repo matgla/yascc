@@ -10,7 +10,7 @@ This is a specialized fork of **TinyCC (Tiny C Compiler)** targeting **ARMv8-M**
 (Cortex-M33, Cortex-M23). It features a custom IR-based compilation pipeline
 for embedded ARM Thumb-2 targets.
 
-Output binaries: `armv8m-tcc` (cross compiler), `armv8m-libtcc1.a` (runtime
+Output binaries: `armv8m-yasc` (cross compiler), `armv8m-libtcc1.a` (runtime
 library).
 
 ## Build Commands
@@ -80,7 +80,7 @@ C Source → Preprocessor (source/frontend/tccpp.c)
 All compiler code lives under `source/`, one directory per module. Each module
 owns its headers, carries its own `Makefile`, and builds to its own static
 library; the top-level `Makefile` includes those module Makefiles and links the
-libraries into `armv8m-tcc`. The repo root holds only build inputs
+libraries into `armv8m-yasc`. The repo root holds only build inputs
 (`configure`, `config.mak`, `conftest.c`), generated headers (`tccdefs_.h`,
 `tccdecls_.h`), shipped headers (`include/`), and project metadata.
 
@@ -173,7 +173,7 @@ callee-saved r4–r11.
 ## Build & Test (always current)
 
 ```bash
-make cross -j$(nproc)                       # build armv8m-tcc (rebuild after EVERY edit)
+make cross -j$(nproc)                       # build armv8m-yasc (rebuild after EVERY edit)
 make test -j16                              # runs all available tests including frontend tests
 python3 scripts/diff_olevels.py --seeds 0-5000 --require-qemu   # fuzz self-consistency
 ```
@@ -228,8 +228,8 @@ make CFLAGS+='-DCONFIG_TCC_DEBUG'   # enables -dump-ir flag
 At runtime:
 
 ```bash
-./armv8m-tcc -dump-ir -c test.c     # dump IR
-./armv8m-tcc -vv -c test.c          # verbose output
+./armv8m-yasc -dump-ir -c test.c     # dump IR
+./armv8m-yasc -vv -c test.c          # verbose output
 ```
 
 ### Debug env knobs (`tccdbgenv.h`)
@@ -281,7 +281,7 @@ which drives the same instrumentation through `tcc_state->do_bench`.
 
 ## Debugging an Optimizer Miscompilation
 
-When a fuzz seed diverges between O-levels (`tcc -O0` correct, `-O1`/`-O2` wrong),
+When a fuzz seed diverges between O-levels (`yasc -O0` correct, `-O1`/`-O2` wrong),
 follow **`docs/debugging_fuzz_divergences.md`** end-to-end:
 
 1. `scripts/bisect_opt.py --seed N --high=-O1` — QEMU-confirms the culprit

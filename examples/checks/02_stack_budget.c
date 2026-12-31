@@ -4,7 +4,7 @@
  * ways to blow it: a big local buffer, a variable length array, and
  * recursion.  run_bounded() does the same work in a known amount of stack.
  *
- *   tcc -ccompat -O2 -Wframe-larger-than=1024 -Wstack-usage=1024 -Wvla \
+ *   yasc -ccompat -O2 -Wframe-larger-than=1024 -Wstack-usage=1024 -Wvla \
  *       -fstack-usage -fcallgraph-info=su -c 02_stack_budget.c
  *   python3 scripts/stack_usage.py 02_stack_budget.ci --unknown-budget 512
  *

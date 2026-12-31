@@ -19,7 +19,7 @@ import pytest
 
 CURRENT_DIR = Path(__file__).parent
 TCC_TOP = CURRENT_DIR.parent.parent
-TCC = TCC_TOP / "armv8m-tcc"
+TCC = TCC_TOP / "armv8m-yasc"
 
 
 
@@ -30,7 +30,7 @@ def _yasos_cross():
     return "__YasOS__" in proc.stdout
 
 
-pytestmark = pytest.mark.skipif(not _yasos_cross(), reason="needs a YasOS armv8m-tcc (TARGETOS_YasOS)")
+pytestmark = pytest.mark.skipif(not _yasos_cross(), reason="needs a YasOS armv8m-yasc (TARGETOS_YasOS)")
 
 # YaffHeader (source/obj/tccyaff.h), packed
 SYMBOL_TABLE_RELOCATIONS_AMOUNT = 36

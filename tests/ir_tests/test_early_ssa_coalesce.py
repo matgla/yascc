@@ -35,7 +35,7 @@ def _text_size(tmp_path, source, disabled=None):
         env["TCC_DISABLE_PASS"] = disabled
     src, obj = tmp_path / "parse.c", tmp_path / "parse.o"
     src.write_text(source)
-    subprocess.run([str(ROOT / "armv8m-tcc"), "-ccompat", "-O2", "-c", str(src), "-o", str(obj)], env=env, check=True)
+    subprocess.run([str(ROOT / "armv8m-yasc"), "-ccompat", "-O2", "-c", str(src), "-o", str(obj)], env=env, check=True)
     out = subprocess.run(["arm-none-eabi-size", str(obj)], capture_output=True, text=True, check=True).stdout
     return int(out.splitlines()[1].split()[0])
 

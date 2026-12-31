@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Unified test runner for armv8m-tcc.
+Unified test runner for armv8m-yasc.
 
 This script runs test suites:
 - gcctestsuite/ - GCC torture tests (default)
@@ -30,7 +30,7 @@ Usage:
 
 Environment Variables:
     GCC_TORTURE_PATH    Path to GCC torture tests
-    TCC_PATH            Path to armv8m-tcc compiler
+    TCC_PATH            Path to armv8m-yasc compiler
 """
 
 import argparse
@@ -90,7 +90,7 @@ def download_gcc_tests() -> bool:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run unified test suite for armv8m-tcc",
+        description="Run unified test suite for armv8m-yasc",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:

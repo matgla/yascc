@@ -1,7 +1,7 @@
 """Track 3a -- pytest wrapper for the tcc-vs-gcc differential.
 
 Generates N seeded UB-free random C programs (``gen_c.py``), compiles each with
-``arm-none-eabi-gcc -O2`` (the trusted oracle) and with ``armv8m-tcc`` at
+``arm-none-eabi-gcc -O2`` (the trusted oracle) and with ``armv8m-yasc`` at
 ``-O0``/``-O1``/``-O2``, runs all under the SAME QEMU ``mps2-an505`` harness, and
 asserts every tcc level's (stdout, exit) signature matches gcc's.  This catches
 bugs where all tcc levels agree but are wrong -- which Track 2a cannot.
@@ -41,7 +41,7 @@ GCC_OPT = "-O2"
 # Marked xfail so the suite stays green-by-default while still exercising the
 # gcc-differential harness on the known-bad input.
 #
-# Findings (2026-06): armv8m-tcc disagrees with arm-none-eabi-gcc -O2 on UB-free
+# Findings (2026-06): armv8m-yasc disagrees with arm-none-eabi-gcc -O2 on UB-free
 # Seeds temporarily pinned while Finding #15 was open.  Keep this map empty:
 # any future entry is a fresh optimizer-vs-gcc regression to root-cause.
 KNOWN_DIVERGENCES = {}

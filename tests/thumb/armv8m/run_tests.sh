@@ -15,7 +15,7 @@ build_cross_compiler()
   if [ $? -ne 0 ]; then
     exit -1;
   fi
-  cp armv8m-tcc bin
+  cp armv8m-yasc bin
 }
 
 cd ../../.. 
@@ -28,7 +28,7 @@ if [ $? -ne 0 ]; then
 fi
 
 cd $SCRIPT_DIR
-export TEST_CC="$SCRIPT_DIR/../../../bin/armv8m-tcc"
+export TEST_CC="$SCRIPT_DIR/../../../bin/armv8m-yasc"
 export TEST_COMPARE_CC="arm-none-eabi-gcc"
 export TEST_OBJDUMP="arm-none-eabi-objdump"
 export TEST_OBJCOPY="arm-none-eabi-objcopy"

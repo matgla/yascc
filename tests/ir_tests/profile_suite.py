@@ -56,9 +56,9 @@ PROFILE_AUTO_PCH_HEADERS = ("stdio.h", "stdlib.h", "string.h")
 
 def _target_subdir_name(compiler: Path) -> str:
     name = compiler.name
-    if name.endswith("-tcc"):
-        return name[:-3]
-    if name == "tcc":
+    if name.endswith("-yasc"):
+        return name[:-4]
+    if name == "yasc":
         return "native"
     return f"{compiler.stem}-"
 
@@ -457,7 +457,7 @@ def main():
     parser.add_argument("--test", "-t", type=str,
                         help="Run only test matching this pattern")
     parser.add_argument("--compiler", "-c", type=Path, default=None,
-                        help="Path to compiler binary (default: use armv8m-tcc from repo root)")
+                        help="Path to compiler binary (default: use armv8m-yasc from repo root)")
     parser.add_argument("--two-phase", action="store_true",
                         help="Use two-phase compilation (reduces memory usage)")
     parser.add_argument(
@@ -491,7 +491,7 @@ def main():
     # Prepare output directory
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    compiler_path = args.compiler.resolve() if args.compiler else (CURRENT_DIR / "../../armv8m-tcc").resolve()
+    compiler_path = args.compiler.resolve() if args.compiler else (CURRENT_DIR / "../../armv8m-yasc").resolve()
     cleanup_profile_auto_pch(compiler_path)
     if args.auto_pch:
         ensure_profile_auto_pch(compiler_path)

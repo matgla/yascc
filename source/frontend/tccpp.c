@@ -3598,6 +3598,7 @@ ST_FUNC void opt_snap_take(TCCState *s1, OptSnap *snap)
 {
   OptSnap *dst = snap;
   TCCState *src = s1;
+  memset(dst, 0, sizeof *dst); /* the padding too: opt_snap_intern compares bytes */
   dst->valid = 1;
   OPT_SNAP_FIELD(char_is_unsigned);
   OPT_SNAP_FIELD(no_strict_aliasing);
@@ -3718,6 +3719,19 @@ static void opt_snap_install(TCCState *s1, const OptSnap *snap)
   s1->sanitize_trap = snap->sanitize_trap;
   s1->sanitize_abort = snap->sanitize_abort;
   s1->opt_inline_limit = snap->opt_inline_limit;
+}
+
+/* SNAP as one copy shared by every body saved in that state: each of the five
+ * thousand functions of a Zig kernel carried its own, and an inline one two. */
+ST_FUNC const OptSnap *opt_snap_intern(TCCState *s1, const OptSnap *snap)
+{
+  for (int i = s1->nb_opt_snaps - 1; i >= 0; i--)
+    if (!memcmp(s1->opt_snaps[i], snap, sizeof *snap))
+      return s1->opt_snaps[i];
+  OptSnap *copy = tcc_malloc(sizeof *copy);
+  memcpy(copy, snap, sizeof *copy);
+  dynarray_add(&s1->opt_snaps, &s1->nb_opt_snaps, copy);
+  return copy;
 }
 
 ST_FUNC void opt_snap_enter(TCCState *s1, const OptSnap *snap, OptSnap *saved)
@@ -10247,7 +10261,9 @@ static int predef_march_has_dsp(const char *march)
 
 static void tcc_predefs_base(TCCState *s1, CString *cs, int is_asm, int include_base_file)
 {
-  cstr_printf(cs, "#define __TINYC__ 9%.2s\n", *&TCC_VERSION + 4);
+  /* The TinyCC release this compiler comes from (0.9.28), which programs test
+   * for; YasCC's own version (TCC_VERSION) has nothing to do with it. */
+  cstr_printf(cs, "#define __TINYC__ 928\n");
   putdefs(cs, target_machine_defs);
   putdefs(cs, target_os_defs);
 #if defined TCC_TARGET_ARM_ARCHV8M
@@ -10526,6 +10542,8 @@ ST_FUNC void preprocess_end(TCCState *s1)
 #ifdef CONFIG_TCC_ASM
   tcc_asm_cleanup();
 #endif
+  /* the saved bodies' and the token names' file: tccelf_end_file has read the last names */
+  tok_str_spill_close();
   tccpp_delete(s1);
 }
 

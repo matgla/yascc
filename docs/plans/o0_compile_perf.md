@@ -35,7 +35,7 @@ tree at `enableVfp@11552e45` (dirty). Corpus: first 300 files of
 
 ```bash
 ls tests/.../gcc.c-torture/compile/*.c | head -300 > corpus.txt
-while read f; do ./armv8m-tcc -O0 -c "$f" -o /dev/null; done < corpus.txt
+while read f; do ./armv8m-yasc -O0 -c "$f" -o /dev/null; done < corpus.txt
 ```
 
 ### 1.1 Wall clock (300 invocations, warm cache, 3 reps within ±3%)
@@ -54,7 +54,7 @@ that ratio is low — the sections below show where the other half goes.
 ### 1.2 PASS_TIME aggregate at -O0 (whole corpus)
 
 ```bash
-while read f; do TCC_PASS_TIMING=1 ./armv8m-tcc -O0 -c "$f" -o /dev/null; done < corpus.txt \
+while read f; do TCC_PASS_TIMING=1 ./armv8m-yasc -O0 -c "$f" -o /dev/null; done < corpus.txt \
   | awk '/^PASS_TIME/ {s[$2]+=$3} END {for (p in s) print s[p], p}' | sort -rn
 ```
 
@@ -323,7 +323,7 @@ any revival needs that design discussion, not this plan.
 ### Non-goals / rejected levers
 
 * **Floor work** — already taken to 25.8 ms on device; the remaining lever
-  is *amortization*: `tcc -c f1.c f2.c …` compiles N files in one process
+  is *amortization*: `yasc -c f1.c f2.c …` compiles N files in one process
   today, so build scripts (self-host driver, rootfs app builds) can batch
   sibling TUs. Worth wiring where trivial; not compiler work (F7).
 * **Skipping `cg:dry` (pass 0)** — it is discovery (scratch pushes, LR,

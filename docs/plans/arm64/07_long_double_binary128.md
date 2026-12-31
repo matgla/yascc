@@ -42,7 +42,7 @@ and the soft-float path of ARM wherever it is about **arithmetic**:
 - **Helpers are ours**: `lib/softquad.c`, a binary128 soft-float in plain C on
   `uint64_t` halves (round to nearest even; no FP exception flags; subnormals,
   infinities, NaNs exact), built into `aarch64-libtcc1.a` under the libgcc
-  names.  Not linking the host libgcc keeps `aarch64-tcc` self-contained, as
+  names.  Not linking the host libgcc keeps `aarch64-yasc` self-contained, as
   x86_64 does with `x86_64_libgcc.c`.  Its results are checked bit for bit
   against libgcc's on the Pi (random and edge operands, every helper).
 - **Constant folding uses the same code**: `softquad.c` is also compiled

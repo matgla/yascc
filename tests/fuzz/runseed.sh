@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# runseed.sh — compile one C file with the armv8m-tcc cross compiler against the
+# runseed.sh — compile one C file with the armv8m-yasc cross compiler against the
 # mps2-an505 newlib and run it under QEMU, printing the program's result line.
 #
 #   runseed.sh <src.c> <-Ox> [extra tcc flags...]
@@ -7,7 +7,7 @@
 # Prints exactly one token:  checksum=<hex> | HardFault | Lockup | COMPILE_FAIL
 #   | TCC_ASAN | TCC_LSAN   (only when RUNSEED_ASAN is set — see below)
 #
-# ASan/LSan awareness: armv8m-tcc is built with AddressSanitizer, so a memory
+# ASan/LSan awareness: armv8m-yasc is built with AddressSanitizer, so a memory
 # error or leak in the COMPILER ITSELF surfaces in the compile stderr.  With
 # RUNSEED_ASAN set (the sweep sets it), such a trip is reported as TCC_ASAN
 # (AddressSanitizer memory error) or TCC_LSAN (LeakSanitizer leak), taking
@@ -17,13 +17,13 @@
 # writing a valid object — the trap that made diff_olevels false-positive).
 #
 # Toolchain paths are derived (no hard-coded gcc version) so it survives
-# arm-none-eabi-gcc upgrades.  Requires: armv8m-tcc built (`make cross`),
+# arm-none-eabi-gcc upgrades.  Requires: armv8m-yasc built (`make cross`),
 # arm-none-eabi-gcc, qemu-system-arm, and the mps2 newlib_build present
 # (the IR test-suite builds it on first run).
 set -u
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"   # libs/tinycc
-TCC="$ROOT/armv8m-tcc"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"   # apps/yascc
+TCC="$ROOT/armv8m-yasc"
 MPS="$ROOT/tests/ir_tests/qemu/mps2-an505"
 NL="$MPS/newlib_build"
 INC="-I$ROOT/tests/ir_tests/libc_includes -I$ROOT/tests/ir_tests/libc_imports -I$ROOT/tests/ir_tests/libc_includes/newlib -I/include -I$ROOT/include"

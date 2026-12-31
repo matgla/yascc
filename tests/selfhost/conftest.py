@@ -7,13 +7,13 @@ import pytest
 SELFHOST_DIR = Path(__file__).parent
 TINYCC_DIR = SELFHOST_DIR / "../.."
 
-# YasOS is expected to live one directory above libs/tinycc, i.e. two levels
+# YasOS is expected to live one directory above apps/yascc, i.e. two levels
 # above the tinycc root.
 YASOS_DIR = TINYCC_DIR / "../.."
 
 
 def _find_compiler(compiler_override=None):
-    """Resolve the armv8m-tcc cross compiler."""
+    """Resolve the armv8m-yasc cross compiler."""
     if compiler_override is not None:
         p = Path(compiler_override)
         if not p.exists():
@@ -21,15 +21,15 @@ def _find_compiler(compiler_override=None):
         return p
 
     candidates = [
-        TINYCC_DIR / "armv8m-tcc",
-        TINYCC_DIR / "bin" / "armv8m-tcc",
+        TINYCC_DIR / "armv8m-yasc",
+        TINYCC_DIR / "bin" / "armv8m-yasc",
     ]
     for cand in candidates:
         if cand.exists():
             return cand
     raise FileNotFoundError(
-        "No armv8m-tcc cross compiler found. "
-        "Build one with `make cross` in libs/tinycc, or pass --compiler."
+        "No armv8m-yasc cross compiler found. "
+        "Build one with `make cross` in apps/yascc, or pass --compiler."
     )
 
 
@@ -37,7 +37,7 @@ def _find_yasos_env():
     """Return the YasOS repo root if the FAT-drive runner is available.
 
     The full self-host round-trip needs the YasOS kernel and the
-    qemu_fatdisk_run.py script.  In the standalone libs/tinycc checkout these
+    qemu_fatdisk_run.py script.  In the standalone apps/yascc checkout these
     are absent; the FAT tests skip gracefully.
     """
     yasos_root = YASOS_DIR.resolve()
@@ -54,9 +54,9 @@ def _find_native_tcc(yasos_root):
         return None
     candidates = [
         # Stage-1 native bootstrap binary produced by build_rootfs.sh
-        yasos_root / "libs" / "tinycc" / "bin" / "armv8m-tcc.elf",
+        yasos_root / "libs" / "tinycc" / "bin" / "armv8m-yasc.elf",
         # Installed native compiler inside the rootfs
-        yasos_root / "rootfs" / "usr" / "bin" / "tcc",
+        yasos_root / "rootfs" / "usr" / "bin" / "yasc",
     ]
     for cand in candidates:
         if cand.is_file():
@@ -74,7 +74,7 @@ def pytest_addoption(parser):
             "--compiler",
             action="store",
             default=None,
-            help="Path to the armv8m-tcc cross compiler",
+            help="Path to the armv8m-yasc cross compiler",
         )
     except ValueError:
         pass

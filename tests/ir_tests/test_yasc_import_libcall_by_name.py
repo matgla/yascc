@@ -19,11 +19,11 @@ import pytest
 from cross_includes import INCLUDE_FLAGS
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-tcc"
+TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
 OBJDUMP = shutil.which("arm-none-eabi-objdump")
 
 pytestmark = [
-    pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc"),
+    pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc"),
     pytest.mark.skipif(OBJDUMP is None, reason="needs arm-none-eabi-objdump"),
 ]
 

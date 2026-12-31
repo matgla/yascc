@@ -45,7 +45,7 @@ files.  `btype.c`'s `__uint128_t` -> `long double` alias is wrong for us (step
 ## Guard
 
 - ARM: `scripts/corpus_identity.py` (the 4720 compiles), byte-identical.
-- x86_64: the same script with `--compiler x86_64-tcc` (added in this step) --
+- x86_64: the same script with `--compiler x86_64-yasc` (added in this step) --
   byte-identical over `tests/ir_tests` at -O0/-O1/-O2/-Os, and
   `make test-x86_64` at its baseline.
 - Both compilers still build with `UNITY=yes` and `UNITY=no`.

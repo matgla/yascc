@@ -7,7 +7,7 @@
 # tcc compiles yasc by default (safe mode); the regular C halves (mem.c,
 # counter.c, slots.c) say -ccompat.
 
-TCC ?= tcc
+TCC ?= yasc
 CFLAGS ?= -O1
 PROGS = hello names defer errors counter methods config arrays
 

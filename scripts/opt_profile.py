@@ -15,8 +15,8 @@ of invocations that reported changes > 0; a `?` means the call site does not
 report a change count.
 
 Usage:
-  scripts/opt_profile.py --cc ./armv8m-tcc --corpus corpus.txt -O2
-  scripts/opt_profile.py --cc ./armv8m-tcc --glob 'tests/.../compile/*.c' \\
+  scripts/opt_profile.py --cc ./armv8m-yasc --corpus corpus.txt -O2
+  scripts/opt_profile.py --cc ./armv8m-yasc --glob 'tests/.../compile/*.c' \\
       --limit 300 --levels 0,1,2
 """
 
@@ -114,7 +114,7 @@ def print_table(totals):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--cc", default="./armv8m-tcc", help="compiler under test")
+    ap.add_argument("--cc", default="./armv8m-yasc", help="compiler under test")
     ap.add_argument("--corpus", help="file listing one source path per line")
     ap.add_argument("--glob", action="append", default=[], help="glob of sources (repeatable)")
     ap.add_argument("files", nargs="*", help="explicit source files")

@@ -11,7 +11,7 @@
  * defines no __GNUC__ on Linux) `typedef float _Float32;`, `typedef double
  * _Float64;` and `typedef double _Float32x;`.  Since _Float32/_Float64/_Float32x
  * are keywords (C23 Annex X) each read as `float float`: "too many basic types",
- * so x86_64-tcc could not include <stdio.h>.  A typedef that names a _FloatN
+ * so x86_64-yasc could not include <stdio.h>.  A typedef that names a _FloatN
  * keyword after the very type the keyword denotes declares nothing now; the
  * types and their literals keep working. */
 #include <stdio.h>

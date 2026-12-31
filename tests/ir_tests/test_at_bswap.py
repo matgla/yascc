@@ -12,7 +12,7 @@ import pytest
 
 from test_at_min_max import LEVELS, TCC, _compile, _errors, _insns
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 SRC = r"""
 #include <stdint.h>

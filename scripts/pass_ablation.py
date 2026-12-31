@@ -61,7 +61,7 @@ def one(cc, base, src, level, knob, tmp):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("knobs", nargs="*")
-    ap.add_argument("--compiler", default=str(TOP / "armv8m-tcc"))
+    ap.add_argument("--compiler", default=str(TOP / "armv8m-yasc"))
     ap.add_argument("--against", help="reference compiler; default: --compiler with nothing disabled")
     ap.add_argument("--levels", default="-O1,-O2,-Os")
     ap.add_argument("--every", type=int, default=1, help="use every Nth file")

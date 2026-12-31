@@ -7,7 +7,7 @@
  *   subw r0, r1, #-8   ->  addw r0, r1, #8
  *   addw r3, sp, #-8   ->  subw r3, sp, #8
  *
- * while armv8m-tcc stopped with "instruction cannot be encoded".  A positive
+ * while armv8m-yasc stopped with "instruction cannot be encoded".  A positive
  * immediate must still be encoded with the written mnemonic. */
 #include <stdio.h>
 

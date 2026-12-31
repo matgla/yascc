@@ -27,12 +27,18 @@ int main(void)
 {
   int failures = fp_conformance_run();
 
-  if (fp_conformance_tolerated() != 0)
-    fp_conformance_print_tolerated();
+  /* The flushed results go on the verdict's line: the device suite compares the
+   * output line by line, and only the RP2350 has any. */
   if (failures == 0)
-    printf("FP conformance: PASS\n");
+    printf("FP conformance: PASS");
   else
-    printf("FP conformance: FAIL (%d)\n", failures);
+    printf("FP conformance: FAIL (%d)", failures);
+  if (fp_conformance_tolerated() != 0)
+  {
+    printf(", ");
+    fp_conformance_print_tolerated();
+  }
+  printf("\n");
 
   return failures > 120 ? 120 : failures;
 }

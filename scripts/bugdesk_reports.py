@@ -12,7 +12,7 @@
 
 `ask(prompt, label) -> text` is the model (the chat service passes Qwen3.8-Flash-Next on Strata).  The evidence comes
 from the review-irexec judge (scripts/review_pipeline.py with the irexec verdict): BUGFIX_REVIEW_SCRIPTS names its
-directory, TCC_REVIEW_ROOT the tree whose armv8m-tcc it runs.  Nothing is written into the tinycc tree.
+directory, TCC_REVIEW_ROOT the tree whose armv8m-yasc it runs.  Nothing is written into the tinycc tree.
 
 python3 bugdesk_reports.py --evidence LOOP...   gathers LOOP/report.evidence.md and report.facts.json only (CPU, no model).
 python3 bugdesk_reports.py --candidates LOOP... the open reports the duplicate check would show the model (after --evidence)."""

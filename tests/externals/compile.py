@@ -32,7 +32,7 @@ sources = [s for s in sources if os.path.basename(s) not in excluded_tests]
 def build_test(source):
     output = source.replace(".c", "")
     cmd = [
-        "../../bin/armv8m-tcc",
+        "../../bin/armv8m-yasc",
         "-o", output,
         source,
     ]

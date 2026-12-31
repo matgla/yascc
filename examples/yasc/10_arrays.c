@@ -4,7 +4,7 @@
  * followed element by element: allocate in one loop, free in another, and
  * the checks know every element was freed.  Handles (ints that own a
  * resource, like file descriptors) follow the same rules as pointers.
- * Build: tcc -ccompat -c mem.c slots.c && tcc 10_arrays.c mem.o slots.o */
+ * Build: yasc -ccompat -c mem.c slots.c && tcc 10_arrays.c mem.o slots.o */
 #pragma yasc
 #include <stdio.h>
 #include "mem.h"

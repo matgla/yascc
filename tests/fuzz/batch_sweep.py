@@ -34,7 +34,7 @@ are detected at compile time and excluded from their batch.
 
 GCC REFERENCE LEVEL — pass a level like ``gcc-O2`` in ``--olevels`` (e.g.
 ``--olevels -O0,-O1,-O2,-Os,gcc-O2``) to compile that seed with
-``arm-none-eabi-gcc`` instead of ``armv8m-tcc`` and link its object into the
+``arm-none-eabi-gcc`` instead of ``armv8m-yasc`` and link its object into the
 SAME batched runner ELF, at no extra qemu-boot cost.  A seed then counts as
 divergent either because the tcc O-levels disagree with each other
 (self-consistency) OR because they all agree with each other but disagree with
@@ -100,8 +100,8 @@ import threading
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]          # libs/tinycc
-TCC = ROOT / "armv8m-tcc"
+ROOT = Path(__file__).resolve().parents[2]          # apps/yascc
+TCC = ROOT / "armv8m-yasc"
 MPS = ROOT / "tests" / "ir_tests" / "qemu" / "mps2-an505"
 NL = MPS / "newlib_build"
 GENC = ROOT / "tests" / "fuzz" / "gen_c.py"
@@ -311,7 +311,7 @@ def compile_seed(seed: int, src: Path, olevel: str, wd: Path):
     afterwards, in the object file, so the runner can call it.
 
     A `gcc-<flag>` olevel (e.g. `gcc-O2`) compiles with `arm-none-eabi-gcc
-    <flag>` instead of `armv8m-tcc <olevel>` -- the SAME CF_COMMON/INC flags
+    <flag>` instead of `armv8m-yasc <olevel>` -- the SAME CF_COMMON/INC flags
     apply, since gcc and tcc target the same AAPCS ABI.  The resulting object
     links into the same batched runner ELF as any tcc-compiled level (the tcc
     link driver already links gcc-toolchain objects -- crti/crtn/libgcc/newlib

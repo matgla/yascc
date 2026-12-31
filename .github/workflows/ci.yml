@@ -137,7 +137,7 @@ jobs:
 
   # The x86_64 Linux target (docs/plans/x86_64_target.md): `make test-x86_64`, the
   # gate `make test` runs on an x86_64 host.  IR programs, GCC torture and SysV
-  # interop with gcc, built by x86_64-tcc and run natively against the image's
+  # interop with gcc, built by x86_64-yasc and run natively against the image's
   # glibc; a test of tests/ir_tests/x86_64_baseline.txt that stops passing fails
   # the job.  ASan build, as in build-and-test.
   x86_64:
@@ -185,7 +185,7 @@ jobs:
   # Code size (tcc-vs-gcc disasm comparison at -O0/-O1/-O2) measured on the fast
   # x86 cloud container and handed to the Pi as a scratch metrics.db artifact.
   # The cross compiler is host-native, but the codesize *numbers* it produces are
-  # not -- armv8m-tcc emits identical ARM code regardless of build host -- so the
+  # not -- armv8m-yasc emits identical ARM code regardless of build host -- so the
   # Pi imports these rows via `record.py --import-codesize-from` (below) instead
   # of recompiling the whole corpus 3x itself. That offload is the whole point:
   # the corpus compile is CPU-heavy and slow on the Pi, and it does not need the
@@ -287,12 +287,12 @@ jobs:
           fetch-depth: 1
 
       - name: Build cross compiler
-        # armv8m-tcc is a *cross* compiler: it targets ARMv8-M but the binary
+        # armv8m-yasc is a *cross* compiler: it targets ARMv8-M but the binary
         # itself is host-native, so it must be built on this aarch64 Pi rather
         # than shared from an x86_64 runner (an x86_64 build can't exec here --
         # the shell would fall back to interpreting it: "Syntax error: )
         # unexpected"). Needed here because run_benchmark.py builds the RP2350
-        # perf firmware with this freshly built armv8m-tcc.
+        # perf firmware with this freshly built armv8m-yasc.
         #
         # No --debug / --enable-asan here: the cloud jobs already run the tests
         # under ASan, this compiler only builds benchmark firmware (its output

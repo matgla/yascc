@@ -26,11 +26,11 @@ from pathlib import Path
 import pytest
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-tcc"
+TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
 # the libc contracts, not the compiler's system libc (yasc_libc/stdlib.h)
 LIBC = ("-isystem", str(CURRENT_DIR / "yasc_libc"))
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 LEVELS = ["-O0", "-O2"]
 

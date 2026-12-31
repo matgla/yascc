@@ -10,7 +10,7 @@ than the C control (28.8 M against 8.5 M), and 26.2 M more instructions in all. 
 
 ## Reproducer
 
-[`repro/perf-yasc-slice-member-copies.yc`](repro/perf-yasc-slice-member-copies.yc), `armv8m-tcc -O2 -c`:
+[`repro/perf-yasc-slice-member-copies.yc`](repro/perf-yasc-slice-member-copies.yc), `armv8m-yasc -O2 -c`:
 
 ```c
 typedef []const char W;

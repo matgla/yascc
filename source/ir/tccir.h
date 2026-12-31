@@ -1007,8 +1007,11 @@ typedef struct TCCIRState
   int variables_live_intervals_size;
   int next_local_variable;
 
-  IRLiveInterval *temporary_variables_live_intervals;
-  int temporary_variables_live_intervals_size;
+  /* The temps' intervals, in chunks (tcc_ir_temp_interval): the largest
+   * functions have tens of thousands, and one array of them is a block an
+   * 8 MB board does not have in one piece -- and has to hold twice to grow. */
+  IRLiveInterval **temporary_variables_live_intervals;
+  int temporary_variables_live_intervals_size; /* intervals the chunks hold */
   int next_temporary_variable;
   /* ra_mark_rematerializable: (position, constant) pairs of the remat_kind 1
    * temps, sorted by position (tcc_ir_remat_imm); remat_imm_size pairs. */
@@ -1403,6 +1406,21 @@ typedef struct TCCIRState
   int held_shuffle_key_n;
   int held_ssa_unopt;
 } TCCIRState;
+
+#define IR_TEMP_INTERVAL_CHUNK_BITS 5
+#define IR_TEMP_INTERVAL_CHUNK (1 << IR_TEMP_INTERVAL_CHUNK_BITS)
+
+/* The interval of the temp at `pos`, which is below
+ * temporary_variables_live_intervals_size.  It does not move when temps are
+ * added. */
+static inline IRLiveInterval *tcc_ir_temp_interval(const TCCIRState *ir, int pos)
+{
+  return &ir->temporary_variables_live_intervals[pos >> IR_TEMP_INTERVAL_CHUNK_BITS][pos & (IR_TEMP_INTERVAL_CHUNK - 1)];
+}
+
+/* Room for `count` temps, rounded up to whole chunks: new intervals are the
+ * default one, 0 frees everything. */
+void tcc_ir_temp_intervals_resize(TCCIRState *ir, int count);
 
 /* The constant temp VREG is rematerialized as (remat_kind 1). */
 static inline int32_t tcc_ir_remat_imm(const TCCIRState *ir, int vreg)

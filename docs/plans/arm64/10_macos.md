@@ -4,7 +4,7 @@
 
 ## Goal
 
-`aarch64-tcc` built for macOS (`TCC_TARGET_MACHO` on top of
+`aarch64-yasc` built for macOS (`TCC_TARGET_MACHO` on top of
 `TCC_TARGET_ARM64`) compiles C against the macOS SDK, writes Mach-O objects
 and, in the end, signed executables itself.  It runs on the MacBook only:
 there is no emulation on the dev box, so this step's gate is the step 2
@@ -119,5 +119,5 @@ Clang extensions the headers use, each accepted or defined away:
 
 ## Done when
 
-The macOS gate links with `aarch64-tcc` and signs its executables, the ABI
+The macOS gate links with `aarch64-yasc` and signs its executables, the ABI
 test passes both ways against clang, the SDK header sweep is clean.

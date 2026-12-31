@@ -10,7 +10,7 @@ pipeline, so the isolated unit-test binary (tests/unit/arm/armv8m, which
 pure `static` helpers.  This script produces the *merged* picture by combining
 two coverage sources for the same sources:
 
-  1. the real cross compiler (armv8m-tcc) with every gen TU instrumented, run over
+  1. the real cross compiler (armv8m-yasc) with every gen TU instrumented, run over
      the whole compile-test corpus (ir_tests, tests2, frontend, gcc-torture) at
      several -O levels -- this exercises the parser/codegen pipeline; and
   2. the isolated tccgen unit tests (make -C tests/unit/arm/armv8m COVERAGE=1),
@@ -22,9 +22,9 @@ combine two different compilations of the same file -- the -O0 unit build and
 the -O2 real build expose different executable-line sets).
 
 Only tccgen.o is instrumented (not the whole compiler): a full-tree --coverage
-build makes every armv8m-tcc invocation flush ~80 .gcda files, ~10x slower.
+build makes every armv8m-yasc invocation flush ~80 .gcda files, ~10x slower.
 
-The normal (uninstrumented) build is restored on exit -- armv8m-tcc is left
+The normal (uninstrumented) build is restored on exit -- armv8m-yasc is left
 exactly as it was found, so this is safe to run against a working tree.  The
 restore also runs on SIGINT/SIGTERM, so interrupting the sweep does not leave
 an instrumented compiler behind.

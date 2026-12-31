@@ -41,7 +41,7 @@ def main():
     ap.add_argument("-n", "--inputs", type=int, default=40)
     ap.add_argument("--verify", type=int, default=1)
     ap.add_argument("-j", type=int, default=min(8, os.cpu_count() // 2))
-    ap.add_argument("--tcc", type=pathlib.Path, default=ROOT / "armv8m-tcc")
+    ap.add_argument("--tcc", type=pathlib.Path, default=ROOT / "armv8m-yasc")
     ap.add_argument("--timeout", type=int, default=120)
     ap.add_argument("--mem", type=int, default=768, help="MiB of address space for one compile")
     ap.add_argument("--flag", action="append", default=[], help="one more compiler argument")

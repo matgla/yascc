@@ -7,7 +7,7 @@
 # Without -ccompat tcc compiles yasc (safe by default), so the modules and
 # main.c need no flag; c_main.c is plain C and says -ccompat.
 
-TCC ?= tcc
+TCC ?= yasc
 CFLAGS ?= -O1
 LDFLAGS ?=
 
@@ -35,7 +35,7 @@ c_demo: c_main.o $(MODULE_OBJS)
 c_main.o: c_main.c
 	$(TCC) $(CFLAGS) -ccompat -Iinclude -c $< -o $@ -MD -MF $*.d
 
-# Build order from the sources themselves: tcc -fmodule-deps prints
+# Build order from the sources themselves: yasc -fmodule-deps prints
 # "module NAME" / "import NAME" without compiling anything.
 #   module a.b  ->  a/b.ymi and include/a/b.h come with this object
 #   import a.b  ->  this object needs a/b.ymi first

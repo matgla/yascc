@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-asan_sweep.py -- sweep the corpus with an instrumented armv8m-tcc and report
+asan_sweep.py -- sweep the corpus with an instrumented armv8m-yasc and report
 the COMPILER's own memory-safety / undefined-behaviour bugs, deduplicated.
 
 The oracle is the sanitizer (or valgrind) report printed by tcc itself, never
@@ -10,13 +10,13 @@ runtime errors, LSan leak blocks, valgrind error blocks); a finding's dedup key
 is its kind plus its top meaningful frames (UBSan: its source location), so one
 bug seen across a thousand files is one entry.
 
-Compilers.  The tree's armv8m-tcc is NOT instrumented (config.mak has no
+Compilers.  The tree's armv8m-yasc is NOT instrumented (config.mak has no
 -fsanitize by default).  Build an instrumented one out of tree:
 
     scripts/build_sanitized_cross.sh DIR [asan|lowmem|o0only|valgrind]
 
 or let this script do it (--variant, built under --build-root), so the tree's
-armv8m-tcc never changes under anyone running tests against it.  Variants:
+armv8m-yasc never changes under anyone running tests against it.  Variants:
   asan      ASan+UBSan (clang when available: gcc's libubsan is often absent)
   lowmem    asan + -DCONFIG_TCC_LOW_MEM   (device-sized tables and arenas)
   o0only    asan + -DCONFIG_TCC_O0_ONLY   (the Pico 2 compiler; -O flags inert)
@@ -41,7 +41,7 @@ Examples:
   scripts/asan_sweep.py --variant asan --corpus all --olevels -O0,-O1,-O2,-Os \\
         --debug-info both --shape single,multi-c,multi-r -j 8 --report r.txt
   scripts/asan_sweep.py --variant valgrind --corpus ir_tests --sample 200 -j 8
-  scripts/asan_sweep.py --compiler /path/to/armv8m-tcc --corpus tests2
+  scripts/asan_sweep.py --compiler /path/to/armv8m-yasc --corpus tests2
 
 Leaks are off by default (tcc keeps per-TU arenas until exit on purpose);
 --leaks turns LeakSanitizer on.  Exit status is 1 when any finding is
@@ -197,7 +197,7 @@ def make_pairs(files):
 
 
 # --------------------------------------------------------------------------
-# Flags (mirror tests/ir_tests/qemu/mps2-an505/Makefile for armv8m-tcc)
+# Flags (mirror tests/ir_tests/qemu/mps2-an505/Makefile for armv8m-yasc)
 # --------------------------------------------------------------------------
 
 GCC_ABI_FLAGS = ["-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft"]
@@ -269,14 +269,14 @@ def build_variant(variant, build_root):
     script = REPO / "scripts" / "build_sanitized_cross.sh"
     print(f"building {variant} compiler in {dest} ...", file=sys.stderr)
     subprocess.run([str(script), str(dest), variant], check=True)
-    return dest / "armv8m-tcc"
+    return dest / "armv8m-yasc"
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--compiler", default=None,
-                    help="instrumented armv8m-tcc to use (default: build --variant)")
+                    help="instrumented armv8m-yasc to use (default: build --variant)")
     ap.add_argument("--variant", default="asan",
                     choices=["asan", "lowmem", "o0only", "valgrind"],
                     help="compiler build variant (built out of tree unless --compiler)")

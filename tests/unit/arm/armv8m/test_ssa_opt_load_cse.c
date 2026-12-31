@@ -64,9 +64,7 @@ static inline ssa_ctx ssa_ctx_new_full(int blocks, int temps)
   ssa_ctx c = ssa_ctx_new(blocks, temps);
   utb_pools_init(c.ir);
   c.ir->compact_instructions_size = UTB_MAX_INSTR;
-  c.ir->temporary_variables_live_intervals_size = 64;
-  c.ir->temporary_variables_live_intervals =
-      (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 64);
+  tcc_ir_temp_intervals_resize(c.ir, 64);
   c.ir->variables_live_intervals_size = 64;
   c.ir->variables_live_intervals =
       (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * 64);

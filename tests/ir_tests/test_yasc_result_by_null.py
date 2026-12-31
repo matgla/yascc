@@ -40,9 +40,9 @@ from pathlib import Path
 import pytest
 
 CURRENT_DIR = Path(__file__).parent
-TCC = Path(os.environ.get("YASC_TEST_TCC", CURRENT_DIR.parent.parent / "armv8m-tcc"))
+TCC = Path(os.environ.get("YASC_TEST_TCC", CURRENT_DIR.parent.parent / "armv8m-yasc"))
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-tcc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
 
 PRELUDE = """\
 #pragma yasc

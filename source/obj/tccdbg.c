@@ -1595,7 +1595,7 @@ ST_FUNC void tcc_debug_start(TCCState *s1)
         int use_ranges = s1->function_sections;
 
         dwarf_data1(dwarf_info_section, use_ranges ? DWARF_ABBREV_COMPILE_UNIT_RANGES : DWARF_ABBREV_COMPILE_UNIT);
-        dwarf_strp(dwarf_info_section, "tcc " TCC_VERSION);
+        dwarf_strp(dwarf_info_section, "yasc " TCC_VERSION);
         dwarf_data1(dwarf_info_section, s1->cversion == 201112 ? DW_LANG_C11 : DW_LANG_C99);
         dwarf_line_strp(dwarf_info_section, filename);
         dwarf_line_strp(dwarf_info_section, buf);

@@ -2,7 +2,7 @@
 
 ## Goal
 
-A native `aarch64-tcc` built from this tree, in two configurations of one
+A native `aarch64-yasc` built from this tree, in two configurations of one
 backend:
 
 | Host | OS / ABI | Objects | libc | Page size |

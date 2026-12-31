@@ -4,7 +4,7 @@ Cross-compiles the tinycc source files that make up the native bootstrap.
 This proves the cross compiler can ingest its own source tree without needing
 a full YasOS/QEMU round-trip.
 
-The source list mirrors what `build_rootfs.sh` compiles with armv8m-tcc in
+The source list mirrors what `build_rootfs.sh` compiles with armv8m-yasc in
 the native stage: TCC_FILES from the top-level Makefile plus the ARM backend
 archive sources (libarm.a / libthumb.a / FPU helpers).
 `test_selfhost_source_list_in_sync` guards the list against drifting from the
@@ -444,7 +444,7 @@ def _selfhost_include_dirs(tinycc_root):
     """Return include paths that let the cross compiler parse tinycc sources.
 
     Mirrors the -I set the top-level Makefile passes when building the native
-    armv8m-tcc (DEFINES in Makefile + source/opt/*/Makefile SSA/flat blocks).
+    armv8m-yasc (DEFINES in Makefile + source/opt/*/Makefile SSA/flat blocks).
     The cross compiler already has a sysroot (newlib/YasOS headers) configured
     at build time.
     """
@@ -517,7 +517,7 @@ def _generate_target_headers(tinycc_root, include_dirs, defines, out_dir):
     """Generate tcckw_index_.h and tccdefs_table_.h for the native defines.
 
     The copies in the tinycc root belong to whichever compiler was built last
-    (armv8m cross, x86_64-tcc, ...), so tccpp.c's stale-table assert or wrong
+    (armv8m cross, x86_64-yasc, ...), so tccpp.c's stale-table assert or wrong
     predefines would follow the last build rather than this test.  The
     Makefile builds both generators on the host with the target's -D flags;
     do the same into a private directory that goes first on the -I list.

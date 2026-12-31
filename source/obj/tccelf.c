@@ -205,39 +205,40 @@ ST_FUNC int deferred_chunks_read(TCCState *s1, DeferredChunk **chunks, unsigned 
  * Section) and keeps the object's symbol remap, a word per symbol; this reads
  * them back the way the loader would have left them. */
 
-ST_FUNC int lazy_rels_count(Section *s)
+ST_FUNC int lazy_rels_count(const LazyRels *list)
 {
-  LazyRels *lr;
+  const LazyRels *lr;
   int n = 0;
-  for (lr = s->lazy_rels; lr; lr = lr->next)
+  for (lr = list; lr; lr = lr->next)
     n += lr->count;
   return n;
 }
 
-ST_FUNC void lazy_rels_free(Section *s)
+ST_FUNC void lazy_rels_free(LazyRels **list)
 {
-  LazyRels *lr = s->lazy_rels, *next;
+  LazyRels *lr = *list, *next;
   for (; lr; lr = next)
   {
     next = lr->next;
     tcc_free(lr);
   }
-  s->lazy_rels = NULL;
+  *list = NULL;
 }
 
-/* All of s's relocations, symbols global and offsets in s, in a block the
- * caller frees.  NULL with the error reported if they cannot be read. */
-ST_FUNC ElfW_Rel *lazy_rels_read(TCCState *s1, Section *s, int *count)
+/* All of the relocations of a section (`name`, for the error), symbols global and
+ * offsets in the section, in a block the caller frees.  NULL with the error
+ * reported if they cannot be read. */
+ST_FUNC ElfW_Rel *lazy_rels_read(TCCState *s1, const LazyRels *list, const char *name, int *count)
 {
-  LazyRels *lr;
+  const LazyRels *lr;
   ElfW_Rel *rels, *rel;
   const char *open_path = NULL;
-  int fd = -1, n = lazy_rels_count(s);
+  int fd = -1, n = lazy_rels_count(list);
 
   *count = n;
   rels = tcc_malloc(n ? n * sizeof(ElfW_Rel) : 1);
   rel = rels;
-  for (lr = s->lazy_rels; lr; lr = lr->next)
+  for (lr = list; lr; lr = lr->next)
   {
     uint32_t k;
     if (open_path != lr->path)
@@ -274,7 +275,7 @@ ST_FUNC ElfW_Rel *lazy_rels_read(TCCState *s1, Section *s, int *count)
       )
       {
       invalid:
-        tcc_error_noabort("Invalid relocation entry in '%s' @ %.8x", s->name, (int)rel->r_offset);
+        tcc_error_noabort("Invalid relocation entry in '%s' @ %.8x", name, (int)rel->r_offset);
         goto fail;
       }
       rel->r_info = ELFW(R_INFO)(sym_index, type);
@@ -608,14 +609,14 @@ ST_FUNC void section_materialize(TCCState *s1, Section *sec)
     fd = open(c->source_path, O_RDONLY | O_BINARY);
     if (fd < 0)
     {
-      fprintf(stderr, "tcc: cannot reopen '%s' for lazy loading\n", c->source_path);
+      fprintf(stderr, "yasc: cannot reopen '%s' for lazy loading\n", c->source_path);
       continue;
     }
     lseek(fd, c->file_offset, SEEK_SET);
 
     if (full_read(fd, sec->data + c->dest_offset, c->size) != c->size)
     {
-      fprintf(stderr, "tcc: short read from '%s'\n", c->source_path);
+      fprintf(stderr, "yasc: short read from '%s'\n", c->source_path);
     }
     else
     {
@@ -821,7 +822,7 @@ int section_write_streaming(TCCState *s1, Section *sec, FILE *f)
     fd = open(c->source_path, O_RDONLY | O_BINARY);
     if (fd < 0)
     {
-      fprintf(stderr, "tcc: cannot reopen '%s' for lazy loading\n", c->source_path);
+      fprintf(stderr, "yasc: cannot reopen '%s' for lazy loading\n", c->source_path);
       continue;
     }
     lseek(fd, c->file_offset, SEEK_SET);
@@ -835,7 +836,7 @@ int section_write_streaming(TCCState *s1, Section *sec, FILE *f)
       n = to_read < sizeof(buffer) ? to_read : sizeof(buffer);
       if (read(fd, buffer, n) != n)
       {
-        fprintf(stderr, "tcc: short read from '%s'\n", c->source_path);
+        fprintf(stderr, "yasc: short read from '%s'\n", c->source_path);
         break;
       }
 
@@ -1343,7 +1344,7 @@ ST_FUNC void free_section(Section *s)
     return;
   free_deferred_chunks(s);     /* Clean up lazy loading metadata */
   section_spill_free(s);
-  lazy_rels_free(s);
+  lazy_rels_free(&s->lazy_rels);
   free_reloc_patches(s);       /* Clean up relocation patches */
   if (s->aux)
     tcc_free(s->aux->hash_val_cache);

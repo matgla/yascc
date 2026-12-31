@@ -1,4 +1,4 @@
-"""SysV ABI interop of x86_64-tcc with the host gcc (docs/plans/x86_64_target.md).
+"""SysV ABI interop of x86_64-yasc with the host gcc (docs/plans/x86_64_target.md).
 
 Each pair is a callee file and a caller file.  The reference is both built by
 gcc; then tcc builds one side, gcc the other (and tcc both), at -O0/-O1/-O2,

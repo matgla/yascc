@@ -147,19 +147,19 @@ def get_binary_size(elf_path: Path) -> Dict[str, int]:
 
 
 def get_tcc_compiler_path() -> Optional[Path]:
-    """Find the armv8m-tcc compiler path."""
+    """Find the armv8m-yasc compiler path."""
     script_dir = Path(__file__).parent
     # Look in parent of benchmarks directory (typical TCC repo layout)
     tcc_paths = [
-        script_dir / ".." / ".." / "armv8m-tcc",
-        script_dir / ".." / "armv8m-tcc",
+        script_dir / ".." / ".." / "armv8m-yasc",
+        script_dir / ".." / "armv8m-yasc",
     ]
     for path in tcc_paths:
         resolved = path.resolve()
         if resolved.exists():
             return resolved
     # Try finding in PATH
-    code, stdout, _ = run_command(["which", "armv8m-tcc"])
+    code, stdout, _ = run_command(["which", "armv8m-yasc"])
     if code == 0:
         return Path(stdout.strip())
     return None
