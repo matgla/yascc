@@ -1,4 +1,4 @@
-/* Loops the x86_64 vectorizer (opt/flat/loop/vectorize.c) runs as SSE2
+/* Loops the x86_64 vectorizer (x86_64-vectorize.c) runs as SSE2
  * loops in front of the scalar one: every trip count around the vector
  * width, overlapping and disjoint arrays, reductions, FP lanes. */
 #include <stdio.h>

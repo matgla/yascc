@@ -1,5 +1,8 @@
 # Legacy Pre-SSA Flat-IR Optimizations
 
+> Written before the single-SSA pipeline: many passes and drivers named here are gone.
+> The current stages and directories are in [architecture.md](architecture.md).
+
 These passes operate on flat IR before SSA construction. They are organized
 into **pass groups** defined in `source/opt/engine/pipeline_table.c`, each with a name,
 pass list, max iterations, and optional trigger pass.

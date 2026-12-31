@@ -173,8 +173,8 @@ Steps:
    dispatches). Measure again.
 3. **C3 — remaining SSA DSL files**; convert `framework/example_strength.c` last
    (it is compile-check-only, not linked — it documents the new style).
-4. **C4 — flat DSL files** (`flat/scalar/bool.c`, `known_bits.c`,
-   `var_tmp_fwd.c`, `flat/fusion/disp.c`, `pair_reorder.c`, `indexed_chain.c`, …
+4. **C4 — flat DSL files** (`late/scalar/bool.c`, `known_bits.c`,
+   `var_tmp_fwd.c`, `late/fusion/disp.c`, `pair_reorder.c`, `indexed_chain.c`, …
    — the 19 files matching `OPT_GEN_SSA(|OPT_GEN_FLAT(`).
 5. **C5 — delete** `PATTERN`/`REWRITE`/`OPT_DSL_APPLY_REWRITE`/
    `OPT_DSL_CHECK_CONSTRAINT` + dead spec structs in `opt_dsl_types.h`; update

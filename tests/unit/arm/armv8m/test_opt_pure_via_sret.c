@@ -1,6 +1,6 @@
 /*
  *  test_opt_pure_via_sret.c - what tcc_ir_analyze_pure_via_sret
- *  (opt/flat/ipa/pure_via_sret.c) accepts as a pure aggregate-return body.
+ *  (opt/ipa/pure_via_sret.c) accepts as a pure aggregate-return body.
  *
  *  The op hazards come from op_props; two exclusions are not op hazards and
  *  are pinned here: __builtin_return_address (each call site sees its own

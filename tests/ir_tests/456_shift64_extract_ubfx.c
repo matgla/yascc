@@ -1,5 +1,5 @@
 /* `(v64 >> k) & mask` with k >= 32 as one UBFX on the high word
- * (source/opt/flat/fusion/shift64_extract_ubfx.c).
+ * (source/opt/late/fusion/shift64_extract_ubfx.c).
  *
  * Every accessor in lib/fp/soft/soft_common.h is this shape -- `(bits >> 63)
  * & 1` for the sign, `(bits >> 52) & 0x7FF` for the exponent -- and the

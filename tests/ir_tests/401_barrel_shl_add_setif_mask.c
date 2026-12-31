@@ -1,6 +1,6 @@
 /* Guard for three -O2 codegen levers that all fire on the same shapes:
  *
- *  1. barrel_shift (source/opt/flat/fusion/barrel_shift.c) now folds
+ *  1. barrel_shift (source/opt/late/fusion/barrel_shift.c) now folds
  *     `t = x SHL #n; y = z ADD t` into `add.w y, z, x, lsl #n`.  It must NOT
  *     do so when the ADD's result reaches a dereference, or when the scale is
  *     1..3 -- both are scaled addressing modes the selector collapses into a

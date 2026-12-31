@@ -31,12 +31,12 @@
 #include "source/opt/include/opt_utils.h"
 #include "source/opt/include/opt_engine.h"
 #include "source/opt/include/opt_pipeline.h"
-#include "opt/flat/if_convert.h"
+#include "opt/late/if_convert.h"
 #include "memory/small_sequence.h"
 
 /* Inline-first per-vreg bitset (64 B inline -> 512 vregs, heap past that). */
 TCC_SMALL_SEQUENCE_DEFINE(RaLiveVregBitset, uint8_t, 64)
-#include "opt/flat/narrow_store.h"
+#include "opt/late/narrow_store.h"
 #include "source/ir/regalloc.h"
 #include "source/ir/ssa.h"
 #include "tccir.h"

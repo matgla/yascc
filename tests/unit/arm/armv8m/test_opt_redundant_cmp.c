@@ -1,5 +1,5 @@
 /*
- *  test_opt_redundant_cmp.c - suite for opt/flat/dce/redundant_cmp.c
+ *  test_opt_redundant_cmp.c - suite for opt/late/dce/redundant_cmp.c
  *  (tcc_ir_opt_redundant_cmp).
  *
  *  The pass deletes a CMP whose flags a dominating identical CMP already left

@@ -28,7 +28,7 @@
 
 **Checked by.**
 1. 235-236 and 252-253, 257-258 (store), 144-145, 160-161, 165-166 (read), 189-190, 195-196 (indexed); caller 371-372.
-2. 243-245, 262-264, 209-210 (width 0 gives -1), 231 (STORE_INDEXED width from the value, as the generator does; flat/memory/global_base_share.c: gbs_get_store_symref refuses a dest/value btype mismatch), 373-375 and 316-317, 337-338 (-1 clears pending).
+2. 243-245, 262-264, 209-210 (width 0 gives -1), 231 (STORE_INDEXED width from the value, as the generator does; late/memory/global_base_share.c: gbs_get_store_symref refuses a dest/value btype mismatch), 373-375 and 316-317, 337-338 (-1 clears pending).
 3. 382-385 (same width, overlap, same offset, same kind of address, same section or same `Sym`); 392-394 drop any other overlapping store without removing it.
 4. 304-331 (src1, src2, accum, k == 2 exact overlap through gs_overlaps 78-89, k == 1 through gs_may_be_same_object 68-75); 332-352 (indexed loads); 316-317 (-1 reads flush).
 5. ir/regalloc_entry.c: UMAAL, SMLAxx and FMA are made after `tcc_ir_ssa_opt_run` (comment at line 3421 / 3428); SELECT's fourth operand is the condition immediate (ir/tccir.h: tcc_ir_op_get_cond). MLA is read at 310-311.

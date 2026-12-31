@@ -563,7 +563,7 @@
 
 **Tried.**  out/v2pf_mix.c: lines 1311-1314 ran, same.
 
-**Open.**  The core (`opt/flat/scalar/const_prop_tmp.c`) is outside the group.
+**Open.**  The core (`opt/ssa/scalar/const_prop_tmp.c`) is outside the group.
 
 ## `ssa_gen_cprop_copy_param`
 

@@ -1,4 +1,4 @@
-/* Bool-check chain folding (source/opt/flat/scalar/branch.c):
+/* Bool-check chain folding (source/opt/late/scalar/branch.c):
  *   bool_call_norm    — `c = f()` where f returns _Bool skips the defensive
  *                       CMP #0 / SETIF renormalization (AAPCS bool is 0/1)
  *   setif_xor_invert  — (SETIF cond) ^ 1 -> SETIF !cond;  ^ 0 -> SETIF cond

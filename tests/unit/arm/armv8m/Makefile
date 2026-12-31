@@ -70,7 +70,7 @@ UT_CFLAGS := -std=c11 -g -O0 -Wall -Werror -Wno-unused-function \
 			 -Wno-declaration-after-statement \
 			 -fsanitize=shift -fsanitize-undefined-trap-on-error \
 			 -ffunction-sections -fdata-sections \
-			 -I$(TOP) -I$(TOP)/source/include -I$(TOP)/source/driver -I$(TOP)/source/frontend -I$(TOP)/source/ir -I$(TOP)/source/machine -I$(TOP)/source/obj -I$(TOP)/source/support -I$(TOP)/source/opt/include -I$(TOP)/source/memory/include -I$(TOP)/source/utils/include -I$(TOP)/source/backend/arch/arm -I$(TOP)/source/backend/arch/arm/thumb -I$(TOP)/source/opt/ssa -I$(TOP)/source/opt/ssa/include -I$(TOP)/source/opt/ssa/string -I$(TOP)/source/opt/ssa/scalar -I$(TOP)/source/opt/ssa/memory -I$(TOP)/source/opt/flat/include -I$(TOP)/source/opt/flat/ipa -I$(TOP)/source/opt/framework -I$(TOP)/source/frontend/gen -I$(UT_ROOT) $(UT_DEFINES) $(UT_COV_CFLAGS)
+			 -I$(TOP) -I$(TOP)/source/include -I$(TOP)/source/driver -I$(TOP)/source/frontend -I$(TOP)/source/ir -I$(TOP)/source/machine -I$(TOP)/source/obj -I$(TOP)/source/support -I$(TOP)/source/opt/include -I$(TOP)/source/memory/include -I$(TOP)/source/utils/include -I$(TOP)/source/backend/arch/arm -I$(TOP)/source/backend/arch/arm/thumb -I$(TOP)/source/opt/ssa -I$(TOP)/source/opt/ssa/include -I$(TOP)/source/opt/ssa/string -I$(TOP)/source/opt/ssa/scalar -I$(TOP)/source/opt/ssa/memory -I$(TOP)/source/opt/late/include -I$(TOP)/source/opt/ipa -I$(TOP)/source/opt/framework -I$(TOP)/source/frontend/gen -I$(UT_ROOT) $(UT_DEFINES) $(UT_COV_CFLAGS)
 UT_DEPFLAGS := -MMD -MP
 
 # Modules under test (built from tinycc sources, host compilation).
@@ -138,41 +138,41 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/util/xform.c \
 	$(TOP)/source/opt/util/range.c \
 	$(TOP)/source/opt/util/ir_insert.c \
-	$(TOP)/source/opt/flat/scalar/const_prop_tmp.c \
-	$(TOP)/source/opt/flat/scalar/const_var_prop.c \
-	$(TOP)/source/opt/flat/memory/param_home_fwd.c \
-	$(TOP)/source/opt/flat/memory/sret_nrvo.c \
-	$(TOP)/source/opt/flat/memory/yf_promote.c \
-	$(TOP)/source/opt/flat/memory/global_base_share.c \
-	$(TOP)/source/opt/flat/memory/byte_store_merge.c \
-	$(TOP)/source/opt/flat/memory/mem_inline.c \
+	$(TOP)/source/opt/ssa/scalar/const_prop_tmp.c \
+	$(TOP)/source/opt/pre_ssa/scalar/const_var_prop.c \
+	$(TOP)/source/opt/pre_ssa/memory/param_home_fwd.c \
+	$(TOP)/source/opt/pre_ssa/memory/sret_nrvo.c \
+	$(TOP)/source/opt/pre_ssa/memory/yf_promote.c \
+	$(TOP)/source/opt/late/memory/global_base_share.c \
+	$(TOP)/source/opt/late/memory/byte_store_merge.c \
+	$(TOP)/source/opt/ssa/memory/mem_inline.c \
 	$(TOP)/source/opt/ssa/memory/diamond_store_fwd.c \
-	$(TOP)/source/opt/flat/scalar/stack_addr_fold.c \
+	$(TOP)/source/opt/pre_ssa/scalar/stack_addr_fold.c \
 	$(TOP)/source/opt/analysis/du_chains.c \
-	$(TOP)/source/opt/flat/scalar/const_string_calls.c \
-	$(TOP)/source/opt/flat/scalar/const_call_fold.c \
-	$(TOP)/source/opt/flat/loop/loop_detect.c \
-	$(TOP)/source/opt/flat/loop/func_purity.c \
+	$(TOP)/source/opt/pre_ssa/scalar/const_string_calls.c \
+	$(TOP)/source/opt/pre_ssa/scalar/const_call_fold.c \
+	$(TOP)/source/opt/analysis/loop_detect.c \
+	$(TOP)/source/opt/ipa/func_purity.c \
 	$(TOP)/source/opt/ra/licm_late.c \
-	$(TOP)/source/opt/flat/loop/stack_param_promote.c \
-	$(TOP)/source/opt/flat/cfg/jump_thread.c \
-	$(TOP)/source/opt/flat/cfg/bool_diamond_branch.c \
-	$(TOP)/source/opt/flat/cfg/jumpif_invert.c \
-	$(TOP)/source/opt/flat/cfg/switch_head.c \
-	$(TOP)/source/opt/flat/memory/store_inplace_arith.c \
-	$(TOP)/source/opt/flat/dce/dce.c \
-	$(TOP)/source/opt/flat/dce/compact_nops.c \
-	$(TOP)/source/opt/flat/dce/orphan_cmp_elim.c \
-	$(TOP)/source/opt/flat/dce/redundant_cmp.c \
-	$(TOP)/source/opt/flat/dce/body_essential.c \
-	$(TOP)/source/opt/flat/dce/noreturn_collapse.c \
-	$(TOP)/source/opt/flat/dce/trap_only_body_suppress.c \
-	$(TOP)/source/opt/flat/dce/infinite_self_recursion.c \
-	$(TOP)/source/opt/flat/dce/noreturn_call_epilogue.c \
-	$(TOP)/source/opt/flat/dce/uninit_ub.c \
-	$(TOP)/source/opt/flat/dce/ub_only_body_elide.c \
-	$(TOP)/source/opt/flat/dce/const_return_uninit_elide.c \
-	$(TOP)/source/opt/flat/dce/null_store_dom_return.c \
+	$(TOP)/source/opt/ra/stack_param_promote.c \
+	$(TOP)/source/opt/late/cfg/jump_thread.c \
+	$(TOP)/source/opt/late/cfg/bool_diamond_branch.c \
+	$(TOP)/source/opt/late/cfg/jumpif_invert.c \
+	$(TOP)/source/opt/pre_ssa/cfg/switch_head.c \
+	$(TOP)/source/opt/late/memory/store_inplace_arith.c \
+	$(TOP)/source/opt/late/dce/dce.c \
+	$(TOP)/source/opt/late/dce/compact_nops.c \
+	$(TOP)/source/opt/late/dce/orphan_cmp_elim.c \
+	$(TOP)/source/opt/late/dce/redundant_cmp.c \
+	$(TOP)/source/opt/late/dce/body_essential.c \
+	$(TOP)/source/opt/late/dce/noreturn_collapse.c \
+	$(TOP)/source/opt/late/dce/trap_only_body_suppress.c \
+	$(TOP)/source/opt/pre_ssa/dce/infinite_self_recursion.c \
+	$(TOP)/source/opt/late/dce/noreturn_call_epilogue.c \
+	$(TOP)/source/opt/pre_ssa/dce/uninit_ub.c \
+	$(TOP)/source/opt/late/dce/ub_only_body_elide.c \
+	$(TOP)/source/opt/late/dce/const_return_uninit_elide.c \
+	$(TOP)/source/opt/late/dce/null_store_dom_return.c \
 	$(TOP)/source/opt/util/vreg_def_use.c \
 	$(TOP)/source/opt/engine/pass_timing.c \
 	$(TOP)/source/opt/analysis/alias.c \
@@ -184,59 +184,59 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/ir/capi_check.c \
 	$(TOP)/source/ir/taint.c \
 	$(TOP)/source/ir/regaccess.c \
-	$(TOP)/source/opt/flat/loop/loop_ir_mutate.c \
-	$(TOP)/source/opt/flat/loop/loop_exit_analysis.c \
-	$(TOP)/source/opt/flat/loop/decrement_carry.c \
-	$(TOP)/source/opt/flat/scalar/bitfield.c \
-	$(TOP)/source/opt/flat/ipa/pure_via_sret.c \
-	$(TOP)/source/opt/flat/ipa/func_write_summary.c \
-	$(TOP)/source/opt/flat/ipa/tu_func_summary.c \
-	$(TOP)/source/opt/flat/ipa/tu_noreturn.c \
-	$(TOP)/source/opt/flat/ipa/tu_dead_statics.c \
-	$(TOP)/source/opt/flat/memory/stack_addr_cse.c \
-	$(TOP)/source/opt/flat/memory/block_copy_init.c \
-	$(TOP)/source/opt/flat/memory/const_local_table.c \
-	$(TOP)/source/opt/flat/memory/small_memset_to_store.c \
-	$(TOP)/source/opt/flat/memory/small_global_memset_to_store.c \
-	$(TOP)/source/opt/flat/memory/mem_init.c \
-	$(TOP)/source/opt/flat/memory/memmove_to_indexed_stores.c \
-	$(TOP)/source/opt/flat/memory/escape_copy_call.c \
-	$(TOP)/source/opt/flat/memory/ptr_local_fwd.c \
-	$(TOP)/source/opt/flat/memory/param_copy_alias.c \
-	$(TOP)/source/opt/flat/memory/struct_arg_split.c \
-	$(TOP)/source/opt/flat/memory/sra.c \
-	$(TOP)/source/opt/flat/memory/global_deref_cse.c \
-	$(TOP)/source/opt/flat/memory/bitfield_unit_narrow.c \
-	$(TOP)/source/opt/flat/memory/deref_operand_cse.c \
-	$(TOP)/source/opt/flat/memory/rmw_byte_clear.c \
-	$(TOP)/source/opt/flat/memory/struct_copy_roundtrip_elim.c \
+	$(TOP)/source/opt/util/loop_ir_mutate.c \
+	$(TOP)/source/opt/ssa/loop/loop_exit_analysis.c \
+	$(TOP)/source/opt/ssa/loop/decrement_carry_region.c \
+	$(TOP)/source/opt/late/scalar/bitfield.c \
+	$(TOP)/source/opt/ipa/pure_via_sret.c \
+	$(TOP)/source/opt/ipa/func_write_summary.c \
+	$(TOP)/source/opt/ipa/tu_func_summary.c \
+	$(TOP)/source/opt/ipa/tu_noreturn.c \
+	$(TOP)/source/opt/ipa/tu_dead_statics.c \
+	$(TOP)/source/opt/late/memory/stack_addr_cse.c \
+	$(TOP)/source/opt/pre_ssa/memory/block_copy_init.c \
+	$(TOP)/source/opt/ssa/memory/const_local_table.c \
+	$(TOP)/source/opt/pre_ssa/memory/small_memset_to_store.c \
+	$(TOP)/source/opt/pre_ssa/memory/small_global_memset_to_store.c \
+	$(TOP)/source/opt/pre_ssa/memory/mem_init.c \
+	$(TOP)/source/opt/late/memory/memmove_to_indexed_stores.c \
+	$(TOP)/source/opt/late/memory/escape_copy_call.c \
+	$(TOP)/source/opt/pre_ssa/memory/ptr_local_fwd.c \
+	$(TOP)/source/opt/pre_ssa/memory/param_copy_alias.c \
+	$(TOP)/source/opt/late/memory/struct_arg_split.c \
+	$(TOP)/source/opt/pre_ssa/memory/sra.c \
+	$(TOP)/source/opt/ssa/memory/global_deref_cse.c \
+	$(TOP)/source/opt/ssa/memory/bitfield_unit_narrow.c \
+	$(TOP)/source/opt/late/memory/deref_operand_cse.c \
+	$(TOP)/source/opt/ssa/memory/rmw_byte_clear.c \
+	$(TOP)/source/opt/ssa/memory/memmove_global_fwd.c \
 	$(TOP)/source/opt/engine/ctx.c \
 	$(TOP)/source/opt/engine/run_gens.c \
-	$(TOP)/source/opt/flat/scalar/branch.c \
-	$(TOP)/source/opt/flat/cfg/returnvalue_merge.c \
-	$(TOP)/source/opt/flat/loop/backedge_phi_hoist.c \
-	$(TOP)/source/opt/flat/cfg/abort_tail_merge.c \
-	$(TOP)/source/opt/flat/cfg/if_convert.c \
-	$(TOP)/source/opt/flat/scalar/bool.c \
-	$(TOP)/source/opt/flat/fusion/gens_fusion.c \
-	$(TOP)/source/opt/flat/fusion/add_deref_fold.c \
-	$(TOP)/source/opt/flat/fusion/call_chain_rename.c \
-	$(TOP)/source/opt/flat/fusion/stackoff_addr_cse.c \
-	$(TOP)/source/opt/flat/fusion/lea_fold.c \
-	$(TOP)/source/opt/flat/fusion/lea_rmw_fold.c \
-	$(TOP)/source/opt/flat/fusion/assign_fuse.c \
-	$(TOP)/source/opt/flat/fusion/pack64.c \
-	$(TOP)/source/opt/flat/fusion/pack64_tautology.c \
-	$(TOP)/source/opt/flat/fusion/cmp_narrow_64.c \
-	$(TOP)/source/opt/flat/fusion/shl32_or_chain.c \
-	$(TOP)/source/opt/flat/fusion/barrel_shift.c \
-	$(TOP)/source/opt/flat/fusion/shift_pair_ubfx.c \
-	$(TOP)/source/opt/flat/scalar/narrow_store.c \
-	$(TOP)/source/opt/flat/scalar/var_tmp_fwd.c \
-	$(TOP)/source/opt/flat/fusion/indexed_chain.c \
-	$(TOP)/source/opt/flat/fusion/cmp_imm_swap.c \
-	$(TOP)/source/opt/flat/fusion/pair_reorder.c \
-	$(TOP)/source/opt/flat/fusion/disp.c \
+	$(TOP)/source/opt/late/scalar/branch.c \
+	$(TOP)/source/opt/late/cfg/returnvalue_merge.c \
+	$(TOP)/source/opt/ra/backedge_phi_hoist.c \
+	$(TOP)/source/opt/late/cfg/abort_tail_merge.c \
+	$(TOP)/source/opt/late/cfg/if_convert.c \
+	$(TOP)/source/opt/late/scalar/bool.c \
+	$(TOP)/source/opt/late/fusion/gens_fusion.c \
+	$(TOP)/source/opt/late/fusion/add_deref_fold.c \
+	$(TOP)/source/opt/late/fusion/call_chain_rename.c \
+	$(TOP)/source/opt/late/fusion/stackoff_addr_cse.c \
+	$(TOP)/source/opt/late/fusion/lea_fold.c \
+	$(TOP)/source/opt/late/fusion/lea_rmw_fold.c \
+	$(TOP)/source/opt/late/fusion/assign_fuse.c \
+	$(TOP)/source/opt/late/fusion/pack64.c \
+	$(TOP)/source/opt/late/fusion/pack64_tautology.c \
+	$(TOP)/source/opt/late/fusion/cmp_narrow_64.c \
+	$(TOP)/source/opt/late/fusion/shl32_or_chain.c \
+	$(TOP)/source/opt/late/fusion/barrel_shift.c \
+	$(TOP)/source/opt/late/fusion/shift_pair_ubfx.c \
+	$(TOP)/source/opt/late/scalar/narrow_store.c \
+	$(TOP)/source/opt/late/scalar/var_tmp_fwd.c \
+	$(TOP)/source/opt/late/fusion/indexed_chain.c \
+	$(TOP)/source/opt/late/fusion/cmp_imm_swap.c \
+	$(TOP)/source/opt/late/fusion/pair_reorder.c \
+	$(TOP)/source/opt/late/fusion/disp.c \
 	$(TOP)/source/opt/engine/pipeline_run.c \
 	$(TOP)/source/opt/engine/pipeline_table.c \
 	$(TOP)/source/opt/engine/gen_adapters.c \
@@ -269,13 +269,13 @@ UT_MODULE_SRCS := \
 		$(TOP)/source/backend/arch/arm/arm_regalloc.c \
 		$(TOP)/source/backend/arch/arm/arm_aapcs.c \
 		$(TOP)/source/backend/arch/arm/ssa_opt_arm.c \
-		$(TOP)/source/opt/flat/fusion/shift64_dead_half.c \
+		$(TOP)/source/opt/late/fusion/shift64_dead_half.c \
 		$(TOP)/source/backend/arch/arm/thumb/arm-thumb-asm.c \
 		$(TOP)/source/backend/arch/arm/arm-link.c \
 		$(TOP)/source/obj/tccld.c \
 		$(TOP)/source/support/tccdebug.c \
 		$(TOP)/source/obj/tccyaff.c \
-		$(TOP)/source/opt/flat/cfg/switch_to_data.c
+		$(TOP)/source/opt/late/cfg/switch_to_data.c
 
 # arm-thumb-asm.c stays in UT_MODULE_SRCS because the backend (UT2) and ssaopt
 # (UT11) binaries link it for real (their test_gen_*/ssa suites need g()/

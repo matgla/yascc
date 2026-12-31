@@ -37,7 +37,7 @@ at the ASSIGN.
 - Two-address relaxation: at dst.end, if the instruction reads dst and
   writes a result in src_reg, coalescing is safe (ARM two-operand form)
 
-### `tcc_ir_opt_post_ra_forward_diamond` (`source/opt/flat/cfg/if_convert.c`)
+### `tcc_ir_opt_post_ra_forward_diamond` (`source/opt/late/cfg/if_convert.c`)
 
 Forwards values through diamond control flow after register allocation.
 Pattern: `if (x) a = ...; else b = ...; c = ...` where c uses either a

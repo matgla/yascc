@@ -201,12 +201,12 @@ genuinely large/unbounded fixed buffers where inline storage would blow the stac
 small typical `max`).
 
 Compiled candidate sites (surviving tree):
-- `source/opt/flat/scalar/const_var_prop.c` — **6** `(max_var+8)/8` bitsets
+- `source/opt/pre_ssa/scalar/const_var_prop.c` — **6** `(max_var+8)/8` bitsets
   (`:60`, `:61`, `:100`, `:116`, `:151`, `:461`)
-- `source/opt/flat/scalar/const_prop_tmp.c:547-548` — `var_info`, `var_addrtaken`
+- `source/opt/ssa/scalar/const_prop_tmp.c:547-548` — `var_info`, `var_addrtaken`
   (siblings of the already-hand-rolled inline buffer at `:521`)
 - `source/opt/flat/scalar/value_tracking.c:113` — `pred_count` (`int[n]`)
-- `source/opt/flat/cfg/if_convert.c:238` — `jt_cnt` (`int[n]`)
+- `source/opt/late/cfg/if_convert.c:238` — `jt_cnt` (`int[n]`)
 - `source/opt/framework/opt_dsl_var_const.h:66` — `def_idx` (`int32_t[nv]`)
 - `source/opt/ssa/scalar/gvn.c:914` — `entry_pool`; `source/opt/ssa/cfg/branch.c:716` — `worklist`
 - `source/backend/generators/regalloc.c:440`, `source/backend/arch/arm/thumb/arm-thumb-gen.c:2556`
@@ -225,7 +225,7 @@ tcc_free(stack);
 
 Sites (compiled tree):
 - `source/opt/framework/opt_ssa_domwalk.h:57-94` — **highest leverage**
-- `source/opt/flat/scalar/const_var_prop.c:279`
+- `source/opt/pre_ssa/scalar/const_var_prop.c:279`
 - `source/opt/ssa/memory/global_addr_hoist.c:117`
 - `source/opt/ssa/memory/load_cse.c:717`, `:1555-1557` (work/snap growth)
 - `source/opt/ssa/scalar/gvn.c:171`
@@ -279,7 +279,7 @@ if (heap_alloc) tcc_free(heap_alloc);
 ```
 
 Sites:
-- `source/opt/flat/scalar/const_prop_tmp.c:521-608`
+- `source/opt/ssa/scalar/const_prop_tmp.c:521-608`
 - `source/opt/flat/scalar/value_tracking.c:113-182`
 
 `small_sequence(T)` already encodes exactly this. These two are the *explicit*
@@ -424,19 +424,19 @@ branch (see Scope note). Cross-check every path against `FLAT_OPT_SRC` /
   Sparse per-instr `saved` snapshot store left manual (Pattern 3). Header prose pruned to a
   one-paragraph banner. Object-diff **0 changed functions** at -O2 (all suites); `make ut`
   (`opt_const_aggregate` 15/15, leak-checked) + `make test` (13,635) green.
-- `[~]` `source/opt/flat/scalar/const_var_prop.c` — 5 `(max_var/tmp+8)/8` bitsets
+- `[~]` `source/opt/pre_ssa/scalar/const_var_prop.c` — 5 `(max_var/tmp+8)/8` bitsets
   (`var_read`, `tmp_read`, `var_addr_taken`, `has_live_lea`, `seen`) + `has_use` → one
   `CvpBitset` (uint8_t, cap 64). `tmp_read` keeps NULL-ness (init only when max_tmp≥0). Growable
   `var_info` left manual (Phase B). *(Also, separately: the `var_read` and `var_addr_taken`
   read-scans were fused into one forward walk — compile-time cleanup, not allocation; tracked in
   `docs/plan_legacy_flat_ir_ssa_retire.md` loop-analysis note.)*
-- `[~]` `source/opt/flat/scalar/const_prop_tmp.c` — replaced the hand-rolled stack-then-heap split
+- `[~]` `source/opt/ssa/scalar/const_prop_tmp.c` — replaced the hand-rolled stack-then-heap split
   (`tmp_info`/`block_start_seen`, old `TMP_CONST_STACK_SIZE/N` macros removed) + siblings
   `var_info`/`var_addrtaken` → `TmpInfoSeq`/`CptIntSeq`/`CptByteSeq` (caps 64/256/64 match the old
   inline sizes). Now **zero** raw allocs.
 - `[~]` `source/opt/flat/scalar/value_tracking.c` — local `pred_count` (`int[n]`) → `VtIntSeq`
   (cap 256). The `a->`/`c->` struct members are cross-function pass-state (Pattern 3b, → Phase C).
-- `[~]` `source/opt/flat/cfg/if_convert.c` — `jt_cnt` (`int[n]`) → `IfcIntSeq` (cap 256); auto-cleanup
+- `[~]` `source/opt/late/cfg/if_convert.c` — `jt_cnt` (`int[n]`) → `IfcIntSeq` (cap 256); auto-cleanup
   also closes any latent early-return leak.
 - `[!]` `source/opt/framework/opt_dsl_var_const.h` — **deferred / reclassified.** The 4 arrays
   (`def_idx`/`def_cnt`/`blocked`/`use_cnt`) are built in `_state_build` and freed in `_state_free`
@@ -537,7 +537,7 @@ object-diff **0 changed functions** at -O2 (all suites, vs pre-batch baseline), 
 ### Phase B — Pattern 2: scope-local growable → Phase F type / `scoped_vector`
 
 - `[ ]` `source/opt/framework/opt_ssa_domwalk.h` — :57-94 worklist (**highest leverage**; needs Phase F)
-- `[ ]` `source/opt/flat/scalar/const_var_prop.c` — :279 grow pattern
+- `[ ]` `source/opt/pre_ssa/scalar/const_var_prop.c` — :279 grow pattern
 - `[ ]` `source/opt/ssa/memory/global_addr_hoist.c` — :117
 - `[ ]` `source/opt/ssa/memory/load_cse.c` — :717, :1555-1557 (work/snap growth)
 - `[ ]` `source/opt/ssa/scalar/gvn.c` — :171
@@ -547,7 +547,7 @@ object-diff **0 changed functions** at -O2 (all suites, vs pre-batch baseline), 
 
 - `[ ]` `source/opt/flat/scalar/value_tracking.c` — pass-state struct
 - `[ ]` `source/opt/flat/scalar/known_bits.c` — pass-state struct (3b)
-- `[ ]` `source/opt/flat/scalar/var_tmp_fwd.c` — pass-state struct (3b)
+- `[ ]` `source/opt/late/scalar/var_tmp_fwd.c` — pass-state struct (3b)
 - `[ ]` `source/opt/ssa/scalar/cprop.c` — pass-state (18 allocs — heaviest; :137,:992-993,:1038-1039)
 - `[ ]` `source/opt/ssa/scalar/gvn.c` — pass-state (3b)
 - `[ ]` `source/opt/ssa/memory/global_addr_hoist.c` — pass-state

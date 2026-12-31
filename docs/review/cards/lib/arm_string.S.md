@@ -66,7 +66,7 @@ Called as __tcc_strcmp directly, because a plain strcmp in a test is not always 
 5. lines 194-196 (post-increment before the branch to .Lstrlen_done_dec, so r0 is one past the NUL).
 6. lines 187, 242 (push/pop of r4-r6 and lr, pop into pc; r1, r2 are caller-saved; the result is left in r0).
 7. lines 201-204, 207-209 (read; the routine assembles and gives correct lengths on QEMU in out/a.c).
-8. source/opt/flat/loop/func_purity.c:34 lists it as pure; the code only loads, so that holds. Other callers (const_string_calls.c:50, vrp.c:4305, string.c:684) pass one pointer argument. NUL termination is the caller's duty, as with strlen.
+8. source/opt/ipa/func_purity.c:34 lists it as pure; the code only loads, so that holds. Other callers (const_string_calls.c:50, vrp.c:4305, string.c:684) pass one pointer argument. NUL termination is the caller's duty, as with strlen.
 
 **Tried.**
 - out/a.c (all 4 alignments, lengths 0-40, filler bytes 0x01/0x80/0x81/0x7f/0xff next to the NUL): judged by the verifier 2026-12-11: `missed` (0 of 39 lines) only because the judge's coverage is gcov of the compiler, which never sees a runtime `.S` routine. The program does run this function: `L()` compiles to `b.w __tcc_strlen` at -O0 and -O1 (objdump of a.o; lib/arm_string.S is the only ARM definition, lib/builtin.c's C one is for other targets), and every level prints `sum=14500`, the expected value (3280 + 11220), with no BAD line. Conditions 1-5 and 7 are therefore exercised on QEMU for every alignment and every NUL position within a word.

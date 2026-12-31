@@ -20,7 +20,7 @@
 
 #define USING_GLOBALS
 #include "ir.h"
-#include "opt/flat/if_convert.h"
+#include "opt/late/if_convert.h"
 #include "opt_utils.h"
 
 /* Debug tracking variable (defined in arm-thumb-gen.c) */
@@ -6063,7 +6063,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
          * op feeds an else-identity SELECT with live CMP flags, emit it
          * predicated into the SELECT dest — `cmp; it <cond>; rsb.w` (gcc-parity
          * abs) — and skip the SELECT.  Pattern detection lives in
-         * source/opt/flat/cfg/if_convert.c; the backend gates the actual
+         * source/opt/late/cfg/if_convert.c; the backend gates the actual
          * encoding via tcc_gen_machine_can_predicate_alu. */
         if (ir->codegen_flags_live && !a.dest.is_64bit)
         {
@@ -6340,7 +6340,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
             bs |= (uint32_t)tcc_ir_shift64_dead_half_at(ir, cq) << 16;
           /* Bits 18-23: which 64-bit operand halves are provably zero, and
            * which halves of the result no consumer reads.  See
-           * source/opt/flat/fusion/zero_half64.c. */
+           * source/opt/late/fusion/zero_half64.c. */
           bs |= (uint32_t)tcc_ir_zero_half64_at(ir, cq) << 18;
           SCRATCH_WRAP(tcc_gen_machine_data_processing_mop(a.src1, a.src2, a.dest, cq->op, bs));
         }

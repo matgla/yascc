@@ -415,7 +415,7 @@ void mach_ensure_pair_in_regs(MachineCodegenContext *ctx, const MachineOperand *
  * If src1 is not 64-bit (e.g. int promoted to long long), its high half is
  * zero-extended.  Similarly for src2.
  *
- * `zh` carries source/opt/flat/fusion/zero_half64.c's verdict in its low six
+ * `zh` carries source/opt/late/fusion/zero_half64.c's verdict in its low six
  * bits: which operand halves are provably the constant zero, and which halves
  * of the result no consumer reads.
  */
@@ -554,7 +554,7 @@ static void thumb_emit_data_processing_mop64(const MachineOperand *src1, const M
    * compare the high words with a real flag-setting CMP instead of the SBCS
    * that would have folded in a borrow nothing can generate.  Two instructions
    * and a scratch register become one instruction and none.  Proof and the
-   * conditions that make it exact: source/opt/flat/fusion/cmp_hi_only.c. */
+   * conditions that make it exact: source/opt/late/fusion/cmp_hi_only.c. */
   const bool cmp_hi_only = (op == TCCIR_OP_CMP) && (zh & ZH64_CMP_HI) != 0 &&
                            src2->kind == MACH_OP_IMM && src1->is_64bit;
   if (cmp_hi_only)

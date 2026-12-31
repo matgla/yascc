@@ -44,7 +44,7 @@
 #include "source/opt/include/opt_engine.h"
 #include "source/opt/include/opt_pipeline.h"
 #include "source/opt/include/opt_gens_fusion.h"
-#include "opt/flat/bool.h"
+#include "opt/late/bool.h"
 #include "source/ir/regalloc.h"
 #include "source/ir/ssa.h"
 #include "tccir.h"

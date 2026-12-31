@@ -23,7 +23,7 @@ About 52k remains over LLVM (466,724 vs 414,412 inclusive). It is not register a
    add.w r9, r2, ip
    ```
 
-   LLVM computes it in one: `add.w r9, r2, r0, lsl #3`. The SHL result has one use, the ADD, so the barrel-shift fusion (`source/opt/flat/fusion/barrel_shift.c`) should take it. Cost: one instruction per data and GOT iteration, about 27k.
+   LLVM computes it in one: `add.w r9, r2, r0, lsl #3`. The SHL result has one use, the ADD, so the barrel-shift fusion (`source/opt/late/fusion/barrel_shift.c`) should take it. Cost: one instruction per data and GOT iteration, about 27k.
 
 2. **Thunk loop stores not folded.** The thunk slot stores are emitted as `add r9, r8, #4; str r2, [r9]` (×3) instead of `str r2, [r8, #4]`. The slot is `*align(1) [4]u32`. Cost: three instructions per iteration. Each `add` also takes a register at the loop's full pressure, which is what leaves one value reloaded:
 

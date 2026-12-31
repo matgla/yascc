@@ -3,6 +3,7 @@
 
 # Optimization pipeline compilation unit.
 OPT_PIPELINE_INC = -I$(TOP)/source/opt
+OPT_INC = -I$(TOP)/source/opt/ipa
 
 OPT_PIPELINE_CC = $(CC) $(CFLAGS) $(DEFINES) $(OPT_PIPELINE_INC)
 
@@ -15,7 +16,7 @@ $(OPT_PIPELINE_OBJ): \
 	source/opt/function_pipeline.c \
 	source/opt/function_pipeline.h \
 	source/include/tcc.h source/ir/tccir.h source/opt/include/opt.h source/opt/include/opt_utils.h source/opt/include/opt_engine.h \
-	source/opt/include/opt_pipeline.h source/opt/include/opt_gens_fusion.h source/opt/flat/include/opt/flat/bool.h \
+	source/opt/include/opt_pipeline.h source/opt/include/opt_gens_fusion.h source/opt/late/include/opt/late/bool.h \
 	source/ir/core.h \
 	source/opt/include/licm.h source/opt/include/opt_loop_utils.h \
 	source/opt/ssa/include/ssa_opt.h source/opt/ssa/memory/load_cse.h \
@@ -41,10 +42,12 @@ CORE_OPT_SRC = \
 	source/opt/util/xform.c \
 	source/opt/util/range.c \
 	source/opt/util/ir_insert.c \
+	source/opt/util/loop_ir_mutate.c \
 	source/opt/analysis/du_chains.c \
 	source/opt/analysis/alias.c \
 	source/opt/analysis/memref.c \
 	source/opt/analysis/mem_ssa.c \
+	source/opt/analysis/loop_detect.c \
 	source/opt/engine/ctx.c \
 	source/opt/engine/run_gens.c \
 	source/opt/engine/pipeline_run.c \
@@ -56,10 +59,22 @@ CORE_OPT_SRC = \
 # these TUs include source/include/tcc.h, so configure's defines decide struct TCCState's
 # layout for them too.
 CORE_OPT_HDRS = \
-	source/include/tcc.h source/ir/tccir.h source/ir/ir.h $(wildcard source/opt/include/*.h) $(TCC_CORE_DEPS)
+	source/include/tcc.h source/ir/tccir.h source/ir/ir.h \
+	source/opt/ipa/func_write_summary.h source/opt/ipa/tu_summary.h \
+	$(wildcard source/opt/include/*.h) $(TCC_CORE_DEPS)
 
-# Pre-RA cleanup passes, relocated out of ir/regalloc.c.
+# Whole-unit interprocedural summaries.
+IPA_OPT_SRC = \
+	source/opt/ipa/func_purity.c \
+	source/opt/ipa/func_write_summary.c \
+	source/opt/ipa/pure_via_sret.c \
+	source/opt/ipa/tu_dead_statics.c \
+	source/opt/ipa/tu_func_summary.c \
+	source/opt/ipa/tu_noreturn.c
+
+# Pre-RA / around-RA cleanup passes.
 RA_OPT_SRC = \
+	source/opt/ra/backedge_phi_hoist.c \
 	source/opt/ra/branch_thread.c \
 	source/opt/ra/const_branch_fold.c \
 	source/opt/ra/exit_sink.c \
@@ -70,7 +85,12 @@ RA_OPT_SRC = \
 	source/opt/ra/phi_const_chain.c \
 	source/opt/ra/return_sink.c \
 	source/opt/ra/smulxy_fusion.c \
+	source/opt/ra/stack_param_promote.c \
 	source/opt/ra/umaal_fusion.c
+
+$(X)source/opt/ipa/%.o: source/opt/ipa/%.c $(CORE_OPT_HDRS)
+	@mkdir -p $(dir $@)
+	$S$(CC) -o $@ -c $< $(addsuffix ,$(DEFINES) $(CFLAGS))
 
 $(X)source/opt/ra/%.o: source/opt/ra/%.c $(CORE_OPT_HDRS) source/ir/regalloc.h
 	@mkdir -p $(dir $@)
@@ -88,15 +108,17 @@ $(X)source/opt/engine/%.o: source/opt/engine/%.c $(CORE_OPT_HDRS)
 	@mkdir -p $(dir $@)
 	$S$(CC) -o $@ -c $< $(addsuffix ,$(DEFINES) $(CFLAGS))
 
-# The module library.  $(SSA_OPT_SRC) and $(FLAT_OPT_SRC) come from the ssa/ and
-# flat/ sub-Makefiles, so this file must be included after both — prerequisite
-# lists are expanded when the rule is read, not when it runs.
+# The module library.  $(SSA_OPT_SRC), $(PRE_SSA_OPT_SRC), and $(LATE_OPT_SRC)
+# come from their sub-Makefiles, so this file must be included after them —
+# prerequisite lists are expanded when the rule is read, not when it runs.
 OPT_SRC = \
 	source/opt/function_pipeline.c \
 	$(CORE_OPT_SRC) \
+	$(IPA_OPT_SRC) \
 	$(RA_OPT_SRC) \
 	$(SSA_OPT_SRC) \
-	$(FLAT_OPT_SRC)
+	$(PRE_SSA_OPT_SRC) \
+	$(LATE_OPT_SRC)
 
 OPT_OBJ = $(call lib-objs,opt,$(OPT_SRC))
 OPT_LIB = $(X)source/opt/libopt.a

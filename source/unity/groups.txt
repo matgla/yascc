@@ -1,8 +1,8 @@
 # Unity groups that are not simply "one per directory".  Hand-written; read by
 # scripts/gen_unity.py, which generates the rest of source/unity/ from it.
 #
-# Every library source joins the group of its directory (source/opt/flat/cfg/*.c
-# -> opt_flat_cfg), unless a line below claims it first.  Lines are
+# Every library source joins the group of its directory (source/opt/late/cfg/*.c
+# -> opt_late_cfg), unless a line below claims it first.  Lines are
 #     group: pattern [pattern ...]
 # with shell globs relative to source/; the first line that matches a source
 # wins.  A directory too big for one TU (the device compiles each group in
@@ -30,18 +30,23 @@ memory_arena: memory/hot_arena.c
 # source/obj: the ELF writer/linker apart from debug info, ld scripts and YAFF.
 obj_elf: obj/tccelf*.c
 
-# source/opt/flat/memory
-opt_flat_memory_fwd: opt/flat/memory/yf_promote.c
-    opt/flat/memory/param_home_fwd.c
-    opt/flat/memory/ptr_local_fwd.c opt/flat/memory/param_copy_alias.c
-opt_flat_memory_dse: opt/flat/memory/byte_store_merge.c
-    opt/flat/memory/rmw_byte_clear.c opt/flat/memory/store_inplace_arith.c
-    opt/flat/memory/bitfield_unit_narrow.c
-opt_flat_memory_cse: opt/flat/memory/*_cse.c opt/flat/memory/global_base_share.c
+# source/opt/pre_ssa/memory
+opt_pre_ssa_memory_fwd: opt/pre_ssa/memory/yf_promote.c
+    opt/pre_ssa/memory/param_home_fwd.c
+    opt/pre_ssa/memory/ptr_local_fwd.c opt/pre_ssa/memory/param_copy_alias.c
 
-# source/opt/flat/scalar
-opt_flat_scalar_const: opt/flat/scalar/const_*.c
-    opt/flat/scalar/stack_addr_fold.c
+# source/opt/late/memory
+opt_late_memory_dse: opt/late/memory/byte_store_merge.c
+    opt/late/memory/store_inplace_arith.c
+opt_late_memory_cse: opt/late/memory/*_cse.c opt/late/memory/global_base_share.c
+
+# source/opt/ssa/memory & loop (keep unity TUs bounded for the 8 MB board)
+opt_ssa_memory_expose: opt/ssa/memory/bitfield_unit_narrow.c
+    opt/ssa/memory/const_local_table.c opt/ssa/memory/global_deref_cse.c
+    opt/ssa/memory/mem_inline.c opt/ssa/memory/memmove_global_fwd.c
+    opt/ssa/memory/rmw_byte_clear.c
+opt_ssa_loop_region: opt/ssa/loop/decrement_carry_region.c
+    opt/ssa/loop/loop_exit_analysis.c
 
 # source/opt/ssa/cfg: its file-local branch_gens is a name the other members'
 # headers declare.
@@ -58,3 +63,4 @@ ir_static_check: ir/bounds.c ir/taint.c
 
 # source/opt/ssa/scalar: the propagation engines apart from the folds.
 opt_ssa_scalar_prop: opt/ssa/scalar/sccp.c opt/ssa/scalar/cprop.c
+    opt/ssa/scalar/const_prop_tmp.c

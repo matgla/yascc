@@ -23,6 +23,12 @@ SSA_OPT_SRC = \
 	source/opt/ssa/memory/load_cse.c \
 	source/opt/ssa/memory/diamond_store_fwd.c \
 	source/opt/ssa/memory/slot_const.c \
+	source/opt/ssa/memory/bitfield_unit_narrow.c \
+	source/opt/ssa/memory/const_local_table.c \
+	source/opt/ssa/memory/global_deref_cse.c \
+	source/opt/ssa/memory/mem_inline.c \
+	source/opt/ssa/memory/rmw_byte_clear.c \
+	source/opt/ssa/memory/memmove_global_fwd.c \
 	source/opt/ssa/scalar/bitop_const_fold.c \
 	source/opt/ssa/scalar/strength.c \
 	source/opt/ssa/scalar/reassoc.c \
@@ -34,6 +40,7 @@ SSA_OPT_SRC = \
 	source/opt/ssa/scalar/bool_norm.c \
 	source/opt/ssa/scalar/cmp_offset_fold.c \
 	source/opt/ssa/scalar/tmp_block_const.c \
+	source/opt/ssa/scalar/const_prop_tmp.c \
 	source/opt/ssa/cfg/phi.c \
 	source/opt/ssa/cfg/branch.c \
 	source/opt/ssa/cfg/switch_fold.c \
@@ -61,6 +68,8 @@ SSA_OPT_SRC = \
 	source/opt/ssa/loop/loop_unroll_partial.c \
 	source/opt/ssa/loop/decrement_to_zero.c \
 	source/opt/ssa/loop/decrement_carry.c \
+	source/opt/ssa/loop/decrement_carry_region.c \
+	source/opt/ssa/loop/loop_exit_analysis.c \
 	source/opt/ssa/loop/dead_loop.c \
 	source/opt/ssa/scalar/sccp.c \
 	source/opt/ssa/memory/global_store_dse.c \
@@ -76,6 +85,8 @@ SSA_OPT_SRC = \
 
 # Header set the units depend on (force a rebuild on interface edits).
 SSA_OPT_HDRS = \
+	source/opt/ipa/func_write_summary.h \
+	source/opt/ipa/tu_summary.h \
 	source/opt/ssa/string/str_handlers.h \
 	source/opt/ssa/string/const_string_fold.h \
 	source/opt/ssa/memory/global_addr_hoist.h \

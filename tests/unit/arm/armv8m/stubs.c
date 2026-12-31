@@ -629,7 +629,7 @@ void *elfsym(void *s)
   return 0;
 }
 
-/* flat/memory passes call read32le() on rodata bytes when
+/* pre_ssa/memory passes call read32le() on rodata bytes when
  * expanding a BLOCK_COPY's constant source; hand-built IR tests don't exercise
  * that path but the linker still needs the symbol (--gc-sections keeps it
  * reachable from the pass entry point). Same little-endian semantics as the

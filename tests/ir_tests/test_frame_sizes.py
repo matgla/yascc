@@ -235,7 +235,7 @@ def test_field_read_through_two_copies(frames):
 
 
 # ---------------------------------------------------------------------------
-# Struct returns built in the caller's buffer (opt/flat/memory/sret_nrvo.c).
+# Struct returns built in the caller's buffer (opt/pre_ssa/memory/sret_nrvo.c).
 # Zig returns error unions by value: `t15 = f(); t13.payload = t15;
 # t13.error = 0; return t13;` kept t13, t15 and every literal copied into
 # t13 on the frame (fatfs_stat: 1272 bytes, 688 after).  The caller's buffer

@@ -28,7 +28,7 @@
  *   4. After commit, ssa_edit_repair joins every value H defined that is read
  *      outside H, and ssa_opt_phi_simplify drops now-trivial phis.
  *
- * Refuses the same shapes as flat/loop/loop_rotate.c: calls, asm, volatile
+ * Refuses: calls, asm, volatile
  * accesses or second definitions in H; multiple latches; oversized headers or
  * bodies; indirect lvalue operands in the body (RP2350 cycle gate); external
  * entries into the loop body; computed-goto / asm-goto functions. */
@@ -156,7 +156,7 @@ static int rot_is_postinc_eliminable_stack_iv(IRSSAOptCtx *ctx, int add_idx, int
 
 /* True when an indirect lvalue operand `op` at instruction `use_idx` will fuse
  * into LOAD_INDEXED / STORE_INDEXED / StackLoc in the mid-tier fusion passes,
- * matching the post-fusion indirect-lvalue gate of flat/loop/loop_rotate.c
+ * the post-fusion indirect-lvalue gate of rotation
  * (notably refusing unscaled stack-array byte walks whose counter is kept,
  * while admitting pure unit-stride stack byte walks that IVSR converts into
  * post-indexed `[p], #1` as ssa:loop_bottom_test did). */

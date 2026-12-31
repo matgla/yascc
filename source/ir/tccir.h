@@ -1300,7 +1300,7 @@ typedef struct TCCIRState
 
   /* The switches the frontend laid out as `JMP dispatch; bodies; dispatch`,
    * as (jump, dispatch, end) index triples in the order they closed
-   * (opt/flat/cfg/switch_head.c). */
+   * (opt/pre_ssa/cfg/switch_head.c). */
   int *switch_heads;
   int switch_heads_n, switch_heads_cap;
   /* The frontend's one-level expansions of a self-call (call.c), for tail
@@ -1340,7 +1340,7 @@ typedef struct TCCIRState
    * before codegen by tcc_ir_opt_zero_half64, freed after.  bits 0-3 say which
    * halves of src1/src2 are provably the constant zero; bits 4-5 say which
    * halves of the destination no consumer reads and therefore need not be
-   * written.  See source/opt/flat/fusion/zero_half64.c. */
+   * written.  See source/opt/late/fusion/zero_half64.c. */
   uint8_t *zero_half64;
   int zero_half64_len;
 
@@ -1892,7 +1892,7 @@ uint8_t tcc_ir_zero_half64_at(const TCCIRState *ir, const IRQuadCompact *q);
  * the field lives in the HIGH word of a 64-bit src1 -- `(v64 >> 52) & 0x7FF`
  * and friends, where the lsb stays 0..31 so every reader of the width and the
  * value range keeps working unchanged.  See
- * source/opt/flat/fusion/shift64_extract_ubfx.c. */
+ * source/opt/late/fusion/shift64_extract_ubfx.c. */
 #define UBFX_HI_HALF 0x1000
 
 uint16_t tcc_ir_bfi_params_at(const TCCIRState *ir, const IRQuadCompact *q);

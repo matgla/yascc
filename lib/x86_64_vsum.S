@@ -17,7 +17,7 @@
  */
 
 /* x86_64: SSE2 sums for the reduction loops tcc's sum idiom recognizes
- * (source/opt/flat/loop/sum_idiom.c):
+ * (source/backend/arch/x86_64/x86_64-sum-idiom.c):
  *
  *     for (; i < bound; i++) acc += base[i];   ->   acc += __tcc_sum_T(base, i, bound);
  *

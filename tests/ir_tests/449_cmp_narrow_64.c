@@ -1,5 +1,5 @@
 /* Narrowing a 64-bit compare whose operands provably have zero high words
- * (source/opt/flat/fusion/cmp_narrow_64.c).
+ * (source/opt/late/fusion/cmp_narrow_64.c).
  *
  * The pass rewrites a CMP's operands from 64-bit to 32-bit, so a mistake is a
  * branch that goes the wrong way -- there is nothing to crash on.  Three of

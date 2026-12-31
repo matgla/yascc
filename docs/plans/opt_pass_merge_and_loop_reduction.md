@@ -217,7 +217,7 @@ Eleven table entries change no object on any corpus, and went:
 |---|---|---|
 | `dead_trail_addrvar` | pass, `flat/dce/dead_trailing_addrvar_store.c` | 373 |
 | `inf_loop_simpl` | pass, `flat/dce/infinite_loop_simplify.c` | 469 |
-| `uninit_dom_ret` | function in `flat/dce/uninit_ub.c` (`uninit_ub` stays, 4 objects) | 163 |
+| `uninit_dom_ret` | function in `pre_ssa/dce/uninit_ub.c` (`uninit_ub` stays, 4 objects) | 163 |
 | `dead_alloca_vreg` | function in `flat/dce/dead_vla.c` | 274 |
 | `cmp_xor_cancel` | standalone entry; the fold still runs inside `cmp_expr_fold` | 19 |
 | `branch_cleanup` ×2 | the 8-round elim_fallthru+dce cascade in late_cleanup (and its golden case) | 20 |

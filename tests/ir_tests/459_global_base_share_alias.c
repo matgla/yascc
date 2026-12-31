@@ -1,6 +1,6 @@
 /* global_base_share re-bases a store, and the dead-store pass has to notice.
  *
- * global_base_share (source/opt/flat/memory/global_base_share.c) clusters
+ * global_base_share (source/opt/late/memory/global_base_share.c) clusters
  * consecutive stores to neighbouring same-section globals onto one base
  * register: `a = 255; b = 1;` becomes a LEA of &a and two STORE_INDEXEDs at
  * offsets 0 and 4.  Every analysis downstream that identifies a global access

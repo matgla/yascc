@@ -1,4 +1,4 @@
-/* const_memcpy_to_dest (source/opt/flat/memory/byte_store_merge.c) rewrites
+/* const_memcpy_to_dest (source/opt/late/memory/byte_store_merge.c) rewrites
  * __aeabi_memcpy4(dst, &buf, N) into constant stores to dst and NOPs buf's
  * const fill - sound only if nothing else reads buf.  Its isolation scan only
  * sees a read when the address resolves through rse_resolve_temp_addr, which

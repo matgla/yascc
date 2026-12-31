@@ -9,7 +9,7 @@
  * either version 2 of the License, or (at your option) any later version.
  */
 
-/* ssa:decrement_to_carry (source/opt/flat/loop/decrement_carry.c) rewrites
+/* ssa:decrement_to_carry (source/opt/ssa/loop/decrement_carry_region.c) rewrites
  * `for (; n >= K; n -= K)` into the guard-predecremented form, so every exit
  * leaves n exactly one K below the source loop's exit value.  A read of n after
  * the loop is then only correct with the +K fixup the pass inserts at the

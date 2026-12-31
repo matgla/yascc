@@ -20,7 +20,7 @@
 
 /* A local's address used by 8-byte loads and stores and as the base of
  * `p + i * j`: tcc_ir_opt_lea_fold and tcc_ir_opt_lea_rmw_fold
- * (opt/flat/fusion/lea_fold.c, for one access, and lea_rmw_fold.c) turned
+ * (opt/late/fusion/lea_fold.c, for one access, and lea_rmw_fold.c) turned
  * the accesses into direct ones and removed the address, not looking at the
  * accumulator of the MLA the addition had become.  The MLA then added a
  * register nothing had set, and the store went through that pointer.  Every
