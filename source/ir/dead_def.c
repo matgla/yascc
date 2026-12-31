@@ -137,9 +137,9 @@ static int dd_annotated(TCCIRState *ir, IRQuadCompact *q)
 }
 
 /* Can reading this operand access memory?  An immediate (a SETIF's condition
- * code, a constant) or a TEMP read as a value is a register, never a volatile
- * access; an unmarked one counted as possibly volatile kept every dead SETIF of
- * a function that touches volatile memory at all. */
+ * code, a constant), a frame address or a TEMP read as a value is a register,
+ * never a volatile access; an unmarked one counted as possibly volatile kept
+ * every dead SETIF and LEA of a function that touches volatile memory at all. */
 static int dd_may_read_memory(IROperand o)
 {
   if (irop_is_none(o))
@@ -150,6 +150,8 @@ static int dd_may_read_memory(IROperand o)
   if (tag == IROP_TAG_IMM32 || tag == IROP_TAG_F32 || tag == IROP_TAG_I64 || tag == IROP_TAG_F64)
     return 0;
   const int32_t vr = irop_get_vreg(o);
+  if (tag == IROP_TAG_STACKOFF && vr < 0)
+    return 0;
   return !(tag == IROP_TAG_VREG && vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP);
 }
 

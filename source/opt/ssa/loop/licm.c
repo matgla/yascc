@@ -28,6 +28,8 @@
 #include "ssa_opt.h"
 #include <string.h>
 
+TCC_DBG_ENV_FLAG(licm_yf_stats, "TCC_YF_STATS")
+
 #define SSA_LICM_MAX_ROUNDS 16
 #define GLH_MAX_PER_LOOP 2
 #define GLH_MAX_WRITTEN 8
@@ -58,6 +60,7 @@ typedef struct SsaLoopBudget
   int compute_used;
   int glh_used;
   int fph_used;
+  int yf_loads; /* loads through a pointer hoisted with -fyasc-facts at hand */
   uint8_t has_guard;
 } SsaLoopBudget;
 
@@ -2843,6 +2846,7 @@ static int slicm_hoist_one_loop(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
   }
 
   int hoisted_here = 0;
+  int ngload = 0;
 
   /* 1. Emit hoisted global value loads (GLH) and rewrite in-loop consumers. */
   for (int c = 0; c < nglh; c++) {
@@ -2925,6 +2929,9 @@ static int slicm_hoist_one_loop(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
 
   /* 3. Move invariant computations, divisions, and general loads in dom order. */
   for (int k = 0; k < ncand; k++) {
+    int cop = ir->compact_instructions[cand[k]].op;
+    ngload += cop == TCCIR_OP_LOAD_INDEXED ||
+              (cop == TCCIR_OP_LOAD && tcc_ir_op_get_src1(ir, &ir->compact_instructions[cand[k]]).is_lval);
     ssa_edit_move_instr(ctx, cand[k]);
     hoisted_here++;
   }
@@ -2941,6 +2948,8 @@ static int slicm_hoist_one_loop(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
 
   budget->glh_used += nglh;
   budget->fph_used += nfph_alive;
+  if (ya)
+    budget->yf_loads += nfph_alive + ngload;
   budget->compute_used += cand_budget_used;
 
   tcc_free(glh_occs);
@@ -3063,6 +3072,12 @@ int ssa_opt_licm(IRSSAOptCtx *ctx)
     total_hoisted += round_hoisted;
   }
 
+  /* -fyasc-facts counters: TCC_YF_STATS=1 says how often a fact was used */
+  int yf_loads = 0;
+  for (int k = 0; k < nbudgets; k++)
+    yf_loads += budgets[k].yf_loads;
+  if (yf_loads && licm_yf_stats())
+    fprintf(stderr, "yasc-facts: licm_field_ptr: %d loads hoisted in '%s'\n", yf_loads, funcname ? funcname : "?");
   tcc_free(budgets);
   return total_hoisted;
 }
