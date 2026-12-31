@@ -102,49 +102,16 @@ static int gs_overlaps(const GsRef *a, const GsRef *b)
 static int gs_resolve_global_base(IRSSAOptCtx *ctx, int32_t vr,
                                   const Sym **out_sym, int64_t *out_off)
 {
-  TCCIRState *ir = ctx->ir;
-  int64_t acc = 0;
-  for (int hop = 0; hop < 64; hop++) {
-    if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-      return 0;
-    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-    if (!vi || vi->def_instr < 0 || vi->def_count > 1)
-      return 0;
-    IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-    if (dq->op == TCCIR_OP_LEA || dq->op == TCCIR_OP_ASSIGN ||
-        (dq->op == TCCIR_OP_STORE && !tcc_ir_op_dest_is_lval(ir, dq))) {
-      IROperand src = tcc_ir_op_get_src1(ir, dq);
-      if (irop_is_sym(src) && !src.is_lval) {
-        IRPoolSymref *sr = irop_get_symref_ex(ir, src);
-        if (!sr || !sr->sym)
-          return 0;
-        *out_sym = sr->sym;
-        *out_off = sr->addend + acc;
-        return 1;
-      }
-      int32_t sv = irop_get_vreg(src);
-      if (sv >= 0 && !src.is_lval && irop_get_tag(src) == IROP_TAG_VREG) {
-        vr = sv;
-        continue;
-      }
-      return 0;
-    }
-    if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB) {
-      IROperand s1 = tcc_ir_op_get_src1(ir, dq);
-      if (!s1.is_lval && tcc_ir_op_src2_is_imm(ir, dq)) {
-        int32_t s1vr = irop_get_vreg(s1);
-        if (s1vr >= 0) {
-          int d = tcc_ir_op_src2_imm32(ir, dq);
-          acc += (dq->op == TCCIR_OP_ADD) ? d : -d;
-          vr = s1vr;
-          continue;
-        }
-      }
-      return 0;
-    }
+  IROperand root;
+  int64_t off;
+  if (!ssa_opt_addr_root(ctx, vr, &root, &off) || !irop_is_sym(root))
     return 0;
-  }
-  return 0;
+  IRPoolSymref *sr = irop_get_symref_ex(ctx->ir, root);
+  if (!sr || !sr->sym)
+    return 0;
+  *out_sym = sr->sym;
+  *out_off = sr->addend + off;
+  return 1;
 }
 
 
