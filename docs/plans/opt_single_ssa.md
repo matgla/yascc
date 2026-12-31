@@ -1,6 +1,6 @@
 # Plan: one SSA form per function, kept instead of rebuilt
 
-**Status (`2026-12-30`):** steps 0-6 done; step 7 open. Part of
+**Status (`2026-12-31`):** steps 0-7 done. Part of
 [opt_ssa_first_redesign.md](opt_ssa_first_redesign.md) (Phases 2.2 to 4): that file keeps the results, this one says what to do next.
 Each step has one or more tasks in [docs/tasks](../tasks/README.md), with exact interfaces and tests; where the two differ, the task is right.
 
@@ -472,11 +472,60 @@ later passes expose aggregates; it is retried here, when those passes run in SSA
     `TCC_SHUFFLE_BLOCKS` (`1..4` + `7`), 3,000 O-level differential fuzz seeds (`0` divergent), x86_64 gate, golden IR (`23/23`), all 12 unit
     suites (`666` in `ssaopt`), frontend, asm, review cards, unity manifest, and selfhost suites all green.
 
-### Step 7: drop the second construction
+### Step 7: drop the second construction (done)
 
 `run_early_ssa_stage` hands its `cfg` and `ssa` to `tcc_ir_opt_run_ssa_pipeline`; the two schedules (`SM_EARLY`, `SM_MAIN`) become one. The fallback in
 `regalloc_entry.c`, which builds SSA itself, stays for `-O0` with inline `asm` and for debugging. Functions with a computed goto or an
 `asm goto` join here, or keep today's path for good if they do not pay.
+
+- **`ssa-one-form` (done, `2026-12-31`):** Emptied `FLAT_MIDDLE` (`FLAT_MIDDLE = ()` in `test_ssa_ratchet.py`) and removed both the middle SSA
+  deconstruction and the second SSA construction: every function at `-O1`, `-O2`, and `-Os` enters SSA once (`CONSTRUCTIONS = (1, 1, 1)`
+  everywhere in `test_ssa_ratchet.py`, `ssa_rename` dumped once per function) and exits SSA once in `regalloc_entry.c`, while preserving the
+  fallback SSA construction in `regalloc_entry.c` for `-O0` with inline `asm` and `TCC_DISABLE_PASS=ssa:early`. Unified `SM_EARLY` (`SM_PRELOOP`)
+  and `SM_MAIN` in `source/opt/ssa/engine/driver.c` with persisted `SsaRun` dirty-tracking (`run_gen`, `clean_at[64]`) on `IRSSAState`: loop-free
+  functions bypass the early pre-loop round and run one unified sweep (`ssa_finish_first_uncompacted_sweep` running `ssa:reroll`, NOP/temp
+  compaction, and post-GVN compare-load / bitfield-unit-narrow exposures before `ssa:target_gens`), while functions with loops reuse their live
+  `cfg`, `ssa`, and `SsaRun` directly across loop transforms into the post-loop fixpoint. Added `tcc_ir_compact_vars` before out-of-SSA liveness,
+  $O(N)$ `tcc_ir_opt_jumpif_invert`, unpadded fallthrough normalization in `ssa_edit_preheader`, block-order-independent `gvn_try_pure_call` for
+  SSA-stable arguments, identity-move tracking in `ir_codegen_cmp0_fuses`, and `irop_is_ldouble` accessors for `TCC_IR_SMALL_QUAD` native builds.
+  Deleted retired `source/opt/flat/loop/iv_analysis.c`, `loop_eliminate.c`, `loop_unroll.c`, `const_sim.c`, `source/opt/include/opt_loop_const_sim.h`,
+  `source/opt/ssa/loop/loop_unroll.c`, and `tests/unit/arm/armv8m/test_opt_loop_const_sim.c` (`-11,103` net LOC removed, `-8,768 B` compiler `.text`).
+  - **Computed goto and `asm goto` decision:** Measured across all `54` computed-goto IR tests (`30,938 B -> 30,750 B`, `-188 B` at `-O2`,
+    `CONSTRUCTIONS == 1` at `-O1`/`-O2`/`-Os`) and all `41` `asm goto` IR tests (`17,682 B -> 17,704 B`, `+22 B` at `-O2`, `CONSTRUCTIONS == 1`
+    at `-O1`/`-O2`/`-Os`). Decision: both join the single-SSA path (built once in `tcc_ir_ssa_prepare`, optimized through the unified SSA scalar,
+    memory, and DCE schedule, deconstructed once in `regalloc_entry.c`), while block-reordering and loop-cloning passes keep their
+    `func_has_label_addr || cfg->label_block || func_has_asm_goto` refusal because `&&label` values and `asm goto` labels carry implicit edges.
+  - **Step 7 §5 gates against `feat/ssa-unroll-late` (`6430f8da1e`, 5,910 files / 23,372 compiles; physical RP2350 hardware board cycles not
+    measured in this session):**
+    - **Compile cost (`perf stat instructions:u`, 300 IR tests, measured alone):** `-O0` `-0.00%` (`-0.11M`), `-O1` `-8.67%` (`-451.92M`),
+      `-O2` `-8.63%` (`-463.03M`), `-Os` `-8.46%` (`-454.28M`).
+    - **Allocated bytes:** `-O0` `+0 B`, `-O1` `-8,393 B`, `-O2` `-6,169 B`, `-Os` `-7,195 B` (`0` status changes, `1,073` objects smaller vs
+      `933` larger). Every file growing by `> 100 B` is accounted for: `bug_ra_loop_split_param_counter.c` (`+320 / +320 / +316 B`, `parse_args`
+      auto-inlining `listfile` after single-SSA shrinks it), `bug_inline_struct_return_member_arg.c` (`+308 / +312 / +312 B`, `main` unrolling its
+      constant struct-return verification loop), `961126-1.c` (`+256 B`, single-SSA constant-loop unrolling/threading),
+      `292_fuzz_move_coalesce_shared_reg_bitmap.c-O2` (`+248 B`, `-O2` loop unroll saving `-168` QEMU insns / `-1.65%`, `+0 B` at `-O1`/`-Os`),
+      and `bug_far_spill_scratch_push_sp_bias.c` (`+228 B` at `-O2`/`-Os`, far-spill slot ordering across the 12-bit Thumb-2 offset boundary in a
+      150-variable spill stress test; `-560 B` standalone `.text`).
+    - **Executed instructions (QEMU `-O2`, 1,873 IR tests, 690 differing):** `230,784,566 -> 230,886,546` (`+101,980`, `+0.044%`; excluding one
+      `main()` verification-harness spill in `bug_overflow_builtins_mixed_operand_types.c` `+125,246`, net `-23,266` instructions faster across the
+      other 689 differing tests: `bug_dtc_exit_redef_after_loop` `-52,618` / `-3.23%`, `mibench_dijkstra` `-20,366` / `-0.10%`,
+      `508_umaal_fusion` `-16,238` / `-0.88%`, `940_mem_helpers` `-16,199`, `bug_prep_entry_store_retired` `-10,109` / `-27.76%`,
+      `996_dtz_limit_over_int32` `-10,007` / `-9.70%`, `893_inline_readonly_wrapper` `-8,398`, `bench_bubble_sort` `-1,896` / `-5.73%`).
+  - **End-to-end single-SSA summary against pre-`ssa-cfg-edit` baseline (`origin/mob` `60bc2f0d7b`):**
+    - **Compile cost (`perf stat instructions:u`, 300 IR tests):** `-O0` `-0.21%` (`-6.82M`), `-O1` `-0.49%` (`-23.41M`),
+      `-O2` `-0.90%` (`-44.76M`), `-Os` `-0.60%` (`-29.87M`) — faster than baseline at every optimization level.
+    - **Allocated bytes (5,910 files / 23,372 compiles):** `-O0` `+0 B`, `-O1` `-30,344 B`, `-O2` `-50,033 B`, `-Os` `-44,123 B` (`0` status
+      changes, `3,307` objects smaller vs `2,537` larger).
+    - **Executed instructions (QEMU `-O2`, 1,873 IR tests, 1,142 differing):** `248,411,564 -> 242,183,079` (`-6,228,485` instructions, `-2.507%`;
+      `940_mem_helpers` `-2,189,676`, `893_inline_readonly_wrapper` `-859,975`, `bug_kernel_slice_scan` `-733,869`, `mibench_dijkstra` `-659,742`
+      / `-3.13%`, `mibench_stringsearch` `-630,607` / `-16.51%`, `122_vla_reuse` `-400,006`, `904_decrement_to_carry` `-317,993`,
+      `mibench_crc32` `-102,301` / `-12.12%`, `mibench_rijndael` `-41,125` / `-7.43%`, `mibench_sha` `-16,608` / `-2.68%`).
+    - **Peak memory (`TCC_IS_NATIVE` / `TCC_IR_SMALL_QUAD=1` at `-O2` on largest self-host TUs):** `12,996 kB -> 12,752 kB` (`-1.88%`, well within
+      the 5% budget; `236/236` `opt+ir` TUs compile cleanly under `TCC_IS_NATIVE`).
+    - **Correctness:** `test_qemu.py` (`11,054 passed`) and `test_gcc_torture_ir.py` (`11,309 passed`) with `TCC_TEST_FULL=1`, 4-seed
+      `TCC_SHUFFLE_BLOCKS` (`1..4`, `1,887` QEMU + `3,771` GCC torture at `-O2` per seed), 3,000 O-level differential fuzz seeds (`0` divergent),
+      `test_sanitize.py` (`41/41`), x86_64 gate, golden IR (`23/23`), all 12 unit suites, TIR verifier, frontend (`400`), asm (`233`), review
+      cards, unity manifest, and selfhost suites all green.
 
 ## 5. What every step must pass
 

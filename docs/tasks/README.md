@@ -9,9 +9,7 @@ command a screen of all of it.
 
 ## Open tasks
 
-From [opt_single_ssa.md](../plans/opt_single_ssa.md), in an order they can be done:
-
-- [ssa-one-form](ssa-one-form.md) (L): drop the second SSA construction; after all the others
+None. All tasks from [opt_single_ssa.md](../plans/opt_single_ssa.md) are done.
 
 ## The format
 
