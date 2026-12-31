@@ -1400,6 +1400,33 @@ void tcc_ir_compact_temps(TCCIRState *ir)
   tcc_ir_vreg_fit_intervals(ir, n);
 }
 
+void tcc_ir_compact_vars(TCCIRState *ir)
+{
+  if (!ir)
+    return;
+  ssa_compact_vars(ir, NULL);
+}
+
+void tcc_ir_compact_temps_ssa(TCCIRState *ir, IRSSAState *ssa)
+{
+  if (!ir)
+    return;
+  tcc_ir_settle(ir);
+  int next_pos = ir->next_temporary_variable;
+  if (ssa && ssa->next_ssa_vreg >= 0 &&
+      TCCIR_DECODE_VREG_TYPE(ssa->next_ssa_vreg) == TCCIR_VREG_TYPE_TEMP)
+  {
+    int sp = TCCIR_DECODE_VREG_POSITION(ssa->next_ssa_vreg);
+    if (sp > next_pos)
+      next_pos = sp;
+  }
+  const int n = ssa_compact_temps(ir, ssa, next_pos);
+  ir->next_temporary_variable = n;
+  if (ssa)
+    ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, n);
+  tcc_ir_vreg_fit_intervals(ir, n);
+}
+
 void tcc_ir_ssa_rename(TCCIRState *ir, IRSSAState *ssa)
 {
   if (!ir || !ssa || !ssa->cfg || !ssa->is_promotable)

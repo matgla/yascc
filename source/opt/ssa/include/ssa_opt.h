@@ -167,10 +167,12 @@ int ssa_opt_run_gens(IRSSAOptCtx *ctx, const IRSSAOptGen *gens, int count);
 void ssa_opt_lay_out_blocks(struct TCCIRState *ir, IRCFG *cfg, const int *order);
 int *ssa_opt_block_order_from_after(const IRSSAState *ssa, int nb);
 void ssa_opt_lay_out_ssa(IRSSAOptCtx *ctx);
+void ssa_opt_lay_out_ssa_raw(struct TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa);
 int *ssa_opt_shuffle_blocks(struct TCCIRState *ir, int *key_n);
 void ssa_opt_unshuffle_blocks(struct TCCIRState *ir, int *key, int key_n);
 void ssa_opt_unshuffle_blocks_keep_ssa(struct TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa, int *key, int key_n);
 void ssa_opt_strip_pad_nops(struct TCCIRState *ir, IRCFG *cfg, const IRSSAState *ssa);
+void ssa_opt_compact_nops_keep_ssa(struct TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa, int has_shuffle);
 
 /* CFG editing in SSA form (cfg_edit.c) */
 void ssa_edit_begin(IRSSAOptCtx *ctx);

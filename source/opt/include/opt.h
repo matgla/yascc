@@ -174,10 +174,12 @@ int tcc_ir_frame_range_escapes(struct TCCIRState *ir, int lo, int hi);
 
 /* CSEs a global lvalue operand read >1 time in one straight-line clobber-free region into a single ASSIGN. */
 int tcc_ir_opt_global_deref_cse(struct TCCIRState *ir);
+int tcc_ir_opt_global_deref_cse_cfg(struct TCCIRState *ir, struct IRCFG *cfg);
 int tcc_ir_opt_deref_operand_cse(struct TCCIRState *ir);
 
 /* Narrows a whole-word bitfield RMW to the byte/halfword the field exactly fills. */
 int tcc_ir_opt_bitfield_unit_narrow(struct TCCIRState *ir);
+int tcc_ir_opt_bitfield_unit_narrow_ssa(struct TCCIRState *ir, struct IRCFG *cfg, struct IRSSAState *ssa);
 
 /* Inserts one `T_v = T***DEREF***` after a singly-defined pointer TEMP and rewrites later derefs to T_v non-lval. */
 

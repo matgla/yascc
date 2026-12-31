@@ -1402,6 +1402,14 @@ typedef struct TCCIRState
   void *objsize_vreg_facts;
   int objsize_vreg_fact_count;
   int objsize_vreg_fact_capacity;
+
+  /* Live SSA form handed from tcc_ir_opt_run_function_pipeline to
+   * tcc_ir_opt_run_ssa_stage (single SSA construction per function); freed by
+   * tcc_ir_free if compilation aborts before register allocation consumes it. */
+  struct IRCFG *held_ssa_cfg;
+  struct IRSSAState *held_ssa;
+  int *held_shuffle_key;
+  int held_shuffle_key_n;
 } TCCIRState;
 
 /* The constant temp VREG is rematerialized as (remat_kind 1). */

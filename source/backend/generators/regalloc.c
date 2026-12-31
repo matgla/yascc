@@ -558,8 +558,7 @@ static void setup_register_allocation(TCCIRState *ir, int func_var)
 
 void tcc_ir_backend_prepare_ssa(TCCIRState *ir)
 {
-  if (TCC_OPT(tcc_state, optimize) > 0 && !tcc_ir_opt_pass_disabled("ra:stack_param_promote"))
-    tcc_ir_promote_loop_stack_params(ir);
+  (void)ir;
 }
 
 static void run_ssa_and_post_ra_passes(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)

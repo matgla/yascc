@@ -55,24 +55,41 @@ void tcc_ir_ssa_opt_register_target(const IRSSAOptGen *gens, int count)
   target_gen_count = count;
 }
 
+static void ssa_sync_next_temp_vreg(TCCIRState *ir, IRSSAState *ssa)
+{
+  if (!ir || !ssa)
+    return;
+  int pos = TCCIR_DECODE_VREG_TYPE(ssa->next_ssa_vreg) == TCCIR_VREG_TYPE_TEMP
+                ? TCCIR_DECODE_VREG_POSITION(ssa->next_ssa_vreg)
+                : ssa->next_ssa_vreg;
+  if (ir->next_temporary_variable < pos)
+    ir->next_temporary_variable = pos;
+  ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+}
+
 void tcc_ir_opt_run_ssa_pipeline(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
 {
   TCCPassTimer ra2_pt;
   tcc_pass_timing_begin(&ra2_pt, "ra2:ssaopt");
 
-  if (TCC_OPT(tcc_state, optimize) >= 1 && TCC_OPT(tcc_state, opt_store_load_fwd)) {
-    if (!tcc_ir_opt_pass_disabled("ssa:cmp_loads") &&
-        ssa_opt_expose_cmp_loads_cfg(ir, cfg) > 0)
-      tcc_ir_dump_after_pass(ir, "ssa:cmp_loads");
-    if (!tcc_ir_opt_pass_disabled("ssa:sym_loads") &&
-        ssa_opt_expose_sym_loads_cfg(ir, cfg) > 0)
-      tcc_ir_dump_after_pass(ir, "ssa:sym_loads");
-  }
+  if (TCC_OPT(tcc_state, optimize) >= 1) {
+    ssa_sync_next_temp_vreg(ir, ssa);
+    tcc_ir_opt_global_deref_cse_cfg(ir, cfg);
+    tcc_ir_opt_bitfield_unit_narrow_ssa(ir, cfg, ssa);
+    if (TCC_OPT(tcc_state, opt_store_load_fwd)) {
+      if (!tcc_ir_opt_pass_disabled("ssa:cmp_loads") &&
+          ssa_opt_expose_cmp_loads_cfg(ir, cfg) > 0)
+        tcc_ir_dump_after_pass(ir, "ssa:cmp_loads");
+      if (!tcc_ir_opt_pass_disabled("ssa:sym_loads") &&
+          ssa_opt_expose_sym_loads_cfg(ir, cfg) > 0)
+        tcc_ir_dump_after_pass(ir, "ssa:sym_loads");
+    }
 
-  if (TCC_OPT(tcc_state, optimize) >= 1 &&
-      !tcc_ir_opt_pass_disabled("ssa:decrement_to_carry")) {
-    if (ssa_opt_decrement_to_carry_cfg(ir, cfg) > 0)
-      tcc_ir_dump_after_pass(ir, "ssa:decrement_to_carry");
+    if (!tcc_ir_opt_pass_disabled("ssa:decrement_to_carry")) {
+      if (ssa_opt_decrement_to_carry_cfg(ir, cfg) > 0)
+        tcc_ir_dump_after_pass(ir, "ssa:decrement_to_carry");
+    }
+    ssa_sync_next_temp_vreg(ir, ssa);
   }
 
   /* Memory-SSA (opt-in via TCC_MEM_SSA_FWD / TCC_MEM_SSA_DUMP / TCC_MEM_SSA). */

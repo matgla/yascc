@@ -26,13 +26,10 @@ FUNCS = {
                     " for (int i = 0; i < 4; i++) s = s * 3 + u[i]; return s; }",
 }
 LEVELS = ("-O1", "-O2", "-Os")
-CONSTRUCTIONS = {"straight": (2, 2, 2), "sum": (2, 2, 2), "hash": (2, 2, 2), "unroll1": (2, 2, 2), "unroll2": (2, 2, 2), "unroll3": (2, 2, 2), "unroll_slots": (2, 2, 2)}
+CONSTRUCTIONS = {"straight": (1, 1, 1), "sum": (1, 1, 1), "hash": (1, 1, 1), "unroll1": (1, 1, 1), "unroll2": (1, 1, 1), "unroll3": (1, 1, 1), "unroll_slots": (1, 1, 1)}
 
 # passes on flat IR between the first SSA form and the last, as -dump-ir-passes=all names them (ZZ*: a group's marker)
-FLAT_MIDDLE = set("""
-ssa:cfg_cleanup
-ssa:stack_addr_simplify
-""".split())
+FLAT_MIDDLE = set()
 
 # instructions in the innermost loop at -O2, and jumps among them (one: the test is at the bottom, two: at the top, or an
 # early exit)
@@ -145,6 +142,15 @@ def test_rotate_disabled_keeps_top_test(tmp_path, monkeypatch):
     compile_c(loop_c, tmp_path, "-O2", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft")
     _, jumps_off = innermost_loop(tmp_path)
     assert jumps_off == 2, f"expected top-tested loop (2 jumps/trip) with ssa:rotate disabled, got {jumps_off}"
+
+
+def test_fallback_ssa_construction_paths(tmp_path, monkeypatch):
+    # -O0 with inline asm still builds SSA via regalloc's fallback path.
+    asm_c = 'int f(int x) { int y; __asm__ volatile("mov %0, %1" : "=r"(y) : "r"(x)); return y + 1; }'
+    assert constructions(asm_c, tmp_path, "-O0") == 1
+    # Disabling ssa:early at -O2 still builds SSA once through tcc_ir_opt_run_ssa_stage's fallback.
+    monkeypatch.setenv("TCC_DISABLE_PASS", "ssa:early")
+    assert constructions(FUNCS["sum"], tmp_path, "-O2") == 1
 
 
 @pytest.mark.parametrize("name,file,flags", FIRES, ids=[f[0] for f in FIRES])

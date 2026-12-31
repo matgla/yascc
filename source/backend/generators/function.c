@@ -1396,7 +1396,7 @@ static void gen_function_body(Sym *sym)
     IRSSAState *ssa_state = NULL;
     tcc_ir_backend_prepare_ssa(ir);
     tcc_ir_opt_run_ssa_stage(ir, &ssa_cfg, &ssa_state);
-    if (TCC_OPT(tcc_state, opt_dead_store))
+    if (TCC_OPT(tcc_state, optimize) == 0 && TCC_OPT(tcc_state, opt_dead_store))
       tcc_ir_analyze_pure_via_sret(ir, sym);
 
     tcc_ir_backend_fold_pure_forward(ir, sym);

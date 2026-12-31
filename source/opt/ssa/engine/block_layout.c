@@ -451,14 +451,21 @@ static void lay_out_order_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa
   tcc_free(inv);
 }
 
+void ssa_opt_lay_out_ssa_raw(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa)
+{
+  if (!ir || !cfgp || !*cfgp || !ssa)
+    return;
+  int nb = (*cfgp)->num_blocks;
+  int *order = ssa_opt_block_order_from_after(ssa, nb);
+  lay_out_order_keep_ssa(ir, cfgp, ssa, order);
+  tcc_free(order);
+}
+
 void ssa_opt_lay_out_ssa(IRSSAOptCtx *ctx)
 {
   if (!ctx || !ctx->ir || !ctx->cfg || !ctx->ssa)
     return;
-  int nb = ctx->cfg->num_blocks;
-  int *order = ssa_opt_block_order_from_after(ctx->ssa, nb);
-  lay_out_order_keep_ssa(ctx->ir, &ctx->cfg, ctx->ssa, order);
-  tcc_free(order);
+  ssa_opt_lay_out_ssa_raw(ctx->ir, &ctx->cfg, ctx->ssa);
   tcc_ir_ssa_opt_rebuild(ctx);
 }
 
@@ -569,4 +576,538 @@ void ssa_opt_strip_pad_nops(TCCIRState *ir, IRCFG *cfg, const IRSSAState *ssa)
 
   tcc_free(map);
   tcc_free(drop);
+}
+
+static void compact_replace_temp_vreg(TCCIRState *ir, IRSSAState *ssa, int nb,
+                                      int32_t old_vr, int32_t new_vr)
+{
+  const int n = ir->next_instruction_index;
+  for (int i = 0; i < n; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    int slots = ir_op_slot_count(q->op);
+    for (int s = 0; s < slots; s++) {
+      uint32_t pi = q->operand_base + (uint32_t)s;
+      if (pi >= (uint32_t)ir->iroperand_pool_count)
+        continue;
+      IROperand op = ir->iroperand_pool[pi];
+      if (!irop_is_immediate(op) && irop_has_vreg(op) && irop_get_vreg(op) == old_vr) {
+        irop_set_vreg(&op, new_vr);
+        ir->iroperand_pool[pi] = op;
+      }
+    }
+  }
+  for (int b = 0; b < nb; b++) {
+    for (IRPhiNode *phi = ssa->block_phis[b]; phi; phi = phi->next) {
+      for (int k = 0; k < phi->num_operands; k++) {
+        if (phi->operands[k].vreg == old_vr)
+          phi->operands[k].vreg = new_vr;
+      }
+    }
+  }
+}
+
+/* Prune unreachable blocks, drop trivial JUMPs to the next live instruction,
+ * compact NOPs, and rebuild the CFG while keeping IRSSAState valid. */
+void ssa_opt_compact_nops_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa, int has_shuffle)
+{
+  if (!ir || !cfgp || !*cfgp || !ssa || ir->func_has_label_addr || ir->func_has_asm_goto || (*cfgp)->label_block)
+    return;
+  IRCFG *cfg = *cfgp;
+  const int n = ir->next_instruction_index;
+  const int nb = cfg->num_blocks;
+  if (n <= 0 || nb <= 0)
+    return;
+
+  /* 1. Live block reachability from current IR terminators (ignoring phantom
+   * fallthrough edges out of dead NOP'd blocks). */
+  uint8_t *reach = tcc_mallocz((size_t)nb);
+  int *bfs = tcc_malloc(sizeof(int) * (size_t)nb);
+  int head = 0, tail = 0;
+  int entry = (cfg->num_instrs > 0) ? cfg->instr_to_block[0] : 0;
+  if (entry < 0 || entry >= nb)
+    entry = 0;
+  reach[entry] = 1;
+  bfs[tail++] = entry;
+  while (head < tail) {
+    int b = bfs[head++];
+    IRBasicBlock *bb = &cfg->blocks[b];
+    int term = -1;
+    for (int i = bb->end_idx - 1; i >= bb->start_idx; i--) {
+      if (ir->compact_instructions[i].op != TCCIR_OP_NOP) {
+        term = i;
+        break;
+      }
+    }
+    int fall_b = (bb->end_idx < cfg->num_instrs) ? cfg->instr_to_block[bb->end_idx] : -1;
+    if (term < 0) {
+      if (fall_b >= 0 && fall_b < nb && !reach[fall_b]) {
+        reach[fall_b] = 1;
+        bfs[tail++] = fall_b;
+      }
+      continue;
+    }
+    IRQuadCompact *q = &ir->compact_instructions[term];
+    if (q->op == TCCIR_OP_JUMP) {
+      int t = (int)tcc_ir_op_dest_imm(ir, q);
+      int tb = (t >= 0 && t < cfg->num_instrs) ? cfg->instr_to_block[t] : -1;
+      if (tb >= 0 && tb < nb && !reach[tb]) {
+        reach[tb] = 1;
+        bfs[tail++] = tb;
+      }
+    } else if (q->op == TCCIR_OP_JUMPIF) {
+      int t = (int)tcc_ir_op_dest_imm(ir, q);
+      int tb = (t >= 0 && t < cfg->num_instrs) ? cfg->instr_to_block[t] : -1;
+      if (tb >= 0 && tb < nb && !reach[tb]) {
+        reach[tb] = 1;
+        bfs[tail++] = tb;
+      }
+      if (fall_b >= 0 && fall_b < nb && !reach[fall_b]) {
+        reach[fall_b] = 1;
+        bfs[tail++] = fall_b;
+      }
+    } else if (q->op == TCCIR_OP_SWITCH_TABLE) {
+      int sw = (int)tcc_ir_op_src2_imm(ir, q);
+      if (sw >= 0 && sw < ir->num_switch_tables) {
+        TCCIRSwitchTable *tbl = &ir->switch_tables[sw];
+        for (int k = -1; k < tbl->num_entries; k++) {
+          int t = k < 0 ? tbl->default_target : tbl->targets[k];
+          int tb = (t >= 0 && t < cfg->num_instrs) ? cfg->instr_to_block[t] : -1;
+          if (tb >= 0 && tb < nb && !reach[tb]) {
+            reach[tb] = 1;
+            bfs[tail++] = tb;
+          }
+        }
+      }
+    } else if (q->op == TCCIR_OP_RETURNVALUE || q->op == TCCIR_OP_RETURNVOID ||
+               q->op == TCCIR_OP_TRAP || tcc_ir_cfg_instr_ends_flow(ir, q)) {
+      /* No fallthrough successor. */
+    } else {
+      if (fall_b >= 0 && fall_b < nb && !reach[fall_b]) {
+        reach[fall_b] = 1;
+        bfs[tail++] = fall_b;
+      }
+    }
+  }
+  tcc_free(bfs);
+
+  /* Clear instructions and PHIs in unreachable blocks; prune unreachable PHI
+   * operands on reachable blocks. */
+  for (int b = 0; b < nb; b++) {
+    if (!reach[b]) {
+      for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++)
+        ir->compact_instructions[i].op = TCCIR_OP_NOP;
+      IRPhiNode *phi = ssa->block_phis[b];
+      while (phi) {
+        IRPhiNode *next = phi->next;
+        tcc_free(phi->operands);
+        tcc_free(phi);
+        phi = next;
+      }
+      ssa->block_phis[b] = NULL;
+    } else {
+      for (IRPhiNode *phi = ssa->block_phis[b]; phi; phi = phi->next) {
+        int w_op = 0;
+        for (int k = 0; k < phi->num_operands; k++) {
+          int p = phi->operands[k].pred_block;
+          if (p >= 0 && p < nb && reach[p])
+            phi->operands[w_op++] = phi->operands[k];
+        }
+        phi->num_operands = w_op;
+      }
+    }
+  }
+
+  /* Fold trivial 1-operand PHIs left after unreachable predecessor pruning. */
+  int folded_phi;
+  do {
+    folded_phi = 0;
+    for (int b = 0; b < nb; b++) {
+      if (!reach[b])
+        continue;
+      IRPhiNode **pp = &ssa->block_phis[b];
+      while (*pp) {
+        IRPhiNode *phi = *pp;
+        if (phi->num_operands == 1 && phi->operands[0].vreg >= 0) {
+          int32_t old_vr = phi->dest_vreg;
+          int32_t new_vr = phi->operands[0].vreg;
+          *pp = phi->next;
+          tcc_free(phi->operands);
+          tcc_free(phi);
+          if (old_vr != new_vr)
+            compact_replace_temp_vreg(ir, ssa, nb, old_vr, new_vr);
+          folded_phi = 1;
+        } else {
+          pp = &phi->next;
+        }
+      }
+    }
+  } while (folded_phi);
+
+  int has_after = 0;
+  if (ssa->block_after) {
+    for (int b = 0; b < ssa->block_after_len && b < nb; b++) {
+      if (ssa->block_after[b] >= 0) {
+        has_after = 1;
+        break;
+      }
+    }
+  }
+
+  /* 2. Invert `JUMPIF cond to after; [JUMP target]; after:` and drop trivial
+   * unconditional JUMPs to the very next live instruction when blocks are in
+   * linear order. */
+  if (!has_shuffle && !has_after) {
+    uint8_t *tgt_map = tcc_mallocz((size_t)(n + 1));
+    for (int b = 0; b < nb; b++) {
+      if (!reach[b])
+        continue;
+      for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
+        IRQuadCompact *tq = &ir->compact_instructions[i];
+        if (tq->op == TCCIR_OP_JUMP || tq->op == TCCIR_OP_JUMPIF) {
+          int t = (int)tcc_ir_op_dest_imm(ir, tq);
+          if (t >= 0 && t <= n)
+            tgt_map[t] = 1;
+        }
+      }
+    }
+    for (int s = 0; s < ir->num_switch_tables; s++) {
+      TCCIRSwitchTable *tbl = &ir->switch_tables[s];
+      if (tbl->default_target >= 0 && tbl->default_target <= n)
+        tgt_map[tbl->default_target] = 1;
+      for (int ti = 0; ti < tbl->num_entries; ti++)
+        if (tbl->targets[ti] >= 0 && tbl->targets[ti] <= n)
+          tgt_map[tbl->targets[ti]] = 1;
+    }
+
+    int *next_real = tcc_malloc(sizeof(int) * (size_t)(n + 1));
+    next_real[n] = n;
+    for (int i = n - 1; i >= 0; i--)
+      next_real[i] = (ir->compact_instructions[i].op != TCCIR_OP_NOP) ? i : next_real[i + 1];
+
+    for (int b = nb - 2; b >= 0; b--) {
+      if (!reach[b])
+        continue;
+      int last = -1;
+      for (int i = cfg->blocks[b].end_idx - 1; i >= cfg->blocks[b].start_idx; i--) {
+        if (ir->compact_instructions[i].op != TCCIR_OP_NOP) {
+          last = i;
+          break;
+        }
+      }
+      if (last < 0 || ir->compact_instructions[last].op != TCCIR_OP_JUMPIF)
+        continue;
+      int jb = b + 1;
+      while (jb < nb && !reach[jb])
+        jb++;
+      if (jb >= nb || ssa->block_phis[jb] != NULL)
+        continue;
+      int jmp_idx = -1, only_one = 1;
+      for (int i = cfg->blocks[jb].start_idx; i < cfg->blocks[jb].end_idx; i++) {
+        if (ir->compact_instructions[i].op != TCCIR_OP_NOP) {
+          if (jmp_idx >= 0) {
+            only_one = 0;
+            break;
+          }
+          jmp_idx = i;
+        }
+      }
+      if (!only_one || jmp_idx < 0 || ir->compact_instructions[jmp_idx].op != TCCIR_OP_JUMP)
+        continue;
+      int a = (int)tcc_ir_op_dest_imm(ir, &ir->compact_instructions[last]);
+      if (a < 0 || a > n || next_real[a] != next_real[jmp_idx + 1])
+        continue;
+      int targeted = 0;
+      for (int k = last + 1; k <= jmp_idx; k++) {
+        if (tgt_map[k]) {
+          targeted = 1;
+          break;
+        }
+      }
+      if (targeted)
+        continue;
+      int inv = invert_condition((int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[last]));
+      if (inv < 0)
+        continue;
+      int target = (int)tcc_ir_op_dest_imm(ir, &ir->compact_instructions[jmp_idx]);
+      int nr_t = (target >= 0 && target <= n) ? next_real[target] : target;
+      int nr_a = next_real[a];
+      int tb = (nr_t >= 0 && nr_t < cfg->num_instrs) ? cfg->instr_to_block[nr_t] : -1;
+      int ab = (nr_a >= 0 && nr_a < cfg->num_instrs) ? cfg->instr_to_block[nr_a] : -1;
+      if (tb < 0 || tb == ab)
+        continue;
+      /* Check if a PHI block actually sits at target (possibly on an empty PHI block before nr_t). */
+      int phi_tb = (target >= 0 && target < cfg->num_instrs) ? cfg->instr_to_block[target] : tb;
+      if (phi_tb >= 0 && phi_tb < nb && ssa->block_phis[phi_tb]) {
+        for (IRPhiNode *phi = ssa->block_phis[phi_tb]; phi; phi = phi->next) {
+          for (int k = 0; k < phi->num_operands; k++) {
+            if (phi->operands[k].pred_block == jb)
+              phi->operands[k].pred_block = b;
+          }
+        }
+      } else if (tb >= 0 && tb < nb && ssa->block_phis[tb]) {
+        for (IRPhiNode *phi = ssa->block_phis[tb]; phi; phi = phi->next) {
+          for (int k = 0; k < phi->num_operands; k++) {
+            if (phi->operands[k].pred_block == jb)
+              phi->operands[k].pred_block = b;
+          }
+        }
+      }
+      tcc_ir_op_set_dest(ir, &ir->compact_instructions[last],
+                         tcc_ir_op_get_dest(ir, &ir->compact_instructions[jmp_idx]));
+      tcc_ir_op_set_src1(ir, &ir->compact_instructions[last],
+                         irop_make_imm32(-1, inv, IROP_BTYPE_INT32));
+      ir->compact_instructions[jmp_idx].op = TCCIR_OP_NOP;
+      reach[jb] = 0;
+      for (int i = jmp_idx; i >= cfg->blocks[jb].start_idx; i--)
+        next_real[i] = next_real[jmp_idx + 1];
+    }
+    tcc_free(tgt_map);
+
+    for (int b = nb - 1; b >= 0; b--) {
+      if (!reach[b])
+        continue;
+      int last = -1;
+      for (int i = cfg->blocks[b].end_idx - 1; i >= cfg->blocks[b].start_idx; i--) {
+        if (ir->compact_instructions[i].op != TCCIR_OP_NOP) {
+          last = i;
+          break;
+        }
+      }
+      if (last < 0 || ir->compact_instructions[last].op != TCCIR_OP_JUMP)
+        continue;
+      int t = (int)tcc_ir_op_dest_imm(ir, &ir->compact_instructions[last]);
+      int nr_t = (t >= 0 && t <= n) ? next_real[t] : t;
+      if (nr_t != next_real[last + 1])
+        continue;
+      int hi_b = (nr_t < cfg->num_instrs) ? cfg->instr_to_block[nr_t] : (nb - 1);
+      int blocked_by_phi = 0;
+      for (int mb = b + 1; mb <= hi_b && mb < nb; mb++) {
+        if (reach[mb] && ssa->block_phis[mb] != NULL) {
+          blocked_by_phi = 1;
+          break;
+        }
+      }
+      if (!blocked_by_phi) {
+        ir->compact_instructions[last].op = TCCIR_OP_NOP;
+        for (int i = last; i >= cfg->blocks[b].start_idx && ir->compact_instructions[i].op == TCCIR_OP_NOP; i--)
+          next_real[i] = next_real[last + 1];
+      }
+    }
+    tcc_free(next_real);
+  }
+
+  /* 3. Determine which blocks are PHI predecessors or must preserve starts. */
+  uint8_t *is_phi_pred = tcc_mallocz((size_t)nb);
+  for (int b = 0; b < nb; b++) {
+    if (!reach[b])
+      continue;
+    for (IRPhiNode *phi = ssa->block_phis[b]; phi; phi = phi->next) {
+      for (int k = 0; k < phi->num_operands; k++) {
+        int p = phi->operands[k].pred_block;
+        if (p >= 0 && p < nb)
+          is_phi_pred[p] = 1;
+      }
+    }
+  }
+
+  uint8_t *keep_start = tcc_mallocz((size_t)nb);
+  uint8_t *drop = tcc_mallocz((size_t)n);
+  int *old_start = tcc_malloc(sizeof(int) * (size_t)nb);
+  int *old_end = tcc_malloc(sizeof(int) * (size_t)nb);
+
+  for (int b = 0; b < nb; b++) {
+    int s = cfg->blocks[b].start_idx;
+    int e = cfg->blocks[b].end_idx;
+    old_start[b] = s;
+    old_end[b] = e;
+    if (!reach[b]) {
+      for (int i = s; i < e; i++)
+        drop[i] = 1;
+      continue;
+    }
+    int has_real = 0;
+    for (int i = s; i < e; i++) {
+      if (ir->compact_instructions[i].op != TCCIR_OP_NOP) {
+        has_real = 1;
+        break;
+      }
+    }
+    int must_keep = has_shuffle || has_after || ssa->block_phis[b] != NULL || is_phi_pred[b];
+    if (has_shuffle || has_after || ssa->block_phis[b] != NULL || (is_phi_pred[b] && !has_real))
+      keep_start[b] = 1;
+
+    int kept_one = has_real || !must_keep;
+    for (int i = s; i < e; i++) {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (q->op != TCCIR_OP_NOP)
+        continue;
+      if (ssa->pad_orig_hi > ssa->pad_orig_lo && i == e - 1 &&
+          q->orig_index >= ssa->pad_orig_lo && q->orig_index < ssa->pad_orig_hi &&
+          b + 1 < nb && reach[b + 1] && ssa->block_phis[b + 1] != NULL)
+        continue;
+      if (!kept_one) {
+        kept_one = 1;
+        continue;
+      }
+      drop[i] = 1;
+    }
+  }
+
+  /* Ensure at least one instruction survives so tcc_ir_cfg_build returns >= 1 block. */
+  int any_kept = 0;
+  for (int i = 0; i < n; i++) {
+    if (!drop[i]) {
+      any_kept = 1;
+      break;
+    }
+  }
+  if (!any_kept)
+    drop[0] = 0;
+
+  tcc_ir_label_sync(ir);
+  int *map = tcc_malloc(sizeof(int) * (size_t)(n + 1));
+  int w = 0;
+  for (int i = 0; i < n; i++) {
+    map[i] = w;
+    if (!drop[i]) {
+      if (w != i)
+        ir->compact_instructions[w] = ir->compact_instructions[i];
+      w++;
+    }
+  }
+  map[n] = w;
+  ir->next_instruction_index = w;
+
+  for (int i = 0; i < w; i++)
+    ir->compact_instructions[i].is_jump_target = 0;
+
+  for (int i = 0; i < w; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) {
+      int t = (int)tcc_ir_op_dest_imm(ir, q);
+      if (t >= 0) {
+        t = (t >= n) ? w + (t - n) : map[t];
+        tcc_ir_op_set_dest(ir, q, irop_make_imm32(-1, t, IROP_BTYPE_INT32));
+        if (t >= 0 && t < w)
+          ir->compact_instructions[t].is_jump_target = 1;
+      }
+    }
+  }
+  for (int s = 0; s < ir->num_switch_tables; s++) {
+    TCCIRSwitchTable *tbl = &ir->switch_tables[s];
+    if (tbl->default_target >= 0) {
+      tbl->default_target = (tbl->default_target >= n) ? w + (tbl->default_target - n) : map[tbl->default_target];
+      if (tbl->default_target < w)
+        ir->compact_instructions[tbl->default_target].is_jump_target = 1;
+    }
+    for (int ti = 0; ti < tbl->num_entries; ti++) {
+      if (tbl->targets[ti] >= 0) {
+        tbl->targets[ti] = (tbl->targets[ti] >= n) ? w + (tbl->targets[ti] - n) : map[tbl->targets[ti]];
+        if (tbl->targets[ti] < w)
+          ir->compact_instructions[tbl->targets[ti]].is_jump_target = 1;
+      }
+    }
+  }
+  tcc_ir_frame_scope_remap(ir, map, n, w);
+  tcc_ir_mark_hidden_targets(ir);
+
+  /* 4. Rebuild CFG and remap block_phis to the merged/compacted block IDs. */
+  int *keep_arr = tcc_malloc(sizeof(int) * (size_t)nb);
+  int keep_cnt = 0;
+  for (int b = 0; b < nb; b++) {
+    if (!keep_start[b])
+      continue;
+    int ms = map[old_start[b] > n ? n : old_start[b]];
+    if (ms >= 0 && ms < w && (keep_cnt == 0 || keep_arr[keep_cnt - 1] != ms))
+      keep_arr[keep_cnt++] = ms;
+  }
+
+  IRCFG *new_cfg = keep_cnt > 0 ? tcc_ir_cfg_build_keep(ir, keep_arr, keep_cnt)
+                                : tcc_ir_cfg_build(ir);
+  tcc_free(keep_arr);
+  if (!new_cfg) {
+    tcc_free(map);
+    tcc_free(old_end);
+    tcc_free(old_start);
+    tcc_free(drop);
+    tcc_free(keep_start);
+    tcc_free(is_phi_pred);
+    tcc_free(reach);
+    return;
+  }
+  tcc_ir_cfg_compute_dominators(new_cfg);
+
+  const int nnb = new_cfg->num_blocks;
+  int *in_b = tcc_malloc(sizeof(int) * (size_t)nb);
+  int *out_b = tcc_malloc(sizeof(int) * (size_t)nb);
+  for (int b = 0; b < nb; b++) {
+    int s = map[old_start[b] > n ? n : old_start[b]];
+    int en = map[old_end[b] > n ? n : old_end[b]];
+    in_b[b] = (s >= 0 && s < new_cfg->num_instrs) ? new_cfg->instr_to_block[s] : (nnb - 1);
+    out_b[b] = (en > s && en - 1 < new_cfg->num_instrs) ? new_cfg->instr_to_block[en - 1] : in_b[b];
+  }
+
+  IRPhiNode **rphis = tcc_mallocz(sizeof(IRPhiNode *) * (size_t)nnb);
+  for (int b = 0; b < nb; b++) {
+    if (!reach[b] || !ssa->block_phis[b])
+      continue;
+    int nb_in = in_b[b];
+    if (!rphis[nb_in]) {
+      rphis[nb_in] = ssa->block_phis[b];
+    } else {
+      IRPhiNode *tail_p = rphis[nb_in];
+      while (tail_p->next)
+        tail_p = tail_p->next;
+      tail_p->next = ssa->block_phis[b];
+    }
+    ssa->block_phis[b] = NULL;
+  }
+  for (int b = 0; b < nnb; b++) {
+    for (IRPhiNode *phi = rphis[b]; phi; phi = phi->next) {
+      for (int k = 0; k < phi->num_operands; k++) {
+        int op = phi->operands[k].pred_block;
+        if (op >= 0 && op < nb)
+          phi->operands[k].pred_block = out_b[op];
+      }
+    }
+  }
+
+  if (has_after && ssa->block_after) {
+    int *nafter = tcc_malloc(sizeof(int) * (size_t)(nnb > 0 ? nnb : 1));
+    for (int b = 0; b < nnb; b++)
+      nafter[b] = -1;
+    for (int b = 0; b < nb && b < ssa->block_after_len; b++) {
+      if (!reach[b])
+        continue;
+      int a = ssa->block_after[b];
+      if (a >= 0 && a < nb && reach[a] && in_b[b] != out_b[a])
+        nafter[in_b[b]] = out_b[a];
+    }
+    tcc_free(ssa->block_after);
+    ssa->block_after = nafter;
+    ssa->block_after_len = nnb;
+  } else if (ssa->block_after) {
+    tcc_free(ssa->block_after);
+    ssa->block_after = NULL;
+    ssa->block_after_len = 0;
+  }
+
+  tcc_free(ssa->block_phis);
+  ssa->block_phis = rphis;
+  ssa->cfg = new_cfg;
+  tcc_ir_cfg_free(cfg);
+  *cfgp = new_cfg;
+  tcc_ir_check_ssa(ssa);
+
+  tcc_free(out_b);
+  tcc_free(in_b);
+  tcc_free(map);
+  tcc_free(old_end);
+  tcc_free(old_start);
+  tcc_free(drop);
+  tcc_free(keep_start);
+  tcc_free(is_phi_pred);
+  tcc_free(reach);
 }

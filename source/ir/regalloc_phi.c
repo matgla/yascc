@@ -3228,6 +3228,10 @@ void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
     int32_t cmp_vr2 = (irop_config[cmp_q->op].has_src2 && irop_is_vreg_value(cs2)) ? irop_get_vreg(cs2) : -1;
     int safe = 1;
     int hoist_exit_save = 0;
+    int exit_assign = exit_target;
+    while (exit_assign < n && ir->compact_instructions[exit_assign].op == TCCIR_OP_NOP &&
+           (exit_assign == exit_target || !ir->compact_instructions[exit_assign].is_jump_target))
+      exit_assign++;
     int32_t dsts[16], srcs[16];
     for (int j = 0; j < num_assigns && safe; j++) {
       IRQuadCompact *aq = &ir->compact_instructions[i + 1 + j];
@@ -3252,8 +3256,8 @@ void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
       }
       if (exit_target < n && ssa_dc_value_read_from(ir, exit_target, dvr)) {
         int can_save_exit = 0;
-        if (num_assigns == 1 && ir->compact_instructions[exit_target].op == TCCIR_OP_ASSIGN) {
-          IRQuadCompact *eq0 = &ir->compact_instructions[exit_target];
+        if (num_assigns == 1 && exit_assign < n && ir->compact_instructions[exit_assign].op == TCCIR_OP_ASSIGN) {
+          IRQuadCompact *eq0 = &ir->compact_instructions[exit_assign];
           IROperand ed0 = tcc_ir_op_get_dest(ir, eq0);
           IROperand es0 = tcc_ir_op_get_src1(ir, eq0);
           int32_t evr = irop_dest_defines_vreg(ed0) ? irop_get_vreg(ed0) : -1;
@@ -3262,7 +3266,7 @@ void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
               irop_is_vreg_value(es0) && irop_get_vreg(es0) == dvr &&
               evr != dvr && evr != svr && evr != cmp_vr1 && evr != cmp_vr2 &&
               !tcc_ir_vreg_flag_addrtaken_get(ir, evr) && !(eli && eli->is_volatile) &&
-              !ssa_dc_value_read_from(ir, exit_target + 1, dvr) &&
+              !ssa_dc_value_read_from(ir, exit_assign + 1, dvr) &&
               !ssa_dc_value_read_from(ir, body_target, evr)) {
             int other_exit_pred = 0;
             for (int k = 0; k < n && !other_exit_pred; k++) {
@@ -3273,15 +3277,15 @@ void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
                 other_exit_pred = 1;
               else if ((kq->op == TCCIR_OP_JUMP || kq->op == TCCIR_OP_JUMPIF) &&
                        (int)tcc_ir_op_dest_imm32(ir, kq) > jump_idx &&
-                       (int)tcc_ir_op_dest_imm32(ir, kq) <= exit_target)
+                       (int)tcc_ir_op_dest_imm32(ir, kq) <= exit_assign)
                 other_exit_pred = 1;
             }
             for (int t = 0; t < ir->num_switch_tables && !other_exit_pred; t++) {
               TCCIRSwitchTable *tbl = &ir->switch_tables[t];
-              if (tbl->default_target > jump_idx && tbl->default_target <= exit_target)
+              if (tbl->default_target > jump_idx && tbl->default_target <= exit_assign)
                 other_exit_pred = 1;
               for (int se = 0; se < tbl->num_entries && !other_exit_pred; se++)
-                if (tbl->targets[se] > jump_idx && tbl->targets[se] <= exit_target)
+                if (tbl->targets[se] > jump_idx && tbl->targets[se] <= exit_assign)
                   other_exit_pred = 1;
             }
             if (!other_exit_pred)
@@ -3386,7 +3390,7 @@ void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
 
     IRQuadCompact saved_cmp = *cmp_q;
     IRQuadCompact saved_jif = *jif;
-    IRQuadCompact saved_exit = hoist_exit_save ? ir->compact_instructions[exit_target] : (IRQuadCompact){0};
+    IRQuadCompact saved_exit = hoist_exit_save ? ir->compact_instructions[exit_assign] : (IRQuadCompact){0};
     IRQuadCompact saved_assigns[16];
     for (int j = 0; j < num_assigns; j++)
       saved_assigns[j] = ir->compact_instructions[i + 1 + j];
@@ -3443,7 +3447,8 @@ void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
     if (!hoist_exit_save)
       ir->compact_instructions[jump_idx].op = TCCIR_OP_NOP;
     else {
-      ir->compact_instructions[exit_target].op = TCCIR_OP_NOP;
+      ir->compact_instructions[exit_assign].op = TCCIR_OP_NOP;
+      ir->compact_instructions[exit_assign].is_jump_target = 0;
       ir->compact_instructions[exit_target].is_jump_target = 0;
     }
     ir->compact_instructions[body_target].is_jump_target = 1;
@@ -3524,7 +3529,7 @@ void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
         }
       }
     }
-    tcc_ir_frame_scope_widen(ir, i - 1, hoist_exit_save ? exit_target : jump_idx);
+    tcc_ir_frame_scope_widen(ir, i - 1, hoist_exit_save ? exit_assign : jump_idx);
   }
 }
 

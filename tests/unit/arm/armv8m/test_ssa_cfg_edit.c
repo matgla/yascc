@@ -779,3 +779,46 @@ UT_TEST(test_repair_ignores_unreachable_pred_fallthrough)
   free_ctx(ctx, ir);
   return 0;
 }
+
+UT_TEST(test_ssa_global_deref_cse_and_bitfield_narrow_keep_ssa)
+{
+  TCCIRState *ir = utb_new();
+  utb_pools_init(ir);
+  ir->temporary_variables_live_intervals_size = 16;
+  ir->temporary_variables_live_intervals = tcc_mallocz(16 * sizeof(IRLiveInterval));
+  ir->next_temporary_variable = 10;
+  Sym gsym = {0};
+  uint32_t sidx = tcc_ir_pool_add_symref(ir, &gsym, 0, 0);
+  IROperand gread = irop_make_symref(-1, sidx, 1, IROP_BTYPE_INT32);
+  IROperand gwrite = irop_make_symref(-1, sidx, 1, IROP_BTYPE_INT32);
+
+  /* Byte bitfield [8..15] RMW: g.k = (g.k + 1) & 0xff */
+  add_raw(ir, TCCIR_OP_SHL, mk_tmp(0), gread, mk_imm(16));
+  add_raw(ir, TCCIR_OP_SHR, mk_tmp(1), mk_tmp(0), mk_imm(24));
+  add_raw(ir, TCCIR_OP_ADD, mk_tmp(2), mk_tmp(1), mk_imm(1));
+  add_raw(ir, TCCIR_OP_AND, mk_tmp(3), mk_tmp(2), mk_imm(255));
+  add_raw(ir, TCCIR_OP_SHL, mk_tmp(4), mk_tmp(3), mk_imm(8));
+  add_raw(ir, TCCIR_OP_AND, mk_tmp(5), gread, mk_imm((int32_t)0xFFFF00FFu));
+  add_raw(ir, TCCIR_OP_OR, mk_tmp(6), mk_tmp(4), mk_tmp(5));
+  add_raw(ir, TCCIR_OP_STORE, gwrite, mk_tmp(6), IROP_NONE);
+  add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, mk_tmp(1), IROP_NONE);
+
+  IRCFG *cfg = NULL;
+  IRSSAState *ssa = NULL;
+  IRSSAOptCtx *ctx = make_ctx(ir, &cfg, &ssa);
+  tcc_ir_ssa_opt_free(ctx);
+  tcc_free(ctx);
+
+  UT_ASSERT(tcc_ir_opt_global_deref_cse_cfg(ir, cfg) > 0);
+  UT_ASSERT(tcc_ir_opt_bitfield_unit_narrow_ssa(ir, cfg, ssa) > 0);
+  ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, ir->next_temporary_variable);
+
+  IRSSAOptCtx vctx;
+  tcc_ir_ssa_opt_init(&vctx, ir, ssa, cfg);
+  UT_ASSERT_EQ(ssa_edit_check(&vctx), 0);
+  tcc_ir_ssa_opt_free(&vctx);
+  tcc_ir_ssa_free(ssa);
+  tcc_ir_cfg_free(cfg);
+  utb_free(ir);
+  return 0;
+}

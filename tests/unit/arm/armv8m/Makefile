@@ -213,6 +213,8 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/memory/param_copy_alias.c \
 	$(TOP)/source/opt/flat/memory/struct_arg_split.c \
 	$(TOP)/source/opt/flat/memory/sra.c \
+	$(TOP)/source/opt/flat/memory/global_deref_cse.c \
+	$(TOP)/source/opt/flat/memory/bitfield_unit_narrow.c \
 	$(TOP)/source/opt/flat/memory/deref_operand_cse.c \
 	$(TOP)/source/opt/flat/memory/rmw_byte_clear.c \
 	$(TOP)/source/opt/flat/memory/struct_copy_roundtrip_elim.c \

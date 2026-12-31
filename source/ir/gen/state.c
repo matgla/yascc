@@ -174,6 +174,23 @@ void tcc_ir_free(TCCIRState *ir)
     exit(1);
   }
 
+  if (ir->held_ssa)
+  {
+    tcc_ir_ssa_free(ir->held_ssa);
+    ir->held_ssa = NULL;
+  }
+  if (ir->held_ssa_cfg)
+  {
+    tcc_ir_cfg_free(ir->held_ssa_cfg);
+    ir->held_ssa_cfg = NULL;
+  }
+  if (ir->held_shuffle_key)
+  {
+    tcc_free(ir->held_shuffle_key);
+    ir->held_shuffle_key = NULL;
+    ir->held_shuffle_key_n = 0;
+  }
+
   if (ir->active_set != NULL)
   {
     tcc_free(ir->active_set);

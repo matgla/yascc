@@ -2415,6 +2415,13 @@ static void ra_rebuild_cfg(TCCIRState *ir, IRCFG **cfg, IRSSAState *ssa)
 {
   tcc_ir_cfg_free(*cfg);
   *cfg = tcc_ir_cfg_build(ir);
+  if (!*cfg) {
+    *cfg = tcc_mallocz(sizeof(IRCFG));
+    ssa->cfg = *cfg;
+    tcc_free(ssa->block_phis);
+    ssa->block_phis = NULL;
+    return;
+  }
   tcc_ir_cfg_compute_dominators(*cfg);
   ssa->cfg = *cfg;
   ssa->block_phis = tcc_realloc(ssa->block_phis, (*cfg)->num_blocks * sizeof(IRPhiNode *));
@@ -2494,8 +2501,17 @@ void tcc_ir_ssa_regalloc(TCCIRState *ir, const RegAllocTarget *target, int spill
   IRCFG *cfg = NULL;
   IRSSAState *ssa = NULL;
   if (!ir || !target) return;
-  if (!tcc_ir_ssa_prepare(ir, &cfg, &ssa))
+  if (ir->held_ssa_cfg && ir->held_ssa) {
+    cfg = ir->held_ssa_cfg;
+    ssa = ir->held_ssa;
+    ir->held_ssa_cfg = NULL;
+    ir->held_ssa = NULL;
+    tcc_free(ir->held_shuffle_key);
+    ir->held_shuffle_key = NULL;
+    ir->held_shuffle_key_n = 0;
+  } else if (!tcc_ir_ssa_prepare(ir, &cfg, &ssa)) {
     return;
+  }
   tcc_ir_ssa_regalloc_ssa(ir, cfg, ssa, target, spill_base);
 }
 
@@ -2580,10 +2596,14 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
   tcc_ir_check_ssa(NULL);
   ra_phi_resolve_pre_ra_mode = 0;
   if (TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:backedge_phi_hoist"))
-    ssa_deconstruct_hoist_backedge_phis(ir, 1);
+    ssa_deconstruct_hoist_backedge_phis(ir, 0);
   /* Both arrays were rebuilt with the old ones still in place, so on a large
    * function they landed in slow memory, and fast memory has just come free. */
   tcc_ir_settle(ir);
+  if (TCC_OPT(tcc_state, optimize) > 0) {
+    tcc_ir_compact_temps(ir);
+    tcc_ir_compact_vars(ir);
+  }
   /* The one edit that makes a phi disappear: every dump before this one can
    * have phis in it (with -dump-ir-passes=ssa_phi to see them) and no dump
    * after it can, because there is no phi left to show. */

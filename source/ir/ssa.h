@@ -73,6 +73,8 @@ int tcc_ir_ssa_prepare(struct TCCIRState *ir, IRCFG **out_cfg,
 void tcc_ir_ssa_deconstruct(struct TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa);
 void tcc_ir_ssa_promote_multidef(struct TCCIRState *ir);
 void tcc_ir_compact_temps(struct TCCIRState *ir);
+void tcc_ir_compact_vars(struct TCCIRState *ir);
+void tcc_ir_compact_temps_ssa(struct TCCIRState *ir, IRSSAState *ssa);
 void tcc_ir_ssa_free(IRSSAState *ssa);
 
 #endif

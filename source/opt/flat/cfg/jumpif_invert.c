@@ -29,6 +29,29 @@ int tcc_ir_opt_jumpif_invert(TCCIRState *ir, int allow_backward)
 {
   int n = ir->next_instruction_index;
   int changes = 0;
+  if (n <= 1)
+    return 0;
+
+  uint8_t *tgt_map = tcc_mallocz((size_t)(n + 1));
+  for (int j = 0; j < n; j++)
+  {
+    IRQuadCompact *tq = &ir->compact_instructions[j];
+    if (tq->op == TCCIR_OP_JUMP || tq->op == TCCIR_OP_JUMPIF)
+    {
+      int t = (int)tcc_ir_op_dest_imm(ir, tq);
+      if (t >= 0 && t <= n)
+        tgt_map[t] = 1;
+    }
+  }
+  for (int t = 0; t < ir->num_switch_tables; t++)
+  {
+    TCCIRSwitchTable *tbl = &ir->switch_tables[t];
+    if (tbl->default_target >= 0 && tbl->default_target <= n)
+      tgt_map[tbl->default_target] = 1;
+    for (int j = 0; j < tbl->num_entries; j++)
+      if (tbl->targets[j] >= 0 && tbl->targets[j] <= n)
+        tgt_map[tbl->targets[j]] = 1;
+  }
 
   for (int i = 0; i < n; i++)
   {
@@ -63,26 +86,16 @@ int tcc_ir_opt_jumpif_invert(TCCIRState *ir, int allow_backward)
     if (inv < 0)
       continue;
 
-    /* An edge landing on the JUMP or a NOP before it would be silently rerouted onto A by the NOPing. */
+    /* An edge landing on the JUMP or a NOP before it would be silently rerouted onto A by the NOPing.
+     * Note q's own target `a == after > jmp_idx`, so tgt_map[(i+1)..jmp_idx] sees only other branches. */
     int targeted = 0;
-    for (int j = 0; j < n && !targeted; j++)
+    for (int k = i + 1; k <= jmp_idx; k++)
     {
-      IRQuadCompact *tq = &ir->compact_instructions[j];
-      if (j != i && (tq->op == TCCIR_OP_JUMP || tq->op == TCCIR_OP_JUMPIF))
+      if (tgt_map[k])
       {
-        int t = (int)tcc_ir_op_dest_imm(ir, tq);
-        if (t > i && t <= jmp_idx)
-          targeted = 1;
-      }
-    }
-    for (int t = 0; t < ir->num_switch_tables && !targeted; t++)
-    {
-      TCCIRSwitchTable *tbl = &ir->switch_tables[t];
-      if (tbl->default_target > i && tbl->default_target <= jmp_idx)
         targeted = 1;
-      for (int j = 0; j < tbl->num_entries && !targeted; j++)
-        if (tbl->targets[j] > i && tbl->targets[j] <= jmp_idx)
-          targeted = 1;
+        break;
+      }
     }
     /* so would a label `goto *p` or `asm goto` may take */
     if (targeted || tcc_ir_hidden_entry(ir, i + 1, jmp_idx))
@@ -95,5 +108,6 @@ int tcc_ir_opt_jumpif_invert(TCCIRState *ir, int allow_backward)
     changes++;
   }
 
+  tcc_free(tgt_map);
   return changes;
 }
