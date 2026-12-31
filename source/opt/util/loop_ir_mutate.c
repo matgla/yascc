@@ -88,12 +88,11 @@ int insert_instr_at(TCCIRState *ir, int pos, TccIrOp op, IROperand dest, IROpera
   tcc_ir_frame_scope_insert(ir, pos);
 
   IRQuadCompact *new_q = &ir->compact_instructions[pos];
+  /* At pos == n the slot is raw realloc memory: a stray align_target pads the code. */
+  memset(new_q, 0, sizeof(*new_q));
   new_q->op = op;
   /* Fresh orig_index (bump max) so side tables sized max_orig_index+1 stay covered. */
   new_q->orig_index = tcc_ir_fresh_orig_index(ir);
-  new_q->is_jump_target = 0;
-  new_q->no_unroll = 0;
-  new_q->line_num = 0;
   new_q->operand_base = tcc_ir_pool_add(ir, dest);
   tcc_ir_pool_add(ir, src1);
   tcc_ir_pool_add(ir, src2);
