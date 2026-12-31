@@ -199,172 +199,93 @@ static int sav_vreg_has_no_def(int32_t vr)
   return sav_def_present[pos * 3 + (type - 1)] == 0;
 }
 
-/* Resolve a vreg operand purely along single-def chains (`ASSIGN`, `LEA`,
- * scalar-vreg `STORE`, and `ADD`/`SUB` by an immediate) to a constant
- * stack-frame offset.  Every link has a single definition in the whole
- * function and no memory indirection, so the value it produces is an
- * execution-invariant frame offset even across merge points or loops. */
-static int ir_resolve_unique_stack_addr(TCCIRState *ir, IROperand op, int avoid_idx,
-                                        StackAddrValue *out, int depth)
+/* The definition of vr that reaches at_idx in straight-line code; -1 when a join or an
+ * unconditional jump lies between. */
+static int sav_reaching_def(TCCIRState *ir, int32_t vr, int at_idx)
 {
-  if (!ir || !out || depth > 12)
-    return 0;
-  if (irop_get_tag(op) == IROP_TAG_STACKOFF && irop_get_vreg(op) == -1 && !op.is_lval)
+  /* A vreg read at a merge point has an edge-dependent value. */
+  if (at_idx >= 0 && at_idx < ir->next_instruction_index && ir->compact_instructions[at_idx].is_jump_target)
+    return -1;
+  for (int j = at_idx - 1; j >= 0; j--)
   {
-    out->off = (int)irop_get_imm64_ex(ir, op);
-    out->is_param = op.is_param;
-    return 1;
+    const IRQuadCompact *q = &ir->compact_instructions[j];
+    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_IJUMP || q->op == TCCIR_OP_RETURNVOID ||
+        q->op == TCCIR_OP_RETURNVALUE || q->op == TCCIR_OP_SWITCH_TABLE)
+      return -1;
+    /* STORE-through-pointer / STORE_INDEXED / STORE_POSTINC / FUNCPARAMVAL dests are uses,
+     * not defs; a STORE naming the variable is. */
+    if (q->op != TCCIR_OP_NOP && irop_config[q->op].has_dest && sav_dest_is_def(ir, q) &&
+        tcc_ir_op_dest_vreg(ir, q) == vr)
+      return j;
+    if (q->is_jump_target) /* NOPed jump targets included */
+      return -1;
   }
-  int32_t vr = irop_get_vreg(op);
-  if (vr < 0 || (sav_temp_only && TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP) ||
-      sav_vreg_is_addrtaken(ir, vr) || sav_vreg_has_no_def(vr))
-    return 0;
-  int only = sav_vreg_unique_def(vr);
-  if (only < 0 || only == avoid_idx)
-    return 0;
-  IRQuadCompact *dq = &ir->compact_instructions[only];
-  if (dq->op == TCCIR_OP_LEA)
-  {
-    IROperand src = tcc_ir_op_get_src1(ir, dq);
-    if (irop_get_tag(src) == IROP_TAG_STACKOFF && irop_get_vreg(src) == -1 && !irop_is_llocal(src))
-    {
-      out->off = (int)irop_get_stack_offset(src);
-      out->is_param = src.is_param;
-      return 1;
-    }
-    return 0;
-  }
-  if (dq->op == TCCIR_OP_ASSIGN || dq->op == TCCIR_OP_LOAD ||
-      (dq->op == TCCIR_OP_STORE && sav_dest_is_def(ir, dq)))
-  {
-    IROperand src = tcc_ir_op_get_src1(ir, dq);
-    if (src.is_lval && !irop_is_vreg_value(src))
-      return 0;
-    return ir_resolve_unique_stack_addr(ir, src, only, out, depth + 1);
-  }
-  if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB)
-  {
-    IROperand s1 = tcc_ir_op_get_src1(ir, dq);
-    IROperand s2 = tcc_ir_op_get_src2(ir, dq);
-    IROperand base_op = s1, imm_op = s2;
-    if (dq->op == TCCIR_OP_ADD && irop_is_immediate(s1) && !irop_is_immediate(s2))
-    {
-      base_op = s2;
-      imm_op = s1;
-    }
-    if ((base_op.is_lval && !irop_dest_defines_vreg(base_op)) || !irop_is_immediate(imm_op))
-      return 0;
-    StackAddrValue base;
-    if (!ir_resolve_unique_stack_addr(ir, base_op, only, &base, depth + 1))
-      return 0;
-    int64_t c = irop_get_imm64_ex(ir, imm_op);
-    if (dq->op == TCCIR_OP_SUB)
-      c = -c;
-    c += base.off;
-    if (c != (int32_t)c)
-      return 0;
-    out->off = (int)c;
-    out->is_param = base.is_param;
-    return 1;
-  }
-  return 0;
+  return -1;
 }
 
+/* An operand's value at at_idx as a constant frame offset.  Each step goes through the vreg's
+ * only definition in the function, whose value no join or loop changes, else through the one
+ * that reaches at_idx. */
 static int ir_resolve_stack_addr_value_ex(TCCIRState *ir, IROperand op, int at_idx,
                                           StackAddrValue *out, int depth)
 {
   if (!ir || !out || depth > 12)
     return 0;
-
-  /* Direct stack address (Addr[StackLoc[X]], i.e. STACKOFF tag, no vreg, not lval). */
   if (irop_get_tag(op) == IROP_TAG_STACKOFF && irop_get_vreg(op) == -1 && !op.is_lval)
   {
     out->off = (int)irop_get_imm64_ex(ir, op);
     out->is_param = op.is_param;
     return 1;
   }
-
   int32_t vr = irop_get_vreg(op);
-  if (vr < 0 || (sav_temp_only && TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP))
-    return 0;
-
   /* Address-taken or volatile variables may be modified indirectly across calls or stores. */
-  if (sav_vreg_is_addrtaken(ir, vr))
+  if (vr < 0 || (sav_temp_only && TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP) ||
+      sav_vreg_is_addrtaken(ir, vr) || sav_vreg_has_no_def(vr))
+    return 0;
+  int j = sav_vreg_unique_def(vr);
+  if (j < 0 || j == at_idx)
+    j = sav_reaching_def(ir, vr, at_idx);
+  if (j < 0)
     return 0;
 
-  /* Fast reject: a vreg with no def anywhere resolves to 0 — skip the scan. */
-  if (sav_vreg_has_no_def(vr))
-    return 0;
-
-  if (ir_resolve_unique_stack_addr(ir, op, at_idx, out, depth))
-    return 1;
-
-  /* A vreg read at a merge point has an edge-dependent value — bail. */
-  if (at_idx >= 0 && at_idx < ir->next_instruction_index &&
-      ir->compact_instructions[at_idx].is_jump_target)
-    return 0;
-
-  for (int j = at_idx - 1; j >= 0; j--)
+  IRQuadCompact *q = &ir->compact_instructions[j];
+  IROperand s1 = irop_config[q->op].has_src1 ? tcc_ir_op_get_src1(ir, q) : IROP_NONE;
+  if (q->op == TCCIR_OP_LEA)
   {
-    IRQuadCompact *q = &ir->compact_instructions[j];
-
-    /* Do not scan across an unconditional terminator into an earlier block. */
-    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_IJUMP ||
-        q->op == TCCIR_OP_RETURNVOID || q->op == TCCIR_OP_RETURNVALUE ||
-        q->op == TCCIR_OP_SWITCH_TABLE)
+    if (irop_get_tag(s1) != IROP_TAG_STACKOFF || irop_get_vreg(s1) != -1)
       return 0;
-
-    /* Real def of vr?  STORE-through-pointer / STORE_INDEXED / STORE_POSTINC /
-     * FUNCPARAMVAL dests are uses, not defs; a STORE naming the variable is. */
-    int is_def_of_vr = 0;
-    if (q->op != TCCIR_OP_NOP && irop_config[q->op].has_dest && sav_dest_is_def(ir, q))
-    {
-      if (tcc_ir_op_dest_vreg(ir, q) == vr)
-        is_def_of_vr = 1;
-    }
-
-    /* Never cross a merge point (NOPed jump targets included). */
-    if (!is_def_of_vr)
-    {
-      if (q->is_jump_target)
-        return 0;
-      continue;
-    }
-
-    if (q->op == TCCIR_OP_ASSIGN || (q->op == TCCIR_OP_STORE && sav_dest_is_def(ir, q)))
-    {
-      IROperand src = tcc_ir_op_get_src1(ir, q);
-      /* A value loaded through the operand, not the address it holds. */
-      if (src.is_lval && !irop_dest_defines_vreg(src))
-        return 0;
-      return ir_resolve_stack_addr_value_ex(ir, src, j, out, depth + 1);
-    }
-    if (q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB)
-    {
-      IROperand s1 = tcc_ir_op_get_src1(ir, q);
-      IROperand s2 = tcc_ir_op_get_src2(ir, q);
-      StackAddrValue base;
-      int64_t c;
-      if (s1.is_lval)
-        return 0;
-      if (!ir_resolve_stack_addr_value_ex(ir, s1, j, &base, depth + 1))
-        return 0;
-      if (!irop_is_immediate(s2))
-        return 0;
-      c = irop_get_imm64_ex(ir, s2);
-      if (q->op == TCCIR_OP_SUB)
-        c = -c;
-      c += base.off;
-      if (c != (int32_t)c)
-        return 0;
-      out->off = (int)c;
-      out->is_param = base.is_param;
-      return 1;
-    }
-    /* Some other op writes vr — give up. */
-    return 0;
+    out->off = (int)irop_get_stack_offset(s1);
+    out->is_param = s1.is_param;
+    return 1;
   }
-  return 0;
+  int64_t c = 0;
+  if (q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB)
+  {
+    IROperand k = tcc_ir_op_get_src2(ir, q);
+    if (q->op == TCCIR_OP_ADD && irop_is_immediate(s1) && !irop_is_immediate(k))
+    {
+      IROperand t = s1;
+      s1 = k;
+      k = t;
+    }
+    if (!irop_is_immediate(k))
+      return 0;
+    c = irop_get_imm64_ex(ir, k);
+    if (q->op == TCCIR_OP_SUB)
+      c = -c;
+  }
+  else if (q->op != TCCIR_OP_ASSIGN && q->op != TCCIR_OP_LOAD && q->op != TCCIR_OP_STORE)
+    return 0;
+  /* A value loaded through the operand, not the address it holds. */
+  if (s1.is_lval && !irop_is_vreg_value(s1))
+    return 0;
+  if (!ir_resolve_stack_addr_value_ex(ir, s1, j, out, depth + 1))
+    return 0;
+  c += out->off;
+  if (c != (int32_t)c)
+    return 0;
+  out->off = (int)c;
+  return 1;
 }
 
 /* Canonicalize stack-address derefs and fold stack-address arithmetic. */
