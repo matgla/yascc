@@ -301,27 +301,13 @@ int ssa_opt_loop_guard_elim(IRSSAOptCtx *ctx);
  * eliminated (source/opt/ssa/loop/first_iter_exit.c). */
 int ssa_opt_first_iter_exit(IRSSAOptCtx *ctx);
 
-/* Loop constant simulation (ssa:loop_const_sim).  Collapses register-only
+/* Loop constant simulation in SSA form (ssa:loop_const_sim).  Collapses
  * natural loops with a bounded trip count by executing the body on the host
- * and emitting residual final-value ASSIGN/STOREs.  Dominance-verified
- * candidates + contiguity/single-entry facts; reuses the shared engine
- * (lcs_fold_region).  Flat IR, right after ssa_opt_ptr_iv_exit_subst.
- * Gated by opt_loop_unroll (-O2).  See docs/plan_legacy_loop_const_sim_ssa.md. */
-int ssa_opt_loop_const_sim(struct TCCIRState *ir);
+ * and emitting residual final-value defs/stores.  Gated by opt_loop_unroll (-O2). */
 int ssa_opt_loop_const_sim_ssa(struct IRSSAOptCtx *ctx);
 
-/* Loop unrolling / constant-trip elimination (ssa:loop_unroll).  Per natural
- * loop (innermost-first), runs the shared mutators try_eliminate_loop ->
- * try_eliminate_loop_symbolic -> try_unroll_loop_ex on a synthetic contiguous
- * single-entry IRLoop built from CFG facts.  Flat IR, right after
- * ssa_opt_loop_const_sim.  Gated by opt_loop_unroll (-O2).
- * See docs/plan_legacy_loop_unroll_ssa.md. */
-int ssa_opt_loop_unroll(struct TCCIRState *ir);
-/* Constant-trip unrolling of loops with a mid-body exit (Zig readInt). */
-int ssa_opt_loop_unroll_midexit(struct TCCIRState *ir);
-/* One step of all of these between two rounds of early SSA (ssa:early_unroll):
+/* One step of constant-trip loop unrolling in SSA form (ssa:early_unroll):
  * the innermost loops of a nest go first, the next round folds the copies. */
-int ssa_opt_early_unroll(struct TCCIRState *ir);
 int ssa_opt_early_unroll_ssa(IRSSAOptCtx *ctx);
 /* Partial unrolling of counted loops with a runtime trip count in SSA form
  * (ssa:loop_unroll_partial, source/opt/ssa/loop/loop_unroll_partial.c). */

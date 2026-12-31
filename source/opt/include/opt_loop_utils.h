@@ -28,65 +28,9 @@
 #define UNROLL_MAX_TRIP_COUNT 16
 #define UNROLL_MAX_BODY_INSNS 32
 #define UNROLL_MAX_TOTAL_INSNS 128
-/* A body that loads or stores is capped by what survives constant folding of
- * the unrolled copies (unroll_residual_insns), and by a raw ceiling. */
-/* Loops whose unrolled copies do not fold away (residual > 0 without const
- * table reads) are capped tighter once early SSA shrinks raw bodies. */
 #define UNROLL_MAX_RESIDUAL_INSNS 48
 #define UNROLL_MAX_TOTAL_MEM_INSNS 96
 #define UNROLL_MAX_RAW_MEM_INSNS 256
-
-typedef struct InductionVar
-{
-  int vreg;
-  int init_val;
-  int step;
-  int def_idx;
-  int init_idx;
-} InductionVar;
-
-typedef struct DerivedIV
-{
-  int iv_idx;
-  int base_vreg;
-  IROperand base_op;
-  int stride;
-  int use_idx;
-  int shl_idx;
-  int share_with;
-  /* INDEXED-DIV whose index is `iv + k` / `iv - k`: the access sits `offset`
-   * bytes from base + iv*stride, and off_idx is the ADD/SUB that computes the
-   * index (single-use, NOPed once the access reads through the pointer).
-   * 0 / -1 for a plain `base[iv]`. */
-  int offset;
-  int off_idx;
-  /* Set by the driver on a group primary: the byte offset the shared pointer
-   * is aimed at (the group's smallest `offset`), so every member's access is
-   * a non-negative immediate off one pointer.  0 when nothing is shared. */
-  int origin;
-  /* The access follows the IV's in-loop update, so it reads the already
-   * stepped value: the walking pointer starts one stride ahead. */
-  int use_after_def;
-} DerivedIV;
-
-/* IV analysis */
-int find_induction_vars_ex(struct TCCIRState *ir, struct IRLoop *loop,
-                           InductionVar *ivs, int max_ivs, int allow_copy_through);
-
-int find_derived_ivs(struct TCCIRState *ir, struct IRLoop *loop,
-                     InductionVar *ivs, int num_ivs,
-                     DerivedIV *divs, int max_divs);
-
-/* 1 when a read of `iv_vr` outside the loop can observe the value the loop
- * leaves in it: reachable from a loop exit without passing a redefinition.
- * Conservative (1) on indirect jumps, switch tables, an address-taken IV, or
- * a path that re-enters the loop. */
-int iv_read_reachable_outside(struct TCCIRState *ir, struct IRLoop *loop, int32_t iv_vr);
-
-/* Same base object, looking through a single-def ASSIGN of an address (a
- * `T <- Addr[StackLoc[k]]` copy the loads may use directly and the stores
- * through the temp, or vice versa). */
-int iv_same_base(struct TCCIRState *ir, IROperand a, IROperand b);
 
 /* Instruction insertion */
 int insert_instr_at(struct TCCIRState *ir, int pos, TccIrOp op,
@@ -117,12 +61,6 @@ void tcc_ir_copy_orig_annotations(struct TCCIRState *ir, int from, int to);
 void write_instr_at_nop(struct TCCIRState *ir, int pos, TccIrOp op,
                         IROperand dest, IROperand src1, IROperand src2);
 
-/* Loop transforms */
-int try_eliminate_loop(struct TCCIRState *ir, struct IRLoop *loop);
-int try_eliminate_loop_symbolic(struct TCCIRState *ir, struct IRLoop *loop);
-int try_unroll_loop_ex(struct TCCIRState *ir, struct IRLoop *loop,
-                       struct IRLoops *loops, int loop_idx);
-
 /* Rewrites a guard-protected `for (; n >= K; n -= K)` loop in [start,end] to
  * the guard-predecremented form whose latch CMP reads the body's counter value
  * (dtc = decrement-to-carry); 1 if rewritten.  Needs the CFG for the
@@ -135,4 +73,3 @@ int dtc_try_region_cfg(struct TCCIRState *ir, struct IRCFG *cfg,
 
 /* Misc helpers */
 int signed_to_unsigned_cond(int cond_token);
-int iv_limit_reg_invariant(struct TCCIRState *ir, struct IRLoop *loop, IROperand r);

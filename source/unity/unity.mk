@@ -225,7 +225,7 @@ UNITY_MEMBERS_obj_s1 = \
 	source/obj/tccdbg.c \
 	source/obj/tccld.c
 
-UNITY_GROUPS_opt = opt_analysis opt_engine opt_flat_cfg opt_flat_dce opt_flat_fusion opt_flat_ipa opt_flat_loop opt_flat_loop_iv opt_flat_memory opt_flat_memory_cse opt_flat_memory_dse opt_flat_memory_fwd opt_flat_scalar opt_flat_scalar_const opt_ra opt_ssa_cfg opt_ssa_dce opt_ssa_engine opt_ssa_loop opt_ssa_memory opt_ssa_scalar opt_ssa_scalar_prop opt_util
+UNITY_GROUPS_opt = opt_analysis opt_engine opt_flat_cfg opt_flat_dce opt_flat_fusion opt_flat_ipa opt_flat_loop opt_flat_memory opt_flat_memory_cse opt_flat_memory_dse opt_flat_memory_fwd opt_flat_scalar opt_flat_scalar_const opt_ra opt_ssa_cfg opt_ssa_dce opt_ssa_engine opt_ssa_loop opt_ssa_memory opt_ssa_scalar opt_ssa_scalar_prop opt_util
 UNITY_MEMBERS_opt_analysis = \
 	source/opt/analysis/alias.c \
 	source/opt/analysis/du_chains.c \
@@ -294,17 +294,12 @@ UNITY_MEMBERS_opt_flat_ipa = \
 	source/opt/flat/ipa/tu_func_summary.c \
 	source/opt/flat/ipa/tu_noreturn.c
 UNITY_MEMBERS_opt_flat_loop = \
-	source/opt/flat/loop/const_sim.c \
+	source/opt/flat/loop/backedge_phi_hoist.c \
 	source/opt/flat/loop/decrement_carry.c \
 	source/opt/flat/loop/func_purity.c \
 	source/opt/flat/loop/loop_detect.c \
-	source/opt/flat/loop/loop_eliminate.c \
 	source/opt/flat/loop/loop_exit_analysis.c \
 	source/opt/flat/loop/loop_ir_mutate.c \
-	source/opt/flat/loop/loop_unroll.c
-UNITY_MEMBERS_opt_flat_loop_iv = \
-	source/opt/flat/loop/backedge_phi_hoist.c \
-	source/opt/flat/loop/iv_analysis.c \
 	source/opt/flat/loop/stack_param_promote.c
 UNITY_MEMBERS_opt_flat_memory = \
 	source/opt/flat/memory/block_copy_init.c \
@@ -399,7 +394,6 @@ UNITY_MEMBERS_opt_ssa_loop = \
 	source/opt/ssa/loop/licm.c \
 	source/opt/ssa/loop/loop_cand.c \
 	source/opt/ssa/loop/loop_const_sim.c \
-	source/opt/ssa/loop/loop_unroll.c \
 	source/opt/ssa/loop/loop_unroll_partial.c \
 	source/opt/ssa/loop/reroll.c \
 	source/opt/ssa/loop/rotate.c

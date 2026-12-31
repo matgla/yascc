@@ -305,15 +305,11 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/flat/ipa/tu_noreturn.c",
     # source/opt/flat/loop/
     "source/opt/flat/loop/backedge_phi_hoist.c",
-    "source/opt/flat/loop/const_sim.c",
     "source/opt/flat/loop/decrement_carry.c",
     "source/opt/flat/loop/func_purity.c",
-    "source/opt/flat/loop/iv_analysis.c",
     "source/opt/flat/loop/loop_detect.c",
-    "source/opt/flat/loop/loop_eliminate.c",
     "source/opt/flat/loop/loop_exit_analysis.c",
     "source/opt/flat/loop/loop_ir_mutate.c",
-    "source/opt/flat/loop/loop_unroll.c",
     "source/opt/flat/loop/stack_param_promote.c",
     # source/opt/flat/memory/
     "source/opt/flat/memory/bitfield_unit_narrow.c",
@@ -407,7 +403,6 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/ssa/loop/loop_const_sim.c",
     "source/opt/ssa/loop/reroll.c",
     "source/opt/ssa/loop/rotate.c",
-    "source/opt/ssa/loop/loop_unroll.c",
     "source/opt/ssa/loop/loop_unroll_partial.c",
     # source/opt/ssa/memory/
     "source/opt/ssa/memory/addr_reassoc.c",

@@ -87,7 +87,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/scalar/gvn.c \
 	$(TOP)/source/opt/ssa/loop/loop_cand.c \
 	$(TOP)/source/opt/ssa/loop/loop_const_sim.c \
-	$(TOP)/source/opt/ssa/loop/loop_unroll.c \
 	$(TOP)/source/opt/ssa/loop/decrement_to_zero.c \
 	$(TOP)/source/opt/ssa/loop/decrement_carry.c \
 	$(TOP)/source/frontend/svalue.c \
@@ -190,10 +189,7 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/ir/taint.c \
 	$(TOP)/source/ir/regaccess.c \
 	$(TOP)/source/opt/flat/loop/loop_ir_mutate.c \
-	$(TOP)/source/opt/flat/loop/iv_analysis.c \
 	$(TOP)/source/opt/flat/loop/loop_exit_analysis.c \
-	$(TOP)/source/opt/flat/loop/loop_eliminate.c \
-	$(TOP)/source/opt/flat/loop/loop_unroll.c \
 	$(TOP)/source/opt/flat/loop/decrement_carry.c \
 	$(TOP)/source/opt/flat/scalar/bitfield.c \
 	$(TOP)/source/opt/flat/ipa/pure_via_sret.c \
@@ -282,7 +278,6 @@ UT_MODULE_SRCS := \
 		$(TOP)/source/backend/arch/arm/arm_aapcs.c \
 		$(TOP)/source/backend/arch/arm/ssa_opt_arm.c \
 		$(TOP)/source/opt/flat/fusion/shift64_dead_half.c \
-		$(TOP)/source/opt/flat/loop/const_sim.c \
 		$(TOP)/source/backend/arch/arm/thumb/arm-thumb-asm.c \
 		$(TOP)/source/backend/arch/arm/arm-link.c \
 		$(TOP)/source/obj/tccld.c \
@@ -494,7 +489,6 @@ UT_LOCAL_SRCS := \
 	test_opt_constfold.c \
 	test_opt_licm.c \
 	test_opt_jump_thread.c \
-	test_opt_loop_const_sim.c \
 	test_opt_pack64.c \
 	test_opt_bitfield.c \
 	test_opt_memory.c \
