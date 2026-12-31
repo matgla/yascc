@@ -3252,6 +3252,7 @@ TEST_FILES = [
     ("bug_sccp_indexed_store_width.c", 0),
     ("bug_licm_pointer_from_table.c", 0),
     ("bug_licm_volatile_reads.c", 0),
+    ("bug_memmove_global_fwd_retargeted_source.c", 0),
     ("bug_licm_preheader_positions.c", 0),
     ("bug_licm_captured_array_slot.c", 0),
     ("bug_licm_asm_goto_edges.c", 0),

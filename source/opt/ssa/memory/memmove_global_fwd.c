@@ -128,54 +128,44 @@ static int scre_def_count(TCCIRState *ir, int32_t vr)
 /* Kept apart from ir_opt_addr_walk (opt_alias.h): one hop, no ADD, an ASSIGN
  * must have no src2, and a non-local StackLoc is accepted (is_local reported).
  *
- * Resolve a call-param operand to a stack-slot address.  The operand is either
- * a direct `Addr[StackLoc[off]]` (is_lval=0) or a TEMP whose single prior def
- * is `T <- Addr[StackLoc[off]]` (LEA / ASSIGN-with-no-src2).  Returns 1 and
- * fills *off / *is_local on success. */
-static int scre_resolve_slot_addr(TCCIRState *ir, IROperand op, int before_idx, int32_t *off, int *is_local)
+ * The address a call parameter holds: `op` itself, or the source of the LEA /
+ * ASSIGN that is the only definition of the TEMP it names.  The textually
+ * latest definition is not the reaching one for a value with several (a
+ * struct-valued ternary's address), nor for a VAR written through its address. */
+static int scre_param_address(TCCIRState *ir, IROperand op, int before_idx, IROperand *addr)
 {
-  if (irop_get_tag(op) == IROP_TAG_STACKOFF && !op.is_lval)
-  {
-    *off = irop_get_stack_offset(op);
-    *is_local = irop_is_local(op);
-    return 1;
-  }
-  if (!irop_has_vreg(op))
+  if (op.is_lval)
     return 0;
+  *addr = op;
+  if (irop_get_tag(op) != IROP_TAG_VREG)
+    return 1;
   int32_t vr = irop_get_vreg(op);
-  if (vr < 0)
+  if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP || scre_def_count(ir, vr) != 1)
     return 0;
   for (int d = before_idx - 1; d >= 0; d--)
   {
     IRQuadCompact *dq = &ir->compact_instructions[d];
-    if (dq->op == TCCIR_OP_NOP)
-      continue;
-    if (!irop_config[dq->op].has_dest)
-      continue;
-    if (!tcc_ir_op_dest_has_vreg(ir, dq) || tcc_ir_op_dest_vreg(ir, dq) != vr)
-      continue;
-    /* Found the textually latest def of the param vreg BEFORE the use.  That
-     * is only THE reaching def if the vreg has no other def anywhere: for a
-     * struct-valued ternary `cond ? f() : g()` the address temp is a phi with
-     * one `T <- Addr[StackLoc[..]]` per arm, and resolving through the
-     * fall-through arm's def eliminated a real cross-slot transfer as a
-     * "roundtrip" (the on-device tcc corrupted SELECT folds in its own
-     * ssa_rewrite_flag_consumer this way). */
     int32_t dv;
-    if (scre_def_count(ir, vr) > scre_counts_as_def(ir, dq, &dv))
+    if (!scre_counts_as_def(ir, dq, &dv) || dv != vr)
+      continue;
+    if ((dq->op != TCCIR_OP_LEA && dq->op != TCCIR_OP_ASSIGN) ||
+        (dq->op == TCCIR_OP_ASSIGN && !tcc_ir_op_src2_is_none(ir, dq)))
       return 0;
-    if (dq->op != TCCIR_OP_LEA && dq->op != TCCIR_OP_ASSIGN)
-      return 0;
-    IROperand ds1 = tcc_ir_op_get_src1(ir, dq);
-    if (dq->op == TCCIR_OP_ASSIGN && !tcc_ir_op_src2_is_none(ir, dq))
-      return 0;
-    if (irop_get_tag(ds1) != IROP_TAG_STACKOFF || ds1.is_lval)
-      return 0;
-    *off = irop_get_stack_offset(ds1);
-    *is_local = irop_is_local(ds1);
-    return 1;
+    *addr = tcc_ir_op_get_src1(ir, dq);
+    return !addr->is_lval;
   }
   return 0;
+}
+
+static int scre_resolve_slot_addr(TCCIRState *ir, IROperand op, int before_idx, int32_t *off, int *is_local)
+{
+  IROperand a;
+  if (!scre_param_address(ir, op, before_idx, &a) || irop_get_tag(a) != IROP_TAG_STACKOFF ||
+      irop_get_vreg(a) >= 0) /* &VAR: its offset names no slot */
+    return 0;
+  *off = irop_get_stack_offset(a);
+  *is_local = irop_is_local(a);
+  return 1;
 }
 
 static int scre_is_memcpy_like(TCCIRState *ir, IRQuadCompact *q)
@@ -225,40 +215,13 @@ static int scre_call_id(TCCIRState *ir, IRQuadCompact *q)
  *     be preserved and whose elimination would regress register pressure.
  */
 
-/* Resolve a memmove src param to a global symref (address-of, not a deref).
- * Handles the direct `GlobalSym` operand and a TEMP defined by `T = LEA sym`. */
 static int mglf_resolve_global_src(TCCIRState *ir, IROperand op, int before_idx, IRPoolSymref **out)
 {
-  if (irop_get_tag(op) == IROP_TAG_SYMREF && !op.is_lval && !irop_is_local(op))
-  {
-    *out = irop_get_symref_ex(ir, op);
-    return *out != NULL;
-  }
-  if (!irop_has_vreg(op))
+  IROperand a;
+  if (!scre_param_address(ir, op, before_idx, &a) || irop_get_tag(a) != IROP_TAG_SYMREF)
     return 0;
-  int32_t vr = irop_get_vreg(op);
-  if (vr < 0)
-    return 0;
-  for (int d = before_idx - 1; d >= 0; d--)
-  {
-    IRQuadCompact *dq = &ir->compact_instructions[d];
-    if (dq->op == TCCIR_OP_NOP)
-      continue;
-    if (!irop_config[dq->op].has_dest)
-      continue;
-    if (!tcc_ir_op_dest_has_vreg(ir, dq) || tcc_ir_op_dest_vreg(ir, dq) != vr)
-      continue;
-    if (dq->op != TCCIR_OP_LEA && dq->op != TCCIR_OP_ASSIGN)
-      return 0;
-    IROperand ds1 = tcc_ir_op_get_src1(ir, dq);
-    if (dq->op == TCCIR_OP_ASSIGN && !tcc_ir_op_src2_is_none(ir, dq))
-      return 0;
-    if (irop_get_tag(ds1) != IROP_TAG_SYMREF || ds1.is_lval || irop_is_local(ds1))
-      return 0;
-    *out = irop_get_symref_ex(ir, ds1);
-    return *out != NULL;
-  }
-  return 0;
+  *out = irop_get_symref_ex(ir, a);
+  return *out != NULL;
 }
 
 /* Ops whose is_lval source operands are plain value-loads of that address
