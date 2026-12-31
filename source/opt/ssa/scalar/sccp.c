@@ -21,6 +21,7 @@
 #define USING_GLOBALS
 #include "ir.h"
 #include "ssa_opt.h"
+#include "opt_alias.h"
 #include "opt_utils.h"
 #include "licm.h"
 #include <limits.h>
@@ -235,21 +236,6 @@ static int sccp_get_store_src_value_ex(SCCPState *s, IROperand src,
     }
   }
   return SCCP_BOTTOM;
-}
-
-/* Unknown/struct must report 8 so unrelated stores can't be proven non-aliasing. */
-static int sccp_btype_bytes(int btype)
-{
-  switch (btype) {
-  case IROP_BTYPE_INT8: return 1;
-  case IROP_BTYPE_INT16: return 2;
-  case IROP_BTYPE_INT32:
-  case IROP_BTYPE_FLOAT32:
-  case IROP_BTYPE_FUNC: return 4;
-  case IROP_BTYPE_INT64:
-  case IROP_BTYPE_FLOAT64: return 8;
-  default: return 8;
-  }
 }
 
 /* Stack offset a STORE-class instruction targets; INT_MIN when unresolvable. */
@@ -575,7 +561,7 @@ static int sccp_scan_block_for_stack_store(SCCPState *s, IRBasicBlock *bb,
                                            int *dep_pos)
 {
   TCCIRState *ir = s->ctx->ir;
-  int load_size = sccp_btype_bytes(load_btype);
+  int load_size = ir_opt_slot_btype_bytes(load_btype);
   int load_lo = soff;
   int load_hi = soff + load_size;
   for (int si = start_idx; si >= bb->start_idx; si--) {
@@ -618,7 +604,7 @@ static int sccp_scan_block_for_stack_store(SCCPState *s, IRBasicBlock *bb,
           return SCCP_CONST;
         return SCCP_BOTTOM;
       }
-      int store_size = sccp_btype_bytes(store_btype);
+      int store_size = ir_opt_slot_btype_bytes(store_btype);
       int store_lo = target;
       int store_hi = target + store_size;
       if (store_hi > load_lo && load_hi > store_lo)
@@ -649,7 +635,7 @@ static int sccp_no_aliasing_between(SCCPState *s, int store_idx, int load_idx,
                                     int soff, int load_btype)
 {
   TCCIRState *ir = s->ctx->ir;
-  int load_size = sccp_btype_bytes(load_btype);
+  int load_size = ir_opt_slot_btype_bytes(load_btype);
   int load_lo = soff;
   int load_hi = soff + load_size;
   for (int i = store_idx + 1; i < load_idx; i++) {
@@ -673,7 +659,7 @@ static int sccp_no_aliasing_between(SCCPState *s, int store_idx, int load_idx,
     int store_btype = 0;
     int target = sccp_store_target_off(s->ctx, q, &store_btype);
     if (target != INT_MIN) {
-      int store_size = sccp_btype_bytes(store_btype);
+      int store_size = ir_opt_slot_btype_bytes(store_btype);
       int store_lo = target;
       int store_hi = target + store_size;
       if (store_hi > load_lo && load_hi > store_lo)
@@ -718,7 +704,7 @@ static int sccp_resolved_stack_write_between(SCCPState *s, int store_idx, int lo
                                              int soff, int load_btype)
 {
   TCCIRState *ir = s->ctx->ir;
-  int load_size = sccp_btype_bytes(load_btype);
+  int load_size = ir_opt_slot_btype_bytes(load_btype);
   int load_lo = soff;
   int load_hi = soff + load_size;
   for (int i = store_idx + 1; i < load_idx; i++) {
@@ -756,7 +742,7 @@ static int sccp_resolved_stack_write_between(SCCPState *s, int store_idx, int lo
       continue;
     }
     int store_lo = target;
-    int store_hi = target + sccp_btype_bytes(store_btype);
+    int store_hi = target + ir_opt_slot_btype_bytes(store_btype);
     if (store_hi > load_lo && load_hi > store_lo)
       return 1;
   }
@@ -774,7 +760,7 @@ static int sccp_loop_clobbers_slot(SCCPState *s, int load_idx, int soff, int loa
     return 1; /* some cycle is in no reported loop */
   if (!s->loops || s->loops->num_loops == 0)
     return 0;
-  int load_size = sccp_btype_bytes(load_btype);
+  int load_size = ir_opt_slot_btype_bytes(load_btype);
   int load_lo = soff, load_hi = soff + load_size;
   TCCIRState *ir = s->ctx->ir;
   /* A multi-arm loop body (if/else with distinct latches) can be recorded as
@@ -821,7 +807,7 @@ static int sccp_loop_clobbers_slot(SCCPState *s, int load_idx, int soff, int loa
       int store_btype = 0;
       int target = sccp_store_target_off(s->ctx, q, &store_btype);
       if (target != INT_MIN) {
-        int store_lo = target, store_hi = target + sccp_btype_bytes(store_btype);
+        int store_lo = target, store_hi = target + ir_opt_slot_btype_bytes(store_btype);
         if (store_hi > load_lo && load_hi > store_lo)
           return 1;
         continue;
@@ -844,7 +830,7 @@ static int sccp_loop_writes_slot_between(SCCPState *s, int from_idx, int to_idx,
     return 1; /* some cycle is in no reported loop */
   if (!s->loops || s->loops->num_loops == 0)
     return 0;
-  int load_size = sccp_btype_bytes(load_btype);
+  int load_size = ir_opt_slot_btype_bytes(load_btype);
   int load_lo = soff, load_hi = soff + load_size;
   TCCIRState *ir = s->ctx->ir;
   for (int li = 0; li < s->loops->num_loops; li++) {
@@ -890,7 +876,7 @@ static int sccp_loop_writes_slot_between(SCCPState *s, int from_idx, int to_idx,
       int store_btype = 0;
       int target = sccp_store_target_off(s->ctx, q, &store_btype);
       if (target != INT_MIN) {
-        int store_lo = target, store_hi = target + sccp_btype_bytes(store_btype);
+        int store_lo = target, store_hi = target + ir_opt_slot_btype_bytes(store_btype);
         if (store_hi > load_lo && load_hi > store_lo)
           return 1;
         continue;

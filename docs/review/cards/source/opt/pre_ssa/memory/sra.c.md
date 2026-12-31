@@ -1072,28 +1072,6 @@ The callers still demand a single definition (defs[t]==1) and check the src oper
 
 **Open.**  None.
 
-## `sra_concrete`
-
-- hash: ebbf3c4df6
-- status: draft
-- report: none
-- by: Antigravity, 2026-12-15
-- kind: fact
-
-**Says.**  Returns `1` and writes `*off = irop_get_stack_offset(op)` if `op` directly names a non-parameter frame slot (`IROP_TAG_STACKOFF` or local/llocal `IROP_TAG_VREG` with `vreg < 0`), and `0` otherwise.
-
-**Needs.**
-1. `off` is non-null.
-2. `irop_get_stack_offset(op)` returns the frame offset for both scalar and `IROP_BTYPE_STRUCT` operands.
-
-**Checked by.**
-1. Callers pass `&off` / `&aoff` (`sra.c:844,2020,2104,2134,2211,2288,2473,2517,2539,3170`).
-2. `irop_get_stack_offset` (`tccir_operand.c:2105-2110`) reads `u.s.aux_data` for `IROP_BTYPE_STRUCT` and `u.imm32` otherwise.
-
-**Tried.**  `probe.c` (`review_pipeline.py eval` same): 8 of 8 lines of sra_concrete ran.
-
-**Open.**  None.
-
 ## `sra_type_has_float`
 
 - hash: b607015c66

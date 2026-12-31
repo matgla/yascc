@@ -188,24 +188,6 @@ address-taken global written via a pointer inside the window is excluded by the 
 
 **Open.**  nothing
 
-## `mglf_btype_width`
-
-- hash: 80c392c44b
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Byte width of a scalar base type, 0 for anything else.
-
-**Needs.**  none beyond the types.
-
-**Checked by.**  n/a
-
-**Tried.**  p6.c (verification: `struct T y = g;` then constant-offset field reads) ran 5 of 9 lines (int/short/char widths): same.
-
-**Open.**  nothing
-
 ## `mglf_resolve_global_src`
 
 - hash: 35bc04235c

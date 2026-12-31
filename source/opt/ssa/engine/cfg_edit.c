@@ -27,6 +27,7 @@
 
 #define USING_GLOBALS
 #include "ir.h"
+#include "memory/unique_ptr.h"
 #include "ssa_opt.h"
 #include "opt_utils.h"
 #include "opt_loop_utils.h"
@@ -59,21 +60,6 @@ struct IRSSAEdit {
   int n_sw_fixups;
   int cap_sw_fixups;
 };
-
-static int edit_is_def_quad(TCCIRState *ir, const IRQuadCompact *q)
-{
-  if (!irop_config[q->op].has_dest)
-    return 0;
-  if (q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC ||
-      q->op == TCCIR_OP_FUNCPARAMVAL || q->op == TCCIR_OP_FUNCPARAMVOID)
-    return 0;
-  if (q->op == TCCIR_OP_STORE) {
-    IROperand d = tcc_ir_op_get_dest(ir, (IRQuadCompact *)q);
-    if (d.is_lval)
-      return 0;
-  }
-  return 1;
-}
 
 static int edit_is_hard_terminator(TCCIRState *ir, IRQuadCompact *q)
 {
@@ -202,11 +188,6 @@ static int edit_append_raw(TCCIRState *ir, TccIrOp op, IROperand dest, IROperand
   return idx;
 }
 
-static int edit_has_slot3(int op)
-{
-  return ir_op_has(op, IROP_A_SLOT3) || op == TCCIR_OP_LOAD_POSTINC || op == TCCIR_OP_STORE_POSTINC;
-}
-
 static int edit_append_slot3(TCCIRState *ir, TccIrOp op, IROperand dest,
                              IROperand src1, IROperand src2, IROperand slot3)
 {
@@ -241,7 +222,7 @@ static void edit_record_def_use(IRSSAOptCtx *ctx, int idx)
   TCCIRState *ir = ctx->ir;
   IRQuadCompact *q = &ir->compact_instructions[idx];
   ssa_opt_scan_instr_uses(ctx, idx, q);
-  if (edit_is_def_quad(ir, q)) {
+  if (ssa_opt_is_def_quad(ir, q)) {
     int32_t dvr = tcc_ir_op_dest_vreg(ir, q);
     if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP) {
       int pos = TCCIR_DECODE_VREG_POSITION(dvr);
@@ -616,7 +597,7 @@ void ssa_edit_clear_block(IRSSAOptCtx *ctx, int b)
   int bs = e->block_start[b], be = e->block_end[b];
   for (int i = bs; i < be; i++) {
     IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op != TCCIR_OP_NOP && edit_is_def_quad(ir, q)) {
+    if (q->op != TCCIR_OP_NOP && ssa_opt_is_def_quad(ir, q)) {
       IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, tcc_ir_op_dest_vreg(ir, q));
       if (dvi && dvi->def_instr == i) {
         dvi->def_instr = -1;
@@ -727,7 +708,7 @@ int ssa_edit_copy_block_body(IRSSAOptCtx *ctx, int nb,
         continue;
       if (!is_last_blk && q.op == TCCIR_OP_JUMP)
         continue;
-      const int has_slot3 = edit_has_slot3(q.op);
+      const int has_slot3 = ssa_opt_has_slot3(q.op);
       IROperand dest  = irop_config[q.op].has_dest ? tcc_ir_op_get_dest(ir, &q) : IROP_NONE;
       IROperand src1  = irop_config[q.op].has_src1 ? tcc_ir_op_get_src1(ir, &q) : IROP_NONE;
       IROperand src2  = irop_config[q.op].has_src2 ? tcc_ir_op_get_src2(ir, &q) : IROP_NONE;
@@ -746,7 +727,7 @@ int ssa_edit_copy_block_body(IRSSAOptCtx *ctx, int nb,
           dest = edit_map_operand(dest, map, map_n);
       }
 
-      if (edit_is_def_quad(ir, &q)) {
+      if (ssa_opt_is_def_quad(ir, &q)) {
         int32_t old_vr = irop_get_vreg(dest);
         if (old_vr >= 0 && TCCIR_DECODE_VREG_TYPE(old_vr) == TCCIR_VREG_TYPE_TEMP) {
           int pos = TCCIR_DECODE_VREG_POSITION(old_vr);
@@ -1135,13 +1116,13 @@ int ssa_edit_move_instr(IRSSAOptCtx *ctx, int i)
 {
   TCCIRState *ir = ctx->ir;
   IRQuadCompact q = ir->compact_instructions[i];
-  const int has_slot3 = edit_has_slot3(q.op);
+  const int has_slot3 = ssa_opt_has_slot3(q.op);
   IROperand dest  = irop_config[q.op].has_dest ? tcc_ir_op_get_dest(ir, &q) : IROP_NONE;
   IROperand src1  = irop_config[q.op].has_src1 ? tcc_ir_op_get_src1(ir, &q) : IROP_NONE;
   IROperand src2  = irop_config[q.op].has_src2 ? tcc_ir_op_get_src2(ir, &q) : IROP_NONE;
   IROperand slot3 = has_slot3 ? ir->iroperand_pool[q.operand_base + 3] : IROP_NONE;
 
-  if (edit_is_def_quad(ir, &q)) {
+  if (ssa_opt_is_def_quad(ir, &q)) {
     IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, tcc_ir_op_dest_vreg(ir, &q));
     if (dvi && dvi->def_instr == i) {
       dvi->def_instr = -1;
@@ -1850,7 +1831,7 @@ int ssa_edit_reroll_run(IRSSAOptCtx *ctx, int blk, int run_first,
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    if (edit_is_def_quad(ir, q)) {
+    if (ssa_opt_is_def_quad(ir, q)) {
       IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, tcc_ir_op_dest_vreg(ir, q));
       if (dvi && dvi->def_instr == i) {
         dvi->def_instr = -1;
@@ -2466,7 +2447,7 @@ int ssa_edit_check(IRSSAOptCtx *ctx)
       continue;
     int blk = cfg->instr_to_block[i];
     int reachable = cfg->dom_tin[blk] >= 0;
-    if (edit_is_def_quad(ir, q)) {
+    if (ssa_opt_is_def_quad(ir, q)) {
       int32_t dvr = tcc_ir_op_dest_vreg(ir, q);
       if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP) {
         int pos = TCCIR_DECODE_VREG_POSITION(dvr);
@@ -2719,4 +2700,267 @@ int ssa_opt_refresh_cfg(IRSSAOptCtx *ctx)
     tcc_ir_ssa_opt_rebuild(ctx);
   }
   return 1;
+}
+
+int ssa_opt_is_def_quad(TCCIRState *ir, const IRQuadCompact *q)
+{
+  if (!irop_config[q->op].has_dest)
+    return 0;
+  if (q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC ||
+      q->op == TCCIR_OP_FUNCPARAMVAL || q->op == TCCIR_OP_FUNCPARAMVOID)
+    return 0;
+  if (q->op == TCCIR_OP_STORE) {
+    IROperand d = tcc_ir_op_get_dest(ir, (IRQuadCompact *)q);
+    if (d.is_lval)
+      return 0;
+  }
+  return 1;
+}
+
+int ssa_opt_has_slot3(int op)
+{
+  return ir_op_has(op, IROP_A_SLOT3) || op == TCCIR_OP_LOAD_POSTINC || op == TCCIR_OP_STORE_POSTINC;
+}
+
+int ssa_opt_prev_non_nop(const TCCIRState *ir, const IRBasicBlock *bb, int before)
+{
+  for (int i = before - 1; i >= bb->start_idx; i--)
+    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
+      return i;
+  return -1;
+}
+
+int ssa_opt_last_non_nop(const TCCIRState *ir, const IRBasicBlock *bb)
+{
+  return ssa_opt_prev_non_nop(ir, bb, bb->end_idx);
+}
+
+int ssa_opt_block_reads_flags(const TCCIRState *ir, const IRBasicBlock *bb)
+{
+  for (int i = bb->start_idx; i < bb->end_idx; i++) {
+    int op = ir->compact_instructions[i].op;
+    if (op == TCCIR_OP_NOP)
+      continue;
+    return op == TCCIR_OP_JUMPIF || op == TCCIR_OP_SETIF || op == TCCIR_OP_SELECT ||
+           ir_op_has(op, IR_HZ_FLAGS_READ);
+  }
+  return 0;
+}
+
+int ssa_opt_jump_target_block(IRSSAOptCtx *ctx, int jidx)
+{
+  IRCFG *cfg = ctx->cfg;
+  int t = (int)tcc_ir_op_dest_imm(ctx->ir, &ctx->ir->compact_instructions[jidx]);
+  if (t >= 0 && t < cfg->num_instrs)
+    return cfg->instr_to_block[t];
+  return -1;
+}
+
+int ssa_opt_other_succ(const IRBasicBlock *bb, int taken_blk)
+{
+  for (int s = 0; s < bb->num_succs; s++) {
+    if (bb->succs[s] != taken_blk)
+      return bb->succs[s];
+  }
+  return taken_blk;
+}
+
+int ssa_opt_collect_loop(TCCIRState *ir, IRCFG *cfg, int h, uint8_t *member,
+                           int *work, SsaLoopInfo *out)
+{
+  const int nb = cfg->num_blocks;
+  memset(member, 0, (size_t)nb);
+  memset(out, 0, sizeof(*out));
+  out->header = h;
+  out->latch = -1;
+  out->single_outside = -1;
+
+  if (cfg->dom_tin[h] < 0)
+    return 0;
+
+  const IRBasicBlock *hb = &cfg->blocks[h];
+  int wp = 0;
+  member[h] = 1;
+  for (int i = 0; i < hb->num_preds; i++) {
+    int p = hb->preds[i];
+    if (p < 0 || p >= nb || cfg->dom_tin[p] < 0)
+      continue;
+    if (tcc_ir_cfg_dominates(cfg, h, p)) {
+      out->nlatches++;
+      out->latch = (out->nlatches == 1) ? p : -1;
+      if (!member[p]) {
+        member[p] = 1;
+        work[wp++] = p;
+      }
+    } else {
+      out->noutside++;
+      out->single_outside = (out->noutside == 1) ? p : -1;
+    }
+  }
+  if (out->nlatches == 0 || out->noutside == 0)
+    return 0;
+
+  while (wp > 0) {
+    int b = work[--wp];
+    const IRBasicBlock *bb = &cfg->blocks[b];
+    for (int i = 0; i < bb->num_preds; i++) {
+      int p = bb->preds[i];
+      if (p < 0 || p >= nb || cfg->dom_tin[p] < 0)
+        continue;
+      if (!tcc_ir_cfg_dominates(cfg, h, p))
+        return 0; /* non-header entry from outside */
+      if (!member[p]) {
+        member[p] = 1;
+        work[wp++] = p;
+      }
+    }
+  }
+
+  out->is_leaf = 1;
+  int real = 0;
+  for (int b = 0; b < nb; b++) {
+    if (!member[b])
+      continue;
+    const IRBasicBlock *bb = &cfg->blocks[b];
+    if (b != h) {
+      for (int i = 0; i < bb->num_preds; i++) {
+        int p = bb->preds[i];
+        if (p >= 0 && p < nb && cfg->dom_tin[p] >= 0 && !member[p])
+          return 0;
+      }
+    }
+    for (int s = 0; s < bb->num_succs; s++) {
+      int sb = bb->succs[s];
+      if (sb >= 0 && sb < nb && sb != h && member[sb] && tcc_ir_cfg_dominates(cfg, sb, b))
+        out->is_leaf = 0;
+    }
+    for (int i = bb->start_idx; i < bb->end_idx; i++) {
+      if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
+        real++;
+    }
+  }
+  out->real_insns = real;
+  return 1;
+}
+
+void ssa_edit_materialize_epilogue_void(IRSSAOptCtx *ctx)
+{
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  const int n = ir->next_instruction_index;
+  if (n <= 0 || !cfg || cfg->num_blocks <= 0)
+    return;
+
+  int need = 0;
+  for (int i = 0; i < n && !need; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if ((q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) &&
+        (int)tcc_ir_op_dest_imm(ir, q) == n)
+      need = 1;
+  }
+  if (!need) {
+    int li = ssa_opt_last_non_nop(ir, &cfg->blocks[cfg->num_blocks - 1]);
+    if (li >= 0 && ir->compact_instructions[li].op == TCCIR_OP_JUMPIF)
+      need = 1;
+  }
+  if (!need)
+    return;
+
+  const int nb = cfg->num_blocks;
+  unique_ptr(int) keep = tcc_malloc(sizeof(int) * (size_t)(nb + 1));
+  unique_ptr(int) ends = tcc_malloc(sizeof(int) * (size_t)(nb + 1));
+  for (int b = 0; b < nb; b++) {
+    keep[b] = cfg->blocks[b].start_idx;
+    ends[b] = cfg->blocks[b].end_idx;
+  }
+  keep[nb] = n;
+  ends[nb] = n + 1;
+  insert_instr_at(ir, n, TCCIR_OP_RETURNVOID, IROP_NONE, IROP_NONE, IROP_NONE);
+  ir->compact_instructions[n].is_jump_target = 1;
+  for (int i = 0; i < n; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if ((q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) &&
+        (int)tcc_ir_op_dest_imm(ir, q) > n)
+      tcc_ir_op_set_dest(ir, q, irop_make_imm32(-1, n, IROP_BTYPE_INT32));
+  }
+  for (int t = 0; t < ir->num_switch_tables; t++) {
+    TCCIRSwitchTable *tbl = &ir->switch_tables[t];
+    if (tbl->default_target > n)
+      tbl->default_target = n;
+    for (int j = 0; j < tbl->num_entries; j++)
+      if (tbl->targets[j] > n)
+        tbl->targets[j] = n;
+  }
+  IRCFG *new_cfg = tcc_ir_cfg_build_keep(ir, keep, nb + 1);
+  tcc_ir_cfg_compute_dominators(new_cfg);
+  if (new_cfg->num_blocks == nb + 1) {
+    ctx->ssa->block_phis = tcc_realloc(ctx->ssa->block_phis,
+                                       sizeof(IRPhiNode *) * (size_t)new_cfg->num_blocks);
+    ctx->ssa->block_phis[nb] = NULL;
+    if (ctx->ssa->block_after && new_cfg->num_blocks > ctx->ssa->block_after_len) {
+      int old_len = ctx->ssa->block_after_len;
+      ctx->ssa->block_after = tcc_realloc(ctx->ssa->block_after,
+                                          sizeof(int) * (size_t)new_cfg->num_blocks);
+      for (int b = old_len; b < new_cfg->num_blocks; b++)
+        ctx->ssa->block_after[b] = -1;
+      ctx->ssa->block_after_len = new_cfg->num_blocks;
+    }
+  } else {
+    const int nnb = new_cfg->num_blocks;
+    unique_ptr(int) in_b = tcc_malloc(sizeof(int) * (size_t)nb);
+    unique_ptr(int) out_b = tcc_malloc(sizeof(int) * (size_t)nb);
+    for (int ob = 0; ob < nb; ob++) {
+      int s = keep[ob], en = ends[ob];
+      in_b[ob] = (s >= 0 && s < new_cfg->num_instrs) ? new_cfg->instr_to_block[s] : 0;
+      out_b[ob] = (en > s && en - 1 < new_cfg->num_instrs) ? new_cfg->instr_to_block[en - 1] : in_b[ob];
+    }
+    IRPhiNode **nphis = tcc_mallocz(sizeof(IRPhiNode *) * (size_t)nnb);
+    for (int ob = 0; ob < nb; ob++)
+      nphis[in_b[ob]] = ctx->ssa->block_phis[ob];
+    for (int b = 0; b < nnb; b++)
+      for (IRPhiNode *phi = nphis[b]; phi; phi = phi->next)
+        for (int k = 0; k < phi->num_operands; k++) {
+          int op = phi->operands[k].pred_block;
+          if (op >= 0 && op < nb)
+            phi->operands[k].pred_block = out_b[op];
+        }
+    tcc_free(ctx->ssa->block_phis);
+    ctx->ssa->block_phis = nphis;
+    if (ctx->ssa->block_after) {
+      int *nafter = tcc_malloc(sizeof(int) * (size_t)nnb);
+      for (int b = 0; b < nnb; b++)
+        nafter[b] = -1;
+      for (int ob = 0; ob < nb && ob < ctx->ssa->block_after_len; ob++) {
+        int af = ctx->ssa->block_after[ob];
+        if (af >= 0 && af < nb)
+          nafter[in_b[ob]] = out_b[af];
+      }
+      tcc_free(ctx->ssa->block_after);
+      ctx->ssa->block_after = nafter;
+      ctx->ssa->block_after_len = nnb;
+    }
+  }
+  tcc_ir_cfg_free(cfg);
+  ctx->cfg = new_cfg;
+  ctx->ssa->cfg = new_cfg;
+  tcc_ir_ssa_opt_rebuild(ctx);
+}
+
+int ssa_opt_cfg_has_loop(IRCFG *cfg)
+{
+  if (!cfg || cfg->num_blocks <= 1)
+    return 0;
+  if (!cfg->dom_tin)
+    tcc_ir_cfg_compute_dominators(cfg);
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    if (cfg->dom_tin[b] < 0)
+      continue;
+    const IRBasicBlock *bb = &cfg->blocks[b];
+    for (int s = 0; s < bb->num_succs; s++) {
+      int sb = bb->succs[s];
+      if (sb >= 0 && sb < cfg->num_blocks && tcc_ir_cfg_dominates(cfg, sb, b))
+        return 1;
+    }
+  }
+  return 0;
 }

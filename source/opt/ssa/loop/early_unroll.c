@@ -46,170 +46,6 @@
 #define EU_MX_MAX_FWD      8
 #define EU_MX_MAX_FWD_RD   4
 
-static int eu_has_slot3(int op)
-{
-  return ir_op_has(op, IROP_A_SLOT3) || op == TCCIR_OP_LOAD_POSTINC || op == TCCIR_OP_STORE_POSTINC;
-}
-
-static int eu_is_def_quad(TCCIRState *ir, const IRQuadCompact *q)
-{
-  if (!irop_config[q->op].has_dest)
-    return 0;
-  if (q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC ||
-      q->op == TCCIR_OP_FUNCPARAMVAL || q->op == TCCIR_OP_FUNCPARAMVOID)
-    return 0;
-  if (q->op == TCCIR_OP_STORE) {
-    IROperand d = tcc_ir_op_get_dest(ir, (IRQuadCompact *)q);
-    if (d.is_lval)
-      return 0;
-  }
-  return 1;
-}
-
-static int eu_last_non_nop(TCCIRState *ir, const IRBasicBlock *bb)
-{
-  for (int i = bb->end_idx - 1; i >= bb->start_idx; i--) {
-    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-      return i;
-  }
-  return -1;
-}
-
-static int eu_prev_non_nop(TCCIRState *ir, const IRBasicBlock *bb, int before)
-{
-  for (int i = before - 1; i >= bb->start_idx; i--) {
-    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-      return i;
-  }
-  return -1;
-}
-
-static int eu_block_reads_flags(TCCIRState *ir, const IRBasicBlock *bb)
-{
-  for (int i = bb->start_idx; i < bb->end_idx; i++) {
-    int op = ir->compact_instructions[i].op;
-    if (op == TCCIR_OP_NOP)
-      continue;
-    return op == TCCIR_OP_JUMPIF || op == TCCIR_OP_SETIF || op == TCCIR_OP_SELECT ||
-           ir_op_has(op, IR_HZ_FLAGS_READ);
-  }
-  return 0;
-}
-
-/* Ensure any loop exit jumping past the end of compact_instructions (in a void
- * function without an explicit RETURNVOID block) lands on a real CFG block. */
-static void eu_materialize_epilogue_void(IRSSAOptCtx *ctx)
-{
-  TCCIRState *ir = ctx->ir;
-  IRCFG *cfg = ctx->cfg;
-  const int n = ir->next_instruction_index;
-  if (n <= 0 || !cfg || cfg->num_blocks <= 0)
-    return;
-
-  int need_epilogue = 0;
-  for (int i = 0; i < n && !need_epilogue; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if ((q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) &&
-        (int)tcc_ir_op_dest_imm(ir, q) == n)
-      need_epilogue = 1;
-  }
-  if (!need_epilogue) {
-    int last_b = cfg->num_blocks - 1;
-    int li = eu_last_non_nop(ir, &cfg->blocks[last_b]);
-    if (li >= 0 && ir->compact_instructions[li].op == TCCIR_OP_JUMPIF)
-      need_epilogue = 1;
-  }
-  if (!need_epilogue)
-    return;
-
-  const int nb = cfg->num_blocks;
-  int *keep = tcc_malloc(sizeof(int) * (size_t)(nb + 1));
-  int *ends = tcc_malloc(sizeof(int) * (size_t)(nb + 1));
-  for (int b = 0; b < nb; b++) {
-    keep[b] = cfg->blocks[b].start_idx;
-    ends[b] = cfg->blocks[b].end_idx;
-  }
-  keep[nb] = n;
-  ends[nb] = n + 1;
-  insert_instr_at(ir, n, TCCIR_OP_RETURNVOID, IROP_NONE, IROP_NONE, IROP_NONE);
-  ir->compact_instructions[n].is_jump_target = 1;
-  for (int i = 0; i < n; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if ((q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) &&
-        (int)tcc_ir_op_dest_imm(ir, q) > n)
-      tcc_ir_op_set_dest(ir, q, irop_make_imm32(-1, n, IROP_BTYPE_INT32));
-  }
-  for (int t = 0; t < ir->num_switch_tables; t++) {
-    TCCIRSwitchTable *tbl = &ir->switch_tables[t];
-    if (tbl->default_target > n)
-      tbl->default_target = n;
-    for (int j = 0; j < tbl->num_entries; j++)
-      if (tbl->targets[j] > n)
-        tbl->targets[j] = n;
-  }
-  IRCFG *new_cfg = tcc_ir_cfg_build_keep(ir, keep, nb + 1);
-  tcc_ir_cfg_compute_dominators(new_cfg);
-  if (new_cfg->num_blocks == nb + 1) {
-    ctx->ssa->block_phis = tcc_realloc(ctx->ssa->block_phis,
-                                       sizeof(IRPhiNode *) * (size_t)new_cfg->num_blocks);
-    ctx->ssa->block_phis[nb] = NULL;
-    if (ctx->ssa->block_after) {
-      int old_len = ctx->ssa->block_after_len;
-      if (new_cfg->num_blocks > old_len) {
-        ctx->ssa->block_after = tcc_realloc(ctx->ssa->block_after,
-                                            sizeof(int) * (size_t)new_cfg->num_blocks);
-        for (int b = old_len; b < new_cfg->num_blocks; b++)
-          ctx->ssa->block_after[b] = -1;
-        ctx->ssa->block_after_len = new_cfg->num_blocks;
-      }
-    }
-  } else {
-    const int nnb = new_cfg->num_blocks;
-    int *in_b = tcc_malloc(sizeof(int) * (size_t)nb);
-    int *out_b = tcc_malloc(sizeof(int) * (size_t)nb);
-    for (int ob = 0; ob < nb; ob++) {
-      int s = keep[ob], en = ends[ob];
-      in_b[ob] = (s >= 0 && s < new_cfg->num_instrs) ? new_cfg->instr_to_block[s] : 0;
-      out_b[ob] = (en > s && en - 1 < new_cfg->num_instrs) ? new_cfg->instr_to_block[en - 1] : in_b[ob];
-    }
-    IRPhiNode **nphis = tcc_mallocz(sizeof(IRPhiNode *) * (size_t)nnb);
-    for (int ob = 0; ob < nb; ob++)
-      nphis[in_b[ob]] = ctx->ssa->block_phis[ob];
-    for (int b = 0; b < nnb; b++) {
-      for (IRPhiNode *phi = nphis[b]; phi; phi = phi->next) {
-        for (int k = 0; k < phi->num_operands; k++) {
-          int op = phi->operands[k].pred_block;
-          if (op >= 0 && op < nb)
-            phi->operands[k].pred_block = out_b[op];
-        }
-      }
-    }
-    tcc_free(ctx->ssa->block_phis);
-    ctx->ssa->block_phis = nphis;
-    if (ctx->ssa->block_after) {
-      int *nafter = tcc_malloc(sizeof(int) * (size_t)nnb);
-      for (int b = 0; b < nnb; b++)
-        nafter[b] = -1;
-      for (int ob = 0; ob < nb && ob < ctx->ssa->block_after_len; ob++) {
-        int af = ctx->ssa->block_after[ob];
-        if (af >= 0 && af < nb)
-          nafter[in_b[ob]] = out_b[af];
-      }
-      tcc_free(ctx->ssa->block_after);
-      ctx->ssa->block_after = nafter;
-      ctx->ssa->block_after_len = nnb;
-    }
-    tcc_free(in_b);
-    tcc_free(out_b);
-  }
-  tcc_free(keep);
-  tcc_free(ends);
-  ctx->ssa->cfg = new_cfg;
-  tcc_ir_cfg_free(cfg);
-  ctx->cfg = new_cfg;
-  tcc_ir_ssa_opt_rebuild(ctx);
-}
-
 /* Resolve an SSA TEMP (chasing up to 6 single-def ASSIGN/LOAD copies) to a
  * 32-bit integer constant. */
 static int eu_resolve_const_i32(IRSSAOptCtx *ctx, int32_t vr, int32_t *out)
@@ -295,115 +131,6 @@ static int32_t eu_unwrap_value_copies(IRSSAOptCtx *ctx, int32_t vr)
   return vr;
 }
 
-typedef struct EuLoopInfo {
-  int header;
-  int latch;       /* >= 0 when unique back-edge latch, else -1 */
-  int nlatches;
-  int noutside;
-  int single_outside;
-  int real_insns;
-  int is_leaf;
-  int is_nested;
-} EuLoopInfo;
-
-/* Collect natural loop members for header `h`.  Returns 1 if `h` is a valid
- * natural-loop header whose body is dominated by `h` and single-entry via `h`. */
-static int eu_collect_loop(TCCIRState *ir, IRCFG *cfg, int h, uint8_t *member,
-                           int *work, EuLoopInfo *out)
-{
-  const int nb = cfg->num_blocks;
-  memset(member, 0, (size_t)nb);
-  memset(out, 0, sizeof(*out));
-  out->header = h;
-  out->latch = -1;
-  out->single_outside = -1;
-
-  if (cfg->dom_tin[h] < 0)
-    return 0;
-
-  const IRBasicBlock *hb = &cfg->blocks[h];
-  int wp = 0;
-  member[h] = 1;
-  for (int i = 0; i < hb->num_preds; i++) {
-    int p = hb->preds[i];
-    if (p < 0 || p >= nb || cfg->dom_tin[p] < 0)
-      continue;
-    if (tcc_ir_cfg_dominates(cfg, h, p)) {
-      out->nlatches++;
-      out->latch = (out->nlatches == 1) ? p : -1;
-      if (!member[p]) {
-        member[p] = 1;
-        work[wp++] = p;
-      }
-    } else {
-      out->noutside++;
-      out->single_outside = (out->noutside == 1) ? p : -1;
-    }
-  }
-  if (out->nlatches == 0 || out->noutside == 0)
-    return 0;
-
-  while (wp > 0) {
-    int b = work[--wp];
-    const IRBasicBlock *bb = &cfg->blocks[b];
-    for (int i = 0; i < bb->num_preds; i++) {
-      int p = bb->preds[i];
-      if (p < 0 || p >= nb || cfg->dom_tin[p] < 0)
-        continue;
-      if (!tcc_ir_cfg_dominates(cfg, h, p))
-        return 0; /* non-header entry from outside */
-      if (!member[p]) {
-        member[p] = 1;
-        work[wp++] = p;
-      }
-    }
-  }
-
-  out->is_leaf = 1;
-  int real = 0;
-  for (int b = 0; b < nb; b++) {
-    if (!member[b])
-      continue;
-    const IRBasicBlock *bb = &cfg->blocks[b];
-    if (b != h) {
-      for (int i = 0; i < bb->num_preds; i++) {
-        int p = bb->preds[i];
-        if (p >= 0 && p < nb && cfg->dom_tin[p] >= 0 && !member[p])
-          return 0;
-      }
-    }
-    for (int s = 0; s < bb->num_succs; s++) {
-      int sb = bb->succs[s];
-      if (sb >= 0 && sb < nb && sb != h && member[sb] && tcc_ir_cfg_dominates(cfg, sb, b))
-        out->is_leaf = 0;
-    }
-    for (int i = bb->start_idx; i < bb->end_idx; i++) {
-      if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-        real++;
-    }
-  }
-  out->real_insns = real;
-  return 1;
-}
-
-static int eu_block_jump_target(IRSSAOptCtx *ctx, int jidx)
-{
-  IRCFG *cfg = ctx->cfg;
-  int t = (int)tcc_ir_op_dest_imm(ctx->ir, &ctx->ir->compact_instructions[jidx]);
-  if (t >= 0 && t < cfg->num_instrs)
-    return cfg->instr_to_block[t];
-  return -1;
-}
-
-static int eu_block_other_succ(const IRBasicBlock *bb, int taken_blk)
-{
-  for (int s = 0; s < bb->num_succs; s++) {
-    if (bb->succs[s] != taken_blk)
-      return bb->succs[s];
-  }
-  return taken_blk;
-}
-
 /* ============================================================================
  * 1. Thread 1-trip leaving back-edges
  * ============================================================================ */
@@ -421,25 +148,25 @@ static int eu_thread_leaving_back_edges(IRSSAOptCtx *ctx)
   int changed = 0;
 
   for (int h = 0; h < nb && !changed; h++) {
-    EuLoopInfo li;
-    if (!eu_collect_loop(ir, cfg, h, member, work, &li) || li.nlatches != 1)
+    SsaLoopInfo li;
+    if (!ssa_opt_collect_loop(ir, cfg, h, member, work, &li) || li.nlatches != 1)
       continue;
     int l = li.latch;
     const IRBasicBlock *lb = &cfg->blocks[l];
     const IRBasicBlock *hb = &cfg->blocks[h];
     if (lb->num_succs != 1 || lb->succs[0] != h || hb->num_succs != 2)
       continue;
-    int l_last = eu_last_non_nop(ir, lb);
+    int l_last = ssa_opt_last_non_nop(ir, lb);
     if (l_last < 0 || ir->compact_instructions[l_last].op != TCCIR_OP_JUMP)
       continue;
 
-    int jif_idx = eu_last_non_nop(ir, hb);
+    int jif_idx = ssa_opt_last_non_nop(ir, hb);
     if (jif_idx < 0 || ir->compact_instructions[jif_idx].op != TCCIR_OP_JUMPIF)
       continue;
-    int cmp_idx = eu_prev_non_nop(ir, hb, jif_idx);
+    int cmp_idx = ssa_opt_prev_non_nop(ir, hb, jif_idx);
     if (cmp_idx < 0 || ir->compact_instructions[cmp_idx].op != TCCIR_OP_CMP)
       continue;
-    if (eu_prev_non_nop(ir, hb, cmp_idx) >= 0)
+    if (ssa_opt_prev_non_nop(ir, hb, cmp_idx) >= 0)
       continue; /* header has other instructions before CMP */
 
     IRQuadCompact *cq = &ir->compact_instructions[cmp_idx];
@@ -474,11 +201,11 @@ static int eu_thread_leaving_back_edges(IRSSAOptCtx *ctx)
     int taken = evaluate_compare_condition(c_val, (int32_t)irop_get_imm64_ex(ir, lim), cond);
     if (taken < 0)
       continue;
-    int taken_blk = eu_block_jump_target(ctx, jif_idx);
-    int ft_blk = eu_block_other_succ(hb, taken_blk);
+    int taken_blk = ssa_opt_jump_target_block(ctx, jif_idx);
+    int ft_blk = ssa_opt_other_succ(hb, taken_blk);
     int to_blk = taken ? taken_blk : ft_blk;
     if (to_blk < 0 || to_blk >= nb || member[to_blk] ||
-        eu_block_reads_flags(ir, &cfg->blocks[to_blk]))
+        ssa_opt_block_reads_flags(ir, &cfg->blocks[to_blk]))
       continue;
     /* Only thread when `to_blk` sits immediately behind the latch `l` (matching
      * bottom-latch layout); an unrotated `for` step before the body stays intact
@@ -567,23 +294,6 @@ typedef struct EuIV {
   int32_t def_vr;
   int     latch_copy_idx;
 } EuIV;
-
-static int eu_swap_cond(int cond)
-{
-  switch (cond) {
-  case TOK_EQ:  return TOK_EQ;
-  case TOK_NE:  return TOK_NE;
-  case TOK_LT:  return TOK_GT;
-  case TOK_GT:  return TOK_LT;
-  case TOK_LE:  return TOK_GE;
-  case TOK_GE:  return TOK_LE;
-  case TOK_ULT: return TOK_UGT;
-  case TOK_UGT: return TOK_ULT;
-  case TOK_ULE: return TOK_UGE;
-  case TOK_UGE: return TOK_ULE;
-  default:      return -1;
-  }
-}
 
 /* Match `phi` in header `h` (latch `l`) as a 32-bit additive induction var. */
 static int eu_match_iv(IRSSAOptCtx *ctx, IRPhiNode *phi, int h, int l,
@@ -990,18 +700,18 @@ static int eu_guarded_positive_limit(IRSSAOptCtx *ctx, int h, const uint8_t *mem
     int enter_blk = (ci == 0) ? h : ph;
     if (gb < 0 || gb >= cfg->num_blocks || cfg->blocks[gb].num_succs != 2)
       continue;
-    int jif_i = eu_last_non_nop(ir, &cfg->blocks[gb]);
+    int jif_i = ssa_opt_last_non_nop(ir, &cfg->blocks[gb]);
     if (jif_i < 0 || ir->compact_instructions[jif_i].op != TCCIR_OP_JUMPIF)
       continue;
-    int cmp_i = eu_prev_non_nop(ir, &cfg->blocks[gb], jif_i);
+    int cmp_i = ssa_opt_prev_non_nop(ir, &cfg->blocks[gb], jif_i);
     if (cmp_i < 0)
       continue;
     IRQuadCompact *cq = &ir->compact_instructions[cmp_i];
     IRQuadCompact *jq = &ir->compact_instructions[jif_i];
     if (tcc_ir_barrel_shift_at(ir, cq))
       continue;
-    int taken_blk = eu_block_jump_target(ctx, jif_i);
-    int ft_blk = eu_block_other_succ(&cfg->blocks[gb], taken_blk);
+    int taken_blk = ssa_opt_jump_target_block(ctx, jif_i);
+    int ft_blk = ssa_opt_other_succ(&cfg->blocks[gb], taken_blk);
     int cond = (int)tcc_ir_op_src1_imm(ir, jq);
     int enter_cond = (enter_blk == taken_blk) ? cond : (enter_blk == ft_blk ? invert_condition(cond) : -1);
     if (enter_cond < 0)
@@ -1185,7 +895,7 @@ static int eu_collapse_pure_iv_loop(IRSSAOptCtx *ctx, int h, int l, int exit_pre
   return 1;
 }
 
-static int eu_try_counted_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uint8_t *member)
+static int eu_try_counted_loop(IRSSAOptCtx *ctx, const SsaLoopInfo *li, const uint8_t *member)
 {
   TCCIRState *ir = ctx->ir;
   IRCFG *cfg = ctx->cfg;
@@ -1196,7 +906,7 @@ static int eu_try_counted_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
       ((tcc_state && TCC_OPT(tcc_state, optimize_size)) || tcc_ir_opt_pass_disabled("ssa:loop_unroll_inner")))
     return 0;
 
-  int l_last = eu_last_non_nop(ir, &cfg->blocks[l]);
+  int l_last = ssa_opt_last_non_nop(ir, &cfg->blocks[l]);
   if (l_last >= 0 && ir->compact_instructions[l_last].no_unroll)
     return 0;
 
@@ -1225,10 +935,10 @@ static int eu_try_counted_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
       exit_blk = member[s0] ? s1 : s0;
       exit_pred = h;
       is_top_test = 1;
-      jmpif_idx = eu_last_non_nop(ir, hb);
+      jmpif_idx = ssa_opt_last_non_nop(ir, hb);
       if (jmpif_idx < 0 || ir->compact_instructions[jmpif_idx].op != TCCIR_OP_JUMPIF)
         return 0;
-      cmp_idx = eu_prev_non_nop(ir, hb, jmpif_idx);
+      cmp_idx = ssa_opt_prev_non_nop(ir, hb, jmpif_idx);
       if (cmp_idx < 0 || ir->compact_instructions[cmp_idx].op != TCCIR_OP_CMP)
         return 0;
 
@@ -1274,10 +984,10 @@ static int eu_try_counted_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
       return 0;
     exit_blk = (s0 == h) ? s1 : s0;
     exit_pred = l;
-    jmpif_idx = eu_last_non_nop(ir, lb);
+    jmpif_idx = ssa_opt_last_non_nop(ir, lb);
     if (jmpif_idx < 0 || ir->compact_instructions[jmpif_idx].op != TCCIR_OP_JUMPIF)
       return 0;
-    cmp_idx = eu_prev_non_nop(ir, lb, jmpif_idx);
+    cmp_idx = ssa_opt_prev_non_nop(ir, lb, jmpif_idx);
     if (cmp_idx < 0 || ir->compact_instructions[cmp_idx].op != TCCIR_OP_CMP)
       return 0;
 
@@ -1342,7 +1052,7 @@ static int eu_try_counted_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
   if (cmp_order < 0)
     return 0;
 
-  int taken_blk = eu_block_jump_target(ctx, jmpif_idx);
+  int taken_blk = ssa_opt_jump_target_block(ctx, jmpif_idx);
   int raw_cond = (int)tcc_ir_op_src1_imm(ir, jq);
   int base_exit_cond = (taken_blk == exit_blk) ? raw_cond : invert_condition(raw_cond);
   if (base_exit_cond < 0)
@@ -1375,7 +1085,7 @@ static int eu_try_counted_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
       } else {
         continue;
       }
-      int cnd = (side == 0) ? base_exit_cond : eu_swap_cond(base_exit_cond);
+      int cnd = (side == 0) ? base_exit_cond : swap_cond_token(base_exit_cond);
       if (cnd < 0)
         continue;
 
@@ -1517,7 +1227,7 @@ static int eu_try_counted_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
         continue;
 
       /* Verify multi-def TEMP invariant on every instruction in `chain`. */
-      if (eu_is_def_quad(ir, q)) {
+      if (ssa_opt_is_def_quad(ir, q)) {
         int32_t dvr = tcc_ir_op_dest_vreg(ir, q);
         if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP) {
           IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, dvr);
@@ -1720,7 +1430,7 @@ static int eu_try_counted_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
         int need_prefix = 0;
         for (int i = hb->start_idx; i < cmp_idx && !need_prefix; i++) {
           IRQuadCompact *pq = &ir->compact_instructions[i];
-          if (pq->op != TCCIR_OP_NOP && eu_is_def_quad(ir, pq) &&
+          if (pq->op != TCCIR_OP_NOP && ssa_opt_is_def_quad(ir, pq) &&
               eu_vreg_used_outside(ctx, tcc_ir_op_dest_vreg(ir, pq), member))
             need_prefix = 1;
         }
@@ -1741,7 +1451,7 @@ static int eu_try_counted_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
           prev_u = hex;
           for (int i = hb->start_idx; i < cmp_idx; i++) {
             IRQuadCompact *pq = &ir->compact_instructions[i];
-            if (pq->op != TCCIR_OP_NOP && eu_is_def_quad(ir, pq)) {
+            if (pq->op != TCCIR_OP_NOP && ssa_opt_is_def_quad(ir, pq)) {
               int dpos = TCCIR_DECODE_VREG_POSITION(tcc_ir_op_dest_vreg(ir, pq));
               if (dpos >= 0 && dpos < map_n && map[dpos] >= 0)
                 exit_map[dpos] = map[dpos];
@@ -2075,7 +1785,7 @@ static int mx_forward_narrow_var_stores_ssa(IRSSAOptCtx *ctx, const uint8_t *mem
           mentions |= 2;
         if (irop_config[q->op].has_src2 && tcc_ir_op_src2_vreg(ir, q) == dv)
           mentions |= 4;
-        if (eu_has_slot3(q->op) && irop_get_vreg(ir->iroperand_pool[q->operand_base + 3]) == dv)
+        if (ssa_opt_has_slot3(q->op) && irop_get_vreg(ir->iroperand_pool[q->operand_base + 3]) == dv)
           mentions |= 8;
         if (!mentions)
           continue;
@@ -2220,7 +1930,7 @@ static int mx_run_trace_ssa(IRSSAOptCtx *ctx, int h, int seed_pred, int phi_entr
       if (q.op == TCCIR_OP_NOP)
         continue;
       if (q.op == TCCIR_OP_JUMP) {
-        next_blk = eu_block_jump_target(ctx, pc);
+        next_blk = ssa_opt_jump_target_block(ctx, pc);
         break;
       }
       if (q.op == TCCIR_OP_CMP || q.op == TCCIR_OP_TEST_ZERO) {
@@ -2263,8 +1973,8 @@ static int mx_run_trace_ssa(IRSSAOptCtx *ctx, int h, int seed_pred, int phi_entr
           pc = j;
           continue;
         }
-        int taken_blk = eu_block_jump_target(ctx, j);
-        int ft_blk = eu_block_other_succ(bb, taken_blk);
+        int taken_blk = ssa_opt_jump_target_block(ctx, j);
+        int ft_blk = ssa_opt_other_succ(bb, taken_blk);
         next_blk = res ? taken_blk : ft_blk;
         break;
       }
@@ -2272,14 +1982,14 @@ static int mx_run_trace_ssa(IRSSAOptCtx *ctx, int h, int seed_pred, int phi_entr
         return 0;
 
       exec_insns++;
-      const int has4 = eu_has_slot3(q.op);
+      const int has4 = ssa_opt_has_slot3(q.op);
       IROperand d  = irop_config[q.op].has_dest ? tcc_ir_op_get_dest(ir, &q) : IROP_NONE;
       IROperand s1 = irop_config[q.op].has_src1 ? tcc_ir_op_get_src1(ir, &q) : IROP_NONE;
       IROperand s2 = irop_config[q.op].has_src2 ? tcc_ir_op_get_src2(ir, &q) : IROP_NONE;
       IROperand s3 = has4 ? ir->iroperand_pool[q.operand_base + 3] : IROP_NONE;
 
       /* Evaluate destination constant state BEFORE overwriting `dv` in `st`. */
-      int has_def = eu_is_def_quad(ir, &q);
+      int has_def = ssa_opt_is_def_quad(ir, &q);
       int32_t dv = has_def ? irop_get_vreg(d) : -1;
       int new_known = 0;
       int32_t new_val = 0;
@@ -2370,7 +2080,7 @@ static int mx_run_trace_ssa(IRSSAOptCtx *ctx, int h, int seed_pred, int phi_entr
       return 0;
 
     if (!member[next_blk]) {
-      if (eu_block_reads_flags(ir, &cfg->blocks[next_blk]))
+      if (ssa_opt_block_reads_flags(ir, &cfg->blocks[next_blk]))
         return 0;
       if (out_trips) *out_trips = trips;
       if (out_exec_insns) *out_exec_insns = exec_insns;
@@ -2391,7 +2101,7 @@ static int mx_run_trace_ssa(IRSSAOptCtx *ctx, int h, int seed_pred, int phi_entr
   return 0;
 }
 
-static int eu_try_midexit_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uint8_t *member)
+static int eu_try_midexit_loop(IRSSAOptCtx *ctx, const SsaLoopInfo *li, const uint8_t *member)
 {
   TCCIRState *ir = ctx->ir;
   IRCFG *cfg = ctx->cfg;
@@ -2439,7 +2149,7 @@ static int eu_try_midexit_loop(IRSSAOptCtx *ctx, const EuLoopInfo *li, const uin
         return 0;
       if (!is_jump && ir_op_has(q->op, IR_HZ_BRANCH | IROP_A_NO_FALLTHROUGH))
         return 0;
-      if (eu_is_def_quad(ir, q)) {
+      if (ssa_opt_is_def_quad(ir, q)) {
         int32_t dvr = tcc_ir_op_dest_vreg(ir, q);
         if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP) {
           IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, dvr);
@@ -2550,19 +2260,19 @@ static int eu_pass_once(IRSSAOptCtx *ctx, int midexit_mode,
   uint8_t *member = tcc_malloc((size_t)nb);
   uint8_t *other_m = tcc_malloc((size_t)nb);
   int *work = tcc_malloc(sizeof(int) * (size_t)nb);
-  EuLoopInfo *loops = tcc_malloc(sizeof(EuLoopInfo) * (size_t)(nb > 0 ? nb : 1));
+  SsaLoopInfo *loops = tcc_malloc(sizeof(SsaLoopInfo) * (size_t)(nb > 0 ? nb : 1));
   int nloops = 0;
 
   for (int h = 0; h < nb; h++) {
-    EuLoopInfo li;
-    if (eu_collect_loop(ir, cfg, h, member, work, &li))
+    SsaLoopInfo li;
+    if (ssa_opt_collect_loop(ir, cfg, h, member, work, &li))
       loops[nloops++] = li;
   }
 
   /* Mark nested headers (headers sitting inside another header's natural loop). */
   for (int i = 0; i < nloops; i++) {
-    EuLoopInfo dummy;
-    eu_collect_loop(ir, cfg, loops[i].header, other_m, work, &dummy);
+    SsaLoopInfo dummy;
+    ssa_opt_collect_loop(ir, cfg, loops[i].header, other_m, work, &dummy);
     for (int j = 0; j < nloops; j++) {
       if (i != j && other_m[loops[j].header])
         loops[j].is_nested = 1;
@@ -2580,8 +2290,8 @@ static int eu_pass_once(IRSSAOptCtx *ctx, int midexit_mode,
         continue;
       if (was_leaf && (h >= orig_nb || !was_leaf[h]))
         continue;
-      EuLoopInfo li;
-      if (!eu_collect_loop(ir, cfg, h, member, work, &li))
+      SsaLoopInfo li;
+      if (!ssa_opt_collect_loop(ir, cfg, h, member, work, &li))
         continue;
       li.is_nested = loops[i].is_nested;
       changed = midexit_mode ? eu_try_midexit_loop(ctx, &li, member)
@@ -2612,7 +2322,7 @@ int ssa_opt_early_unroll_ssa(IRSSAOptCtx *ctx)
       return 0;
   }
 
-  eu_materialize_epilogue_void(ctx);
+  ssa_edit_materialize_epilogue_void(ctx);
 
   int total = 0;
   while (eu_thread_leaving_back_edges(ctx))
@@ -2626,8 +2336,8 @@ int ssa_opt_early_unroll_ssa(IRSSAOptCtx *ctx)
     uint8_t *member = tcc_malloc((size_t)(orig_nb > 0 ? orig_nb : 1));
     int *work = tcc_malloc(sizeof(int) * (size_t)(orig_nb > 0 ? orig_nb : 1));
     for (int h = 0; h < orig_nb; h++) {
-      EuLoopInfo li;
-      if (eu_collect_loop(ir, ctx->cfg, h, member, work, &li) && li.is_leaf)
+      SsaLoopInfo li;
+      if (ssa_opt_collect_loop(ir, ctx->cfg, h, member, work, &li) && li.is_leaf)
         was_leaf[h] = 1;
     }
     tcc_free(work);

@@ -64,23 +64,6 @@ typedef struct LgePred {
   int nt_b;
 } LgePred;
 
-static int lge_swap_cond(int tok)
-{
-  switch (tok) {
-  case TOK_EQ:  return TOK_EQ;
-  case TOK_NE:  return TOK_NE;
-  case TOK_LT:  return TOK_GT;
-  case TOK_GT:  return TOK_LT;
-  case TOK_LE:  return TOK_GE;
-  case TOK_GE:  return TOK_LE;
-  case TOK_ULT: return TOK_UGT;
-  case TOK_UGT: return TOK_ULT;
-  case TOK_ULE: return TOK_UGE;
-  case TOK_UGE: return TOK_ULE;
-  default:      return -1;
-  }
-}
-
 /* Map comparison token to ordering domain (0 = EQ/NE, 1 = signed, 2 = unsigned)
  * and 3-bit mask (1 = LESS, 2 = EQUAL, 4 = GREATER). */
 static int lge_cond_mask(int tok, int *out_dom, int *out_mask)
@@ -283,7 +266,7 @@ static int lge_extract_pred(IRSSAOptCtx *ctx, const LgeFact *facts, int nfacts,
   }
 
   if (lhs.kind == LGE_VAL_CONST && rhs.kind == LGE_VAL_VREG) {
-    int swapped = lge_swap_cond(cond);
+    int swapped = swap_cond_token(cond);
     if (swapped < 0)
       return 0;
     LgeVal tmp = lhs;
@@ -367,7 +350,7 @@ static int lge_imply(const LgePred *d, int d_cond, const LgePred *g)
       g->lhs.kind == LGE_VAL_VREG && g->rhs.kind == LGE_VAL_VREG) {
     int gc = g->cond;
     if (d->lhs.vr == g->rhs.vr && d->rhs.vr == g->lhs.vr)
-      gc = lge_swap_cond(gc);
+      gc = swap_cond_token(gc);
     else if (!(d->lhs.vr == g->lhs.vr && d->rhs.vr == g->rhs.vr))
       return -1;
     if (gc < 0 || !lge_cond_mask(gc, &g_dom, &g_mask))

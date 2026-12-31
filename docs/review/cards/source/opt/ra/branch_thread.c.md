@@ -235,26 +235,6 @@
 
 **Open.**  Whether any pass can create a slot-3 op with fewer than 4 pool entries.
 
-## `bt_annotated`
-
-- hash: 8dd5f3a7be
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  True if a side table (barrel shift, shift64 dead half, zero half64, bfi params) annotates q.
-
-**Needs.**
-1. every side annotation that changes an op's meaning is checked
-
-**Checked by.**
-1. line 152-153 four accessors; each checks orig_index bounds (tccir_operand.c:1299-1350)
-
-**Tried.**  p1-p3 ran it.
-
-**Open.**  Other side tables of IRState not enumerated.
-
 ## `bt_scalar_temp`
 
 - hash: 6f9a28a9de

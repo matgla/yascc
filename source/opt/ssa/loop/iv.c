@@ -25,30 +25,6 @@
 #include "opt_utils.h"
 #include "opt_xform.h"
 
-static int iv_last_non_nop(TCCIRState *ir, const IRBasicBlock *bb)
-{
-  for (int i = bb->end_idx - 1; i >= bb->start_idx; i--) {
-    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-      return i;
-  }
-  return -1;
-}
-
-static int iv_is_def_quad(TCCIRState *ir, const IRQuadCompact *q)
-{
-  if (!irop_config[q->op].has_dest)
-    return 0;
-  if (q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC ||
-      q->op == TCCIR_OP_FUNCPARAMVAL || q->op == TCCIR_OP_FUNCPARAMVOID)
-    return 0;
-  if (q->op == TCCIR_OP_STORE) {
-    IROperand d = tcc_ir_op_get_dest(ir, (IRQuadCompact *)q);
-    if (d.is_lval)
-      return 0;
-  }
-  return 1;
-}
-
 static int iv_loop_cmp(const void *a, const void *b)
 {
   const SsaLoop *la = (const SsaLoop *)a;
@@ -535,7 +511,7 @@ int ssa_iv_find_counters(IRSSAOptCtx *ctx, const SsaLoop *lp, SsaIV *ivs, int ma
       int chk_blks[2] = {lp->latch, lp->header};
       for (int bi = 0; bi < 2 && !is_unsigned; bi++) {
         const IRBasicBlock *bb = &cfg->blocks[chk_blks[bi]];
-        int last = iv_last_non_nop(ir, bb);
+        int last = ssa_opt_last_non_nop(ir, bb);
         if (last <= bb->start_idx || ir->compact_instructions[last].op != TCCIR_OP_JUMPIF)
           continue;
         int tok = (int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[last]);
@@ -661,7 +637,7 @@ int ssa_iv_base_invariant(IRSSAOptCtx *ctx, const SsaLoop *lp, IROperand base)
           continue;
         for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
           IRQuadCompact *q = &ir->compact_instructions[i];
-          if (q->op != TCCIR_OP_NOP && iv_is_def_quad(ir, q) && tcc_ir_op_dest_vreg(ir, q) == vr)
+          if (q->op != TCCIR_OP_NOP && ssa_opt_is_def_quad(ir, q) && tcc_ir_op_dest_vreg(ir, q) == vr)
             return 0;
         }
       }
@@ -682,7 +658,7 @@ int ssa_iv_base_invariant(IRSSAOptCtx *ctx, const SsaLoop *lp, IROperand base)
           continue;
         for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
           IRQuadCompact *q = &ir->compact_instructions[i];
-          if (q->op != TCCIR_OP_NOP && iv_is_def_quad(ir, q) && tcc_ir_op_dest_vreg(ir, q) == vr)
+          if (q->op != TCCIR_OP_NOP && ssa_opt_is_def_quad(ir, q) && tcc_ir_op_dest_vreg(ir, q) == vr)
             return 0;
         }
       }
@@ -723,7 +699,7 @@ int ssa_iv_limit_invariant(IRSSAOptCtx *ctx, const SsaLoop *lp, IROperand lim)
         continue;
       for (int i = ctx->cfg->blocks[b].start_idx; i < ctx->cfg->blocks[b].end_idx; i++) {
         IRQuadCompact *q = &ctx->ir->compact_instructions[i];
-        if (q->op != TCCIR_OP_NOP && iv_is_def_quad(ctx->ir, q) && tcc_ir_op_dest_vreg(ctx->ir, q) == vr)
+        if (q->op != TCCIR_OP_NOP && ssa_opt_is_def_quad(ctx->ir, q) && tcc_ir_op_dest_vreg(ctx->ir, q) == vr)
           return 0;
       }
     }
@@ -753,7 +729,7 @@ int ssa_iv_find_exit_cmp(IRSSAOptCtx *ctx, const SsaLoop *lp, const SsaIV *iv,
     const IRBasicBlock *bb = &cfg->blocks[b];
     if (bb->num_succs != 2)
       continue;
-    int last = iv_last_non_nop(ir, bb);
+    int last = ssa_opt_last_non_nop(ir, bb);
     if (last <= bb->start_idx || ir->compact_instructions[last].op != TCCIR_OP_JUMPIF)
       continue;
     IRQuadCompact *jif = &ir->compact_instructions[last];
@@ -911,7 +887,7 @@ static int iv_reg_limit_nonneg_on_entry(IRSSAOptCtx *ctx, const SsaLoop *lp, IRO
       break;
     const IRBasicBlock *gb = &cfg->blocks[g];
     if (gb->num_succs == 2) {
-      int last = iv_last_non_nop(ir, gb);
+      int last = ssa_opt_last_non_nop(ir, gb);
       if (last > gb->start_idx && ir->compact_instructions[last].op == TCCIR_OP_JUMPIF) {
         IRQuadCompact *jif = &ir->compact_instructions[last];
         int t_idx = (int)tcc_ir_op_dest_imm(ir, jif);

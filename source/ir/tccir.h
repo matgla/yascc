@@ -1896,6 +1896,8 @@ uint8_t tcc_ir_zero_half64_at(const TCCIRState *ir, const IRQuadCompact *q);
 #define UBFX_HI_HALF 0x1000
 
 uint16_t tcc_ir_bfi_params_at(const TCCIRState *ir, const IRQuadCompact *q);
+/* Does a side table say more about q than its operands do (barrel shift, 64-bit half, bit field)? */
+int tcc_ir_quad_is_annotated(const TCCIRState *ir, const IRQuadCompact *q);
 int tcc_ir_fp_contract_at(const TCCIRState *ir, const IRQuadCompact *q);
 void tcc_ir_set_fp_contract(TCCIRState *ir, int orig_index);
 void tcc_ir_vreg_interval_default(IRLiveInterval *iv);

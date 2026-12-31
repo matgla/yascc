@@ -134,20 +134,6 @@ The hand-written programs aimed at 2, 6, 7 never made the pass delete anything, 
 **Tried.**  n/a
 **Open.**  nothing
 
-## `dd_annotated`
-
-- hash: 999cf4ed60
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  True if a side table gives the instruction a hidden read/write (barrel shift, shift64 dead half, zero half, BFI).
-**Needs.**  none beyond the types
-**Checked by.**  n/a
-**Tried.**  n/a
-**Open.**  nothing
-
 ## `dd_may_read_memory`
 
 - hash: c6bec1f373

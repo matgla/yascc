@@ -146,25 +146,6 @@ void tcc_ir_opt_run_ssa_early_ctx(IRSSAOptCtx *ctx);
 void tcc_ir_opt_run_ssa_early_interlevel_ctx(IRSSAOptCtx *ctx);
 int ssa_opt_refresh_cfg(IRSSAOptCtx *ctx);
 
-static inline int ssa_opt_cfg_has_loop(IRCFG *cfg)
-{
-  if (!cfg || cfg->num_blocks <= 1)
-    return 0;
-  if (!cfg->dom_tin)
-    tcc_ir_cfg_compute_dominators(cfg);
-  for (int b = 0; b < cfg->num_blocks; b++) {
-    if (cfg->dom_tin[b] < 0)
-      continue;
-    const IRBasicBlock *bb = &cfg->blocks[b];
-    for (int s = 0; s < bb->num_succs; s++) {
-      int sb = bb->succs[s];
-      if (sb >= 0 && sb < cfg->num_blocks && tcc_ir_cfg_dominates(cfg, sb, b))
-        return 1;
-    }
-  }
-  return 0;
-}
-
 /* Run a generator table over all instructions */
 int ssa_opt_run_gens(IRSSAOptCtx *ctx, const IRSSAOptGen *gens, int count);
 
@@ -234,6 +215,30 @@ void ssa_edit_commit(IRSSAOptCtx *ctx);
 void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n);
 int  ssa_edit_check(IRSSAOptCtx *ctx);
 void ssa_edit_abort(IRSSAOptCtx *ctx);
+/* Gives jumps past the last instruction a block of their own to land in. */
+void ssa_edit_materialize_epilogue_void(IRSSAOptCtx *ctx);
+
+typedef struct SsaLoopInfo {
+  int header;
+  int latch;       /* >= 0 when unique back-edge latch, else -1 */
+  int nlatches;
+  int noutside;
+  int single_outside;
+  int real_insns;
+  int is_leaf;
+  int is_nested;
+} SsaLoopInfo;
+
+/* Natural loop of header `h`: 1 and member[]/out filled, 0 if `h` heads none.  `work` holds num_blocks ints. */
+int ssa_opt_collect_loop(struct TCCIRState *ir, IRCFG *cfg, int h, uint8_t *member, int *work, SsaLoopInfo *out);
+int ssa_opt_cfg_has_loop(IRCFG *cfg);
+int ssa_opt_is_def_quad(struct TCCIRState *ir, const IRQuadCompact *q);
+int ssa_opt_has_slot3(int op);
+int ssa_opt_prev_non_nop(const struct TCCIRState *ir, const IRBasicBlock *bb, int before);
+int ssa_opt_last_non_nop(const struct TCCIRState *ir, const IRBasicBlock *bb);
+int ssa_opt_block_reads_flags(const struct TCCIRState *ir, const IRBasicBlock *bb);
+int ssa_opt_jump_target_block(IRSSAOptCtx *ctx, int jidx);
+int ssa_opt_other_succ(const IRBasicBlock *bb, int taken_blk);
 
 IRSSAVregInfo *ssa_opt_vinfo(IRSSAOptCtx *ctx, int32_t vreg);
 /* Non-zero if `vr` holds one value across the function: a single-def (or

@@ -129,13 +129,6 @@ static int dd_width(IROperand op)
   return (bt == IROP_BTYPE_INT64 || bt == IROP_BTYPE_FLOAT64) ? 8 : 4;
 }
 
-/* A side annotation that changes what the instruction reads or writes. */
-static int dd_annotated(TCCIRState *ir, IRQuadCompact *q)
-{
-  return tcc_ir_barrel_shift_at(ir, q) || tcc_ir_shift64_dead_half_at(ir, q) || tcc_ir_zero_half64_at(ir, q) ||
-         tcc_ir_bfi_params_at(ir, q);
-}
-
 /* Can reading this operand access memory?  An immediate (a SETIF's condition
  * code, a constant), a frame address or a TEMP read as a value is a register,
  * never a volatile access; an unmarked one counted as possibly volatile kept
@@ -232,7 +225,7 @@ static int dd_overwritten(TCCIRState *ir, DDWalk *w, int i, int32_t vr, int widt
           return 0;
       if (irop_config[q->op].has_dest && tcc_ir_op_dest_vreg(ir, q) == vr)
       {
-        if (!(dd_plain_temp_dest(ir, q) == vr && dd_full_def_op(q->op) && !dd_annotated(ir, q) &&
+        if (!(dd_plain_temp_dest(ir, q) == vr && dd_full_def_op(q->op) && !tcc_ir_quad_is_annotated(ir, q) &&
               dd_width(tcc_ir_op_get_dest(ir, q)) >= width))
           return 0;
         break; /* overwritten on this path */
@@ -276,7 +269,7 @@ int tcc_ir_dead_def(TCCIRState *ir)
     for (int i = n - 1; i >= 0; i--)
     {
       IRQuadCompact *q = &ir->compact_instructions[i];
-      if (!dd_pure_op(q->op) || dd_annotated(ir, q))
+      if (!dd_pure_op(q->op) || tcc_ir_quad_is_annotated(ir, q))
         continue;
       int32_t vr = dd_plain_temp_dest(ir, q);
       if (vr < 0)

@@ -491,24 +491,6 @@
 
 **Open.**  Not exercised.
 
-## `sccp_btype_bytes`
-
-- hash: 26c5361662
-- status: draft
-- report: none
-- by: GLM-5.4 (low), 2026-12-05
-- kind: fact
-
-**Says.**  Access width per btype; 8 for anything unknown.
-
-**Needs.**  none beyond the types.
-
-**Checked by.**  NOTHING.
-
-**Tried.**  p10_narrow (INT8/16/32/64), p12_indexed (byte into int, short into int): same.
-
-**Open.**  IROP_BTYPE_FUNC reported as 4: not looked at (host pointers are 8 bytes; no program may depend on it).
-
 ## `sccp_store_target_off`
 
 - hash: 38c2aa5323

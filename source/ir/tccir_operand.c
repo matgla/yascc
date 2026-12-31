@@ -2244,3 +2244,20 @@ int irop_dest_defines_vreg_w(int32_t w)
   return 0;
 }
 #endif
+
+int tcc_ir_quad_is_annotated(const TCCIRState *ir, const IRQuadCompact *q)
+{
+  return tcc_ir_barrel_shift_at(ir, q) != 0 || tcc_ir_shift64_dead_half_at(ir, q) != 0 ||
+         tcc_ir_zero_half64_at(ir, q) != 0 || tcc_ir_bfi_params_at(ir, q) != 0;
+}
+
+int irop_concrete_frame_offset(IROperand op, int *off)
+{
+  if (irop_is_none(op) || irop_get_vreg(op) >= 0 || op.is_param)
+    return 0;
+  int tag = irop_get_tag(op);
+  if (tag != IROP_TAG_STACKOFF && !(tag == IROP_TAG_VREG && (irop_is_local(op) || irop_is_llocal(op))))
+    return 0;
+  *off = irop_get_stack_offset(op);
+  return 1;
+}

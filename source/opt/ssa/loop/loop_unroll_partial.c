@@ -132,139 +132,6 @@ static IROperand pu_imm(int64_t v, int bt)
   return irop_make_imm32(-1, (int32_t)v, bt);
 }
 
-static int pu_last_non_nop(TCCIRState *ir, const IRBasicBlock *bb)
-{
-  for (int i = bb->end_idx - 1; i >= bb->start_idx; i--)
-    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-      return i;
-  return -1;
-}
-
-static int pu_prev_non_nop(TCCIRState *ir, const IRBasicBlock *bb, int before)
-{
-  for (int i = before - 1; i >= bb->start_idx; i--)
-    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-      return i;
-  return -1;
-}
-
-static int pu_is_def_quad(TCCIRState *ir, const IRQuadCompact *q)
-{
-  if (!irop_config[q->op].has_dest)
-    return 0;
-  if (q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC ||
-      q->op == TCCIR_OP_FUNCPARAMVAL || q->op == TCCIR_OP_FUNCPARAMVOID)
-    return 0;
-  if (q->op == TCCIR_OP_STORE && tcc_ir_op_get_dest(ir, (IRQuadCompact *)q).is_lval)
-    return 0;
-  return 1;
-}
-
-/* Materialize an explicit RETURNVOID block when any branch jumps to the end of
- * compact_instructions so every loop exit is a real CFG block. */
-static void pu_materialize_epilogue_void(IRSSAOptCtx *ctx)
-{
-  TCCIRState *ir = ctx->ir;
-  IRCFG *cfg = ctx->cfg;
-  const int n = ir->next_instruction_index;
-  if (n <= 0 || !cfg || cfg->num_blocks <= 0)
-    return;
-
-  int need = 0;
-  for (int i = 0; i < n && !need; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if ((q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) &&
-        (int)tcc_ir_op_dest_imm(ir, q) == n)
-      need = 1;
-  }
-  if (!need) {
-    int li = pu_last_non_nop(ir, &cfg->blocks[cfg->num_blocks - 1]);
-    if (li >= 0 && ir->compact_instructions[li].op == TCCIR_OP_JUMPIF)
-      need = 1;
-  }
-  if (!need)
-    return;
-
-  const int nb = cfg->num_blocks;
-  unique_ptr(int) keep = tcc_malloc(sizeof(int) * (size_t)(nb + 1));
-  unique_ptr(int) ends = tcc_malloc(sizeof(int) * (size_t)(nb + 1));
-  for (int b = 0; b < nb; b++) {
-    keep[b] = cfg->blocks[b].start_idx;
-    ends[b] = cfg->blocks[b].end_idx;
-  }
-  keep[nb] = n;
-  ends[nb] = n + 1;
-  insert_instr_at(ir, n, TCCIR_OP_RETURNVOID, IROP_NONE, IROP_NONE, IROP_NONE);
-  ir->compact_instructions[n].is_jump_target = 1;
-  for (int i = 0; i < n; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if ((q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) &&
-        (int)tcc_ir_op_dest_imm(ir, q) > n)
-      tcc_ir_op_set_dest(ir, q, irop_make_imm32(-1, n, IROP_BTYPE_INT32));
-  }
-  for (int t = 0; t < ir->num_switch_tables; t++) {
-    TCCIRSwitchTable *tbl = &ir->switch_tables[t];
-    if (tbl->default_target > n)
-      tbl->default_target = n;
-    for (int j = 0; j < tbl->num_entries; j++)
-      if (tbl->targets[j] > n)
-        tbl->targets[j] = n;
-  }
-  IRCFG *new_cfg = tcc_ir_cfg_build_keep(ir, keep, nb + 1);
-  tcc_ir_cfg_compute_dominators(new_cfg);
-  if (new_cfg->num_blocks == nb + 1) {
-    ctx->ssa->block_phis = tcc_realloc(ctx->ssa->block_phis,
-                                       sizeof(IRPhiNode *) * (size_t)new_cfg->num_blocks);
-    ctx->ssa->block_phis[nb] = NULL;
-    if (ctx->ssa->block_after && new_cfg->num_blocks > ctx->ssa->block_after_len) {
-      int old_len = ctx->ssa->block_after_len;
-      ctx->ssa->block_after = tcc_realloc(ctx->ssa->block_after,
-                                          sizeof(int) * (size_t)new_cfg->num_blocks);
-      for (int b = old_len; b < new_cfg->num_blocks; b++)
-        ctx->ssa->block_after[b] = -1;
-      ctx->ssa->block_after_len = new_cfg->num_blocks;
-    }
-  } else {
-    const int nnb = new_cfg->num_blocks;
-    unique_ptr(int) in_b = tcc_malloc(sizeof(int) * (size_t)nb);
-    unique_ptr(int) out_b = tcc_malloc(sizeof(int) * (size_t)nb);
-    for (int ob = 0; ob < nb; ob++) {
-      int s = keep[ob], en = ends[ob];
-      in_b[ob] = (s >= 0 && s < new_cfg->num_instrs) ? new_cfg->instr_to_block[s] : 0;
-      out_b[ob] = (en > s && en - 1 < new_cfg->num_instrs) ? new_cfg->instr_to_block[en - 1] : in_b[ob];
-    }
-    IRPhiNode **nphis = tcc_mallocz(sizeof(IRPhiNode *) * (size_t)nnb);
-    for (int ob = 0; ob < nb; ob++)
-      nphis[in_b[ob]] = ctx->ssa->block_phis[ob];
-    for (int b = 0; b < nnb; b++)
-      for (IRPhiNode *phi = nphis[b]; phi; phi = phi->next)
-        for (int k = 0; k < phi->num_operands; k++) {
-          int op = phi->operands[k].pred_block;
-          if (op >= 0 && op < nb)
-            phi->operands[k].pred_block = out_b[op];
-        }
-    tcc_free(ctx->ssa->block_phis);
-    ctx->ssa->block_phis = nphis;
-    if (ctx->ssa->block_after) {
-      int *nafter = tcc_malloc(sizeof(int) * (size_t)nnb);
-      for (int b = 0; b < nnb; b++)
-        nafter[b] = -1;
-      for (int ob = 0; ob < nb && ob < ctx->ssa->block_after_len; ob++) {
-        int af = ctx->ssa->block_after[ob];
-        if (af >= 0 && af < nb)
-          nafter[in_b[ob]] = out_b[af];
-      }
-      tcc_free(ctx->ssa->block_after);
-      ctx->ssa->block_after = nafter;
-      ctx->ssa->block_after_len = nnb;
-    }
-  }
-  tcc_ir_cfg_free(cfg);
-  ctx->cfg = new_cfg;
-  ctx->ssa->cfg = new_cfg;
-  tcc_ir_ssa_opt_rebuild(ctx);
-}
-
 /* Operand slots of Q: 0 dest, 1 src1, 2 src2, 3 the fourth pool slot. */
 static int pu_slots(TCCIRState *ir, IRQuadCompact *q, IROperand o[4])
 {
@@ -362,7 +229,7 @@ static int pu_defs_in_seq(TCCIRState *ir, const PuLoop *L, int32_t vr, int *last
   int n = 0;
   for (int p = 0; p < L->nseq; p++) {
     IRQuadCompact *q = &ir->compact_instructions[L->seq[p]];
-    if (!pu_is_def_quad(ir, q))
+    if (!ssa_opt_is_def_quad(ir, q))
       continue;
     IROperand d = tcc_ir_op_get_dest(ir, q);
     if (irop_get_vreg(d) == vr && irop_dest_defines_vreg(d))
@@ -469,7 +336,7 @@ static int pu_match_biv(IRSSAOptCtx *ctx, PuLoop *L, int pos, PuBiv *b)
   TCCIRState *ir = ctx->ir;
   int i = L->seq[pos];
   IRQuadCompact *q = &ir->compact_instructions[i];
-  if (!pu_is_def_quad(ir, q))
+  if (!ssa_opt_is_def_quad(ir, q))
     return 0;
   IROperand d = tcc_ir_op_get_dest(ir, q);
   if (!pu_biv_var_ok(ir, d))
@@ -552,7 +419,7 @@ static int pu_temp_reads(TCCIRState *ir, const PuLoop *L, int32_t t)
     IROperand o[4];
     int m = pu_slots(ir, uq, o);
     for (int s = 0; s < 4; s++)
-      if ((m >> s & 1) && irop_get_vreg(o[s]) == t && !(s == 0 && pu_is_def_quad(ir, uq)))
+      if ((m >> s & 1) && irop_get_vreg(o[s]) == t && !(s == 0 && ssa_opt_is_def_quad(ir, uq)))
         reads++;
   }
   for (int hp = 0; hp < L->nphis; hp++)
@@ -717,8 +584,8 @@ static int pu_match(IRSSAOptCtx *ctx, int header_b, const uint8_t *member, PuLoo
   L->latch_b = latch_b;
 
   /* Classify top-tested vs bottom-tested and walk the linear in-loop block chain. */
-  int h_last = pu_last_non_nop(ir, hb);
-  int l_last = pu_last_non_nop(ir, &cfg->blocks[latch_b]);
+  int h_last = ssa_opt_last_non_nop(ir, hb);
+  int l_last = ssa_opt_last_non_nop(ir, &cfg->blocks[latch_b]);
   if (l_last >= 0 && ir->compact_instructions[l_last].no_unroll)
     return 0;
   if (h_last >= 0 && ir->compact_instructions[h_last].no_unroll)
@@ -734,7 +601,7 @@ static int pu_match(IRSSAOptCtx *ctx, int header_b, const uint8_t *member, PuLoo
     if (body_b == header_b || h_last < 0 ||
         ir->compact_instructions[h_last].op != TCCIR_OP_JUMPIF)
       return 0;
-    int cmp_i = pu_prev_non_nop(ir, hb, h_last);
+    int cmp_i = ssa_opt_prev_non_nop(ir, hb, h_last);
     if (cmp_i < 0 ||
         (ir->compact_instructions[cmp_i].op != TCCIR_OP_CMP &&
          ir->compact_instructions[cmp_i].op != TCCIR_OP_TEST_ZERO))
@@ -812,7 +679,7 @@ static int pu_match(IRSSAOptCtx *ctx, int header_b, const uint8_t *member, PuLoo
     int exit_b = (s0 == header_b) ? s1 : s0;
     if (l_last < 0 || ir->compact_instructions[l_last].op != TCCIR_OP_JUMPIF)
       return 0;
-    int cmp_i = pu_prev_non_nop(ir, lb, l_last);
+    int cmp_i = ssa_opt_prev_non_nop(ir, lb, l_last);
     if (cmp_i < 0 ||
         (ir->compact_instructions[cmp_i].op != TCCIR_OP_CMP &&
          ir->compact_instructions[cmp_i].op != TCCIR_OP_TEST_ZERO))
@@ -995,7 +862,7 @@ static int pu_scan_body(IRSSAOptCtx *ctx, const uint8_t *member, PuLoop *L, int 
       return 0;
     IROperand o[4];
     int m = pu_slots(ir, q, o);
-    int defines = (m & 1) && pu_is_def_quad(ir, q) && irop_dest_defines_vreg(o[0]);
+    int defines = (m & 1) && ssa_opt_is_def_quad(ir, q) && irop_dest_defines_vreg(o[0]);
     if (q->op == TCCIR_OP_STORE && defines &&
         TCCIR_DECODE_VREG_TYPE(irop_get_vreg(o[0])) == TCCIR_VREG_TYPE_VAR &&
         ir_xform_operand_reads_memory(o[1]))
@@ -1155,7 +1022,7 @@ static int pu_init_const(IRSSAOptCtx *ctx, const uint8_t *member, const PuLoop *
       continue;
     if (ir_op_has(q->op, IR_HZ_CALL | IR_HZ_NONLOCAL) || q->op == TCCIR_OP_INLINE_ASM)
       return 0;
-    if (pu_is_def_quad(ir, q) && tcc_ir_op_dest_vreg(ir, q) == cv->vr) {
+    if (ssa_opt_is_def_quad(ir, q) && tcc_ir_op_dest_vreg(ir, q) == cv->vr) {
       if (q->op != TCCIR_OP_ASSIGN || !tcc_ir_op_src1_is_imm(ir, q))
         return 0;
       *val = tcc_ir_op_src1_imm(ir, q);
@@ -1253,10 +1120,10 @@ static int pu_has_guard(IRSSAOptCtx *ctx, const uint8_t *member, const PuLoop *L
   if (g_real_exit != L->real_exit_b)
     return 0;
 
-  int gj = pu_last_non_nop(ir, gb);
+  int gj = ssa_opt_last_non_nop(ir, gb);
   if (gj < 0 || ir->compact_instructions[gj].op != TCCIR_OP_JUMPIF)
     return 0;
-  int gc = pu_prev_non_nop(ir, gb, gj);
+  int gc = ssa_opt_prev_non_nop(ir, gb, gj);
   if (gc < 0 || ir->compact_instructions[gc].op != TCCIR_OP_CMP)
     return 0;
 
@@ -1335,7 +1202,7 @@ static int pu_body_reads_vreg_range(TCCIRState *ir, const PuLoop *L, int32_t vr,
     IRQuadCompact *q = &ir->compact_instructions[L->seq[p]];
     IROperand o[4];
     int m = pu_slots(ir, q, o);
-    int def = (m & 1) && pu_is_def_quad(ir, q) && irop_dest_defines_vreg(o[0]);
+    int def = (m & 1) && ssa_opt_is_def_quad(ir, q) && irop_dest_defines_vreg(o[0]);
     for (int s = 0; s < 4; s++) {
       if (!(m >> s & 1) || (s == 0 && def))
         continue;
@@ -2014,7 +1881,7 @@ int ssa_opt_loop_unroll_partial(IRSSAOptCtx *ctx)
   if (!ssa_opt_cfg_has_loop(ctx->cfg))
     return 0;
 
-  pu_materialize_epilogue_void(ctx);
+  ssa_edit_materialize_epilogue_void(ctx);
 
   int budget = PU_FN_BUDGET, done = 0;
   for (int round = 0; round < 32 && budget > 0; round++) {

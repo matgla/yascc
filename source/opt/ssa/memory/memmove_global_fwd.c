@@ -225,21 +225,6 @@ static int scre_call_id(TCCIRState *ir, IRQuadCompact *q)
  *     be preserved and whose elimination would regress register pressure.
  */
 
-/* Byte width of a load/store operand's base type (0 = not a simple scalar). */
-static int mglf_btype_width(int btype)
-{
-  switch (btype)
-  {
-  case IROP_BTYPE_INT8:    return 1;
-  case IROP_BTYPE_INT16:   return 2;
-  case IROP_BTYPE_INT32:
-  case IROP_BTYPE_FLOAT32: return 4;
-  case IROP_BTYPE_INT64:
-  case IROP_BTYPE_FLOAT64: return 8;
-  default:                 return 0;
-  }
-}
-
 /* Resolve a memmove src param to a global symref (address-of, not a deref).
  * Handles the direct `GlobalSym` operand and a TEMP defined by `T = LEA sym`. */
 static int mglf_resolve_global_src(TCCIRState *ir, IROperand op, int before_idx, IRPoolSymref **out)
@@ -493,7 +478,7 @@ int tcc_ir_opt_memmove_global_load_fwd(TCCIRState *ir)
           dref = d;
         if (q->op == TCCIR_OP_LOAD && which == 1 && s1.is_lval && !in_s2 && !in_d)
         {
-          int wbytes = mglf_btype_width(irop_get_btype(dref));
+          int wbytes = ir_opt_store_btype_size_bytes(irop_get_btype(dref));
           if (wbytes == 0 || aoff < 0 || aoff + wbytes > N || ld_n >= MGLF_MAX)
           {
             ok = 0;
@@ -517,7 +502,7 @@ int tcc_ir_opt_memmove_global_load_fwd(TCCIRState *ir)
         if (mglf_is_value_read_op(q->op) && which != 0 && dref.is_lval &&
             !in_d && (in_s1 ^ in_s2))
         {
-          int wbytes = mglf_btype_width(irop_get_btype(dref));
+          int wbytes = ir_opt_store_btype_size_bytes(irop_get_btype(dref));
           if (wbytes == 0 || aoff < 0 || aoff + wbytes > N || ld_n >= MGLF_MAX)
           {
             ok = 0;
@@ -634,7 +619,7 @@ int tcc_ir_opt_memmove_global_load_fwd(TCCIRState *ir)
         if (((q->op == TCCIR_OP_LOAD && posn[p] == 1) ||
              (mglf_is_value_read_op(q->op) && posn[p] != 0)) && o.is_lval)
         {
-          int wbytes = mglf_btype_width(irop_get_btype(o));
+          int wbytes = ir_opt_store_btype_size_bytes(irop_get_btype(o));
           int32_t delta = off - dbase;
           if (wbytes == 0 || delta < 0 || delta + wbytes > N || ld_n >= MGLF_MAX)
           {

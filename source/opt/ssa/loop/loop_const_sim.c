@@ -400,35 +400,6 @@ static int slcs_is_escaped(TCCIRState *ir, const SlcsEsc *e, int32_t vr)
   return 0;
 }
 
-static int slcs_block_reads_flags(const TCCIRState *ir, const IRBasicBlock *bb)
-{
-  for (int i = bb->start_idx; i < bb->end_idx; i++) {
-    TccIrOp op = ir->compact_instructions[i].op;
-    if (op == TCCIR_OP_NOP)
-      continue;
-    return op == TCCIR_OP_JUMPIF || op == TCCIR_OP_SETIF || op == TCCIR_OP_SELECT ||
-           ir_op_has(op, IR_HZ_FLAGS_READ);
-  }
-  return 0;
-}
-
-static int slcs_jump_target_blk(IRSSAOptCtx *ctx, int instr_idx)
-{
-  IRCFG *cfg = ctx->cfg;
-  int tgt = (int)tcc_ir_op_dest_imm(ctx->ir, &ctx->ir->compact_instructions[instr_idx]);
-  if (tgt < 0 || tgt >= cfg->num_instrs)
-    return -1;
-  return cfg->instr_to_block[tgt];
-}
-
-static int slcs_other_succ(const IRBasicBlock *bb, int taken_blk)
-{
-  for (int i = 0; i < bb->num_succs; i++)
-    if (bb->succs[i] != taken_blk)
-      return bb->succs[i];
-  return taken_blk;
-}
-
 static int slcs_is_def_quad(const TCCIRState *ir, const IRQuadCompact *q)
 {
   if (!irop_config[q->op].has_dest || q->op == TCCIR_OP_FUNCCALLVOID ||
@@ -732,74 +703,6 @@ static int slcs_write_dest(const TCCIRState *ir, SlcsState *st, IROperand d, int
   return 1;
 }
 
-typedef struct SlcsLoopCand {
-  int header;
-  int single_outside;
-  int noutside;
-  int nlatches;
-  int real_insns;
-  int is_nested;
-} SlcsLoopCand;
-
-static int slcs_collect_loop(TCCIRState *ir, IRCFG *cfg, int h, uint8_t *member,
-                             int *work, SlcsLoopCand *out)
-{
-  const int nb = cfg->num_blocks;
-  memset(member, 0, (size_t)nb);
-  memset(out, 0, sizeof(*out));
-  out->header = h;
-  out->single_outside = -1;
-  if (cfg->dom_tin[h] < 0)
-    return 0;
-
-  const IRBasicBlock *hb = &cfg->blocks[h];
-  int wp = 0;
-  member[h] = 1;
-  for (int i = 0; i < hb->num_preds; i++) {
-    int p = hb->preds[i];
-    if (p < 0 || p >= nb || cfg->dom_tin[p] < 0)
-      continue;
-    if (tcc_ir_cfg_dominates(cfg, h, p)) {
-      out->nlatches++;
-      if (!member[p]) {
-        member[p] = 1;
-        work[wp++] = p;
-      }
-    } else {
-      out->noutside++;
-      out->single_outside = (out->noutside == 1) ? p : -1;
-    }
-  }
-  if (out->nlatches == 0 || out->noutside != 1 || out->single_outside < 0)
-    return 0;
-
-  while (wp > 0) {
-    int b = work[--wp];
-    const IRBasicBlock *bb = &cfg->blocks[b];
-    for (int i = 0; i < bb->num_preds; i++) {
-      int p = bb->preds[i];
-      if (p < 0 || p >= nb || cfg->dom_tin[p] < 0)
-        continue;
-      if (!tcc_ir_cfg_dominates(cfg, h, p))
-        return 0;
-      if (!member[p]) {
-        member[p] = 1;
-        work[wp++] = p;
-      }
-    }
-  }
-
-  for (int b = 0; b < nb; b++) {
-    if (!member[b])
-      continue;
-    for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
-      if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-        out->real_insns++;
-    }
-  }
-  return 1;
-}
-
 /* Seed non-escaped unpromoted VARs before entering `h` from `entry_pred`. */
 static void slcs_seed_entry_vars(IRSSAOptCtx *ctx, int entry_pred, int is_nested,
                                  const uint8_t *member, const uint8_t *var_written_in_loop,
@@ -980,7 +883,7 @@ static void slcs_seed_entry_mem(IRSSAOptCtx *ctx, int entry_pred, int is_nested,
   }
 }
 
-static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
+static int slcs_try_loop(IRSSAOptCtx *ctx, const SsaLoopInfo *lc,
                          const uint8_t *member, const SlcsEsc *esc)
 {
   TCCIRState *ir = ctx->ir;
@@ -1187,7 +1090,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
       if (op == TCCIR_OP_NOP || op == TCCIR_OP_FUNCPARAMVOID)
         continue;
       if (op == TCCIR_OP_JUMP) {
-        next_blk = slcs_jump_target_blk(ctx, pc);
+        next_blk = ssa_opt_jump_target_block(ctx, pc);
         break;
       }
       if (op == TCCIR_OP_SWITCH_TABLE) {
@@ -1221,8 +1124,8 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
                         : evaluate_compare_condition(st.cmp_v1, st.cmp_v2, tok);
         if (taken < 0)
           goto out;
-        int taken_blk = slcs_jump_target_blk(ctx, pc);
-        int ft_blk = slcs_other_succ(bb, taken_blk);
+        int taken_blk = ssa_opt_jump_target_block(ctx, pc);
+        int ft_blk = ssa_opt_other_succ(bb, taken_blk);
         next_blk = taken ? taken_blk : ft_blk;
         break;
       }
@@ -1410,7 +1313,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
       goto out;
 
     if (!member[next_blk]) {
-      if (slcs_block_reads_flags(ir, &cfg->blocks[next_blk]))
+      if (ssa_opt_block_reads_flags(ir, &cfg->blocks[next_blk]))
         goto out;
       exit_from = cur_blk;
       exit_blk = next_blk;
@@ -1680,17 +1583,17 @@ static int slcs_pass_once(IRSSAOptCtx *ctx)
   uint8_t *member = tcc_malloc((size_t)nb);
   uint8_t *other_m = tcc_malloc((size_t)nb);
   int *work = tcc_malloc(sizeof(int) * (size_t)nb);
-  SlcsLoopCand *cands = tcc_malloc(sizeof(SlcsLoopCand) * (size_t)(nb > 0 ? nb : 1));
+  SsaLoopInfo *cands = tcc_malloc(sizeof(SsaLoopInfo) * (size_t)(nb > 0 ? nb : 1));
   int nc = 0;
 
   for (int h = 0; h < nb; h++) {
-    SlcsLoopCand lc;
-    if (slcs_collect_loop(ir, cfg, h, member, work, &lc))
+    SsaLoopInfo lc;
+    if (ssa_opt_collect_loop(ir, cfg, h, member, work, &lc) && lc.noutside == 1)
       cands[nc++] = lc;
   }
   for (int i = 0; i < nc; i++) {
-    SlcsLoopCand dummy;
-    slcs_collect_loop(ir, cfg, cands[i].header, other_m, work, &dummy);
+    SsaLoopInfo dummy;
+    ssa_opt_collect_loop(ir, cfg, cands[i].header, other_m, work, &dummy);
     for (int j = 0; j < nc; j++) {
       if (i != j && other_m[cands[j].header])
         cands[j].is_nested = 1;
@@ -1707,8 +1610,8 @@ static int slcs_pass_once(IRSSAOptCtx *ctx)
     for (int i = 0; i < nc && !changed; i++) {
       if (cands[i].is_nested != pass_nested)
         continue;
-      SlcsLoopCand lc;
-      if (!slcs_collect_loop(ir, cfg, cands[i].header, member, work, &lc))
+      SsaLoopInfo lc;
+      if (!ssa_opt_collect_loop(ir, cfg, cands[i].header, member, work, &lc))
         continue;
       lc.is_nested = cands[i].is_nested;
       changed = slcs_try_loop(ctx, &lc, member, &esc);

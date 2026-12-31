@@ -71,3 +71,29 @@ int32_t ir_opt_mla_accum_vreg(const TCCIRState *ir, const IRQuadCompact *q)
     return -1;
   return tcc_ir_op_accum_vreg(ir, q);
 }
+
+int ir_opt_vset_key(int32_t vr, int stride)
+{
+  if (vr < 0)
+    return -1;
+  int t = TCCIR_DECODE_VREG_TYPE(vr), p = TCCIR_DECODE_VREG_POSITION(vr);
+  if (t < 0 || t > 3 || vr != TCCIR_ENCODE_VREG(t, p) || p >= stride)
+    return -1;
+  return t * stride + p;
+}
+
+int ir_opt_max_vreg_pos(const TCCIRState *ir)
+{
+  int max = ir->next_local_variable;
+  if (ir->next_temporary_variable > max)
+    max = ir->next_temporary_variable;
+  if (ir->next_parameter > max)
+    max = ir->next_parameter;
+  return max;
+}
+
+int ir_opt_is_plain_reg(IROperand o)
+{
+  return irop_get_tag(o) == IROP_TAG_VREG && irop_get_vreg(o) >= 0 && !o.is_lval && !irop_is_local(o) &&
+         !irop_is_llocal(o) && !irop_is_sym(o) && !o.is_complex;
+}

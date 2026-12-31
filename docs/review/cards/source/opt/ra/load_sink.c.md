@@ -166,24 +166,6 @@
 
 **Open.**  Operands outside the pool slots counted (asm, call lists) not checked; windows exclude them.
 
-## `ra_ls_plain`
-
-- hash: 1c35348776
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  True for a plain register read of a vreg: no lval, local, llocal, symbol or complex flag.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  n/a
-
-**Tried.**  n/a
-
-**Open.**  nothing
-
 ## `ra_ls_root`
 
 - hash: b2e25e4ea6

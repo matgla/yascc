@@ -97,6 +97,12 @@ int ir_opt_op_is_call_asm_vla_or_nonlocal(TccIrOp op);
 
 int is_power_of_2(int64_t n);
 
+/* Index of `vr` in a table of 4 * stride entries, one row per vreg type; -1 if it has none. */
+int ir_opt_vset_key(int32_t vr, int stride);
+int ir_opt_max_vreg_pos(const struct TCCIRState *ir);
+/* A register value: no memory access, no frame address, no symbol. */
+int ir_opt_is_plain_reg(IROperand o);
+
 /* tcc_ir_opt_pass_disabled (TCC_DISABLE_PASS) is declared in tccir.h — its
  * release no-op has to reach TUs that never include this header. */
 

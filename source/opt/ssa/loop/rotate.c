@@ -389,34 +389,10 @@ static int rot_guard_provably_folds(IRSSAOptCtx *ctx, int header, int h_end, int
   return taken_in ? (eval == 1) : (eval == 0);
 }
 
-static int rot_is_def_quad(TCCIRState *ir, const IRQuadCompact *q)
-{
-  if (!irop_config[q->op].has_dest)
-    return 0;
-  if (q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC ||
-      q->op == TCCIR_OP_FUNCPARAMVAL || q->op == TCCIR_OP_FUNCPARAMVOID)
-    return 0;
-  if (q->op == TCCIR_OP_STORE) {
-    IROperand d = tcc_ir_op_get_dest(ir, (IRQuadCompact *)q);
-    if (d.is_lval)
-      return 0;
-  }
-  return 1;
-}
-
-static int rot_last_non_nop(TCCIRState *ir, const IRBasicBlock *bb)
-{
-  for (int i = bb->end_idx - 1; i >= bb->start_idx; i--) {
-    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-      return i;
-  }
-  return -1;
-}
-
 static int rot_edge_redirectable(TCCIRState *ir, const IRCFG *cfg, int from, int to)
 {
   const IRBasicBlock *fb = &cfg->blocks[from];
-  int last = rot_last_non_nop(ir, fb);
+  int last = ssa_opt_last_non_nop(ir, fb);
   if (last < 0)
     return 0;
   IRQuadCompact *q = &ir->compact_instructions[last];
@@ -557,7 +533,7 @@ static int rot_vreg_written_in_loop(TCCIRState *ir, const IRCFG *cfg, const uint
       continue;
     for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
       IRQuadCompact *q = &ir->compact_instructions[i];
-      if (q->op == TCCIR_OP_NOP || !rot_is_def_quad(ir, q))
+      if (q->op == TCCIR_OP_NOP || !ssa_opt_is_def_quad(ir, q))
         continue;
       if (tcc_ir_op_dest_vreg(ir, q) == vr)
         return 1;
@@ -671,7 +647,7 @@ static int rot_try_one(IRSSAOptCtx *ctx, int header, int latch, uint8_t *in_loop
   while (h_chain_len < SSA_ROTATE_MAX_HCHAIN) {
     h_chain[h_chain_len++] = cur_h;
     const IRBasicBlock *cb = &cfg->blocks[cur_h];
-    int cl = rot_last_non_nop(ir, cb);
+    int cl = ssa_opt_last_non_nop(ir, cb);
     if (cl >= 0 && ir->compact_instructions[cl].op == TCCIR_OP_JUMPIF && cb->num_succs == 2)
       break;
     if (cb->num_succs != 1)
@@ -692,7 +668,7 @@ static int rot_try_one(IRSSAOptCtx *ctx, int header, int latch, uint8_t *in_loop
   }
   int h_end = h_chain[h_chain_len - 1];
   const IRBasicBlock *heb = &cfg->blocks[h_end];
-  int h_last = rot_last_non_nop(ir, heb);
+  int h_last = ssa_opt_last_non_nop(ir, heb);
   if (h_last < 0 || ir->compact_instructions[h_last].op != TCCIR_OP_JUMPIF || heb->num_succs != 2)
     return 0;
   int taken_t = (int)tcc_ir_op_dest_imm(ir, &ir->compact_instructions[h_last]);
@@ -778,7 +754,7 @@ static int rot_try_one(IRSSAOptCtx *ctx, int header, int latch, uint8_t *in_loop
           break;
         }
       }
-      if (rot_is_def_quad(ir, q)) {
+      if (ssa_opt_is_def_quad(ir, q)) {
         int32_t dvr = tcc_ir_op_dest_vreg(ir, q);
         if (dvr >= 0 && TCCIR_DECODE_VREG_TYPE(dvr) == TCCIR_VREG_TYPE_TEMP) {
           IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, dvr);
@@ -955,7 +931,7 @@ static int rot_try_one(IRSSAOptCtx *ctx, int header, int latch, uint8_t *in_loop
       const IRBasicBlock *cb = &cfg->blocks[h_chain[ci]];
       for (int i = cb->start_idx; i < cb->end_idx; i++) {
         IRQuadCompact *q = &ir->compact_instructions[i];
-        if (!rot_is_pure_invariant_op(q->op) || !rot_is_def_quad(ir, q))
+        if (!rot_is_pure_invariant_op(q->op) || !ssa_opt_is_def_quad(ir, q))
           continue;
         int32_t dvr = tcc_ir_op_dest_vreg(ir, q);
         if (dvr < 0 || TCCIR_DECODE_VREG_TYPE(dvr) != TCCIR_VREG_TYPE_TEMP)
@@ -1207,7 +1183,7 @@ static int rot_relayout_one(IRSSAOptCtx *ctx, int header, int latch, const uint8
       continue;
     if (ssa->block_after && b < ssa->block_after_len && ssa->block_after[b] >= 0)
       continue;
-    int li = rot_last_non_nop(ctx->ir, &cfg->blocks[b]);
+    int li = ssa_opt_last_non_nop(ctx->ir, &cfg->blocks[b]);
     if (li >= 0 && ctx->ir->compact_instructions[li].op == TCCIR_OP_JUMP) {
       int t = (int)tcc_ir_op_dest_imm(ctx->ir, &ctx->ir->compact_instructions[li]);
       int tb = (t >= 0 && t < cfg->num_instrs) ? cfg->instr_to_block[t] : -1;
@@ -1290,7 +1266,7 @@ static void rot_materialize_epilogue_void(IRSSAOptCtx *ctx)
       int h = bb->succs[si];
       if (h < 0 || h >= cfg->num_blocks || h == b || !tcc_ir_cfg_dominates(cfg, h, b))
         continue;
-      int hl = rot_last_non_nop(ir, &cfg->blocks[h]);
+      int hl = ssa_opt_last_non_nop(ir, &cfg->blocks[h]);
       if (hl >= 0 && ir->compact_instructions[hl].op == TCCIR_OP_JUMPIF &&
           (int)tcc_ir_op_dest_imm(ir, &ir->compact_instructions[hl]) == n) {
         loop_hdr_exits_to_n = 1;
@@ -1298,92 +1274,8 @@ static void rot_materialize_epilogue_void(IRSSAOptCtx *ctx)
       }
     }
   }
-  if (!loop_hdr_exits_to_n)
-    return;
-
-  const int nb = cfg->num_blocks;
-  int *keep = tcc_malloc(sizeof(int) * (size_t)(nb + 1));
-  int *ends = tcc_malloc(sizeof(int) * (size_t)(nb + 1));
-  for (int b = 0; b < nb; b++) {
-    keep[b] = cfg->blocks[b].start_idx;
-    ends[b] = cfg->blocks[b].end_idx;
-  }
-  keep[nb] = n;
-  ends[nb] = n + 1;
-  insert_instr_at(ir, n, TCCIR_OP_RETURNVOID, IROP_NONE, IROP_NONE, IROP_NONE);
-  ir->compact_instructions[n].is_jump_target = 1;
-  /* insert_instr_at shifted jumps targeting >= n to n + 1; point them at n. */
-  for (int i = 0; i < n; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if ((q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) &&
-        (int)tcc_ir_op_dest_imm(ir, q) > n)
-      tcc_ir_op_set_dest(ir, q, irop_make_imm32(-1, n, IROP_BTYPE_INT32));
-  }
-  for (int t = 0; t < ir->num_switch_tables; t++) {
-    TCCIRSwitchTable *tbl = &ir->switch_tables[t];
-    if (tbl->default_target > n) tbl->default_target = n;
-    for (int j = 0; j < tbl->num_entries; j++)
-      if (tbl->targets[j] > n) tbl->targets[j] = n;
-  }
-  IRCFG *new_cfg = tcc_ir_cfg_build_keep(ir, keep, nb + 1);
-  tcc_ir_cfg_compute_dominators(new_cfg);
-  if (new_cfg->num_blocks == nb + 1) {
-    ctx->ssa->block_phis = tcc_realloc(ctx->ssa->block_phis, sizeof(IRPhiNode *) * (size_t)new_cfg->num_blocks);
-    ctx->ssa->block_phis[nb] = NULL;
-    if (ctx->ssa->block_after) {
-      int old_len = ctx->ssa->block_after_len;
-      if (new_cfg->num_blocks > old_len) {
-        ctx->ssa->block_after = tcc_realloc(ctx->ssa->block_after, sizeof(int) * (size_t)new_cfg->num_blocks);
-        for (int b = old_len; b < new_cfg->num_blocks; b++)
-          ctx->ssa->block_after[b] = -1;
-        ctx->ssa->block_after_len = new_cfg->num_blocks;
-      }
-    }
-  } else {
-    const int nnb = new_cfg->num_blocks;
-    int *in_b = tcc_malloc(sizeof(int) * (size_t)nb);
-    int *out_b = tcc_malloc(sizeof(int) * (size_t)nb);
-    for (int ob = 0; ob < nb; ob++) {
-      int s = keep[ob], en = ends[ob];
-      in_b[ob] = (s >= 0 && s < new_cfg->num_instrs) ? new_cfg->instr_to_block[s] : 0;
-      out_b[ob] = (en > s && en - 1 < new_cfg->num_instrs) ? new_cfg->instr_to_block[en - 1] : in_b[ob];
-    }
-    IRPhiNode **nphis = tcc_mallocz(sizeof(IRPhiNode *) * (size_t)nnb);
-    for (int ob = 0; ob < nb; ob++)
-      nphis[in_b[ob]] = ctx->ssa->block_phis[ob];
-    for (int b = 0; b < nnb; b++) {
-      for (IRPhiNode *phi = nphis[b]; phi; phi = phi->next) {
-        for (int k = 0; k < phi->num_operands; k++) {
-          int op = phi->operands[k].pred_block;
-          if (op >= 0 && op < nb)
-            phi->operands[k].pred_block = out_b[op];
-        }
-      }
-    }
-    tcc_free(ctx->ssa->block_phis);
-    ctx->ssa->block_phis = nphis;
-    if (ctx->ssa->block_after) {
-      int *nafter = tcc_malloc(sizeof(int) * (size_t)nnb);
-      for (int b = 0; b < nnb; b++)
-        nafter[b] = -1;
-      for (int ob = 0; ob < nb && ob < ctx->ssa->block_after_len; ob++) {
-        int af = ctx->ssa->block_after[ob];
-        if (af >= 0 && af < nb)
-          nafter[in_b[ob]] = out_b[af];
-      }
-      tcc_free(ctx->ssa->block_after);
-      ctx->ssa->block_after = nafter;
-      ctx->ssa->block_after_len = nnb;
-    }
-    tcc_free(in_b);
-    tcc_free(out_b);
-  }
-  tcc_free(keep);
-  tcc_free(ends);
-  ctx->ssa->cfg = new_cfg;
-  tcc_ir_cfg_free(cfg);
-  ctx->cfg = new_cfg;
-  tcc_ir_ssa_opt_rebuild(ctx);
+  if (loop_hdr_exits_to_n)
+    ssa_edit_materialize_epilogue_void(ctx);
 }
 
 /* Expose loop-invariant dereference operands of header CMP/TEST_ZERO tests in
@@ -1406,7 +1298,7 @@ static void rot_expose_readonly_header_cmp_loads(IRSSAOptCtx *ctx)
         int h = bb->succs[si];
         if (h < 0 || h >= nb || h == b || !tcc_ir_cfg_dominates(cfg, h, b))
           continue;
-        int hl = rot_last_non_nop(ir, &cfg->blocks[h]);
+        int hl = ssa_opt_last_non_nop(ir, &cfg->blocks[h]);
         if (hl < 0 || ir->compact_instructions[hl].op != TCCIR_OP_JUMPIF)
           continue;
         int ci = -1;

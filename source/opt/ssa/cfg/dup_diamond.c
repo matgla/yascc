@@ -59,12 +59,6 @@ static int dd_last_real(TCCIRState *ir, int lo, int hi)
   return -1;
 }
 
-static int dd_annotated(TCCIRState *ir, IRQuadCompact *q)
-{
-  return tcc_ir_barrel_shift_at(ir, q) || tcc_ir_shift64_dead_half_at(ir, q) || tcc_ir_zero_half64_at(ir, q) ||
-         tcc_ir_bfi_params_at(ir, q);
-}
-
 /* Does arm block `x` (single pred `head`) end by reaching `join`, with no other way out? */
 static int dd_arm_reaches(IRSSAOptCtx *ctx, int x, int head, int join)
 {
@@ -149,7 +143,7 @@ static int32_t dd_root(IRSSAOptCtx *ctx, DDMatch *m, int32_t vr)
     if (vi->def_instr < 0)
       break;
     IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-    if (dq->op != TCCIR_OP_ASSIGN || dd_annotated(ir, dq))
+    if (dq->op != TCCIR_OP_ASSIGN || tcc_ir_quad_is_annotated(ir, dq))
       break;
     IROperand d = tcc_ir_op_get_dest(ir, dq), s = tcc_ir_op_get_src1(ir, dq);
     int32_t sv = irop_get_vreg(s);
@@ -236,7 +230,7 @@ static int dd_is_var_store(TCCIRState *ir, IRQuadCompact *q)
 /* Pure computation, a plain load, or a VAR value store: what a matched arm may hold. */
 static int dd_arm_op_ok(TCCIRState *ir, IRQuadCompact *q)
 {
-  if (dd_annotated(ir, q) || !irop_config[q->op].has_dest)
+  if (tcc_ir_quad_is_annotated(ir, q) || !irop_config[q->op].has_dest)
     return 0;
   uint32_t allow = DD_HZ_READS | (dd_is_var_store(ir, q) ? DD_HZ_VAR_WRITE : 0);
   return !ir_q_hazards(ir, q, IR_HZ_ALL & ~allow);
@@ -511,7 +505,7 @@ static int dd_try(IRSSAOptCtx *ctx, DDMatch *m, DDiamond *d1)
   if (!dd_diamond_at(ctx, d1->join, &d2) || d2.join == d1->head || d2.arm[0] == d1->head || d2.arm[1] == d1->head)
     return 0;
   IRQuadCompact *t1 = &ir->compact_instructions[d1->test], *t2 = &ir->compact_instructions[d2.test];
-  if (t1->op != t2->op || dd_annotated(ir, t1) || dd_annotated(ir, t2))
+  if (t1->op != t2->op || tcc_ir_quad_is_annotated(ir, t1) || tcc_ir_quad_is_annotated(ir, t2))
     return 0;
   if (d2.tok == d1->tok) {
     m->side[0] = 0;

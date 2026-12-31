@@ -762,23 +762,9 @@ static int frame_seg_find(const FrameSeg *seg, int n, int off)
   return -1;
 }
 
-/* An operand machine_op_from_ir resolves to a concrete frame slot (its case 3:
- * no vreg, stack-relative).  Immediates and symbols with a stray is_local are
- * resolved before that case and never name the frame. */
-static int frame_operand_concrete(IROperand op, int *off)
-{
-  if (irop_is_none(op) || irop_get_vreg(op) >= 0 || op.is_param)
-    return 0;
-  int tag = irop_get_tag(op);
-  if (tag != IROP_TAG_STACKOFF && !(tag == IROP_TAG_VREG && (irop_is_local(op) || irop_is_llocal(op))))
-    return 0;
-  *off = irop_get_stack_offset(op);
-  return 1;
-}
-
 static int frame_operand_offset(IROperand op, int bottom, int *off)
 {
-  return frame_operand_concrete(op, off) && *off >= bottom && *off < 0;
+  return irop_concrete_frame_offset(op, off) && *off >= bottom && *off < 0;
 }
 
 /* Whether any operand still names a byte of the frame object at [OFF, OFF +
@@ -791,7 +777,7 @@ int tcc_ir_frame_range_referenced(TCCIRState *ir, int off, int size)
   if (!ir || size <= 0)
     return 0;
   for (int i = 0; i < ir->iroperand_pool_count; i++)
-    if (frame_operand_concrete(ir->iroperand_pool[i], &o) && o >= off && o < off + size)
+    if (irop_concrete_frame_offset(ir->iroperand_pool[i], &o) && o >= off && o < off + size)
       return 1;
   for (int k = 0; tcc_ir_asm_frame_ref(ir, k, &o); k++)
     if (o >= off && o < off + size)
@@ -3308,7 +3294,7 @@ static int frame_build_segments(TCCIRState *ir, int bottom, FrameSeg **pseg)
     int off, s;
     if (frame_operand_offset(pool[i], bottom, &off) && (s = frame_seg_find(seg, nseg, off)) >= 0)
       seg[s].live = 1;
-    else if (!pool[i].is_lval && frame_operand_concrete(pool[i], &off) && off == 0 &&
+    else if (!pool[i].is_lval && irop_concrete_frame_offset(pool[i], &off) && off == 0 &&
              nseg > 0 && seg[nseg - 1].end == 0)
     {
       /* An address at offset 0 is one past the end of the topmost object. */

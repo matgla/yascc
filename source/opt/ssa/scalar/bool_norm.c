@@ -55,8 +55,7 @@ static int bn_annotated(const TCCIRState *ir, const IRQuadCompact *q)
 {
   if (tcc_ir_opt_pass_disabled("ssa:bool_norm_annot_guard"))
     return 0;
-  return tcc_ir_barrel_shift_at(ir, q) != 0 || tcc_ir_shift64_dead_half_at(ir, q) != 0 ||
-         tcc_ir_zero_half64_at(ir, q) != 0 || tcc_ir_bfi_params_at(ir, q) != 0;
+  return tcc_ir_quad_is_annotated(ir, q);
 }
 
 /* Every write to this local puts a {0,1} value in it, and nothing outside the

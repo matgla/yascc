@@ -25,6 +25,7 @@
 #include "ir.h"
 #include "opt.h"
 #include "opt_engine.h"
+#include "opt_alias.h"
 #include "opt_utils.h"
 #include <string.h>
 
@@ -181,25 +182,6 @@ static int mi_resolve_lea_base(TCCIRState *ir, IROperand op, IROperand *out_slot
 static int mi_btype(int w)
 {
   return w == 4 ? IROP_BTYPE_INT32 : w == 2 ? IROP_BTYPE_INT16 : IROP_BTYPE_INT8;
-}
-
-static int mi_btype_size(int bt)
-{
-  switch (bt)
-  {
-  case IROP_BTYPE_INT8:
-    return 1;
-  case IROP_BTYPE_INT16:
-    return 2;
-  case IROP_BTYPE_INT32:
-  case IROP_BTYPE_FLOAT32:
-    return 4;
-  case IROP_BTYPE_INT64:
-  case IROP_BTYPE_FLOAT64:
-    return 8;
-  default:
-    return 0;
-  }
 }
 
 static int mi_pieces(int n, int offs[MI_MAX_PIECES], int ws[MI_MAX_PIECES])
@@ -492,7 +474,7 @@ static int mi_try_expand(TCCIRState *ir, IRCFG *cfg, int cb, int ci, int kind, i
     else if (r == 1)
     {
       /* A VAR-vreg store overwrites the whole register; decline partial pieces. */
-      if ((int)nn != mi_btype_size(irop_get_btype(dst_varop)))
+      if ((int)nn != ir_opt_store_btype_size_bytes(irop_get_btype(dst_varop)))
         return 0;
       dst_var = 1;
     }
@@ -508,7 +490,7 @@ static int mi_try_expand(TCCIRState *ir, IRCFG *cfg, int cb, int ci, int kind, i
     else if (r == 1)
     {
       /* A VAR-vreg load reads the whole register; decline partial pieces. */
-      if ((int)nn != mi_btype_size(irop_get_btype(src_varop)))
+      if ((int)nn != ir_opt_store_btype_size_bytes(irop_get_btype(src_varop)))
         return 0;
       src_var = 1;
     }

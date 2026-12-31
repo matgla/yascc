@@ -129,12 +129,6 @@ static IROperand bt_slot(TCCIRState *ir, IRQuadCompact *q, int s)
   return IROP_NONE;
 }
 
-static int bt_annotated(TCCIRState *ir, IRQuadCompact *q)
-{
-  return tcc_ir_barrel_shift_at(ir, q) || tcc_ir_shift64_dead_half_at(ir, q) || tcc_ir_zero_half64_at(ir, q) ||
-         tcc_ir_bfi_params_at(ir, q);
-}
-
 /* A plain register TEMP of a scalar width up to 32 bits. */
 static int bt_scalar_temp(IROperand o)
 {
@@ -180,7 +174,7 @@ static int bt_imm(TCCIRState *ir, IROperand o, int64_t *v)
 /* `d <- s` between two TEMPs, or `d <- #k`. */
 static int bt_copy(TCCIRState *ir, IRQuadCompact *q, int32_t *d, int32_t *s, int64_t *k, int *is_const)
 {
-  if (q->op != TCCIR_OP_ASSIGN || bt_annotated(ir, q))
+  if (q->op != TCCIR_OP_ASSIGN || tcc_ir_quad_is_annotated(ir, q))
     return 0;
   IROperand dst = tcc_ir_op_get_dest(ir, q), src = tcc_ir_op_get_src1(ir, q);
   if (!bt_scalar_temp(dst))
@@ -242,7 +236,7 @@ static int bt_movable(IROperand o, int bt)
 /* `d <- a SELECT b` that a move of a, or of b, can stand in for. */
 static int bt_select_threadable(TCCIRState *ir, IRQuadCompact *q)
 {
-  if (bt_annotated(ir, q) || tcc_ir_op_dest_is_lval(ir, q))
+  if (tcc_ir_quad_is_annotated(ir, q) || tcc_ir_op_dest_is_lval(ir, q))
     return 0;
   IROperand d = tcc_ir_op_get_dest(ir, q);
   if (irop_get_tag(d) != IROP_TAG_VREG || !bt_movable(d, -1))
@@ -278,7 +272,7 @@ static int bt_parse_join(BTState *st, int start, BTJoin *j)
           IROperand dd = tcc_ir_op_get_dest(ir, q), ss = tcc_ir_op_get_src1(ir, q);
           fprintf(stderr, "[bt] copy fail d tag%d bt%d lv%d ll%d loc%d vt%d | s tag%d bt%d lv%d ll%d loc%d vt%d ann%d\n",
                   irop_get_tag(dd), irop_get_btype(dd), dd.is_lval, irop_is_llocal(dd), irop_is_local(dd), dd.vreg_type,
-                  irop_get_tag(ss), irop_get_btype(ss), ss.is_lval, irop_is_llocal(ss), irop_is_local(ss), ss.vreg_type, bt_annotated(ir, q));
+                  irop_get_tag(ss), irop_get_btype(ss), ss.is_lval, irop_is_llocal(ss), irop_is_local(ss), ss.vreg_type, tcc_ir_quad_is_annotated(ir, q));
         }
         return (bt_why = 1019, 0);
       }
@@ -297,7 +291,7 @@ static int bt_parse_join(BTState *st, int start, BTJoin *j)
     {
       /* Only a twin compare decides CMP x, y (bt_twin_fact). */
       IROperand y = tcc_ir_op_get_src2(ir, q);
-      if (!bt_scalar_temp(y) || bt_annotated(ir, q))
+      if (!bt_scalar_temp(y) || tcc_ir_quad_is_annotated(ir, q))
         return (bt_why = 1031, 0);
       j->y = irop_get_vreg(y);
     }
@@ -381,7 +375,7 @@ static int bt_value_bits(BTState *st, int at, int32_t vr)
     if (irop_config[q->op].has_dest && tcc_ir_op_dest_vreg(ir, q) == vr)
     {
       int64_t m;
-      if (q->op != TCCIR_OP_AND || !bt_defines(ir, q, vr) || bt_annotated(ir, q) ||
+      if (q->op != TCCIR_OP_AND || !bt_defines(ir, q, vr) || tcc_ir_quad_is_annotated(ir, q) ||
           !bt_imm(ir, tcc_ir_op_get_src2(ir, q), &m) || m < 0)
         break;
       int bits = 0;
@@ -420,7 +414,7 @@ static int bt_copied_before(BTState *st, int at, int32_t vr, int32_t x, BTWidth 
       return 0;
     if (bt_defines(ir, q, vr))
     {
-      if (q->op != TCCIR_OP_ASSIGN || bt_annotated(ir, q) || tcc_ir_op_src1_vreg(ir, q) != x ||
+      if (q->op != TCCIR_OP_ASSIGN || tcc_ir_quad_is_annotated(ir, q) || tcc_ir_op_src1_vreg(ir, q) != x ||
           tcc_ir_op_src1_is_lval(ir, q))
         return 0;
       bt_width_add(w, tcc_ir_op_get_dest(ir, q));
@@ -434,7 +428,7 @@ static int bt_copied_before(BTState *st, int at, int32_t vr, int32_t x, BTWidth 
 static int bt_same_compare(TCCIRState *ir, int a, int b)
 {
   IRQuadCompact *qa = &ir->compact_instructions[a], *qb = &ir->compact_instructions[b];
-  if (qa->op != qb->op || bt_annotated(ir, qa) || bt_annotated(ir, qb))
+  if (qa->op != qb->op || tcc_ir_quad_is_annotated(ir, qa) || tcc_ir_quad_is_annotated(ir, qb))
     return 0;
   for (int s = 1; s <= (qa->op == TCCIR_OP_CMP ? 2 : 1); s++)
   {
@@ -482,7 +476,7 @@ static int bt_setif_twin_fact(BTState *st, int setter, int cc, int32_t vr, BTWid
     if (bt_defines(ir, q, vr))
     {
       int cmp = i > 0 ? st->prev_real[i - 1] : -1;
-      if (q->op != TCCIR_OP_SETIF || bt_annotated(ir, q) || !bt_scalar_temp(tcc_ir_op_get_dest(ir, q)) ||
+      if (q->op != TCCIR_OP_SETIF || tcc_ir_quad_is_annotated(ir, q) || !bt_scalar_temp(tcc_ir_op_get_dest(ir, q)) ||
           cmp < 0 || st->refs[i] || !bt_same_compare(ir, cmp, setter))
         return BT_UNKNOWN;
       int set_cc = (int)tcc_ir_op_src1_imm(ir, q);
@@ -659,7 +653,7 @@ static int bt_edge_fact(BTState *st, int end, int32_t vr, BTWidth *w, int64_t *c
     IRQuadCompact *q = &ir->compact_instructions[i];
     /* `t <- SETIF cc` ending the edge, or followed only by copies of t: the
      * flags it read are still set, so J's test of t is a test of cc. */
-    if (*nchain >= 0 && q->op == TCCIR_OP_SETIF && bt_defines(ir, q, vr) && !st->refs[i] && !bt_annotated(ir, q) &&
+    if (*nchain >= 0 && q->op == TCCIR_OP_SETIF && bt_defines(ir, q, vr) && !st->refs[i] && !tcc_ir_quad_is_annotated(ir, q) &&
         i > 0)
     {
       int setter = st->prev_real[i - 1];

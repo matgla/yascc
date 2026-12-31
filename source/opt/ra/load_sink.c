@@ -139,13 +139,6 @@ static void ra_ls_scan(TCCIRState *ir, RaLsInfo *li)
   }
 }
 
-/* A plain register value operand: a vreg read, not memory through it. */
-static int ra_ls_plain(IROperand o)
-{
-  return irop_get_tag(o) == IROP_TAG_VREG && irop_get_vreg(o) >= 0 && !o.is_lval && !irop_is_local(o) &&
-         !irop_is_llocal(o) && !irop_is_sym(o) && !o.is_complex;
-}
-
 /* Pointer `v` as (root, offset): through copies and constant ADDs of
  * single-definition TEMPs.  The root must hold one value over the whole
  * window (lo, hi] -- a single-definition TEMP defined outside it, or a PARAM
@@ -172,9 +165,9 @@ static int ra_ls_root(TCCIRState *ir, const RaLsInfo *li, int32_t v, int lo, int
     IRQuadCompact *q = &ir->compact_instructions[li->def_at[p]];
     IROperand s1 = irop_config[q->op].has_src1 ? tcc_ir_op_get_src1(ir, q) : IROP_NONE;
     int follow = 0;
-    if (q->op == TCCIR_OP_ASSIGN && ra_ls_plain(s1) && irop_get_btype(s1) == IROP_BTYPE_INT32)
+    if (q->op == TCCIR_OP_ASSIGN && ir_opt_is_plain_reg(s1) && irop_get_btype(s1) == IROP_BTYPE_INT32)
       follow = 1;
-    else if (q->op == TCCIR_OP_ADD && ra_ls_plain(s1) && irop_get_btype(s1) == IROP_BTYPE_INT32 &&
+    else if (q->op == TCCIR_OP_ADD && ir_opt_is_plain_reg(s1) && irop_get_btype(s1) == IROP_BTYPE_INT32 &&
              tcc_ir_op_src2_is_imm(ir, q) && !tcc_ir_barrel_shift_at(ir, q))
     {
       IROperand c = tcc_ir_op_get_src2(ir, q);
@@ -279,7 +272,7 @@ static int32_t ra_ls_sum_base(TCCIRState *ir, IRQuadCompact *q)
   if ((q->op != TCCIR_OP_ADD && q->op != TCCIR_OP_SUB) || tcc_ir_barrel_shift_at(ir, q))
     return -1;
   IROperand d = tcc_ir_op_get_dest(ir, q), a = tcc_ir_op_get_src1(ir, q), c = tcc_ir_op_get_src2(ir, q);
-  if (!ra_ls_plain(d) || irop_get_btype(d) != IROP_BTYPE_INT32 || !ra_ls_plain(a) ||
+  if (!ir_opt_is_plain_reg(d) || irop_get_btype(d) != IROP_BTYPE_INT32 || !ir_opt_is_plain_reg(a) ||
       irop_get_btype(a) != IROP_BTYPE_INT32 || irop_get_tag(c) != IROP_TAG_IMM32 || c.is_lval)
     return -1;
   int32_t v = irop_get_vreg(a);
@@ -325,7 +318,7 @@ int ra_load_sink(TCCIRState *ir)
     if (q->op != TCCIR_OP_LOAD && q->op != TCCIR_OP_LOAD_INDEXED && sum_base < 0)
       continue;
     IROperand d = tcc_ir_op_get_dest(ir, q);
-    if (!ra_ls_plain(d) || irop_get_btype(d) != IROP_BTYPE_INT32 || tcc_ir_instr_access_is_volatile(ir, q))
+    if (!ir_opt_is_plain_reg(d) || irop_get_btype(d) != IROP_BTYPE_INT32 || tcc_ir_instr_access_is_volatile(ir, q))
       continue;
     int32_t lbase = sum_base, ldisp = 0;
     IROperand lacc = d;
@@ -354,7 +347,7 @@ int ra_load_sink(TCCIRState *ir)
           irop_get_vreg(tcc_ir_op_get_src1(ir, kq)) == dv)
       {
         IROperand v = tcc_ir_op_get_src1(ir, kq);
-        if (ra_ls_plain(v))
+        if (ir_opt_is_plain_reg(v))
           use = k;
         break;
       }

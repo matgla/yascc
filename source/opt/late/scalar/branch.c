@@ -346,8 +346,7 @@ static int remat_annotated(const TCCIRState *ir, const IRQuadCompact *q)
 {
   if (tcc_ir_opt_pass_disabled("setif_remat_annot_guard"))
     return 0;
-  return tcc_ir_barrel_shift_at(ir, q) != 0 || tcc_ir_shift64_dead_half_at(ir, q) != 0 ||
-         tcc_ir_zero_half64_at(ir, q) != 0 || tcc_ir_bfi_params_at(ir, q) != 0;
+  return tcc_ir_quad_is_annotated(ir, q);
 }
 
 /* CMP a,b; SETIF cond -> T, where every use of T is a branch test

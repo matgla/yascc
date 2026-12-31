@@ -448,6 +448,8 @@ int irop_is_immediate(const IROperand op);
 /* Check if operand is a plain immediate (not a symref or lvalue).
  * Useful for passes that need a pure constant without symbol resolution. */
 int irop_is_plain_imm(const IROperand op);
+/* 1 and *off set for an operand machine_op_from_ir resolves to a concrete frame slot (its case 3: no vreg, stack-relative). */
+int irop_concrete_frame_offset(IROperand op, int *off);
 
 /* An absolute ADDRESS written as an lvalue immediate — `*(volatile T *)0x4000`
  * or a deref of a NULL constant.  irop_is_immediate deliberately answers "no"

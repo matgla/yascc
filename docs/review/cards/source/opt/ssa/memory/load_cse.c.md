@@ -1156,28 +1156,6 @@ Every judged program: same (24 of 29 lines). 2490 (empty CFG) and 2514-2517 (sta
 
 **Open.**  nothing
 
-## `slot_btype_bytes`
-
-- hash: 3967161405
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Byte size of a slot access by btype; 8 for anything not listed.
-
-**Needs.**
-1. sizes right for overlap invalidation
-2. STRUCT or unknown btype is not under-sized
-
-**Checked by.**
-1. lines 421-427
-2. NOTHING: default 8 for STRUCT
-
-**Tried.**  t1.c: struct assignment (call return, *p copy) over a slot holding a tracked int at +12: same.
-
-**Open.**  Whether a STACKOFF STORE of STRUCT btype wider than 8 reaches sstore_invalidate_overlap is not shown.
-
 ## `narrow_store_vr_forwardable`
 
 - hash: fa0b3b80d0

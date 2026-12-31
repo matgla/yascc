@@ -453,24 +453,6 @@ bodies, leaving the fall-through arm as the only path.
 
 **Open.**  nothing
 
-## `dd_annotated`
-
-- hash: 999cf4ed60
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Nonzero when a side table (barrel shift, shift64 dead half, zero-half64, bfi) annotates q, so q must not be matched or copied.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  not applicable (trivial)
-
-**Tried.**  none (trivial)
-
-**Open.**  nothing
-
 ## `dd_arm_reaches`
 
 - hash: 7d8e960ef4
