@@ -112,6 +112,17 @@ static void rse_free_def_map(void)
   rse_def_map_size = 0;
 }
 
+/* An anonymous frame slot, keyed like a LEA of it: NULL sym, frame offset.  Not one with a
+   backing vreg: a VAR-backed local reports offset 0 whatever its position. */
+static int rse_direct_slot(IROperand op, const Sym **out_sym, int64_t *out_off)
+{
+  if (irop_get_tag(op) != IROP_TAG_STACKOFF || irop_get_vreg(op) >= 0)
+    return 0;
+  *out_sym = NULL;
+  *out_off = irop_get_stack_offset(op);
+  return 1;
+}
+
 /* Resolve a single-def TEMP to (sym, byte_off): `&global + addend` or a frame
    slot, through ADD #imm chains and TEMP copies, four TEMPs deep. */
 static int rse_resolve_temp_addr(TCCIRState *ir, int32_t vr,
@@ -187,15 +198,9 @@ static int rse_resolve_store_addr(TCCIRState *ir, IRQuadCompact *q,
     return 1;
   }
 
-  /* Direct anonymous stack slot: `StackLoc[off] <-- value`.  Keyed the same way
-     as the LEA form above (NULL sym, frame offset), so the two unify.  Restricted
-     to slots with no backing vreg: a VAR-backed local reports offset 0 whatever
-     its position, so its offset would alias every other VAR's. */
-  if (irop_is_local(dest) && dest.is_lval && !irop_is_llocal(dest) && irop_get_tag(dest) == IROP_TAG_STACKOFF &&
-      irop_get_vreg(dest) < 0)
+  if (dest.is_lval && rse_direct_slot(dest, out_sym, out_off))
   {
-    *out_sym = NULL;
-    *out_off = irop_get_stack_offset(dest) + extra;
+    *out_off += extra;
     return 1;
   }
 
@@ -284,13 +289,8 @@ static int rse_resolve_arg_addr(TCCIRState *ir, IROperand arg, const Sym **out_s
     *out_off = (int64_t)sr->addend;
     return 1;
   }
-  if (irop_is_local(arg) && !irop_is_llocal(arg) && irop_get_tag(arg) == IROP_TAG_STACKOFF && irop_get_vreg(arg) < 0)
-  {
-    *out_sym = NULL;
-    *out_off = irop_get_stack_offset(arg);
-    return 1;
-  }
-  return rse_resolve_temp_addr(ir, irop_get_vreg(arg), out_sym, out_off);
+  return rse_direct_slot(arg, out_sym, out_off) ||
+         rse_resolve_temp_addr(ir, irop_get_vreg(arg), out_sym, out_off);
 }
 
 static int rse_collect_copy_sources(TCCIRState *ir, RseRegion *out, int max)
@@ -497,17 +497,7 @@ int tcc_ir_opt_byte_store_merge(TCCIRState *ir)
    `Addr[StackLoc[off]]` or a single-def TEMP (incl. +imm chains). */
 static int cmd_resolve_addr_op(TCCIRState *ir, IROperand op, const Sym **sym, int64_t *off)
 {
-  if (irop_get_tag(op) == IROP_TAG_STACKOFF && irop_is_local(op) && !irop_is_llocal(op) &&
-      irop_get_vreg(op) == -1)
-  {
-    *sym = NULL;
-    *off = irop_get_stack_offset(op);
-    return 1;
-  }
-  int32_t vr = irop_get_vreg(op);
-  if (vr >= 0 && TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP)
-    return rse_resolve_temp_addr(ir, vr, sym, off);
-  return 0;
+  return rse_direct_slot(op, sym, off) || rse_resolve_temp_addr(ir, irop_get_vreg(op), sym, off);
 }
 
 /* Resolve a non-lval operand that holds an address into (sym, byte_off). */
