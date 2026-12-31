@@ -322,64 +322,18 @@ static int sc_width(IROperand op)
 
 static int sc_resolve_addr(ScState *s, int32_t vr, int *out_off)
 {
-  int32_t slot;
-  if (ssa_opt_resolve_frame_addr(s->ctx, vr, out_off, &slot))
+  IROperand root;
+  int64_t off;
+  int p;
+  if (!ssa_opt_addr_root(s->ctx, vr, &root, &off))
+    return 0;
+  if (ssa_opt_frame_root_offset(root, off, out_off))
     return 1;
-  if (!s->any_param_addr)
+  if (!s->any_param_addr || !sc_param_addr_op(s->ir, root, &p) || !s->param_has_addr[p] ||
+      off < 0 || off >= SC_PARAM_STRIDE)
     return 0;
-  TCCIRState *ir = s->ir;
-  int acc = 0;
-  for (int hop = 0; hop < 16; hop++)
-  {
-    if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-      return 0;
-    IRSSAVregInfo *vi = ssa_opt_vinfo(s->ctx, vr);
-    if (!vi || vi->def_instr < 0 || ssa_opt_def_total(vi) != 1)
-      return 0;
-    IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-    IROperand src = irop_config[dq->op].has_src1 ? tcc_ir_op_get_src1(ir, dq) : IROP_NONE;
-    int p = -1;
-    int direct = sc_param_addr_op(ir, src, &p) && s->param_has_addr[p];
-    int copy = irop_get_tag(src) == IROP_TAG_VREG && !src.is_lval && !irop_is_local(src) && !irop_is_llocal(src);
-    if (dq->op == TCCIR_OP_ASSIGN || dq->op == TCCIR_OP_LEA)
-    {
-      if (direct)
-      {
-        if (acc < 0 || acc >= SC_PARAM_STRIDE)
-          return 0;
-        *out_off = SC_PARAM_BAND + p * SC_PARAM_STRIDE + acc;
-        return 1;
-      }
-      if (dq->op == TCCIR_OP_ASSIGN && copy)
-      {
-        vr = irop_get_vreg(src);
-        continue;
-      }
-      return 0;
-    }
-    if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB)
-    {
-      if (tcc_ir_op_src2_tag(ir, dq) != IROP_TAG_IMM32 || tcc_ir_op_src2_is_lval(ir, dq))
-        return 0;
-      int d = tcc_ir_op_src2_imm32(ir, dq);
-      acc += dq->op == TCCIR_OP_ADD ? d : -d;
-      if (direct)
-      {
-        if (acc < 0 || acc >= SC_PARAM_STRIDE)
-          return 0;
-        *out_off = SC_PARAM_BAND + p * SC_PARAM_STRIDE + acc;
-        return 1;
-      }
-      if (copy)
-      {
-        vr = irop_get_vreg(src);
-        continue;
-      }
-      return 0;
-    }
-    return 0;
-  }
-  return 0;
+  *out_off = SC_PARAM_BAND + p * SC_PARAM_STRIDE + (int)off;
+  return 1;
 }
 
 static int sc_const_index_imm32(ScState *s, IRQuadCompact *q, int32_t *out_idx)
