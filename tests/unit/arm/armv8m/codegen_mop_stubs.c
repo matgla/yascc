@@ -1260,13 +1260,6 @@ int tcc_ir_spill_cache_lookup(SpillCache *cache, int offset)
   return -1;
 }
 
-/* From tccopt.c -- FP materialization cache setup, mirrors the already-
- * stubbed tcc_opt_fp_mat_cache_free() in stubs.c (teardown counterpart). */
-void tcc_opt_fp_mat_cache_clear(TCCIRState *ir)
-{
-  (void)ir;
-}
-
 /* From tccgen.c -- ir/gen/params.c:tcc_ir_local_add() calls sym_push() to build
  * a local-stack symbol.  This binary links the ir/gen sources but not tccgen.c,
  * so a NULL returning stub satisfies the linker for hand-built IR tests (no

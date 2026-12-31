@@ -537,12 +537,6 @@ int is_float(int t)
   return 0;
 }
 
-/* From tccopt.c — FP materialization cache teardown. */
-void tcc_opt_fp_mat_cache_free(struct TCCIRState *ir)
-{
-  (void)ir;
-}
-
 /* ───── Frontend link stubs pulled in by optimizer passes ─────
  *
  * opt_constfold.c/opt_utils.c reference the symbol-table helpers below.

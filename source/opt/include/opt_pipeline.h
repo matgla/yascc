@@ -62,10 +62,6 @@ typedef struct IRPassGroup
   int8_t trigger_idx;
 } IRPassGroup;
 
-/* Returns total number of changes across all passes. */
-int tcc_ir_opt_run_pipeline(struct TCCIRState *ir, const IRPassGroup *groups,
-                            int group_count);
-
 int tcc_ir_opt_run_group(IROptCtx *ctx, const IRPassGroup *group);
 
 extern const IRPassGroup ssa_prep_group;
@@ -74,5 +70,3 @@ extern const IRPassGroup ssa_prep_group;
 int tcc_ir_opt_gens_fusion_ex(IROptCtx *ctx);
 int tcc_ir_opt_gens_deref_indexed_ex(IROptCtx *ctx);
 int tcc_ir_opt_gens_bool_ex(IROptCtx *ctx);
-int tcc_ir_opt_gens_call_result_ex(IROptCtx *ctx);
-int tcc_ir_opt_gens_branch_ex(IROptCtx *ctx);

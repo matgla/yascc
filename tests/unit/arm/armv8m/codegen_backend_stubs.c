@@ -8,7 +8,6 @@
  */
 
 #include "codegen_backend_stubs.h"
-#include "tccopt.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -112,23 +111,6 @@ void write64le(unsigned char *p, uint64_t x)
 {
   write32le(p, (uint32_t)x);
   write32le(p + 4, (uint32_t)(x >> 32));
-}
-
-/* From tccopt.c (coverage-only, not linked here). arm-thumb-gen.c's
- * mach_ensure_in_reg/tcc_machine_addr_of_stack_slot call these
- * unconditionally as part of one shared switch-per-MachineOperandKind
- * function body (compiled once regardless of which case a given test
- * exercises at runtime) -- always-miss/no-op is correct for every mop test:
- * none of them relies on cross-call FP materialization caching. */
-int tcc_opt_fp_mat_cache_lookup(TCCIRState *ir, int offset, int *phys_reg)
-{
-  (void)ir; (void)offset; (void)phys_reg;
-  return 0;
-}
-
-void tcc_opt_fp_mat_cache_record(TCCIRState *ir, int offset, int phys_reg)
-{
-  (void)ir; (void)offset; (void)phys_reg;
 }
 
 /* Call-frame-information hooks of tccdbg.c (not linked here): the prologue,

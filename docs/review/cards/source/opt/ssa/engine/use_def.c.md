@@ -621,21 +621,3 @@
 **Tried.**  out/a5.c ran 5 of 6 lines (not 107): same.
 
 **Open.**  nothing.
-
-## `opt_dsl_chain`
-
-- hash: 6adb7904bd
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Runs the rules in order on instruction i and returns the first nonzero result, else 0.
-
-**Needs.**  none beyond the types.
-
-**Checked by.**  n/a.
-
-**Tried.**  out/a4.c, a5.c ran it (all 6 lines in a5.c): same.
-
-**Open.**  nothing.

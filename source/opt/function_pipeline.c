@@ -32,7 +32,6 @@
 #include "source/opt/include/opt_pipeline.h"
 #include "source/opt/include/opt_gens_fusion.h"
 #include "opt/flat/bool.h"
-#include "opt/flat/call_result.h"
 #include "opt/flat/if_convert.h"
 #include "opt/flat/narrow_store.h"
 #include "opt/flat/indexed_chain.h"
@@ -514,7 +513,6 @@ void tcc_ir_opt_run_post_ssa_passes(TCCIRState *ir)
 {
   if (!ir || !tcc_state || TCC_OPT(tcc_state, optimize) < 1)
     return;
-  ir_opt_frame_ptr_free(ir);
   ir->unrolled_table_loads = 0;
   if (TCC_OPT(tcc_state, opt_jump_threading) && !tcc_ir_opt_pass_disabled("ssa:cfg_cleanup"))
     tcc_ir_opt_jumpif_invert(ir, 1);
@@ -643,7 +641,6 @@ void tcc_ir_opt_run_pre_ssa_passes(TCCIRState *ir)
 
   if (tcc_state && TCC_OPT(tcc_state, optimize) > 0)
     tcc_ir_compact_temps(ir);
-  ir_opt_frame_ptr_free(ir);
 }
 
 int tcc_ir_opt_run_ssa_stage(TCCIRState *ir, struct IRCFG **out_cfg,
@@ -742,7 +739,6 @@ void tcc_ir_opt_run_function_pipeline(TCCIRState *ir, Sym *sym, int func_var,
     }
     OPT_FLAT_PASS(ir, pre_ch, "sret_nrvo", 1, tcc_ir_opt_sret_nrvo(ir));
     tcc_ir_compact_temps(ir);
-    ir_opt_frame_ptr_free(ir);
     if (!tcc_ir_opt_pass_disabled("sra")) {
       tcc_ir_opt_sra(ir);
       if (TCC_OPT(tcc_state, opt_dce))

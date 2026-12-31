@@ -648,8 +648,3 @@ int tcc_ir_opt_bitfield_unit_narrow_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *
     changes += bfun_try_one(ir, cfg, ssa, i);
   return changes;
 }
-
-int tcc_ir_opt_bitfield_unit_narrow(TCCIRState *ir)
-{
-  return tcc_ir_opt_bitfield_unit_narrow_ssa(ir, NULL, NULL);
-}

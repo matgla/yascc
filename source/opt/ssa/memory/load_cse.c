@@ -293,11 +293,6 @@ int ssa_opt_expose_sym_loads_cfg(TCCIRState *ir, IRCFG *cfg)
   return changes;
 }
 
-int ssa_opt_expose_sym_loads(TCCIRState *ir)
-{
-  return ssa_opt_expose_sym_loads_cfg(ir, NULL);
-}
-
 
 #define GLOAD_MAX 16
 #define SSTORE_MAX 16

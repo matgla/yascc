@@ -39,8 +39,6 @@ typedef struct {
   IROperand       src2;
 } OptDslPair;
 
-typedef int (*OptDslSSARule)(IRSSAOptCtx *ctx, int i);
-
 /* Out-of-line SSA DSL runtime helpers (defined in source/opt/ssa/engine/use_def.c). */
 IRSSAVregInfo *opt_dsl_pair_find(IRSSAOptCtx *ctx, int i, IROptPairSpec spec);
 int opt_dsl_pair_match(IRSSAOptCtx *ctx, int i, IROptPairSpec spec, OptDslPair *out);
@@ -50,7 +48,6 @@ void opt_dsl_pair_retire(IRSSAOptCtx *ctx, int i, const OptDslPair *p,
                          IROperand new_linked, int delete_second);
 void opt_dsl_drop_use(IRSSAOptCtx *ctx, const IROperand *op, int i);
 void opt_dsl_add_use(IRSSAOptCtx *ctx, const IROperand *op, int i);
-int opt_dsl_chain(IRSSAOptCtx *ctx, int i, const OptDslSSARule *rules, int count);
 
 /* PAIR(...) — after MATCH, bind the SSA def of a source operand (pidx/pop/pvi) or bail the dispatch. */
 #define PAIR(...) \

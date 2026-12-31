@@ -968,23 +968,3 @@ function has IJUMP, SETJMP, NL_SETJMP or asm goto).
 **Tried.**  `out/p07_ke_ops.c`, `out/p11_ke_switch_narrow.c`, `out/p17_ssa_edges.c`, `out/p38_ssa_dom_only.c` all judged `same` (48/52 lines ran).
 
 **Open.**  Lines 316 (`LOAD_POSTINC`), 323 (`STORE` through `!irop_is_local` `VAR`), 332 (`NOP`), and 362 (`!ok` dominance rejection) were not reached in `DIR/judge` coverage.
-
-## `tcc_ir_ssa_promote_multidef`
-
-- hash: 7c3ac8b480
-- status: draft
-- report: none
-- by: Antigravity, 2026-12-18
-- kind: rewrites
-
-**Says.**  Builds a fresh CFG and promotes any temporary (`TEMP`) defined in multiple places to a local variable (`VAR`) via `ssa_promote_multidef_temps_to_vars`.
-
-**Needs.**
-1. CFG accurately captures all blocks and control-flow edges of `ir`.
-
-**Checked by.**
-1. `ssa.c:1603-1607`: calls `tcc_ir_cfg_build(ir)` and frees `cfg` after promotion.
-
-**Tried.**  Exercised via `tcc_ir_ssa_deconstruct` in `run_early_ssa_stage` across the IR suite and fuzz seeds `0-2000`.
-
-**Open.**  Nothing.

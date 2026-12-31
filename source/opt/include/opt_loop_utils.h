@@ -37,10 +37,6 @@ int insert_instr_at(struct TCCIRState *ir, int pos, TccIrOp op,
                     IROperand dest, IROperand src1, IROperand src2);
 
 /* Loop exit analysis */
-/* The `CMP iv, #limit; JUMPIF` at G is the rotated loop's own zero-trip test:
- * same limit, the exit condition, the exit target. */
-int loop_is_zero_trip_guard(struct TCCIRState *ir, int g, int32_t iv_vr, int limit, int cond, int exit_target);
-
 int find_loop_exit_condition(struct TCCIRState *ir, struct IRLoop *loop,
                              int iv_vreg, int *out_cmp_idx, int *out_jmpif_idx,
                              int *out_limit, int *out_cond, int *out_exit_target);
@@ -52,10 +48,6 @@ int find_loop_exit_condition_op(struct TCCIRState *ir, struct IRLoop *loop,
 
 int compute_trip_count(int init_val, int limit, int step, int cond_token);
 
-int collect_body_instructions(struct TCCIRState *ir, struct IRLoop *loop,
-                              int iv_vreg, int cmp_idx, int jmpif_idx,
-                              int iv_def_idx, int *body_indices, int max_body, int *out_has_memory);
-
 /* NOP-slot writers */
 void tcc_ir_copy_orig_annotations(struct TCCIRState *ir, int from, int to);
 void write_instr_at_nop(struct TCCIRState *ir, int pos, TccIrOp op,
@@ -65,8 +57,6 @@ void write_instr_at_nop(struct TCCIRState *ir, int pos, TccIrOp op,
  * the guard-predecremented form whose latch CMP reads the body's counter value
  * (dtc = decrement-to-carry); 1 if rewritten.  Needs the CFG for the
  * single-entry check and the loop membership map. */
-int dtc_try_region(struct TCCIRState *ir, struct IRCFG *cfg, const uint8_t *member,
-                   int start, int end, int header_idx);
 int dtc_try_region_cfg(struct TCCIRState *ir, struct IRCFG *cfg,
                        const uint8_t *member, int start, int end, int header_idx,
                        int update_cfg);

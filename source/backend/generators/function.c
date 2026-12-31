@@ -29,7 +29,6 @@
 #include "source/opt/include/opt_pipeline.h"
 #include "source/opt/include/opt_gens_fusion.h"
 #include "opt/flat/bool.h"
-#include "opt/flat/call_result.h"
 #include "source/ir/regalloc.h"
 #include "source/ir/ssa.h"
 #include "tccir.h"
@@ -1126,9 +1125,6 @@ static void gen_function_body(Sym *sym)
     ir->static_chain_vreg = tcc_ir_get_vreg_static_chain(ir);
     ir->needs_chain_save = nf->needs_chain_save;
   }
-
-  if (TCC_OPT(tcc_state, opt_fp_offset_cache))
-    tcc_ir_opt_fp_cache_init(ir);
 
   local_scope = 1;
   int nb_knr_conv;

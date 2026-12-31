@@ -151,7 +151,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/analysis/du_chains.c \
 	$(TOP)/source/opt/flat/scalar/const_string_calls.c \
 	$(TOP)/source/opt/flat/scalar/const_call_fold.c \
-	$(TOP)/source/opt/flat/scalar/addrof_const_fold.c \
 	$(TOP)/source/opt/flat/loop/loop_detect.c \
 	$(TOP)/source/opt/flat/loop/func_purity.c \
 	$(TOP)/source/opt/ra/licm_late.c \
@@ -165,7 +164,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/dce/compact_nops.c \
 	$(TOP)/source/opt/flat/dce/orphan_cmp_elim.c \
 	$(TOP)/source/opt/flat/dce/redundant_cmp.c \
-	$(TOP)/source/opt/flat/scalar/sdiv_pow2.c \
 	$(TOP)/source/opt/flat/dce/body_essential.c \
 	$(TOP)/source/opt/flat/dce/noreturn_collapse.c \
 	$(TOP)/source/opt/flat/dce/trap_only_body_suppress.c \
@@ -175,11 +173,9 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/dce/ub_only_body_elide.c \
 	$(TOP)/source/opt/flat/dce/const_return_uninit_elide.c \
 	$(TOP)/source/opt/flat/dce/null_store_dom_return.c \
-	$(TOP)/source/opt/engine/fp_cache_shim.c \
 	$(TOP)/source/opt/util/vreg_def_use.c \
 	$(TOP)/source/opt/engine/pass_timing.c \
 	$(TOP)/source/opt/analysis/alias.c \
-	$(TOP)/source/opt/analysis/frame_ptr.c \
 	$(TOP)/source/opt/analysis/memref.c \
 	$(TOP)/source/opt/analysis/mem_ssa.c \
 	$(TOP)/source/ir/cfg.c \
@@ -217,7 +213,6 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/engine/ctx.c \
 	$(TOP)/source/opt/engine/run_gens.c \
 	$(TOP)/source/opt/flat/scalar/branch.c \
-	$(TOP)/source/opt/flat/scalar/var_to_tmp.c \
 	$(TOP)/source/opt/flat/cfg/returnvalue_merge.c \
 	$(TOP)/source/opt/flat/loop/backedge_phi_hoist.c \
 	$(TOP)/source/opt/flat/cfg/abort_tail_merge.c \
@@ -236,10 +231,7 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/flat/fusion/shl32_or_chain.c \
 	$(TOP)/source/opt/flat/fusion/barrel_shift.c \
 	$(TOP)/source/opt/flat/fusion/shift_pair_ubfx.c \
-	$(TOP)/source/opt/flat/scalar/call_result.c \
-	$(TOP)/source/opt/flat/scalar/self_arith.c \
 	$(TOP)/source/opt/flat/scalar/narrow_store.c \
-	$(TOP)/source/opt/flat/scalar/self_copy.c \
 	$(TOP)/source/opt/flat/scalar/var_tmp_fwd.c \
 	$(TOP)/source/opt/flat/fusion/indexed_chain.c \
 	$(TOP)/source/opt/flat/fusion/cmp_imm_swap.c \
@@ -433,7 +425,6 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/frontend/gen/value/vstack.c \
 	$(TOP)/source/obj/tccdbg.c \
 	$(TOP)/source/frontend/tccasm.c \
-	$(TOP)/source/opt/engine/fp_mat_cache.c \
 	$(TOP)/source/driver/tcctools.c \
 	$(TOP)/source/driver/tcc.c \
 	$(TOP)/source/driver/libtcc.c \
@@ -484,7 +475,6 @@ UT_LOCAL_SRCS := \
 	test_ir_stack_extra.c \
 	test_ir_stack_build.c \
 	test_opt_redundant_cmp.c \
-	test_opt_sdiv_pow2.c \
 	test_opt_constprop.c \
 	test_opt_constfold.c \
 	test_opt_licm.c \
@@ -607,7 +597,6 @@ coverage:
 	$(MAKE) COVERAGE=1 $(UT2_BIN)
 	$(MAKE) COVERAGE=1 $(UT3_BIN)
 	$(MAKE) COVERAGE=1 $(UT4_BIN)
-	$(MAKE) COVERAGE=1 $(UT5_BIN)
 	$(MAKE) COVERAGE=1 $(UT6_BIN)
 	$(MAKE) COVERAGE=1 $(UT7_BIN)
 	$(MAKE) COVERAGE=1 $(UT8_BIN)
@@ -619,7 +608,6 @@ coverage:
 	./$(UT2_BIN)
 	./$(UT3_BIN)
 	./$(UT4_BIN)
-	./$(UT5_BIN)
 	./$(UT6_BIN)
 	./$(UT7_BIN)
 	./$(UT8_BIN)
@@ -633,7 +621,6 @@ coverage:
 		$(CURDIR)/$(BUILD_DIR2) \
 		$(CURDIR)/$(BUILD_DIR3) \
 		$(CURDIR)/$(BUILD_DIR4) \
-		$(CURDIR)/$(BUILD_DIR5) \
 		$(CURDIR)/$(BUILD_DIR6) \
 		$(CURDIR)/$(BUILD_DIR7) \
 		$(CURDIR)/$(BUILD_DIR8) \
@@ -963,83 +950,6 @@ $(BUILD_DIR4)/%.o: $(TOP)/%.c Makefile $(COV_STAMP4)
 	$(HOSTCC) $(UT_CFLAGS) $(UT_DEPFLAGS) -c $< -o $@
 
 -include $(UT4_DEPS)
-
-# ---------------------------------------------------------------------------
-# tccopt/ binary — links the REAL tccopt.c directly. tccopt.c's only external
-# dependencies are tcc_malloc/_mallocz/_realloc/_free and the global
-# `tcc_state` (via USING_GLOBALS, reading tcc_state->opt_fp_offset_cache) plus
-# libc memcpy/memset/strcmp, so this binary needs only a tiny memory-stub
-# layer (tccopt_stubs.c) plus tcc_state_stub.c reused verbatim (same pattern
-# build_backend uses to reuse elfsec_stubs.c). A separate binary is required
-# because two of tccopt.c's OWN functions are already faked by stub files the
-# main and backend binaries need for unrelated reasons: tcc_opt_fp_mat_cache_
-# free is stubbed in stubs.c (main binary), and _clear/_lookup/_record are
-# stubbed in codegen_mop_stubs.c/codegen_backend_stubs.c -- linking the real
-# tccopt.c into any of those would be an immediate multiple-definition error.
-# Part of the default `all`/`run` targets; `make run-tccopt` runs it alone.
-# ---------------------------------------------------------------------------
-
-BUILD_DIR5 := build_tccopt
-
-COV_STAMP5 := $(BUILD_DIR5)/.coverage-$(COVERAGE)
-
-$(COV_STAMP5):
-	@mkdir -p $(dir $@)
-	@rm -f $(BUILD_DIR5)/.coverage-*
-	@touch $@
-
-UT5_MODULE_SRCS := \
-	$(TOP)/source/opt/engine/fp_mat_cache.c
-UT5_MODULE_OBJS := $(patsubst $(TOP)/%.c,$(BUILD_DIR5)/%.o,$(UT5_MODULE_SRCS))
-
-UT5_LOCAL_SRCS := \
-	test_main5.c \
-	test_tccopt.c \
-	tccopt_stubs.c \
-	tcc_state_stub.c
-UT5_LOCAL_OBJS := $(patsubst %.c,$(BUILD_DIR5)/%.o,$(UT5_LOCAL_SRCS))
-
-UT5_OBJS := $(UT5_LOCAL_OBJS) $(UT5_MODULE_OBJS)
-UT5_DEPS := $(UT5_OBJS:.o=.d)
-UT5_BIN := $(BUILD_DIR5)/run_unit_tests_tccopt
-
-COV_DIR5 := $(BUILD_DIR5)/coverage
-
-.PHONY: run-tccopt coverage-tccopt
-run-tccopt: $(UT5_BIN)
-	./$(UT5_BIN)
-
-coverage-tccopt:
-	rm -rf $(BUILD_DIR5)
-	$(MAKE) COVERAGE=1 $(UT5_BIN)
-	./$(UT5_BIN)
-	@mkdir -p $(COV_DIR5)
-	gcovr --root $(TOP) $(CURDIR)/$(BUILD_DIR5) \
-		$(GCOVR_FILTERS) \
-		--exclude-unreachable-branches \
-		--exclude-throw-branches \
-		--sort uncovered-percent \
-		--txt $(COV_DIR5)/coverage.txt \
-		--html-details $(COV_DIR5)/index.html \
-		--print-summary
-	@echo ""
-	@echo "tccopt coverage report:"
-	@echo "  text: $(CURDIR)/$(COV_DIR5)/coverage.txt"
-	@echo "  html: $(CURDIR)/$(COV_DIR5)/index.html"
-
-$(UT5_BIN): $(UT5_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOSTCC) -Wl,--gc-sections $(UT_COV_LDFLAGS) -o $@ $^
-
-$(BUILD_DIR5)/%.o: %.c $(UT_ROOT)/ut.h Makefile $(COV_STAMP5)
-	@mkdir -p $(dir $@)
-	$(HOSTCC) $(UT_CFLAGS) $(UT_DEPFLAGS) -c $< -o $@
-
-$(BUILD_DIR5)/%.o: $(TOP)/%.c Makefile $(COV_STAMP5)
-	@mkdir -p $(dir $@)
-	$(HOSTCC) $(UT_CFLAGS) $(UT_DEPFLAGS) -c $< -o $@
-
--include $(UT5_DEPS)
 
 # ---------------------------------------------------------------------------
 # tccelf/ binary — links the REAL tccelf.c directly.  tccelf.c's helpers
@@ -1678,14 +1588,13 @@ $(BUILD_DIR12)/%.o: $(TOP)/%.c Makefile $(COV_STAMP12)
 # Aggregate targets (defined here so all UT*_BIN variables are in scope).
 # ---------------------------------------------------------------------------
 
-all: $(UT_BIN) $(UT2_BIN) $(UT3_BIN) $(UT4_BIN) $(UT5_BIN) $(UT6_BIN) $(UT7_BIN) $(UT8_BIN) $(UT9_BIN) $(UT10_BIN) $(UT11_BIN) $(UT12_BIN)
+all: $(UT_BIN) $(UT2_BIN) $(UT3_BIN) $(UT4_BIN) $(UT6_BIN) $(UT7_BIN) $(UT8_BIN) $(UT9_BIN) $(UT10_BIN) $(UT11_BIN) $(UT12_BIN)
 
-run: $(UT_BIN) $(UT2_BIN) $(UT3_BIN) $(UT4_BIN) $(UT5_BIN) $(UT6_BIN) $(UT7_BIN) $(UT8_BIN) $(UT9_BIN) $(UT10_BIN) $(UT11_BIN) $(UT12_BIN)
+run: $(UT_BIN) $(UT2_BIN) $(UT3_BIN) $(UT4_BIN) $(UT6_BIN) $(UT7_BIN) $(UT8_BIN) $(UT9_BIN) $(UT10_BIN) $(UT11_BIN) $(UT12_BIN)
 	./$(UT_BIN)
 	./$(UT2_BIN)
 	./$(UT3_BIN)
 	./$(UT4_BIN)
-	./$(UT5_BIN)
 	./$(UT6_BIN)
 	./$(UT7_BIN)
 	./$(UT8_BIN)
@@ -1695,4 +1604,4 @@ run: $(UT_BIN) $(UT2_BIN) $(UT3_BIN) $(UT4_BIN) $(UT5_BIN) $(UT6_BIN) $(UT7_BIN)
 	./$(UT12_BIN)
 
 clean:
-	rm -rf $(BUILD_DIR) $(BUILD_DIR2) $(BUILD_DIR3) $(BUILD_DIR4) $(BUILD_DIR5) $(BUILD_DIR6) $(BUILD_DIR7) $(BUILD_DIR8) $(BUILD_DIR9) $(BUILD_DIR10) $(BUILD_DIR11) $(BUILD_DIR12)
+	rm -rf $(BUILD_DIR) $(BUILD_DIR2) $(BUILD_DIR3) $(BUILD_DIR4) $(BUILD_DIR6) $(BUILD_DIR7) $(BUILD_DIR8) $(BUILD_DIR9) $(BUILD_DIR10) $(BUILD_DIR11) $(BUILD_DIR12)

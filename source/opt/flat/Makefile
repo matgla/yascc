@@ -15,12 +15,8 @@ FLAT_OPT_SRC = \
 	source/opt/flat/scalar/branch.c \
 	source/opt/flat/scalar/const_string_calls.c \
 	source/opt/flat/scalar/const_call_fold.c \
-	source/opt/flat/scalar/addrof_const_fold.c \
 	source/opt/flat/scalar/stack_addr_fold.c \
-	source/opt/flat/scalar/call_result.c \
-	source/opt/flat/scalar/self_arith.c \
 	source/opt/flat/scalar/narrow_store.c \
-	source/opt/flat/scalar/self_copy.c \
 	source/opt/flat/scalar/var_tmp_fwd.c \
 	source/opt/flat/scalar/const_prop_tmp.c \
 	source/opt/flat/scalar/const_var_prop.c \
@@ -48,7 +44,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/fusion/cmp_imm_swap.c \
 	source/opt/flat/fusion/and64_narrow.c \
 	source/opt/flat/fusion/shl32_or_chain.c \
-	source/opt/flat/scalar/sdiv_pow2.c \
 	source/opt/flat/memory/store_inplace_arith.c \
 	source/opt/flat/cfg/if_convert.c \
 	source/opt/flat/dce/body_essential.c \
@@ -72,7 +67,6 @@ FLAT_OPT_SRC = \
 	source/opt/flat/cfg/bool_diamond_branch.c \
 	source/opt/flat/cfg/jumpif_invert.c \
 	source/opt/flat/cfg/switch_head.c \
-	source/opt/flat/scalar/var_to_tmp.c \
 	source/opt/flat/cfg/returnvalue_merge.c \
 	source/opt/flat/loop/backedge_phi_hoist.c \
 	source/opt/flat/cfg/abort_tail_merge.c \
@@ -112,11 +106,7 @@ FLAT_OPT_HDRS = \
 	source/opt/flat/ipa/func_write_summary.h \
 	source/opt/flat/ipa/tu_summary.h \
 	source/opt/flat/include/opt/flat/bool.h \
-	source/opt/flat/include/opt/flat/branch.h \
-	source/opt/flat/include/opt/flat/call_result.h \
-	source/opt/flat/include/opt/flat/self_arith.h \
 	source/opt/flat/include/opt/flat/narrow_store.h \
-	source/opt/flat/include/opt/flat/self_copy.h \
 	source/opt/flat/include/opt/flat/var_tmp_fwd.h \
 	source/opt/flat/include/opt/flat/indexed_chain.h \
 	source/opt/flat/include/opt/flat/pair_reorder.h \

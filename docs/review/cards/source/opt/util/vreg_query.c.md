@@ -48,28 +48,6 @@
 
 **Open.**  has_single_def uses IR_SLOT_HOLDS (real vregs: is_vreg) while has_multi_def compares dest_vreg; the two can differ for dests with extra flags; not tried.
 
-## `tcc_ir_vreg_has_multi_def`
-
-- hash: a3326e7948
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-10
-- kind: fact
-
-**Says.**  Returns 1 if at least two non-NOP instructions define vreg; zero defs and one def give 0.
-
-**Needs.**
-1. Counts every def the same way has_single_def does.
-2. Callers treat 0 as single or zero-def only.
-
-**Checked by.**
-1. NOTHING: it uses tcc_ir_op_dest_vreg == vreg, not IR_SLOT_HOLDS as has_single_def does.
-2. callers' job.
-
-**Tried.**  Not reached by any program: the function has no caller in source/ (only its declaration in opt_utils.h), so no program can run it (claude-opus-5-5).
-
-**Open.**  The inconsistency with has_single_def (not !single for 0 defs is intended, per comment at line 57).
-
 ## `ir_opt_mla_accum_vreg`
 
 - hash: 7def915bbc

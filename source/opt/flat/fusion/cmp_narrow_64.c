@@ -368,4 +368,3 @@ int tcc_ir_opt_cmp_narrow_64(TCCIRState *ir)
   tcc_free(def_idx);
   return changes;
 }
-int tcc_ir_opt_cmp_narrow_64_ex(IROptCtx *ctx) { return tcc_ir_opt_cmp_narrow_64(ctx->ir); }

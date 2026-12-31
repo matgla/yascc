@@ -5319,7 +5319,6 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
       tcc_gen_machine_reset_scratch_state();
       tcc_gen_machine_chain_reset();
       tcc_ir_spill_cache_clear(&ir->spill_cache);
-      tcc_ir_opt_fp_cache_clear(ir);
       /* Pre-patch allocations for FUNCPARAMVAL fusion, then trim ghost
        * callee-saved registers from dirty_registers before prologue. */
       ir_codegen_pre_patch_funcparam_allocations(ir);
@@ -7570,7 +7569,6 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
       tcc_gen_machine_reset_scratch_state();
       tcc_gen_machine_chain_reset();
       tcc_ir_spill_cache_clear(&ir->spill_cache);
-      tcc_ir_opt_fp_cache_clear(ir);
       /* Both passes must START from the same backend cache state or the
        * rehearsal is not a model of the real pass.  dry_run_init/start reset
        * the MOV-equivalence and STR->LDR caches before each dry pass; nothing
@@ -7917,7 +7915,6 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
       tcc_gen_machine_reset_scratch_state();
       tcc_gen_machine_chain_reset();
       tcc_ir_spill_cache_clear(&ir->spill_cache);
-      tcc_ir_opt_fp_cache_clear(ir);
 
       /* Emit prologue before real pass.
        * The dry-run peephole already patched some allocations, but re-run

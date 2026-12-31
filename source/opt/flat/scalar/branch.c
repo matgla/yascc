@@ -32,7 +32,6 @@
 #include "opt_engine.h"
 #include "opt_utils.h"
 #include "opt_dsl.h"
-#include "opt/flat/branch.h"
 
 static int ir_branch_cmp_width(IROperand src1, IROperand src2)
 {
@@ -702,7 +701,7 @@ OPT_GEN_FLAT(bool_call_norm, TCCIR_OP_CMP)
   return 1;
 }
 
-const IROptGen branch_gens[] = {
+static const IROptGen branch_gens[] = {
     {TCCIR_OP_CMP, opt_dsl_dispatch_bool_call_norm_flat, "bool_call_norm", 0},
     {TCCIR_OP_XOR, opt_dsl_dispatch_setif_xor_invert_flat, "setif_xor_invert", 0},
     {TCCIR_OP_CMP, opt_dsl_dispatch_setif_branch_fuse_flat, "setif_branch_fuse", 0},
@@ -711,7 +710,7 @@ const IROptGen branch_gens[] = {
     {TCCIR_OP_TEST_ZERO, opt_dsl_dispatch_branch_fold_test_zero_flat, "branch_fold_test_zero", 0},
 };
 
-const int branch_gens_count = sizeof(branch_gens) / sizeof(branch_gens[0]);
+static const int branch_gens_count = sizeof(branch_gens) / sizeof(branch_gens[0]);
 
 /* is_jump_target is not re-derived yet: a switch table's and a label's targets
  * are unmarked, and a NOP-ed join may have lost its mark. */

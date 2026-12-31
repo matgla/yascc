@@ -603,9 +603,6 @@ typedef struct IRRegistersConfig
 
 extern const IRRegistersConfig irop_config[];
 
-/* Forward declaration for FP materialization cache */
-typedef struct TCCFPMatCache TCCFPMatCache;
-
 /* How a parameter reaches the function body (pure-forwarder detection). */
 typedef struct IRParamForm
 {
@@ -966,9 +963,6 @@ typedef struct TCCIRState
    * stack-deref folding turns pointer writes into direct slot stores). */
   uint8_t clt_done;
 
-  /* Optimization module data - opaque pointer to keep IR arch-independent */
-  TCCFPMatCache *opt_fp_mat_cache;
-
   /* IROperand separate pools for cache efficiency */
   int64_t *pool_i64; /* 64-bit integer constants */
   int pool_i64_count;
@@ -1287,9 +1281,6 @@ typedef struct TCCIRState
    * clears it after, so passes it runs share one scan per generation and
    * every other caller scans afresh. */
   uint32_t fn_features, fn_features_gen, opt_generation;
-  /* ir_opt_frame_ptr (opt_alias.h): the points-to facts, same validity rule. */
-  void *frame_ptr;
-  uint32_t frame_ptr_gen;
 
   LSLiveIntervalState ls;
 
@@ -1474,9 +1465,6 @@ static inline int tcc_ir_opt_pass_disabled(const char *name)
   return 0;
 }
 #endif
-
-/* analysis/frame_ptr.c: drops the cached points-to facts (opt_alias.h). */
-void ir_opt_frame_ptr_free(TCCIRState *ir);
 
 TCCIRState *tcc_ir_allocate_block();
 

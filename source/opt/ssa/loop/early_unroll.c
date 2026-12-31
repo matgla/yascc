@@ -2648,9 +2648,3 @@ int ssa_opt_early_unroll_ssa(IRSSAOptCtx *ctx)
   tcc_free(was_leaf);
   return total;
 }
-
-int ssa_opt_early_unroll(TCCIRState *ir)
-{
-  (void)ir;
-  return 0;
-}

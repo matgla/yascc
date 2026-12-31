@@ -67,12 +67,6 @@ int tcc_ir_opt_memmove_to_indexed_stores(struct TCCIRState *ir);
 /* Fuses CMP+SETIF+TEST_ZERO+JUMPIF into CMP+JUMPIF. */
 int tcc_ir_opt_setif_branch_fuse(struct TCCIRState *ir);
 
-/* Collapses STORE/JUMP/STORE/TEST_ZERO/JUMPIF through a single-use stack slot into two direct branches. */
-
-/* Single-BB VAR -> TMP promotion for a non-address-taken VAR with one def and in-BB lval-ASSIGN reads only. */
-int tcc_ir_opt_var_to_tmp(struct TCCIRState *ir);
-
-
 /* Folds `CMP V, Addr[StackLoc[Y]]` (and its JUMPIF/SELECT) when V is provably Addr[StackLoc[X]] + N, X+N == Y. */
 int tcc_ir_opt_cmp_stack_addr_fold(struct TCCIRState *ir);
 
@@ -94,8 +88,6 @@ int tcc_ir_opt_pack64_from_stack_stores(struct TCCIRState *ir);
 
 /* `((X SHL 32) OR Y) SHL 32` -> `Y SHL 32`, and the AND #0xFFFFFFFF analogue. */
 int tcc_ir_opt_shl32_or_chain(struct TCCIRState *ir);
-/* Signed `x / 2^n` -> bias + arithmetic shift, so no SDIV is emitted. */
-int tcc_ir_opt_sdiv_pow2(struct TCCIRState *ir);
 
 /* Folds `T_new = X OP Y; T_final = T_new` into one op. */
 int tcc_ir_opt_assign_fuse(struct TCCIRState *ir);
@@ -173,21 +165,11 @@ int tcc_ir_sret_dealias(struct TCCIRState *ir);
 int tcc_ir_frame_range_escapes(struct TCCIRState *ir, int lo, int hi);
 
 /* CSEs a global lvalue operand read >1 time in one straight-line clobber-free region into a single ASSIGN. */
-int tcc_ir_opt_global_deref_cse(struct TCCIRState *ir);
 int tcc_ir_opt_global_deref_cse_cfg(struct TCCIRState *ir, struct IRCFG *cfg);
 int tcc_ir_opt_deref_operand_cse(struct TCCIRState *ir);
 
 /* Narrows a whole-word bitfield RMW to the byte/halfword the field exactly fills. */
-int tcc_ir_opt_bitfield_unit_narrow(struct TCCIRState *ir);
 int tcc_ir_opt_bitfield_unit_narrow_ssa(struct TCCIRState *ir, struct IRCFG *cfg, struct IRSSAState *ssa);
-
-/* Inserts one `T_v = T***DEREF***` after a singly-defined pointer TEMP and rewrites later derefs to T_v non-lval. */
-
-/* Collapses the spill/addr/store/reload sequence of `f(int v){ helper(&v); return v; }` after inlining. */
-int tcc_ir_opt_param_addrof_const_fold(struct TCCIRState *ir);
-
-/* Local-variable analogue: `V = c0; helper(&V); use(V)` where helper inlines to a constant STORE through &V. */
-int tcc_ir_opt_local_addrof_const_fold(struct TCCIRState *ir);
 
 /* Propagates constant VARs exposed by store-load forwarding. */
 int tcc_ir_opt_const_var_prop(struct TCCIRState *ir);
@@ -253,11 +235,9 @@ typedef struct
  * identical image emitted earlier in this compilation. */
 struct Sym *bci_image_sym(struct Section *sec, const uint8_t *bytes, int size, const BciReloc *rel, int nrel);
 struct IRSSAState;
-int tcc_ir_opt_const_local_table(struct TCCIRState *ir);
 int tcc_ir_opt_const_local_table_ssa(struct TCCIRState *ir, const struct IRSSAState *ssa);
 /* Whether the frame object at frame_off only ever holds the constants it is initialised with. */
 int tcc_ir_is_const_local_table(struct TCCIRState *ir, int frame_off);
-int tcc_ir_opt_const_local_table_ex(struct IROptCtx *ctx);
 
 /* memset(stack, N<=8, 0) -> one or two direct STORE #0, for when block_copy_init did not fire. */
 int tcc_ir_opt_small_memset_to_store(struct TCCIRState *ir);
@@ -294,23 +274,8 @@ int tcc_ir_opt_null_store_dom_return(struct TCCIRState *ir);
 int tcc_ir_opt_rmw_byte_clear(struct TCCIRState *ir);
 int tcc_ir_opt_byte_store_merge(struct TCCIRState *ir);
 int tcc_ir_opt_const_memcpy_to_dest(struct TCCIRState *ir);
-/* Drops a `memmove(B,A,N); memmove(A,B,N)` pair where B is a dead round-trip temp and A is unmodified between. */
-int tcc_ir_opt_struct_copy_roundtrip_elim(struct TCCIRState *ir);
 /* `memmove(local, &global, N)` into a private read-only slot: reads the global directly and drops the copy. */
 int tcc_ir_opt_memmove_global_load_fwd(struct TCCIRState *ir);
-
-void tcc_ir_opt_fp_cache_init(struct TCCIRState *ir);
-
-void tcc_ir_opt_fp_cache_clear(struct TCCIRState *ir);
-
-void tcc_ir_opt_fp_cache_free(struct TCCIRState *ir);
-
-/* Lookup an offset in the FP cache; returns the register or -1. */
-int tcc_ir_opt_fp_cache_lookup(struct TCCIRState *ir, int offset, int *phys_reg);
-
-void tcc_ir_opt_fp_cache_record(struct TCCIRState *ir, int offset, int phys_reg);
-
-void tcc_ir_opt_fp_cache_invalidate_reg(struct TCCIRState *ir, int phys_reg);
 
 int tcc_ir_find_defining_instruction(struct TCCIRState *ir, int32_t vreg, int before_idx);
 
@@ -396,7 +361,6 @@ int tcc_ir_opt_switch_call_replace(struct TCCIRState *ir);
 /* Per-pass timing instrumentation (opt-in via TCC_PASS_TIMING env var). */
 extern signed char tcc_pass_timing_on;
 void tcc_pass_timing_init(void);
-unsigned long tcc_pass_clk_us(void);
 void tcc_pass_timing_dump(void);
 
 /* Scoped timer.  Nested frames of the same pass name are suppressed, so a pass

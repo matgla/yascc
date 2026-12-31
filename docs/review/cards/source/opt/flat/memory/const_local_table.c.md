@@ -1,66 +1,5 @@
 # source/opt/flat/memory/const_local_table.c
 
-## `tcc_ir_opt_const_local_table`
-
-- hash: 822772d8b1
-- status: draft
-- report: known-bits-call-ignores-indexed-stack-address.md
-- by: claude-sonnet-5-5, 2026-12-03
-- kind: rewrites
-
-**Says.**  A frame array or struct that is only filled by constant stores (after an optional zero `memset`) and then read has its
-address TEMPs rewritten to a `.rodata` image of the final bytes; if every direct load also finds its constant store, the stores
-(and the memset) are deleted.
-
-**Needs.**
-1. The function has no inline asm, setjmp, nested-function frame sharing or relaid frame (386).
-2. Nothing writes the object but the constant stores of the one run: no direct store of a non-constant, no store through a TEMP
-   holding its address, no STORE_INDEXED / STORE_POSTINC with that TEMP as base, no call or asm that gets the address.
-3. The address never escapes: not stored, passed, compared, converted, or moved into a VAR/PARAM; every derived TEMP is tracked.
-4. A TEMP holds addresses of one object only; a pointer one past the end counts for the object that ends there.
-5. The object's extent is right: start 4-aligned, size the largest recorded at that start, and the stores stay inside it.
-6. The run (zero fill + stores) is contiguous and every byte of the object is written; the image is the last value written per byte.
-7. A word with a relocation is written once and whole; narrower or overlapping stores over it decline.
-8. The zero fill is one `memset` of the whole object, once, before all stores, with its PARAMs inside the run and no other call's PARAM.
-9. Every reader of the image reads after the stores (no read before the run is defined; scopes sharing a slot do not interleave).
-10. Folding a direct load takes the value of the last store of the same slot, width and type that reaches it in one block, with no
-    overlapping later store; a narrow load takes only values both extensions agree on.
-11. The load's dest is a TEMP; a volatile access is never folded.
-
-**Checked by.**
-1. 386 (frame_relaid, inline_asm_count, returns_twice, shared with nested); setjmp via SETJMP op also by 386.
-2. direct non-const store: 596-599 (k==0 -> bad); store through lval TEMP: 612-613; call/other use of the address: 626; volatile: 216,
-   593-595; STORE_INDEXED / STORE_POSTINC base: NOTHING (a non-lval TEMP at operand 0 is skipped, 608-615) -> const-local-table-ignores-store-indexed-base.md.
-3. 622-626 (only ASSIGN/ADD/SUB into a tracked TEMP continue; a VAR dest is never tracked), fixpoint 509-558, `changed` bail 551-558.
-4. 537-546, 77-90.
-5. 405-415 (extent from frame_objs, `lo & 3`), 223 (store inside hi).
-6. 683-733 (contiguity check, `written[]`).
-7. 224-234, 709-712.
-8. 473-499, 681, 688-701, 479-482.
-9. NOTHING (a read before the run is only UB-free if a loop re-executes the run; the image holds the same constants then, which holds
-   because every store is constant and the run has no branch). Attacked, not guarded (e1.c, e2.c).
-10. 296-338 (found_j scan, overlap scan, same block and no join), 307-313.
-11. 357 (apply path), 296 volatile via 216; the non-apply call at 655 does not check the dest (rewrite happens in the probe, 361-380).
-
-**Tried.**
-- 2: `__atomic_fetch_add(&t[i&3])` (d1.c): wrong at -O1+, but not this pass (changes nothing); the cause is known_bits, see 
-  known-bits-call-ignores-indexed-stack-address.md (plain noinline `bump(&t[i&3], x)` in d2.c shows it too).
-- 2: write through `char *`, `short *` cast, `int *p = t + k`, memcpy into the table, struct copy then store, `volatile` table, loops
-  with `p++` (c2.c, c3.c, f1.c, f2.c): same (the address goes into a VAR or a call PARAM and the object is marked bad).
-- 5/6: `{k,2,3,4}` in a loop, two scopes with equal slot and different size, `goto` into the middle of the run, read before the run in a
-  second loop iteration (e1.c, f1.c): same.
-- 7/10: long long, unsigned long long with 0xFFFFFFFF, double, float, union float/int, function-pointer and symbol-address tables, signed
-  char/short/unsigned char values at the 0x80 edge (a1.c-a4.c, e3.c): same.
-- 8: memset + stores, memset at an offset, memset twice (e2.c, e4.c, e5.c): same except the STORE_INDEXED case below.
-
-**Open.**  Both new bugs in the report line: the first is this function (STORE_INDEXED base, reached after `mem_inline` turned memset
-into indexed stores and the pass ran again; also e6.c, f3.c); the second is in known_bits.c. The non-apply `clt_fold_reads(..., 0)` (line 361-380) rewrites the loads it can fold
-even when a later load fails (the first loop is guarded by `apply`, the second is not); every single rewrite is correct on its own, so I found no
-wrong code, but the probe is not side-effect free. STORE_POSTINC and other late-created memory ops are not reachable at this pass
-(it runs before the ARM fusions) except via mem_inline's STORE_INDEXED. Not reviewed: the lines 1-382 helpers `clt_*` were read only where they decide a condition (lines 1-64, 92-125, 280 comments skipped); the image dedup in `bci_image_sym` (block_copy_init.c) was read, not attacked.
-- 2026-12-04 (Claude Opus 5.5): body changed (f0a41ae99d -> 822772d8b1) by cedb0614be: operand 0 of STORE_INDEXED / STORE_POSTINC counts as a write through the object's address (Needs 2; const-local-table-ignores-store-indexed-base, closed); cece2109f6: callee name lookups now go through `ir_opt_helper_table_name` / `ir_opt_sym_is_library_helper` (a function of this unit with a library name is opaque).
-- 2026-12-04 (Claude Opus 5.5): `const-local-table-ignores-store-indexed-base.md` closed: fixed by cedb0614be; its test 991_clt_store_indexed_base.c fails on the 12-03 base compiler (wt-base-20261203) at -O1/-O2/-Os and passes now at every level; the change covers the report's missing condition.
-
 ## `clt_find`
 
 - hash: 3919283969
@@ -386,21 +325,3 @@ wrong code, but the probe is not side-effect free. STORE_POSTINC and other late-
 **Tried.**  3. p6.c, p7.c: loads folded, same output. No program reaches a non-TEMP load dest.
 
 **Open.**  A direct load into a VAR/lval dest with !has_addr: first loop returns -1 so the object is kept; not run (fold false).
-
-## `tcc_ir_opt_const_local_table_ex`
-
-- hash: e0d208597d
-- status: draft
-- report: none
-- by: Antigravity, 2026-12-16
-- kind: fact
-
-**Says.**  Trivial pass wrapper that returns 0 when `clt_disabled()` is set and otherwise runs `tcc_ir_opt_const_local_table(ctx->ir)`.
-
-**Needs.**  None beyond the types (`ctx != NULL`).
-
-**Checked by.**  `const_local_table.c:798-800`.
-
-**Tried.**  Trivial (3/4 lines executed across all judged tests).
-
-**Open.**  Nothing.

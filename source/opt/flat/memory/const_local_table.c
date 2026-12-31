@@ -1007,21 +1007,7 @@ int tcc_ir_opt_const_local_table_ssa(TCCIRState *ir, const IRSSAState *ssa)
   return clt_run(ir, ssa, NULL);
 }
 
-int tcc_ir_opt_const_local_table(TCCIRState *ir)
-{
-  return clt_run(ir, NULL, NULL);
-}
-
 int tcc_ir_is_const_local_table(TCCIRState *ir, int frame_off)
 {
   return clt_run(ir, NULL, &frame_off);
-}
-
-TCC_DBG_ENV_FLAG(clt_disabled, "TCC_NO_CONST_LOCAL_TABLE")
-
-int tcc_ir_opt_const_local_table_ex(IROptCtx *ctx)
-{
-  if (clt_disabled())
-    return 0;
-  return tcc_ir_opt_const_local_table(ctx->ir);
 }

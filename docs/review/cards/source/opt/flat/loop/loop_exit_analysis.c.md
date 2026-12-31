@@ -70,30 +70,6 @@
 
 **Open.**  None.
 
-## `collect_body_instructions`
-
-- hash: 8f041dfcba
-- status: draft
-- report: none
-- by: Antigravity, 2026-12-16
-- kind: fact
-
-**Says.**  Collects all non-NOP body instruction indices in `[loop->start_idx, loop->end_idx]` (excluding `cmp_idx`, `jmpif_idx`, `iv_def_idx`, and `JUMP`s) into `body_indices[0..max_body-1]`, or returns `-1` if the loop contains disallowed instructions or exceeds `max_body`.
-
-**Needs.**
-1. Every instruction in `[loop->start_idx, loop->end_idx]` that alters control flow or cannot be safely cloned `trip_count` times (`JUMPIF`, `JUMP` other than back-edge/trampoline, `IJUMP`, `SWITCH_TABLE`, `RETURN*`, `FUNCCALL*`/`FUNCPARAM*`, `INLINE_ASM`, `*_POSTINC`, `BLOCK_COPY`, `SELECT`, `SETJMP`/`LONGJMP`, `VLA_ALLOC`, `STORE` binding a memory load to a `VAR`) causes `-1` (or caller rejection).
-2. `out_has_memory` is set whenever any collected instruction reads or writes memory.
-3. Collected count does not exceed `max_body` (`body_indices` never overflows and body is never truncated).
-
-**Checked by.**
-1. Lines 282-342 reject `JUMPIF`, `FUNCCALL*`, `FUNCPARAM*`, `INLINE_ASM`, `LOAD_POSTINC`, `STORE_POSTINC`, `BLOCK_COPY`, `STORE` to `VAR` reading memory, and `SELECT`; line 270 skips ALL `TCCIR_OP_JUMP` (NOTHING checks `JUMP` leaving the loop forward or jumping over body instructions, and `loop_unroll.c:436` only rejects backward `JUMP < start_idx`); NOTHING rejects `IJUMP`/`SWITCH_TABLE`/`RETURN*`/`SETJMP`/`VLA_ALLOC`.
-2. Lines 312-318.
-3. Lines 345-349 (`if (count >= max_body) return -1;`).
-
-**Tried.**  `out/p14_collect_body_goto_out.c` (`same`: frontend eliminated dead code after `goto` before `loop_unroll`), `out/p15_collect_body_special_ops.c` (`same`, 40/42 lines ran), `out/p23_purity_and_unroll_cov.c` (`same`).
-
-**Open.**  Line 271 (internal/exit forward `TCCIR_OP_JUMP` in an unrolled loop) and line 310 (`*_POSTINC`/`BLOCK_COPY` in a loop reaching `collect_body_instructions`) were not reached because rotated/dead-code-cleaned loops removed `JUMP` before `loop_unroll`, and `p23` was declined upstream or used `STORE`.
-
 ## `find_loop_exit_condition_op`
 
 - hash: 84bf722cb4

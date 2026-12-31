@@ -2356,13 +2356,6 @@ ST_FUNC void tcc_machine_addr_of_stack_slot(int dest_reg, int frame_offset, int 
     return;
   }
 
-  /* Check FP offset cache for existing computation
-   * Disabled: the cache is never invalidated on register writes, at CFG joins
-   * / labels, or inside IT blocks, so a hit can reuse a stale register or
-   * elide an instruction inside an IT block. */
-  TCCIRState *ir = tcc_state->ir;
-  int is_callee_saved = (dest_reg >= R4 && dest_reg <= R11);
-
   const int neg = (frame_offset < 0);
   int abs_off = neg ? -frame_offset : frame_offset;
   thumb_opcode op = neg ? th_sub_imm(dest_reg, base_reg, abs_off, flags_safe(), ENFORCE_ENCODING_NONE)
@@ -2371,10 +2364,6 @@ ST_FUNC void tcc_machine_addr_of_stack_slot(int dest_reg, int frame_offset, int 
   if (op.size != 0)
   {
     ot_check(op);
-    /* Record in cache for future reuse - only for callee-saved registers
-     * which won't be clobbered unexpectedly */
-    if (ir && is_callee_saved)
-      tcc_ir_opt_fp_cache_record(ir, frame_offset, dest_reg);
     return;
   }
 
@@ -2397,10 +2386,6 @@ ST_FUNC void tcc_machine_addr_of_stack_slot(int dest_reg, int frame_offset, int 
   {
     restore_scratch_reg(&offset_alloc);
   }
-
-  /* Record complex computation in cache - only for callee-saved registers */
-  if (ir && is_callee_saved)
-    tcc_ir_opt_fp_cache_record(ir, frame_offset, dest_reg);
 }
 
 /* A constant with no 2-byte encoding here -- MOV.W/MVN.W/MOVW, a literal-pool

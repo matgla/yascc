@@ -577,9 +577,3 @@ int dtc_try_region_cfg(TCCIRState *ir, IRCFG *cfg, const uint8_t *member,
   }
   return 1;
 }
-
-int dtc_try_region(TCCIRState *ir, IRCFG *cfg, const uint8_t *member,
-                   int start, int end, int header_idx)
-{
-  return dtc_try_region_cfg(ir, cfg, member, start, end, header_idx, 0);
-}

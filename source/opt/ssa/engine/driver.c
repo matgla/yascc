@@ -744,11 +744,6 @@ static void ssa_run_early_impl(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa, uint
   tcc_ir_ssa_opt_free(&ssa_opt_ctx);
 }
 
-void tcc_ir_opt_run_ssa_early(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
-{
-  ssa_run_early_impl(ir, cfg, ssa, SM_PRELOOP);
-}
-
 void tcc_ir_opt_run_ssa_early_interlevel(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa)
 {
   ssa_run_early_impl(ir, cfg, ssa, SM_PRELOOP | SM_INTERLEVEL);

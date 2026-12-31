@@ -117,42 +117,6 @@ other in every case.
 - verified: claude-sonnet-5-5 and claude-opus-5-5, 2026-12-03, blind (sources only): Sonnet found the first report, Opus after it the second and the
   third, and the frame slot case of need 10.
 
-## `ssa_opt_expose_sym_loads`
-
-- hash: 55093414b8
-- status: draft
-- report: none
-- by: claude-sonnet-5-5, 2026-12-03
-- kind: rewrites
-
-**Says.**  Rewrites the plain global int32 reads inside shift/ALU/CMP/store/param/indexed ops, when the same global+addend is read at least twice in the function, into a LOAD of a fresh temp inserted just before the instruction; returns the count.
-
-**Needs.**
-1. The operand really is a non-volatile, non-atomic, non-local 4-byte symbol read (lval SYMREF, INT32), so a plain LOAD of the same operand reads the same bytes.
-2. The new LOAD sits directly before the reading instruction, so the value read is the same (no store/call moves across it).
-3. Jump targets and labels that pointed at the instruction land on the new LOAD (it must run on every path).
-4. Signedness of the operand is carried to the temp.
-5. The rewrite uses the right operand slot (src1/src2 per op, STORE_INDEXED/LOAD_INDEXED/STORE/FUNCPARAMVAL only the value/index, never base address or dest).
-6. Insertion shifts indices: the loop and the pointers (q, ref) are refreshed after each insert; insert failure is handled; the 32-entry counter table overflow is safe.
-7. Skipping the RMW form (G = G op x) is only a speed choice.
-8. Instruction order between a CMP and its flag consumer is not broken by the inserted LOAD.
-
-**Checked by.**
-1. 152-157 (lval, not local/llocal/complex, SYMREF, INT32, VT_VOLATILE, tcc_ir_access_is_volatile).
-2. 260 (insert_instr_at at i, instruction moves to i+1; rewrite at 265-269).
-3. 262 (tcc_ir_keep_label_ahead).
-4. 259.
-5. 166-181 (lcse_sym_expose_sides), 199.
-6. 225, 265 (q refreshed), 260 (<0 continue), 208 (ncnt==32 skips; second pass k==ncnt skips, 238).
-7. correctness-neutral.
-8. NOTHING (only the flags are not touched by LDR; the ops that sit between CMP and consumer are not exposable by construction in the tests tried).
-
-**Tried.**
-- 8: loops/ternaries/boolean values after CMP in generated programs (60 seeds, a1-c1): all "same".
-- Also attacked, not guarded by a line: FUNCPARAMVAL with nested calls and 6 args (stack args), switch jump tables, computed goto, goto loops with the read at the label (c1.c), 64-bit mixing, packed struct, TLS, _Atomic, arrays with addends, 40 distinct globals (m1.c). All "same". Note: after cmp_loads and load_cse most multi-reads are already exposed, so this pass rarely changes much (line 261 never ran).
-
-**Open.**  r31.c (seed 31 of out/gen.py) is "o0": the backend, see select-equal-slot-arms-drops-second-it-load.md. Line 261 (insert failure) never exercised. The counting keys by sym pointer, so alias symbols (known bug load-cse-ignores-alias-symbol) only affect the count, not correctness.
-
 ## `ssa_opt_expose_cmp_loads`
 
 - hash: 7c4220774c

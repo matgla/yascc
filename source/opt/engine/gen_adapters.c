@@ -24,8 +24,6 @@
 #include "opt_pipeline.h"
 #include "opt_gens_fusion.h"
 #include "opt/flat/bool.h"
-#include "opt/flat/call_result.h"
-#include "opt/flat/branch.h"
 
 int tcc_ir_opt_gens_fusion_ex(IROptCtx *ctx)
 {
@@ -40,14 +38,4 @@ int tcc_ir_opt_gens_deref_indexed_ex(IROptCtx *ctx)
 int tcc_ir_opt_gens_bool_ex(IROptCtx *ctx)
 {
   return tcc_ir_opt_bool_fold_ex(ctx);
-}
-
-int tcc_ir_opt_gens_call_result_ex(IROptCtx *ctx)
-{
-  return tcc_ir_opt_call_result_ex(ctx);
-}
-
-int tcc_ir_opt_gens_branch_ex(IROptCtx *ctx)
-{
-  return tcc_ir_opt_run_gens(ctx, branch_gens, branch_gens_count);
 }

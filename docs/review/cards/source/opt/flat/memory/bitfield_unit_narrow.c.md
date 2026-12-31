@@ -359,25 +359,3 @@ other cases with 64-bit operands, and `is_unsigned` with INT8/INT16 on a registe
 **Tried.**  bf1.c (verifier) ran all its lines: same.
 
 **Open.**  sr is not NULL-checked here: callers already did at line 344.
-
-## `tcc_ir_opt_bitfield_unit_narrow`
-
-- hash: 81a0591b7f
-- status: draft
-- report: bitfield-unit-narrow-takes-deref-for-word.md, bitfield-unit-narrow-misses-store-indexed-base.md
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Runs bfun_try_one at every instruction when the pass is enabled and returns the number of rewrites.
-
-**Needs.**
-1. instruction count read each iteration so rewrites keep indices valid
-2. each rewrite only NOPs, never inserts
-
-**Checked by.**
-1. line 553 (re-read each time)
-2. bfun_try_one commit section only changes pool/ops
-
-**Tried.**  -
-
-**Open.**  The driver relies on the caller to compact NOPs after (function_pipeline.c line 230).

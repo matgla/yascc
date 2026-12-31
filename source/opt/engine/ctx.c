@@ -80,7 +80,6 @@ void tcc_ir_opt_ctx_invalidate(IROptCtx *ctx)
     tcc_free(ctx->du.def);
     ctx->du.def = NULL;
   }
-  ir_opt_frame_ptr_free(ctx->ir);
 }
 
 const IROptDU *tcc_ir_opt_ctx_require_du(IROptCtx *ctx)

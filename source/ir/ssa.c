@@ -1341,7 +1341,6 @@ static int ssa_compact_temps(TCCIRState *ir, IRSSAState *ssa, int n)
   if (ssa)
     ssa->next_ssa_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_TEMP, m);
   tcc_ir_vreg_index_dirty(ir);
-  ir_opt_frame_ptr_free(ir);
   return m;
 }
 
@@ -1386,7 +1385,6 @@ static void ssa_compact_vars(TCCIRState *ir, IRSSAState *ssa)
   tcc_ir_vreg_compact_vars(ir, map, n, m);
   tcc_free(map);
   tcc_ir_vreg_index_dirty(ir);
-  ir_opt_frame_ptr_free(ir);
 }
 
 /* Before SSA -- the RA-time entry, ahead of SRA: in the Zig kernel's largest
@@ -1675,15 +1673,6 @@ static void ssa_promote_multidef_temps_to_vars(TCCIRState *ir, IRCFG *cfg)
 
   tcc_free(def_block);
   tcc_free(temp_to_var);
-}
-
-void tcc_ir_ssa_promote_multidef(TCCIRState *ir)
-{
-  IRCFG *cfg = tcc_ir_cfg_build(ir);
-  if (!cfg)
-    return;
-  ssa_promote_multidef_temps_to_vars(ir, cfg);
-  tcc_ir_cfg_free(cfg);
 }
 
 /* Functions calling setjmp/longjmp keep every local VAR in its stack slot

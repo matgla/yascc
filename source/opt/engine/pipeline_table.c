@@ -22,7 +22,6 @@
 
 #include "ir.h"
 #include "opt_pipeline.h"
-#include "opt/flat/self_arith.h"
 #include "opt/flat/var_tmp_fwd.h"
 #include "opt_xform.h"
 #include "const_string_fold.h"

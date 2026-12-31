@@ -118,9 +118,8 @@ void tcc_ir_ssa_opt_rebuild(IRSSAOptCtx *ctx);
 void tcc_ir_ssa_opt_free(IRSSAOptCtx *ctx);
 int tcc_ir_ssa_opt_run(IRSSAOptCtx *ctx);
 /* Fixpoint over {load_cse, cprop, fold, branch, light dce} peeling
- * sequential constant-guard chains one folded branch per round. */
-int tcc_ir_ssa_opt_guard_collapse(IRSSAOptCtx *ctx);
-/* idle_cleanup: also run the jump-retarget/fallthrough/global-store-dse
+ * sequential constant-guard chains one folded branch per round.
+ * idle_cleanup: also run the jump-retarget/fallthrough/global-store-dse
  * cleanup when THIS invocation folded nothing but a fall-through JUMP
  * (folded guard hopping over its NOP'd abort arm) is present — an earlier
  * pipeline iteration's branch/dce may have left that residue, which fences
@@ -170,7 +169,6 @@ int *ssa_opt_block_order_from_after(const IRSSAState *ssa, int nb);
 void ssa_opt_lay_out_ssa(IRSSAOptCtx *ctx);
 void ssa_opt_lay_out_ssa_raw(struct TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa);
 int *ssa_opt_shuffle_blocks(struct TCCIRState *ir, int *key_n);
-void ssa_opt_unshuffle_blocks(struct TCCIRState *ir, int *key, int key_n);
 void ssa_opt_unshuffle_blocks_keep_ssa(struct TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa, int *key, int key_n);
 void ssa_opt_strip_pad_nops(struct TCCIRState *ir, IRCFG *cfg, const IRSSAState *ssa);
 int  ssa_opt_compact_nops_keep_ssa(struct TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa, int has_shuffle);
@@ -423,9 +421,6 @@ void tcc_ir_ssa_opt_register_target(const IRSSAOptGen *gens, int count);
 void tcc_ir_opt_run_ssa_pipeline(struct TCCIRState *ir, struct IRCFG *cfg,
                                  struct IRSSAState *ssa);
 
-/* Run only target-independent scalar/CFG/memory SSA passes (early pre-loop tier). */
-void tcc_ir_opt_run_ssa_early(struct TCCIRState *ir, struct IRCFG *cfg,
-                              struct IRSSAState *ssa);
 /* Inter-level early SSA tier run after each early_unroll level (adds stack_deref_fold + copy_fwd). */
 void tcc_ir_opt_run_ssa_early_interlevel(struct TCCIRState *ir, struct IRCFG *cfg,
                                          struct IRSSAState *ssa);

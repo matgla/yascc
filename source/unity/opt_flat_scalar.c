@@ -7,17 +7,7 @@
 #include "../opt/flat/scalar/branch.c"
 #undef REMAT_MAX_USES
 #undef USING_GLOBALS
-#include "../opt/flat/scalar/call_result.c"
-#undef USING_GLOBALS
 #include "../opt/flat/scalar/narrow_store.c"
 #undef USING_GLOBALS
-#include "../opt/flat/scalar/sdiv_pow2.c"
-#undef USING_GLOBALS
-#include "../opt/flat/scalar/self_arith.c"
-#undef USING_GLOBALS
-#include "../opt/flat/scalar/self_copy.c"
-#undef USING_GLOBALS
 #include "../opt/flat/scalar/var_tmp_fwd.c"
-#undef USING_GLOBALS
-#include "../opt/flat/scalar/var_to_tmp.c"
 #undef USING_GLOBALS

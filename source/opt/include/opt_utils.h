@@ -187,7 +187,6 @@ const char *ir_opt_get_constant_string_from_symref(struct TCCIRState *ir,
                                                    IROperand op);
 
 int tcc_ir_vreg_has_single_def(struct TCCIRState *ir, int32_t vreg);
-int tcc_ir_vreg_has_multi_def(struct TCCIRState *ir, int32_t vreg);
 
 /* memcpy/memmove + __aeabi_mem{cpy,move}{,4,8}; the __tcc_memmove alias is NOT included. */
 /* Whether name is one of the NUL-separated names in list ("a\0b\0"; the
@@ -272,7 +271,6 @@ enum { IR_HELPER_I32, IR_HELPER_I64, IR_HELPER_F32, IR_HELPER_F64 };
 struct HelperOp;
 const struct HelperOp *ir_opt_helper_op(const char *name);
 int ir_opt_helper_op_nargs(const struct HelperOp *op);
-int ir_opt_helper_op_result(const struct HelperOp *op);
 int ir_opt_helper_op_eval(const struct HelperOp *op, int64_t a0, int64_t a1, int64_t *out);
 IROperand ir_opt_helper_op_imm(struct TCCIRState *ir, const struct HelperOp *op, int64_t value);
 

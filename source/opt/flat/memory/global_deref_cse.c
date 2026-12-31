@@ -333,8 +333,3 @@ int tcc_ir_opt_global_deref_cse_cfg(TCCIRState *ir, IRCFG *cfg)
   changes += gdcse_flush(ir, NULL, entries, &num_entries, &n, &n);
   return changes;
 }
-
-int tcc_ir_opt_global_deref_cse(TCCIRState *ir)
-{
-  return tcc_ir_opt_global_deref_cse_cfg(ir, NULL);
-}

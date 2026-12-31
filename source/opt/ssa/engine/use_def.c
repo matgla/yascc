@@ -377,16 +377,6 @@ void opt_dsl_add_use(IRSSAOptCtx *ctx, const IROperand *op, int i)
     ssa_opt_add_use_instr(vi, i);
 }
 
-int opt_dsl_chain(IRSSAOptCtx *ctx, int i, const OptDslSSARule *rules, int count)
-{
-  for (int r = 0; r < count; r++) {
-    int c = rules[r](ctx, i);
-    if (c)
-      return c;
-  }
-  return 0;
-}
-
 int opt_dsl_phi_count(IRSSAOptCtx *ctx, int *operand_count)
 {
   int phis = 0;

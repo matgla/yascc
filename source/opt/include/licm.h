@@ -90,12 +90,6 @@ IRLoops *tcc_ir_detect_loops(TCCIRState *ir);
 
 void tcc_ir_free_loops(IRLoops *loops);
 
-/* After `delta` instructions were inserted at `pos`: add delta to every body
- * entry >= pos of the loops first..num_loops-1 other than `skip` (-1: none).
- * Nested loops share ramp entries; each entry moves once, not once per loop
- * that contains it. */
-void tcc_ir_loops_shift_bodies(IRLoops *loops, int first, int skip, int pos, int delta);
-
 int tcc_ir_is_in_loop(IRLoop *loop, int instr_idx);
 
 /* Returns max values hoistable (>= 1) from register pressure over the loop body. */

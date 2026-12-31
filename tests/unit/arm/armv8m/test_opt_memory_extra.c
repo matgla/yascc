@@ -38,7 +38,6 @@
 /* Pass entry points (defined in ir/opt_memory.c; forward-declared here to
  * avoid pulling in the optimizer engine headers). */
 int tcc_ir_opt_rmw_byte_clear(TCCIRState *ir);
-int tcc_ir_opt_struct_copy_roundtrip_elim(TCCIRState *ir);
 int tcc_ir_opt_const_memcpy_to_dest(TCCIRState *ir);
 int tcc_ir_opt_deref_operand_cse(TCCIRState *ir);
 int tcc_ir_opt_stack_addr_simplify(TCCIRState *ir);
@@ -333,71 +332,6 @@ UT_TEST(test_rmw_byte_clear_multi_use_and_result_kept)
   UT_ASSERT_EQ(utb_op(ir, and_i), TCCIR_OP_AND);
   UT_ASSERT_EQ(utb_op(ir, store), TCCIR_OP_STORE);
   UT_ASSERT_EQ(utb_vreg(utb_src1(ir, store)), utb_vreg(utb_temp(1, I32)));
-
-  utb_free(ir);
-  return 0;
-}
-
-/* ================================================================ struct_copy_roundtrip_elim */
-
-/* POSITIVE: memcpy(&B, &A, N) immediately followed (straight-line, no writes
- * in between) by memcpy(&A, &B, N), with B referenced nowhere else -- both
- * calls (A:=B:=A round trip through the private buffer B) are dead. */
-UT_TEST(test_struct_copy_roundtrip_elim_removes_both_calls)
-{
-  TCCIRState *ir = utb_new();
-  utb_pools_init(ir);
-
-  static Sym mc;
-  utb_set_tok_str(TOK_MEMCPY4, "__aeabi_memcpy4");
-  IROperand callee1 = utb_callee(ir, &mc, TOK_MEMCPY4);
-
-  /* C1: B(200) := A(100), 16 bytes. */
-  int c1 = emit_call3(ir, callee1, 1, utb_slot_addr(200, I32), utb_slot_addr(100, I32), utb_imm(16, I32));
-
-  static Sym mc2;
-  IROperand callee2 = utb_callee(ir, &mc2, TOK_MEMCPY4);
-  /* C2: A(100) := B(200), 16 bytes -- exact reverse copy, same size. */
-  int c2 = emit_call3(ir, callee2, 2, utb_slot_addr(100, I32), utb_slot_addr(200, I32), utb_imm(16, I32));
-
-  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(0, I32), UTB_NONE);
-
-  int changes = tcc_ir_opt_struct_copy_roundtrip_elim(ir);
-
-  UT_ASSERT_EQ(changes, 1);
-  UT_ASSERT_EQ(utb_op(ir, c1), TCCIR_OP_NOP);
-  UT_ASSERT_EQ(utb_op(ir, c2), TCCIR_OP_NOP);
-
-  utb_free(ir);
-  return 0;
-}
-
-/* NEGATIVE (guard): a STORE into region A between the two copies invalidates
- * the "A unchanged across the round trip" premise -- neither call is removed. */
-UT_TEST(test_struct_copy_roundtrip_elim_intervening_store_blocks)
-{
-  TCCIRState *ir = utb_new();
-  utb_pools_init(ir);
-
-  static Sym mc;
-  utb_set_tok_str(TOK_MEMCPY4, "__aeabi_memcpy4");
-  IROperand callee1 = utb_callee(ir, &mc, TOK_MEMCPY4);
-
-  int c1 = emit_call3(ir, callee1, 1, utb_slot_addr(200, I32), utb_slot_addr(100, I32), utb_imm(16, I32));
-  /* An unrelated store sits between the two calls -- disqualifying. */
-  utb_emit(ir, TCCIR_OP_STORE, utb_slot_lval(300, I32), utb_imm(1, I32), UTB_NONE);
-
-  static Sym mc2;
-  IROperand callee2 = utb_callee(ir, &mc2, TOK_MEMCPY4);
-  int c2 = emit_call3(ir, callee2, 2, utb_slot_addr(100, I32), utb_slot_addr(200, I32), utb_imm(16, I32));
-
-  utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(0, I32), UTB_NONE);
-
-  int changes = tcc_ir_opt_struct_copy_roundtrip_elim(ir);
-
-  UT_ASSERT_EQ(changes, 0);
-  UT_ASSERT_EQ(utb_op(ir, c1), TCCIR_OP_FUNCCALLVOID);
-  UT_ASSERT_EQ(utb_op(ir, c2), TCCIR_OP_FUNCCALLVOID);
 
   utb_free(ir);
   return 0;

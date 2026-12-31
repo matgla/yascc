@@ -130,32 +130,6 @@ int *ssa_opt_shuffle_blocks(TCCIRState *ir, int *key_n)
   return key;
 }
 
-void ssa_opt_unshuffle_blocks(TCCIRState *ir, int *key, int key_n)
-{
-  if (!key)
-    return;
-  IRCFG *cfg = ir->next_instruction_index ? tcc_ir_cfg_build(ir) : NULL;
-  if (cfg) {
-    const int nb = cfg->num_blocks;
-    int *order = tcc_malloc(sizeof(int) * nb), *k = tcc_malloc(sizeof(int) * nb), prev = 0;
-    for (int b = 0; b < nb; b++) {
-      int v = -1;
-      for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
-        const int o = ir->compact_instructions[i].orig_index;
-        if (o >= 0 && o < key_n && key[o] >= 0) { if (v < 0) v = key[o]; prev = key[o]; }
-      }
-      k[b] = b ? (v < 0 ? prev : v) : -1;
-      int j = b;
-      while (j > 0 && k[order[j - 1]] > k[b]) { order[j] = order[j - 1]; j--; }
-      order[j] = b;
-    }
-    ssa_opt_lay_out_blocks(ir, cfg, order);
-    tcc_free(order); tcc_free(k); tcc_ir_cfg_free(cfg);
-  }
-  tcc_free(key);
-  tcc_ir_dump_after_pass(ir, "unshuffle_blocks");
-}
-
 static int *order_roots_with_after(const IRSSAState *ssa, int nb, const int *root_order)
 {
   int *order = tcc_malloc(sizeof(int) * (nb > 0 ? nb : 1));

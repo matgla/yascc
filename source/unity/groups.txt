@@ -40,7 +40,7 @@ opt_flat_memory_dse: opt/flat/memory/byte_store_merge.c
 opt_flat_memory_cse: opt/flat/memory/*_cse.c opt/flat/memory/global_base_share.c
 
 # source/opt/flat/scalar
-opt_flat_scalar_const: opt/flat/scalar/const_*.c opt/flat/scalar/addrof_const_fold.c
+opt_flat_scalar_const: opt/flat/scalar/const_*.c
     opt/flat/scalar/stack_addr_fold.c
 
 # source/opt/ssa/cfg: its file-local branch_gens is a name the other members'

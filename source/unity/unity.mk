@@ -229,13 +229,10 @@ UNITY_GROUPS_opt = opt_analysis opt_engine opt_flat_cfg opt_flat_dce opt_flat_fu
 UNITY_MEMBERS_opt_analysis = \
 	source/opt/analysis/alias.c \
 	source/opt/analysis/du_chains.c \
-	source/opt/analysis/frame_ptr.c \
 	source/opt/analysis/mem_ssa.c \
 	source/opt/analysis/memref.c
 UNITY_MEMBERS_opt_engine = \
 	source/opt/engine/ctx.c \
-	source/opt/engine/fp_cache_shim.c \
-	source/opt/engine/fp_mat_cache.c \
 	source/opt/engine/gen_adapters.c \
 	source/opt/engine/pass_timing.c \
 	source/opt/engine/pipeline_run.c \
@@ -333,15 +330,9 @@ UNITY_MEMBERS_opt_flat_scalar = \
 	source/opt/flat/scalar/bitfield.c \
 	source/opt/flat/scalar/bool.c \
 	source/opt/flat/scalar/branch.c \
-	source/opt/flat/scalar/call_result.c \
 	source/opt/flat/scalar/narrow_store.c \
-	source/opt/flat/scalar/sdiv_pow2.c \
-	source/opt/flat/scalar/self_arith.c \
-	source/opt/flat/scalar/self_copy.c \
-	source/opt/flat/scalar/var_tmp_fwd.c \
-	source/opt/flat/scalar/var_to_tmp.c
+	source/opt/flat/scalar/var_tmp_fwd.c
 UNITY_MEMBERS_opt_flat_scalar_const = \
-	source/opt/flat/scalar/addrof_const_fold.c \
 	source/opt/flat/scalar/const_call_fold.c \
 	source/opt/flat/scalar/const_prop_tmp.c \
 	source/opt/flat/scalar/const_string_calls.c \

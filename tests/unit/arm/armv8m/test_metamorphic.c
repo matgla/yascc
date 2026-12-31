@@ -39,7 +39,6 @@
 /* ── legacy pass entry points (forward-declared; defined in ir/opt_*.c) ── */
 int tcc_ir_opt_const_prop_tmp(TCCIRState *ir);
 int tcc_ir_opt_const_var_prop(TCCIRState *ir);
-int tcc_ir_opt_self_arith_fold(TCCIRState *ir);
 int tcc_ir_opt_jump_threading(TCCIRState *ir);
 int ssa_opt_licm_late(TCCIRState *ir);
 
@@ -56,7 +55,6 @@ typedef struct PassEntry
 static const PassEntry g_passes[] = {
     {"const_prop_tmp", tcc_ir_opt_const_prop_tmp},
     {"const_var_prop", tcc_ir_opt_const_var_prop},
-    {"self_arith_fold", tcc_ir_opt_self_arith_fold},
     {"jump_threading", tcc_ir_opt_jump_threading},
     {"licm_late", ssa_opt_licm_late},
 };
@@ -583,4 +581,3 @@ UT_COVERS("copy_prop");
 UT_COVERS("const_prop");
 UT_COVERS("const_prop_tmp");
 UT_COVERS("const_var_prop");
-UT_COVERS("self_arith_fold");
