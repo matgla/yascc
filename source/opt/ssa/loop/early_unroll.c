@@ -1925,11 +1925,10 @@ static int mx_cond_eval(int cond, int32_t a, int32_t b, int *res)
 }
 
 /* Seed non-escaped unpromoted VAR constants from the single entry block `ph`. */
-static void mx_seed_entry_vars(IRSSAOptCtx *ctx, int ph, const EuMxEsc *esc, EuMxState *st)
+static void mx_seed_entry_vars_range(TCCIRState *ir, int start_idx, int end_idx,
+                                     const EuMxEsc *esc, EuMxState *st)
 {
-  TCCIRState *ir = ctx->ir;
-  const IRBasicBlock *pb = &ctx->cfg->blocks[ph];
-  for (int i = pb->end_idx - 1; i >= pb->start_idx && st->n < EU_MX_MAX_VARS; i--) {
+  for (int i = end_idx - 1; i >= start_idx && st->n < EU_MX_MAX_VARS; i--) {
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
@@ -1953,6 +1952,18 @@ static void mx_seed_entry_vars(IRSSAOptCtx *ctx, int ph, const EuMxEsc *esc, EuM
     }
     mx_set_ssa(st, dv, known, val);
   }
+}
+
+static void mx_seed_entry_vars(IRSSAOptCtx *ctx, int seed_pred, int phi_entry_pred,
+                               const EuMxEsc *esc, EuMxState *st)
+{
+  int bs = 0, be = 0;
+  if (phi_entry_pred != seed_pred && phi_entry_pred >= ctx->cfg->num_blocks &&
+      ssa_edit_block_range(ctx, phi_entry_pred, &bs, &be)) {
+    mx_seed_entry_vars_range(ctx->ir, bs, be, esc, st);
+  }
+  const IRBasicBlock *pb = &ctx->cfg->blocks[seed_pred];
+  mx_seed_entry_vars_range(ctx->ir, pb->start_idx, pb->end_idx, esc, st);
 }
 
 static int eu_body_may_midexit(IRSSAOptCtx *ctx, const uint8_t *member, int is_nested)
@@ -2151,7 +2162,7 @@ static int mx_run_trace_ssa(IRSSAOptCtx *ctx, int h, int seed_pred, int phi_entr
   EuMxState st;
   memset(&st, 0, sizeof(st));
   st.esc = esc;
-  mx_seed_entry_vars(ctx, seed_pred, esc, &st);
+  mx_seed_entry_vars(ctx, seed_pred, phi_entry_pred, esc, &st);
 
   int cur_blk = h, prev_blk = phi_entry_pred;
   int trips = 1, steps = 0, exec_insns = 0;

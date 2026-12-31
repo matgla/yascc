@@ -676,6 +676,16 @@ void ssa_edit_set_block_after(IRSSAOptCtx *ctx, int blk, int after)
     e->block_after[blk] = after;
 }
 
+int ssa_edit_block_range(const IRSSAOptCtx *ctx, int blk, int *out_start, int *out_end)
+{
+  const IRSSAEdit *e = ctx ? ctx->edit : NULL;
+  if (!e || blk < 0 || blk >= e->cur_nb)
+    return 0;
+  *out_start = e->block_start[blk];
+  *out_end = e->block_end[blk];
+  return 1;
+}
+
 static int edit_dup_switch_table(TCCIRState *ir, int old_id)
 {
   if (old_id < 0 || old_id >= ir->num_switch_tables)
@@ -883,6 +893,9 @@ int ssa_edit_invert_branch(IRSSAOptCtx *ctx, int b)
   return 1;
 }
 
+static int edit_can_normalize_fallthrough(IRSSAOptCtx *ctx, int from, int to, int *out_flag_idx);
+static int edit_normalize_fallthrough(IRSSAOptCtx *ctx, int from, int to);
+
 static int edit_can_redirect(IRSSAOptCtx *ctx, int from, int old_to, int *out_kind, int *out_idx)
 {
   TCCIRState *ir = ctx->ir;
@@ -1021,21 +1034,38 @@ int ssa_edit_preheader(IRSSAOptCtx *ctx, int header)
   }
   if (outside_cnt == 0)
     return -1;
-  if (outside_cnt == 1 && cfg->blocks[single_outside].num_succs == 1)
-    return single_outside;
 
-  int *outside = tcc_malloc(sizeof(int) * outside_cnt);
+  int *outside = tcc_malloc(sizeof(int) * (size_t)outside_cnt);
   int no = 0;
   for (int i = 0; i < hb->num_preds; i++) {
     int p = hb->preds[i];
     if (!tcc_ir_cfg_dominates(cfg, header, p)) {
-      int kind, idx;
-      if (!edit_can_redirect(ctx, p, header, &kind, &idx)) {
+      int kind, idx, flag_i;
+      if (!edit_can_redirect(ctx, p, header, &kind, &idx) &&
+          !edit_can_normalize_fallthrough(ctx, p, header, &flag_i)) {
         tcc_free(outside);
         return -1;
       }
       outside[no++] = p;
     }
+  }
+
+  for (int j = 0; j < no; j++) {
+    int kind, idx;
+    if (!edit_can_redirect(ctx, outside[j], header, &kind, &idx)) {
+      int norm = edit_normalize_fallthrough(ctx, outside[j], header);
+      if (norm < 0) {
+        tcc_free(outside);
+        return -1;
+      }
+      outside[j] = norm;
+    }
+  }
+
+  if (no == 1 && (outside[0] >= e->orig_nb || cfg->blocks[single_outside].num_succs == 1)) {
+    int ph0 = outside[0];
+    tcc_free(outside);
+    return ph0;
   }
 
   int ph = ssa_edit_new_block(ctx, header > 0 ? header - 1 : 0);

@@ -194,6 +194,7 @@ int32_t ssa_edit_alloc_temp(IRSSAOptCtx *ctx, int32_t like_vreg);
 int  ssa_edit_jump(IRSSAOptCtx *ctx, int to);
 int  ssa_edit_jumpif(IRSSAOptCtx *ctx, int cond, int to);
 void ssa_edit_set_block_after(IRSSAOptCtx *ctx, int blk, int after);
+int  ssa_edit_block_range(const IRSSAOptCtx *ctx, int blk, int *out_start, int *out_end);
 int  ssa_edit_copy_block(IRSSAOptCtx *ctx, int b, int after, int32_t *map, int map_n);
 int  ssa_edit_copy_block_chain(IRSSAOptCtx *ctx, const int *blocks, int nblocks,
                                int after, int32_t *map, int map_n);

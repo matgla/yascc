@@ -181,8 +181,8 @@ int dce_unreachable(IRSSAOptCtx *ctx)
   for (int i = 0; i < n; i++)
     if (ir->compact_instructions[i].op == TCCIR_OP_IJUMP)
       return 0;
-  /* This instruction worklist does not enumerate the CFG's asm-goto or label-address edges. */
-  if (ir->func_has_asm_goto || ir->func_has_label_addr)
+  /* This instruction worklist does not enumerate the CFG's asm-goto edges. */
+  if (ir->func_has_asm_goto)
     return 0;
 
   /* Fast linear check: if no instruction before the last live op can stop
