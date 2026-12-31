@@ -3419,7 +3419,7 @@ static int ir_codegen_flag_window_end(TCCIRState *ir, int i, int32_t vreg, int a
   for (int steps = 0; j < n && steps < 8; j++, steps++)
   {
     IRQuadCompact *q = &ir->compact_instructions[j];
-    if (q->op == TCCIR_OP_CMP)
+    if (q->op == TCCIR_OP_CMP || q->op == TCCIR_OP_TEST_ZERO)
       break;
     if (q->is_jump_target)
       break;
@@ -3628,7 +3628,30 @@ static int ir_codegen_cmp0_fuses(TCCIRState *ir, const uint8_t *branch_target_re
     if (!irop_is_immediate(cmp_s2) || irop_get_imm64_ex(ir, cmp_s2) != 0)
       return 0;
   }
-  if (!irop_has_vreg(cmp_s1) || irop_get_vreg(cmp_s1) != irop_get_vreg(dest_ir))
+  int32_t target_vreg = irop_get_vreg(dest_ir);
+  for (int tj = i + 1; tj < cmp_idx; tj++)
+  {
+    IRQuadCompact *tq = &ir->compact_instructions[tj];
+    if (tq->op == TCCIR_OP_ASSIGN && !tcc_ir_barrel_shift_at(ir, tq) &&
+        ir_codegen_is_identity_move(ir, tj))
+    {
+      IROperand ts = tcc_ir_op_get_src1(ir, tq);
+      IROperand td = tcc_ir_op_get_dest(ir, tq);
+      if (!ts.is_lval && !td.is_lval &&
+          irop_get_btype(ts) == IROP_BTYPE_INT32 &&
+          irop_get_btype(td) == IROP_BTYPE_INT32 &&
+          irop_get_vreg(ts) == target_vreg)
+        target_vreg = irop_get_vreg(td);
+    }
+    else if (tq->op != TCCIR_OP_NOP && irop_config[tq->op].has_dest &&
+             tcc_ir_op_dest_vreg(ir, tq) == target_vreg)
+    {
+      return 0;
+    }
+  }
+  if (!irop_has_vreg(cmp_s1) ||
+      (irop_get_vreg(cmp_s1) != irop_get_vreg(dest_ir) &&
+       irop_get_vreg(cmp_s1) != target_vreg))
     return 0;
   *cmp_idx_out = cmp_idx;
   return 1;

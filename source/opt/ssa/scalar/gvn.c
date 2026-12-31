@@ -685,10 +685,9 @@ static int gvn_try_pure_call(IRSSAOptCtx *ctx, GVNEntry **table, int i)
                                 t[0], v[0], im[0], sy[0],
                                 t[1], v[1], im[1], sy[1],
                                 (uint8_t)nargs, 0, 0, callee);
-  if (existing && existing->def_idx > i)
-    existing = NULL;
   if (existing && !args_ssa_stable &&
-      !gvn_pure_call_args_unchanged(ctx, existing->def_idx, i, args, nargs))
+      (existing->def_idx > i ||
+       !gvn_pure_call_args_unchanged(ctx, existing->def_idx, i, args, nargs)))
     existing = NULL;
 
   if (existing && existing->result_vr >= 0 && existing->result_vr != dest_vr)
