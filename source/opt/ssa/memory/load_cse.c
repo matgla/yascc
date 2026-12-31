@@ -2726,41 +2726,24 @@ static int lcse_csf_single_def(IRSSAOptCtx *ctx, int32_t vr)
 
 static int lcse_csf_resolve_ptr(IRSSAOptCtx *ctx, int32_t vr, Sym **sym_out, int64_t *off_out)
 {
-  TCCIRState *ir = ctx->ir;
-  int64_t acc = 0;
-  for (int guard = 0; guard < 32; guard++) {
-    int d = lcse_csf_single_def(ctx, vr);
-    if (d < 0)
+  IROperand root;
+  int64_t off;
+  int frame;
+  if (!ssa_opt_addr_root(ctx, vr, &root, &off))
+    return 0;
+  if (irop_is_sym(root)) {
+    IRPoolSymref *sr = irop_get_symref_ex(ctx->ir, root);
+    if (!sr || !sr->sym)
       return 0;
-    IRQuadCompact *dq = &ir->compact_instructions[d];
-    if (dq->op != TCCIR_OP_ADD && dq->op != TCCIR_OP_SUB && dq->op != TCCIR_OP_ASSIGN && dq->op != TCCIR_OP_LEA)
-      return 0;
-    IROperand s1 = tcc_ir_op_get_src1(ir, dq);
-    if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB) {
-      if (!tcc_ir_op_src2_is_imm(ir, dq) || tcc_ir_op_src2_is_sym(ir, dq) || tcc_ir_op_src2_is_lval(ir, dq))
-        return 0;
-      int64_t c = tcc_ir_op_src2_imm(ir, dq);
-      acc += (dq->op == TCCIR_OP_SUB) ? -c : c;
-    }
-    if (irop_is_sym(s1) && !s1.is_lval) {
-      IRPoolSymref *sr = irop_get_symref_ex(ir, s1);
-      if (!sr || !sr->sym)
-        return 0;
-      *sym_out = sr->sym;
-      *off_out = (int64_t)sr->addend + acc;
-      return 1;
-    }
-    if (irop_get_tag(s1) == IROP_TAG_STACKOFF && irop_is_local(s1) && !s1.is_lval && !s1.is_param &&
-        irop_get_vreg(s1) == -1) {
-      *sym_out = NULL;
-      *off_out = (int64_t)irop_get_stack_offset(s1) + acc;
-      return 1;
-    }
-    if (s1.is_lval || irop_is_local(s1) || irop_get_vreg(s1) < 0)
-      return 0;
-    vr = irop_get_vreg(s1);
+    *sym_out = sr->sym;
+    *off_out = (int64_t)sr->addend + off;
+    return 1;
   }
-  return 0;
+  if (!irop_is_local(root) || !ssa_opt_frame_root_offset(root, off, &frame))
+    return 0;
+  *sym_out = NULL;
+  *off_out = frame;
+  return 1;
 }
 
 static int lcse_csf_op_bytes(IROperand op)
