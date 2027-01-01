@@ -1,4 +1,4 @@
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 ARG TARGETPLATFORM
 
@@ -26,7 +26,6 @@ RUN apt-get update && apt-get install -y \
     python3-venv \
     virtualenv \
     qemu-user \
-    qemu-user-static \
     qemu-system-arm \
     gdb-multiarch \
     texinfo \
@@ -38,11 +37,11 @@ RUN apt-get update && apt-get install -y \
 # The qemu test Makefile discovers sysroot/libgcc/crt paths dynamically via
 # `arm-none-eabi-gcc -print-*`, so it adapts to this layout automatically.
 #
-# Pinned by version URL. The x86_64 archive is also checked by sha256. Add the
-# aarch64 sha256 when bumping or verifying that archive.
-ARG ARM_TOOLCHAIN_VERSION=14.3.rel1
-ARG ARM_TOOLCHAIN_SHA256_X86_64=8f6903f8ceb084d9227b9ef991490413014d991874a1e34074443c2a72b14dbd
-ARG ARM_TOOLCHAIN_SHA256_AARCH64=
+# Pinned by version URL and sha256 (Arm publishes it next to each archive, as
+# <archive>.sha256asc). Bump the version and both sums together.
+ARG ARM_TOOLCHAIN_VERSION=15.2.rel1
+ARG ARM_TOOLCHAIN_SHA256_X86_64=597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16
+ARG ARM_TOOLCHAIN_SHA256_AARCH64=d061559d814b205ed30c5b7c577c03317ec447ca51cd5a159d26b12a5bbeb20c
 RUN set -eux; \
     if [ -z "${TARGETPLATFORM:-}" ]; then \
         case "$(uname -m)" in \
