@@ -79,36 +79,22 @@ Raw pointers are acceptable only at existing shared ABI/layout boundaries that c
 
 ## Debug Logging
 
-Unified logging system defined in `log.h`. Each scope is a compile-time switch:
+Each scope in `source/support/log.h` is a compile-time switch. Set it in
+`config-extra.mak`, then rebuild from clean:
 
 ```bash
-make CFLAGS+='-DTCC_LOG_ALL=1'          # enable ALL logging scopes
-make CFLAGS+='-DTCC_LOG_IR_GEN=1'       # IR generation & optimization passes
-make CFLAGS+='-DTCC_LOG_LOOP_OPT=1'     # loop optimization (induction vars)
-make CFLAGS+='-DTCC_LOG_IV_SR=1'        # induction variable / strength reduction
-make CFLAGS+='-DTCC_LOG_LICM=1'         # loop-invariant code motion
-make CFLAGS+='-DTCC_LOG_LS=1'           # linear scan register allocator
-make CFLAGS+='-DTCC_LOG_STACK_ALLOC=1'  # stack frame allocation
-make CFLAGS+='-DTCC_LOG_CODEGEN=1'      # frontend code generation (tccgen.c)
-make CFLAGS+='-DTCC_LOG_INLINE_STRUCT=1' # inline struct return expansion
-make CFLAGS+='-DTCC_LOG_CALLSITE=1'     # call site processing
-make CFLAGS+='-DTCC_LOG_YAFF=1'         # YAFF object format
-make CFLAGS+='-DTCC_LOG_THOP=1'         # thumb opcode encoding trace
-make CFLAGS+='-DTCC_LOG_THUMB=1'        # thumb code generation (general)
-make CFLAGS+='-DTCC_LOG_MACH=1'         # machine-level store/assign
-make CFLAGS+='-DTCC_LOG_BRANCH_OPT=1'   # branch size optimization
-make CFLAGS+='-DTCC_LOG_SCRATCH=1'      # scratch register management
-make CFLAGS+='-DTCC_LOG_RELOC=1'        # ELF relocation processing
-make CFLAGS+='-DTCC_LOG_POOL=1'         # IR memory pool
+echo 'CFLAGS += -DTCC_LOG_LS=1' > config-extra.mak
+make clean && make cross -j$(nproc)
 ```
 
-Use `LOG_<SCOPE>(fmt, ...)` macros in code. Output goes to stderr with `[SCOPE]` prefix.
+Never pass it as `make CFLAGS+=...`: that replaces the Makefile's own flags
+(`-O2`, `-Werror`, ASan, ...). The list of scopes is in
+[`docs/debugging.md`](debugging.md#compile-time-logging).
 
-Other debug flags:
+Use `LOG_<SCOPE>(fmt, ...)` macros in code. Output goes to stderr with
+`[SCOPE]` prefix.
 
-```bash
-make CFLAGS+='-DCONFIG_TCC_DEBUG'   # enables -dump-ir flag
-```
+`-dump-ir` needs `CONFIG_TCC_DEBUG`, which is on by default.
 
 At runtime:
 

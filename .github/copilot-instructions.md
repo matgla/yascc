@@ -73,11 +73,15 @@ IR opcodes defined as `TccIrOp` enum in `tccir.h`. Key groups: arithmetic (`ADD`
 
 ## Debug Flags
 
-```bash
-make cross CFLAGS+='-DCONFIG_TCC_DEBUG'   # enables -dump-ir at runtime
-make cross CFLAGS+='-DTCC_LS_DEBUG'       # register allocator tracing
-make cross CFLAGS+='-DPARSE_DEBUG'        # parser debug output
+Put extra defines in `config-extra.mak`, then `make clean && make cross`:
+
+```make
+CFLAGS += -DTCC_LOG_LS=1       # register allocator tracing
+CFLAGS += -DPARSE_DEBUG        # parser debug output
 ```
+
+Never use `make CFLAGS+=...`: it replaces the Makefile's own flags. Details:
+`docs/debugging.md`. `-dump-ir` works in a default build.
 
 Runtime: `./armv8m-yasc -dump-ir -c test.c` or `./armv8m-yasc -vv -c test.c`.
 

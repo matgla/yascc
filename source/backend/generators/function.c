@@ -144,7 +144,7 @@ static int ir_body_is_register_only(TCCIRState *ir)
   return 1;
 }
 
-/* Count live operations; see docs/inline_control_flow.md for the cycle check. */
+/* Count live operations; tcc_ir_cfg_has_cycle does the cycle check. */
 #define SRET_LOOP_INLINE_OPS 32
 #define SRET_LOOP_INLINE_TOKENS 2048
 
