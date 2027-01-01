@@ -1436,7 +1436,7 @@ ut-clean:
 
 # Container image settings. Build/push uses a multi-arch Podman manifest,
 # matching the workflow in ../yasos.zig.
-CONTAINER_VERSION ?= 0.1.0
+CONTAINER_VERSION ?= 0.2.0
 CONTAINER_REGISTRY ?= ghcr.io
 CONTAINER_REPOSITORY ?= matgla/tinycc-armv8m
 CONTAINER_PLATFORMS ?= linux/amd64,linux/arm64

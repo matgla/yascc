@@ -32,7 +32,7 @@ jobs:
     permissions:
       packages: read
     container:
-      image: ghcr.io/matgla/tinycc-armv8m:0.1.0
+      image: ghcr.io/matgla/tinycc-armv8m:0.2.0
       # --privileged for the mmap randomisation step below (vm.* is not
       # namespaced, so a plain container cannot write it).
       options: --user root --privileged
@@ -50,7 +50,7 @@ jobs:
         run: echo 28 > /proc/sys/vm/mmap_rnd_bits
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -128,7 +128,7 @@ jobs:
 
       - name: Upload failure artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: make-test-failure-artifacts
           path: ci-failure-artifacts.tar.gz
@@ -145,7 +145,7 @@ jobs:
     permissions:
       packages: read
     container:
-      image: ghcr.io/matgla/tinycc-armv8m:0.1.0
+      image: ghcr.io/matgla/tinycc-armv8m:0.2.0
       options: --user root --privileged
       credentials:
         username: ${{ github.actor }}
@@ -157,7 +157,7 @@ jobs:
         run: echo 28 > /proc/sys/vm/mmap_rnd_bits
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -175,7 +175,7 @@ jobs:
 
       - name: Upload the gate's log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: x86_64-gate-log
           path: /tmp/x86_64-gate.log
@@ -196,7 +196,7 @@ jobs:
     permissions:
       packages: read
     container:
-      image: ghcr.io/matgla/tinycc-armv8m:0.1.0
+      image: ghcr.io/matgla/tinycc-armv8m:0.2.0
       options: --user root --privileged
       credentials:
         username: ${{ github.actor }}
@@ -211,7 +211,7 @@ jobs:
         # submodules: recursive provides the newlib libc headers the corpus
         # compiles need (compile-only -- no newlib build / QEMU here). record.py
         # sparse-fetches the GCC c-torture tests itself (ensure_codesize_corpus).
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -239,7 +239,7 @@ jobs:
               --trigger "${{ github.event_name }}" 2>&1 | tee "$RUNNER_TEMP/codesize.log"
 
       - name: Upload scratch codesize db
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: codesize-db
           path: ${{ runner.temp }}/codesize.db
@@ -248,7 +248,7 @@ jobs:
 
       - name: Upload codesize log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: codesize-log
           path: ${{ runner.temp }}/codesize.log
@@ -262,7 +262,7 @@ jobs:
     permissions:
       packages: read
     container:
-      image: ghcr.io/matgla/tinycc-armv8m:0.1.0
+      image: ghcr.io/matgla/tinycc-armv8m:0.2.0
       options: --user root
       credentials:
         username: ${{ github.actor }}
@@ -270,13 +270,9 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
-
-      - name: Install cmake
-        # The Dockerfile has it, the 0.1.0 image does not.
-        run: command -v cmake || { apt-get update && apt-get install -y --no-install-recommends cmake; }
 
       - name: Build cross compiler
         # No --debug / --enable-asan: the other cloud jobs run the tests under
@@ -298,7 +294,7 @@ jobs:
       - name: Upload benchmark firmware
         # Paths in the artifact are relative to tests/benchmarks, the files'
         # common parent directory.
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-firmware
           path: |
@@ -331,7 +327,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # No submodules: nothing is compiled here. Depth 1 is enough:
           # record.py runs `git show -s HEAD`.
@@ -340,13 +336,13 @@ jobs:
       - name: Download benchmark firmware
         # Into the build directories --skip-build looks in. The checkout above
         # cleaned this persistent workspace, so no image of an earlier run is left.
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: benchmark-firmware
           path: tests/benchmarks
 
       - name: Download cloud codesize db
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: codesize-db
           path: ${{ runner.temp }}/codesize
