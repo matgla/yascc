@@ -3100,6 +3100,7 @@ TEST_FILES = [
     ("1124_aligned_local_home.c", 0),
     ("1129_asm_plus_r_bitfield_over_32_bits.c", 0),
     ("1130_bitint_wide_signed_widening.c", 0),
+    ("bug_bitint_wide_vararg.c", 0),
     ("1131_complex_select_cmp_value_used_as_address.c", 0),
     ("1132_const_real_times_complex.c", 0),
     ("1133_const_scalar_fold_drops_type_bits.c", 0),

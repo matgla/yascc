@@ -389,8 +389,8 @@ int irop_type_size_align(IROperand op, int *align_out);
  * ignoring __attribute__((aligned)) on the struct itself). */
 int irop_aapcs_alignment(IROperand op);
 
-/* AAPCS natural alignment from CType (for callee-side parameter layout). */
-int ctype_aapcs_alignment(struct CType *ct);
+/* The same from a CType (the prologue's parameter layout, va_arg). */
+int ctype_aapcs_alignment(const struct CType *ct);
 
 /* Get CType for struct operands (returns NULL for non-struct types) */
 struct CType *irop_get_ctype(IROperand op);

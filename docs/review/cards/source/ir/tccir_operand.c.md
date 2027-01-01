@@ -2069,41 +2069,6 @@
 
 **Open.** Nothing.
 
-## `compute_aapcs_member_alignment`
-
-- hash: f513566f87
-- status: draft
-- report: aapcs-member-alignment-ignores-nested-type-align-and-bitfield.md
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-10
-- kind: fact
-
-**Says.**  Returns the AAPCS parameter-passing alignment of a type: scalar alignment, or for a struct/union the max over its members (recursively, packed -> 1, member `aligned` counted), ignoring `aligned` on the struct itself.
-
-**Needs.**
-1. A member whose type carries `aligned(N)` (typedef or nested struct type) counts N, as gcc's field alignment does.
-2. A bitfield of type `long long` counts the alignment of its declared type (8).
-3. Packed struct/member reduces the alignment to 1; a member `aligned` raises it again.
-4. Arrays of structs/scalars use the element alignment.
-5. Nested structs contribute their own recursive natural alignment.
-6. A spilled/garbage member list does not crash (sym_first, plausible-pointer test).
-7. Same result as compute_aapcs_natural_alignment (va_arg side) so caller and callee agree.
-
-**Checked by.**
-1. NOTHING
-2. NOTHING
-3. tccir_operand.c 1195-1200
-4. tccir_operand.c 1191 (type_size on array)
-5. tccir_operand.c 1177-1180
-6. tccir_operand.c 1165, 1168, 1173, 1176
-7. NOTHING (two copies; they share the same defects, so they agree)
-
-**Tried.**
-1. out/aapcs_typedef_aligned_member.c: o0 (wrong registers, confirmed against gcc objdump). out/aapcs_nested_aligned.c: o0, but its `// expect: 77` is wrong (sizeof 16: gcc passes s in r2, r3, [sp], [sp+4] and b at [sp+8]); out/aapcs_nested_aligned_sp8.c (verifier, callee reads [sp, #8]): o0, wrong at every level.
-2. out/aapcs_bitfield_ll.c: o0.
-4. t/b.c f4 (array of aligned typedef): tcc matches gcc.
-
-**Open.**  Only the argument-register shape was checked with a stack-reading asm callee; packed+aligned combinations, unions, empty/zero-length members, return-value paths, and the callers (callsite.c, params.c, sra.c, struct_arg_split.c) were not examined. I did not read the earlier card.
-
 ## `irop_aapcs_alignment`
 
 - hash: 2331fccd6c

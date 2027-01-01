@@ -1367,7 +1367,6 @@ void type_incompatibility_error(CType *st, CType *dt, const char *fmt);
 void type_to_str(char *buf, int buf_size, CType *type, const char *varstr);
 
 /* --- type/size.c --- */
-int compute_aapcs_natural_alignment(const CType *type);
 CType *pointed_type(CType *type);
 
 /* --- value/load.c --- */
