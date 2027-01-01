@@ -13,7 +13,7 @@ Flash-Next, not Opus). `/review -n N` reviews the next N packs of the batch. Whe
 - reworks, once, a pack it does not accept (incomplete, or a report rejected): each loop's coder gets 2 more rounds
   with the verifier's reasons, a rejected report is written again with the reason (the old one stays as
   `report.rejected.md`), and the pack is verified again. `rework.md` in the loop dir marks it reworked;
-- writes the run's report `docs/review/local/<time>.md`;
+- writes the run's report `docs/review/local/<time>.md` (the old ones are summed up in [history.md](history.md));
 - regenerates the lists and commits the named paths on `deliver/readonly`.
 
 An incomplete pack, a rejected report or a commit that could not be made goes into the run's report and becomes a red
@@ -27,7 +27,7 @@ steps 2 and 3 by hand.
 |---|---|
 | the shared tree | `~/repos/yasos.zig/libs/tinycc` (the tinycc submodule of yasos.zig) |
 | the branch everything is merged to | `deliver/readonly` in that tree. Another session combines it into `mob`. Never commit to `mob`; never push. |
-| cards | `docs/review/cards/<source path>.md`, e.g. `docs/review/cards/source/opt/ssa/scalar/setif_or_taut.c.md` |
+| cards | `docs/review/cards/<source path>.md`, e.g. `docs/review/cards/source/opt/ssa/scalar/setif_or_taut.c.md` (the old ones are only in git) |
 | bug reports | `docs/bugs/<slug>.md`, one line for each in the index `docs/bugs/README.md` |
 | review lists (generated) | `docs/review/functions/*.md`, from `scripts/review_list.py` |
 | cloud sandboxes | `~/.cache/tinycc-review/glm5b` (GLM-5.4), `m4c` (MiniMax-M4); `kimi31` (Kimi K3.1 Pro) is retired (2026-12-07), its packs stay |
