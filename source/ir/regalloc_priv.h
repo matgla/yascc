@@ -40,6 +40,7 @@
 #include "opt.h"
 #include "licm.h"
 #include "opt_loop_utils.h"
+#include "opt_utils.h"
 
 #include "memory/bitspan.h"
 #include "memory/bit_matrix.h"

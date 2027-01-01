@@ -111,6 +111,21 @@ int vrp_swap_cmp_tok(int tok);
 int vrp_cmp_implies(int known_true, int check);
 int fcmp_cmp_implies(int known_true, int check);
 int invert_cond_token(int tok);
+
+/* The condition under which `q`, a SETIF or a SELECT between 1 and 0, produces 1; -1 for anything else. */
+int ir_opt_setif_window_cond(struct TCCIRState *ir, const IRQuadCompact *q);
+
+/* An instruction that may sit between the SETIF and its zero test without
+ * disturbing the quartet: no flags of its own, no control flow, no calls,
+ * no asm.  The backend keeps such a window flag-free on its own — after a
+ * CMP it marks the flags live until the next branch and picks encodings
+ * that leave them alone (codegen_flags_live / flags_safe()) — so a STORE
+ * of an unrelated value or a plain copy between the SETIF and its test
+ * costs the branch nothing.  This is the shape the Zig C backend's struct
+ * copies leave everywhere: `t14 = (*t1)` bounds-check quartets carry the
+ * copy's STOREs between the SETIF and the TEST_ZERO.
+ * Jump targets are the caller's check. */
+int ir_opt_setif_window_op_ok(struct TCCIRState *ir, const IRQuadCompact *q);
 int swap_cond_token(int tok);
 int invert_condition(int cond);
 int ir_negate_condition(int cond);
@@ -192,6 +207,26 @@ void ir_opt_change_call_argc(struct TCCIRState *ir, int call_idx, int argc);
 
 /* Operand slots in the whole function that read `vr`, a store through it included. */
 int ir_opt_vreg_use_count(struct TCCIRState *ir, int32_t vr);
+
+/* Whether some path from instruction `from` reads `vr` before redefining it.  A
+ * redefinition ends the value on its own path only: in a chain of `else if`
+ * arms the next arm still reads it.  Control flow the walk does not follow
+ * counts as a read. */
+int ir_opt_vreg_read_from(struct TCCIRState *ir, int from, int32_t vr);
+
+/* The VARs and PARAMs a LEA or an asm operand names. */
+#define IR_ESCAPED_VARS_MAX 64
+typedef struct IREscapedVars
+{
+  int32_t vr[IR_ESCAPED_VARS_MAX];
+  int n;
+  int overflow; /* more than fit: every variable counts as escaped */
+} IREscapedVars;
+void ir_opt_collect_escaped_vars(struct TCCIRState *ir, IREscapedVars *e);
+
+/* Whether VAR or PARAM `vr` may change other than by a write under its own name, or is not one plain scalar
+ * (volatile, _Complex).  0 for any other vreg. */
+int ir_opt_var_escaped(struct TCCIRState *ir, const IREscapedVars *e, int32_t vr);
 
 int ir_opt_vreg_address_taken_between(struct TCCIRState *ir, int32_t vreg,
                                       int start_idx, int end_idx);

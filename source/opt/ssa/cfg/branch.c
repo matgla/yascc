@@ -2232,46 +2232,6 @@ static OPT_WALK_NOINLINE int ssa_fold_converging_jumpif(IRSSAOptCtx *ctx, int j)
 
 /* ---- SETIF / branch fusion in SSA ---- */
 
-static int ssa_setif_window_cond(TCCIRState *ir, const IRQuadCompact *q)
-{
-  if (q->op == TCCIR_OP_SETIF)
-    return (int)tcc_ir_op_src1_imm(ir, q);
-  if (q->op != TCCIR_OP_SELECT || tcc_ir_barrel_shift_at(ir, q))
-    return -1;
-  IROperand yes = tcc_ir_op_get_src1(ir, q), no = tcc_ir_op_get_src2(ir, q);
-  if (!irop_is_plain_imm(yes) || !irop_is_plain_imm(no))
-    return -1;
-  int64_t y = irop_get_imm64_ex(ir, yes), n = irop_get_imm64_ex(ir, no);
-  int cond = (int)tcc_ir_op_cond_imm(ir, q);
-  if (y == 1 && n == 0)
-    return cond;
-  if (y == 0 && n == 1)
-    return invert_cond_token(cond);
-  return -1;
-}
-
-static int ssa_setif_window_op_ok(TCCIRState *ir, const IRQuadCompact *q)
-{
-  TccIrOp op = q->op;
-  if (op == TCCIR_OP_BLOCK_COPY || op == TCCIR_OP_SWITCH_LOAD)
-    return 0;
-  if (op == TCCIR_OP_ADD || op == TCCIR_OP_SUB) {
-    if (irop_get_btype(tcc_ir_op_get_dest(ir, q)) == IROP_BTYPE_INT64 ||
-        irop_get_btype(tcc_ir_op_get_src1(ir, q)) == IROP_BTYPE_INT64 ||
-        irop_get_btype(tcc_ir_op_get_src2(ir, q)) == IROP_BTYPE_INT64)
-      return 0;
-  }
-  if (ir_op_has(op, IR_HZ_FLAGS_SET) || ir_op_has(op, IR_HZ_FLAGS_READ) ||
-      ir_op_has(op, IR_HZ_BRANCH) || ir_op_has(op, IR_HZ_RETURN) ||
-      ir_op_has(op, IR_HZ_CALL) || ir_op_has(op, IR_HZ_CALL_PARAM) ||
-      ir_op_has(op, IR_HZ_CALL_SEQ) || ir_op_has(op, IR_HZ_ASM) ||
-      ir_op_has(op, IR_HZ_VLA) || ir_op_has(op, IR_HZ_NONLOCAL) ||
-      ir_op_has(op, IR_HZ_CHAIN) || ir_op_has(op, IR_HZ_TRAP) ||
-      ir_op_has(op, IR_HZ_UPDATES_SRC) || ir_op_has(op, IR_HZ_HINT))
-    return 0;
-  return 1;
-}
-
 static int ssa_single_def_single_use_temp(IRSSAOptCtx *ctx, IROperand d, int32_t *out_vr)
 {
   int32_t vr = irop_get_vreg(d);
@@ -2445,7 +2405,7 @@ static int ssa_branch_zero_return(IRSSAOptCtx *ctx)
         si = k;
         break;
       }
-    if (si < 0 || ssa_setif_window_cond(ir, &ir->compact_instructions[si]) < 0 ||
+    if (si < 0 || ir_opt_setif_window_cond(ir, &ir->compact_instructions[si]) < 0 ||
         irop_get_vreg(tcc_ir_op_get_dest(ir, &ir->compact_instructions[si])) != vr)
       continue;
     int cond = (int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[ji]);
@@ -2492,7 +2452,7 @@ static int ssa_setif_window_fuse(IRSSAOptCtx *ctx)
       if (si >= bb->end_idx)
         continue;
       IRQuadCompact *setif_q = &ir->compact_instructions[si];
-      int setif_tok = ssa_setif_window_cond(ir, setif_q);
+      int setif_tok = ir_opt_setif_window_cond(ir, setif_q);
       if (setif_tok < 0)
         continue;
       int32_t vrs[9];
@@ -2533,7 +2493,7 @@ static int ssa_setif_window_fuse(IRSSAOptCtx *ctx)
             continue;
           }
         }
-        if (!ssa_setif_window_op_ok(ir, q)) {
+        if (!ir_opt_setif_window_op_ok(ir, q)) {
           ok = 0;
           break;
         }

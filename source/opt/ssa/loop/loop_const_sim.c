@@ -60,7 +60,6 @@ static int lcs_operand_is_volatile(TCCIRState *ir, IROperand op)
 #define SLCS_MAX_PARAMS      4
 #define SLCS_MAX_CALLS       32
 #define SLCS_MAX_PHIS        128
-#define SLCS_MAX_ESC         64
 #define SLCS_MAX_MEM         16
 
 typedef struct SlcsSlot {
@@ -73,12 +72,6 @@ typedef struct SlcsSlot {
 typedef struct SlcsCallSlot {
   SlcsSlot params[SLCS_MAX_PARAMS];
 } SlcsCallSlot;
-
-typedef struct SlcsEsc {
-  int32_t vr[SLCS_MAX_ESC];
-  int n;
-  int overflow;
-} SlcsEsc;
 
 typedef struct SlcsState {
   SlcsSlot *tmps;
@@ -95,7 +88,7 @@ typedef struct SlcsState {
   uint8_t cmp_known;
   uint8_t cmp_is_fp;
   uint8_t cmp_is_double;
-  const SlcsEsc *esc;
+  const IREscapedVars *esc;
 } SlcsState;
 
 typedef struct SlcsSoftcall {
@@ -356,50 +349,6 @@ static int slcs_op_supported(TccIrOp op)
   }
 }
 
-static void slcs_collect_escaped(TCCIRState *ir, SlcsEsc *e)
-{
-  e->n = 0;
-  e->overflow = 0;
-  for (int i = 0; i < ir->next_instruction_index; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    int32_t vr = -1;
-    if (q->op == TCCIR_OP_LEA || q->op == TCCIR_OP_ASM_INPUT)
-      vr = tcc_ir_op_src1_vreg(ir, q);
-    else if (q->op == TCCIR_OP_ASM_OUTPUT)
-      vr = tcc_ir_op_dest_vreg(ir, q);
-    else
-      continue;
-    if (vr < 0)
-      continue;
-    int ty = TCCIR_DECODE_VREG_TYPE(vr);
-    if (ty != TCCIR_VREG_TYPE_VAR && ty != TCCIR_VREG_TYPE_PARAM)
-      continue;
-    if (e->n >= SLCS_MAX_ESC) {
-      e->overflow = 1;
-      return;
-    }
-    e->vr[e->n++] = vr;
-  }
-}
-
-static int slcs_is_escaped(TCCIRState *ir, const SlcsEsc *e, int32_t vr)
-{
-  if (vr < 0)
-    return 0;
-  int ty = TCCIR_DECODE_VREG_TYPE(vr);
-  if (ty != TCCIR_VREG_TYPE_VAR && ty != TCCIR_VREG_TYPE_PARAM)
-    return 0;
-  if (e->overflow || tcc_ir_vreg_flag_addrtaken_get(ir, vr))
-    return 1;
-  IRLiveInterval *li = tcc_ir_try_get_live_interval(ir, vr);
-  if (li && (li->addrtaken || li->is_volatile || li->is_complex))
-    return 1;
-  for (int i = 0; i < e->n; i++)
-    if (e->vr[i] == vr)
-      return 1;
-  return 0;
-}
-
 static int slcs_is_def_quad(const TCCIRState *ir, const IRQuadCompact *q)
 {
   if (!irop_config[q->op].has_dest || q->op == TCCIR_OP_FUNCCALLVOID ||
@@ -426,7 +375,7 @@ static int slcs_read_vreg(IRSSAOptCtx *ctx, const uint8_t *member, const SlcsSta
       return 0;
     }
   } else if (ty == TCCIR_VREG_TYPE_VAR) {
-    if (slcs_is_escaped(ctx->ir, st->esc, vr) || pos < 0 || pos >= st->n_vars || !st->vars[pos].known)
+    if (ir_opt_var_escaped(ctx->ir, st->esc, vr) || pos < 0 || pos >= st->n_vars || !st->vars[pos].known)
       return 0;
     raw = st->vars[pos].value;
   } else {
@@ -644,7 +593,7 @@ static void slcs_seed_entry_vars(IRSSAOptCtx *ctx, int entry_pred, int is_nested
       continue;
     seen[pos] = 1;
     if ((q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_LOAD) &&
-        irop_dest_defines_vreg(d) && !slcs_is_escaped(ir, st->esc, dv) &&
+        irop_dest_defines_vreg(d) && !ir_opt_var_escaped(ir, st->esc, dv) &&
         !tcc_ir_operand_names_volatile_var(ir, d)) {
       int64_t sv = 0;
       IROperand s1 = tcc_ir_op_get_src1(ir, q);
@@ -694,7 +643,7 @@ static void slcs_seed_entry_vars(IRSSAOptCtx *ctx, int entry_pred, int is_nested
     IROperand d = tcc_ir_op_get_dest(ir, dq);
     int32_t dv = irop_get_vreg(d);
     if ((dq->op == TCCIR_OP_ASSIGN || dq->op == TCCIR_OP_STORE || dq->op == TCCIR_OP_LOAD) &&
-        irop_dest_defines_vreg(d) && !slcs_is_escaped(ir, st->esc, dv) &&
+        irop_dest_defines_vreg(d) && !ir_opt_var_escaped(ir, st->esc, dv) &&
         !tcc_ir_operand_names_volatile_var(ir, d)) {
       int64_t sv = 0;
       IROperand s1 = tcc_ir_op_get_src1(ir, dq);
@@ -799,7 +748,7 @@ static void slcs_seed_entry_mem(IRSSAOptCtx *ctx, int entry_pred, int is_nested,
 }
 
 static int slcs_try_loop(IRSSAOptCtx *ctx, const SsaLoopInfo *lc,
-                         const uint8_t *member, const SlcsEsc *esc)
+                         const uint8_t *member, const IREscapedVars *esc)
 {
   TCCIRState *ir = ctx->ir;
   IRCFG *cfg = ctx->cfg;
@@ -872,7 +821,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SsaLoopInfo *lc,
             if (dpos > max_tmp)
               max_tmp = dpos;
           } else if (dty == TCCIR_VREG_TYPE_VAR) {
-            if (slcs_is_escaped(ir, esc, dvr))
+            if (ir_opt_var_escaped(ir, esc, dvr))
               return 0;
             if (dpos > max_var)
               max_var = dpos;
@@ -908,7 +857,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SsaLoopInfo *lc,
               if (spos > max_tmp)
                 max_tmp = spos;
             } else if (sty == TCCIR_VREG_TYPE_VAR) {
-              if (slcs_is_escaped(ir, esc, svr))
+              if (ir_opt_var_escaped(ir, esc, svr))
                 return 0;
               if (spos > max_var)
                 max_var = spos;
@@ -1515,8 +1464,8 @@ static int slcs_pass_once(IRSSAOptCtx *ctx)
     }
   }
 
-  SlcsEsc esc;
-  slcs_collect_escaped(ir, &esc);
+  IREscapedVars esc;
+  ir_opt_collect_escaped_vars(ir, &esc);
 
   int changed = 0;
   /* Outermost candidates first; fall back to nested candidates if an outer loop
@@ -1576,5 +1525,4 @@ int ssa_opt_loop_const_sim_ssa(IRSSAOptCtx *ctx)
 #undef SLCS_MAX_PARAMS
 #undef SLCS_MAX_CALLS
 #undef SLCS_MAX_PHIS
-#undef SLCS_MAX_ESC
 #undef SLCS_MAX_MEM

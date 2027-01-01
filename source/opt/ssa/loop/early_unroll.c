@@ -42,7 +42,6 @@
 #define EU_MX_MAX_TRIP    16
 #define EU_MX_MAX_TOTAL  192
 #define EU_MX_MAX_VARS    64
-#define EU_MX_MAX_ESC     32
 #define EU_MX_MAX_FWD      8
 #define EU_MX_MAX_FWD_RD   4
 
@@ -1448,63 +1447,13 @@ static int eu_try_counted_loop(IRSSAOptCtx *ctx, const SsaLoopInfo *li, const ui
  * 3. Mid-exit constant-control loop unrolling in SSA (ssa:loop_unroll_midexit)
  * ============================================================================ */
 
-typedef struct EuMxEsc {
-  int32_t vr[EU_MX_MAX_ESC];
-  int n;
-  int overflow;
-} EuMxEsc;
-
 typedef struct EuMxState {
   int32_t vr[EU_MX_MAX_VARS];
   int32_t val[EU_MX_MAX_VARS];
   uint8_t known[EU_MX_MAX_VARS];
   int n;
-  const EuMxEsc *esc;
+  const IREscapedVars *esc;
 } EuMxState;
-
-static void mx_collect_escaped_ssa(TCCIRState *ir, EuMxEsc *e)
-{
-  e->n = 0;
-  e->overflow = 0;
-  for (int i = 0; i < ir->next_instruction_index; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    int32_t vr = -1;
-    if (q->op == TCCIR_OP_LEA || q->op == TCCIR_OP_ASM_INPUT)
-      vr = tcc_ir_op_src1_vreg(ir, q);
-    else if (q->op == TCCIR_OP_ASM_OUTPUT)
-      vr = tcc_ir_op_dest_vreg(ir, q);
-    else
-      continue;
-    if (vr < 0)
-      continue;
-    int ty = TCCIR_DECODE_VREG_TYPE(vr);
-    if (ty != TCCIR_VREG_TYPE_VAR && ty != TCCIR_VREG_TYPE_PARAM)
-      continue;
-    if (e->n >= EU_MX_MAX_ESC) {
-      e->overflow = 1;
-      return;
-    }
-    e->vr[e->n++] = vr;
-  }
-}
-
-static int mx_escaped_ssa(TCCIRState *ir, const EuMxEsc *e, int32_t vr)
-{
-  if (vr < 0)
-    return 0;
-  int ty = TCCIR_DECODE_VREG_TYPE(vr);
-  if (ty != TCCIR_VREG_TYPE_VAR && ty != TCCIR_VREG_TYPE_PARAM)
-    return 0;
-  if (e->overflow || tcc_ir_vreg_flag_addrtaken_get(ir, vr))
-    return 1;
-  IRLiveInterval *li = tcc_ir_try_get_live_interval(ir, vr);
-  if (li && (li->addrtaken || li->is_volatile))
-    return 1;
-  for (int i = 0; i < e->n; i++)
-    if (e->vr[i] == vr)
-      return 1;
-  return 0;
-}
 
 static int mx_find_ssa(const EuMxState *s, int32_t vr)
 {
@@ -1541,7 +1490,7 @@ static int mx_read_ssa(IRSSAOptCtx *ctx, const uint8_t *member, const EuMxState 
     int32_t vr = irop_get_vreg(o);
     if (vr < 0 || irop_is_llocal(o) || !irop_is_vreg_value(o))
       return 0;
-    if (mx_escaped_ssa(ir, s->esc, vr) || tcc_ir_operand_names_volatile_var(ir, o) ||
+    if (ir_opt_var_escaped(ir, s->esc, vr) || tcc_ir_operand_names_volatile_var(ir, o) ||
         (o.is_lval && tcc_ir_access_is_volatile(ir, o)))
       return 0;
     int i = mx_find_ssa(s, vr);
@@ -1587,7 +1536,7 @@ static int mx_cond_eval(int cond, int32_t a, int32_t b, int *res)
 
 /* Seed non-escaped unpromoted VAR constants from the single entry block `ph`. */
 static void mx_seed_entry_vars_range(TCCIRState *ir, int start_idx, int end_idx,
-                                     const EuMxEsc *esc, EuMxState *st)
+                                     const IREscapedVars *esc, EuMxState *st)
 {
   for (int i = end_idx - 1; i >= start_idx && st->n < EU_MX_MAX_VARS; i--) {
     IRQuadCompact *q = &ir->compact_instructions[i];
@@ -1603,7 +1552,7 @@ static void mx_seed_entry_vars_range(TCCIRState *ir, int start_idx, int end_idx,
     int known = 0;
     int32_t val = 0;
     if (q->op == TCCIR_OP_ASSIGN && irop_get_btype(d) == IROP_BTYPE_INT32 &&
-        !irop_is_llocal(d) && !mx_escaped_ssa(ir, esc, dv) &&
+        !irop_is_llocal(d) && !ir_opt_var_escaped(ir, esc, dv) &&
         !tcc_ir_operand_names_volatile_var(ir, d)) {
       IROperand s1 = tcc_ir_op_get_src1(ir, q);
       if (irop_is_immediate(s1) && !s1.is_lval && irop_get_btype(s1) == IROP_BTYPE_INT32) {
@@ -1616,7 +1565,7 @@ static void mx_seed_entry_vars_range(TCCIRState *ir, int start_idx, int end_idx,
 }
 
 static void mx_seed_entry_vars(IRSSAOptCtx *ctx, int seed_pred, int phi_entry_pred,
-                               const EuMxEsc *esc, EuMxState *st)
+                               const IREscapedVars *esc, EuMxState *st)
 {
   int bs = 0, be = 0;
   if (phi_entry_pred != seed_pred && phi_entry_pred >= ctx->cfg->num_blocks &&
@@ -1683,7 +1632,7 @@ static IROperand mx_map_op(IROperand op, const int32_t *cur_map, int map_n)
 
 /* Forward narrow inlined-helper parameter binding `V <- x [STORE]` (unpromoted
  * INT8/INT16 VAR) within its basic block before mid-exit unrolling. */
-static int mx_forward_narrow_var_stores_ssa(IRSSAOptCtx *ctx, const uint8_t *member, const EuMxEsc *esc)
+static int mx_forward_narrow_var_stores_ssa(IRSSAOptCtx *ctx, const uint8_t *member, const IREscapedVars *esc)
 {
   TCCIRState *ir = ctx->ir;
   IRCFG *cfg = ctx->cfg;
@@ -1704,18 +1653,18 @@ static int mx_forward_narrow_var_stores_ssa(IRSSAOptCtx *ctx, const uint8_t *mem
       int bt = irop_get_btype(d);
       if (TCCIR_DECODE_VREG_TYPE(dv) != TCCIR_VREG_TYPE_VAR || irop_is_llocal(d) ||
           (bt != IROP_BTYPE_INT8 && bt != IROP_BTYPE_INT16) ||
-          mx_escaped_ssa(ir, esc, dv) || tcc_ir_operand_names_volatile_var(ir, d) ||
+          ir_opt_var_escaped(ir, esc, dv) || tcc_ir_operand_names_volatile_var(ir, d) ||
           nfwd >= EU_MX_MAX_FWD)
         return -1;
 
       int x_imm = irop_get_tag(x) == IROP_TAG_IMM32 && !x.is_lval;
       int x_mem = irop_get_tag(x) == IROP_TAG_VREG && x.is_lval && !irop_is_llocal(x) &&
                   xv >= 0 && irop_get_btype(x) == bt;
-      if (x_mem && (mx_escaped_ssa(ir, esc, xv) || tcc_ir_access_is_volatile(ir, x)))
+      if (x_mem && (ir_opt_var_escaped(ir, esc, xv) || tcc_ir_access_is_volatile(ir, x)))
         return -1;
       int xbt = irop_get_btype(x);
       if (!x_imm && !x_mem &&
-          (!irop_is_vreg_value(x) || irop_is_llocal(x) || mx_escaped_ssa(ir, esc, xv) ||
+          (!irop_is_vreg_value(x) || irop_is_llocal(x) || ir_opt_var_escaped(ir, esc, xv) ||
            tcc_ir_operand_names_volatile_var(ir, x) ||
            (xbt != IROP_BTYPE_INT32 && xbt != IROP_BTYPE_INT16 && xbt != IROP_BTYPE_INT8)))
         return -1;
@@ -1813,7 +1762,7 @@ static int mx_forward_narrow_var_stores_ssa(IRSSAOptCtx *ctx, const uint8_t *mem
 /* Simulate (emit == 0) or emit into `u_blk` (emit == 1) a mid-exit natural loop
  * whose branches are 100% decided by entry constants. */
 static int mx_run_trace_ssa(IRSSAOptCtx *ctx, int h, int seed_pred, int phi_entry_pred,
-                            const uint8_t *member, const EuMxEsc *esc,
+                            const uint8_t *member, const IREscapedVars *esc,
                             int emit, int32_t *cur_map, int map_n,
                             int *out_trips, int *out_exec_insns,
                             int *out_exit_from, int *out_exit_blk)
@@ -2121,8 +2070,8 @@ static int eu_try_midexit_loop(IRSSAOptCtx *ctx, const SsaLoopInfo *li, const ui
     }
   }
 
-  EuMxEsc esc;
-  mx_collect_escaped_ssa(ir, &esc);
+  IREscapedVars esc;
+  ir_opt_collect_escaped_vars(ir, &esc);
 
   int trips = 0, exec_insns = 0, exit_from = -1, exit_blk = -1;
   if (!mx_run_trace_ssa(ctx, h, li->single_outside, li->single_outside, member, &esc, 0, NULL, 0,

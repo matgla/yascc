@@ -889,46 +889,6 @@ static int setif_paired_fuse(TCCIRState *ir)
   return changes;
 }
 
-/* An instruction that may sit between the SETIF and its zero test without
- * disturbing the quartet: no flags of its own, no control flow, no calls,
- * no asm.  The backend keeps such a window flag-free on its own — after a
- * CMP it marks the flags live until the next branch and picks encodings
- * that leave them alone (codegen_flags_live / flags_safe()) — so a STORE
- * of an unrelated value or a plain copy between the SETIF and its test
- * costs the branch nothing.  This is the shape the Zig C backend's struct
- * copies leave everywhere: `t14 = (*t1)` bounds-check quartets carry the
- * copy's STOREs between the SETIF and the TEST_ZERO. */
-static int setif_window_op_ok(TCCIRState *ir, const IRQuadCompact *q)
-{
-  if (q->is_jump_target)
-    return 0;
-  TccIrOp op = q->op;
-  /* BLOCK_COPY lowers to a helper call that clobbers the flags; SWITCH_LOAD
-   * only ever feeds a SWITCH_TABLE dispatch. */
-  if (op == TCCIR_OP_BLOCK_COPY || op == TCCIR_OP_SWITCH_LOAD)
-    return 0;
-  /* A 64-bit ADD/SUB cannot be emitted without the flags: thumb_emit_data_processing_mop64
-   * lowers it to ADDS/ADC or SUBS/SBC so the carry reaches the high word.  The
-   * opcode carries no IR_HZ_FLAGS_SET (a 32-bit ADD is flag-safe through
-   * flags_safe()), so the hazard bits do not see it and the window gate must. */
-  if (op == TCCIR_OP_ADD || op == TCCIR_OP_SUB)
-  {
-    if (irop_get_btype(tcc_ir_op_get_dest(ir, q)) == IROP_BTYPE_INT64 ||
-        irop_get_btype(tcc_ir_op_get_src1(ir, q)) == IROP_BTYPE_INT64 ||
-        irop_get_btype(tcc_ir_op_get_src2(ir, q)) == IROP_BTYPE_INT64)
-      return 0;
-  }
-  if (ir_op_has(op, IR_HZ_FLAGS_SET) || ir_op_has(op, IR_HZ_FLAGS_READ) ||
-      ir_op_has(op, IR_HZ_BRANCH) || ir_op_has(op, IR_HZ_RETURN) ||
-      ir_op_has(op, IR_HZ_CALL) || ir_op_has(op, IR_HZ_CALL_PARAM) ||
-      ir_op_has(op, IR_HZ_CALL_SEQ) || ir_op_has(op, IR_HZ_ASM) ||
-      ir_op_has(op, IR_HZ_VLA) || ir_op_has(op, IR_HZ_NONLOCAL) ||
-      ir_op_has(op, IR_HZ_CHAIN) || ir_op_has(op, IR_HZ_TRAP) ||
-      ir_op_has(op, IR_HZ_UPDATES_SRC) || ir_op_has(op, IR_HZ_HINT))
-    return 0;
-  return 1;
-}
-
 /* `CMP; SETIF; <window + single-use bool copies>; TEST_ZERO; JUMPIF` ->
  * `CMP; <window>; JUMPIF` — setif_paired_fuse with the adjacency relaxed.
  * Two residues of the Zig C backend's output need that: phi resolution
@@ -1000,24 +960,6 @@ static void setif_window_count_free(SetifWindowCounts *c)
   tcc_free(c->bad_defs);
 }
 
-static int setif_window_condition(TCCIRState *ir, const IRQuadCompact *q)
-{
-  if (q->op == TCCIR_OP_SETIF)
-    return (int)tcc_ir_op_src1_imm(ir, q);
-  if (q->op != TCCIR_OP_SELECT)
-    return -1;
-  IROperand yes = tcc_ir_op_get_src1(ir, q), no = tcc_ir_op_get_src2(ir, q);
-  if (!irop_is_plain_imm(yes) || !irop_is_plain_imm(no))
-    return -1;
-  int64_t y = irop_get_imm64_ex(ir, yes), n = irop_get_imm64_ex(ir, no);
-  int cond = (int)tcc_ir_op_cond_imm(ir, q);
-  if (y == 1 && n == 0)
-    return cond;
-  if (y == 0 && n == 1)
-    return invert_cond_token(cond);
-  return -1;
-}
-
 static int setif_window_fuse(TCCIRState *ir)
 {
   const int n = ir->next_instruction_index;
@@ -1039,7 +981,7 @@ static int setif_window_fuse(TCCIRState *ir)
     if (si >= n)
       continue;
     IRQuadCompact *setif_q = &ir->compact_instructions[si];
-    int setif_tok = setif_window_condition(ir, setif_q);
+    int setif_tok = ir_opt_setif_window_cond(ir, setif_q);
     if (setif_tok < 0)
       continue;
     IROperand sd = tcc_ir_op_get_dest(ir, setif_q);
@@ -1100,7 +1042,7 @@ static int setif_window_fuse(TCCIRState *ir)
           if (d == vrs[v])
             ok = 0;
       }
-      if (!ok || !setif_window_op_ok(ir, q))
+      if (!ok || q->is_jump_target || !ir_opt_setif_window_op_ok(ir, q))
         break;
     }
     if (!ok || ti < 0)
@@ -1201,7 +1143,7 @@ static int ir_branch_zero_return(TCCIRState *ir)
     if (!irop_is_vreg_value(value) || (bt != IROP_BTYPE_INT32 && bt != IROP_BTYPE_INT8 && bt != IROP_BTYPE_INT16))
       continue;
     int si = paired_prev(ir, i);
-    if (si < 0 || setif_window_condition(ir, &ir->compact_instructions[si]) < 0 ||
+    if (si < 0 || ir_opt_setif_window_cond(ir, &ir->compact_instructions[si]) < 0 ||
         irop_get_vreg(tcc_ir_op_get_dest(ir, &ir->compact_instructions[si])) != irop_get_vreg(value))
       continue;
     IRLiveInterval *li = tcc_ir_try_get_live_interval(ir, irop_get_vreg(value));
