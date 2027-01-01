@@ -44,7 +44,7 @@
 #include "opt/ssa/gvn.h"
 #include <limits.h>
 
-#define SSA_ROTATE_MAX_ROUNDS      64
+#define SSA_ROTATE_MAX_ROTATIONS   64
 #define SSA_ROTATE_MAX_HEADER_INS  16
 #define SSA_ROTATE_MAX_PREFIX_COST  8
 #define SSA_ROTATE_MAX_HCHAIN      16
@@ -1362,7 +1362,7 @@ int ssa_opt_rotate(IRSSAOptCtx *ctx)
   int orig_nb = ctx->cfg->num_blocks;
   uint8_t *done_hdr = tcc_mallocz(orig_nb);
 
-  for (int round = 0; round < SSA_ROTATE_MAX_ROUNDS; round++) {
+  while (total_rot < SSA_ROTATE_MAX_ROTATIONS) {
     IRCFG *cfg = ctx->cfg;
     const int nb = cfg->num_blocks;
     if (!cfg->dom_tin)
@@ -1409,13 +1409,21 @@ int ssa_opt_rotate(IRSSAOptCtx *ctx)
         }
         tcc_qsort(cands, ncands, sizeof(RotCand), rot_cand_cmp);
       }
-      for (int i = 0; i < ncands; i++) {
+      /* A rotation adds its blocks after the others, which keep their
+       * numbers: go on with the same list.  The next round retries what was
+       * declined before it. */
+      for (int i = 0; i < ncands && total_rot < SSA_ROTATE_MAX_ROTATIONS; i++) {
+        if (done_hdr[cands[i].header])
+          continue;
+        const int old_nb = ctx->cfg->num_blocks, old_end = ctx->cfg->num_instrs;
         rot_collect_loop(ctx->cfg, cands[i].header, cands[i].latch, in_loop);
         if (rot_try_one(ctx, cands[i].header, cands[i].latch, in_loop)) {
           done_hdr[cands[i].header] = 1;
           rotated = 1;
           total_rot++;
-          break; /* CFG changed: re-collect next round */
+          if (ctx->cfg->instr_to_block[old_end - 1] != old_nb - 1)
+            break; /* an old block was split: renumbered */
+          in_loop = tcc_realloc(in_loop, ctx->cfg->num_blocks);
         }
       }
     }
