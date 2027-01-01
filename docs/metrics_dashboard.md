@@ -21,7 +21,7 @@ metrics/
     provisioning/datasources/sqlite.yml
     provisioning/dashboards/dashboards.yml
     dashboards/optimizer_regressions.json
-.github/workflows/ci.yml   -- build, build-and-test, build-and-measure, rp2350-perf
+.github/workflows/ci.yml   -- build-and-test, codesize, firmware, metrics
 ```
 
 `record.py` reuses existing tooling rather than reimplementing it:
@@ -50,41 +50,31 @@ touches it.
 
 ### Runner
 
-Only the `rp2350-perf` job needs the Pi — it reuses the org-scoped
+Only the `metrics` job needs the Pi — it reuses the org-scoped
 self-hosted runner already registered for other projects, no new runner to
 register. Two things to check:
 
 1. The tinycc repo has access to that runner's runner group (org Settings ->
    Actions -> Runner groups).
 2. The runner carries the `rpi5`/`pimoroni_pico_plus2` labels
-   (`.github/workflows/ci.yml`'s `rp2350-perf` job targets
+   (`.github/workflows/ci.yml`'s `metrics` job targets
    `runs-on: [self-hosted, rpi5, pimoroni_pico_plus2]`). Add them via the
    runner's `config.sh --labels rpi5,pimoroni_pico_plus2` (or editing labels
    via the GitHub UI) and restarting the runner service.
 
-`ci.yml` builds the cross compiler exactly once, in a dedicated `build` job
-on a regular GitHub-hosted runner (`runs-on: ubuntu-latest`, same container
-image `build-and-test` uses) — compiling on the Pi is much slower than a
-cloud runner. `build` uploads `armv8m-yasc`/`armv8m-libtcc1.a` as a GitHub
-Actions artifact; `build-and-measure` (`needs: build`) downloads it to
-measure code size/compile time (no board needed) and uploads a scratch
-metrics db of its own; `rp2350-perf` (`needs: build-and-measure`) downloads
-both artifacts, so it never rebuilds tcc and never re-measures code size —
-it only does what actually needs the board (running benchmarks over SSH),
-then imports the earlier job's summary numbers into the persistent Grafana db
-via `record.py --import-codesize-from` and copies per-function rows into the
-separate detail db via `--detail-db` (see "What CI does" below).
-`build-and-test` (the actual test suite) does **not** consume the `build`
-artifact — `make test` depends on `cross`, which reaches through object
-files and checksum/fp-libs/PCH stamp files, not just the final binary, so a
-pre-built `armv8m-yasc` wouldn't save it a recompile; it stays fully
-self-contained and runs in parallel with `build`.
+The Pi compiles nothing. Two jobs on regular GitHub-hosted runners do that, in
+parallel, each with its own build of the cross compiler: `codesize` measures
+code size and compile time into a scratch metrics db, and `firmware` builds the
+RP2350 images (the benchmark with tcc and gcc at `-O0`/`-O1`/`-O2`, and the three
+floating-point conformance configurations). `metrics` (`needs: [codesize,
+firmware]`) downloads both artifacts and only flashes and measures, so the board
+lock is held for the runs alone. To build and run by hand in the same two steps,
+use `--build-only` and then `--skip-build` with `run_benchmark.py` or
+`run_fp_conformance.py`.
 
-A self-hosted runner executes one job at a time, so `rp2350-perf` still
-queues behind (or blocks) other repos' jobs on the same box while it runs,
-and vice versa — that's why its `concurrency: group: metrics-rpi5` is scoped
-to just that job; the cloud `build`/`build-and-measure` jobs don't need to
-queue behind Pi-bound work.
+A self-hosted runner executes one job at a time, so `metrics` still queues
+behind (or blocks) other repos' jobs on the same box while it runs, and vice
+versa; its `concurrency: group: metrics-rpi5` is scoped to just that job.
 
 Runner dependencies (installed once on the Pi, not per-run):
 - Python 3 + `pip install paramiko` — required, for the RP2350 perf step.
@@ -94,12 +84,12 @@ Runner dependencies (installed once on the Pi, not per-run):
 - `arm-none-eabi-gcc`/`objdump`/`nm` and `qemu-system-arm` (mps2-an505) +
   the built newlib under `tests/ir_tests/qemu/mps2-an505` — **only** needed
   if you run a manual full sweep (below) directly on the Pi; the automatic
-  CI path no longer measures code size there, so these aren't required for
-  `rp2350-perf` itself.
+  CI path no longer measures code size there. `metrics` itself needs only
+  `arm-none-eabi-size`, for the image sizes it records with the cycles.
 
 ### Security note
 
-`ci.yml`'s `rp2350-perf` job triggers on `pull_request`. Combined with a
+`ci.yml`'s `metrics` job triggers on `pull_request`. Combined with a
 self-hosted runner, that means PR code executes with access to this machine
 and the attached hardware. Only safe as long as untrusted forks can't open
 PRs against this repo. If that ever changes, either drop the `pull_request`
@@ -108,35 +98,31 @@ trigger or require maintainer approval for external-contributor workflow runs
 
 ## What CI does
 
-On every push and PR to `mob`, `ci.yml` runs four jobs (no schedule/cron, no
-fuzz sweep in any of them):
+On every push and PR to `mob`, `ci.yml` runs these jobs, among others (no
+schedule/cron, no fuzz sweep in any of them):
 
-1. `build` (cloud runner) builds `armv8m-yasc`/`armv8m-libtcc1.a` once and
-   uploads them as an artifact.
-2. `build-and-test` (cloud runner, runs in parallel with `build` -- does
-   its own independent build, see the "Runner" section above for why it
-   can't reuse `build`'s artifact) runs the full test suite.
-3. `build-and-measure` (cloud runner, `needs: build`) downloads the tcc
-   build, then runs `metrics/record.py --no-correctness` against a
-   throwaway scratch db to measure code size (via `regression_disasm.py`)
-   and compile time (the code-size corpus's wall time). It uploads the
-   scratch db as an artifact.
-4. `rp2350-perf` (self-hosted Pi, `needs: build-and-measure`) downloads the
-   tcc build and the scratch db, imports the scratch db's code-size rollup and
-   compile-time rows into the persistent `/var/lib/tcc-metrics/metrics.db` via
-   `record.py --import-codesize-from <scratch db>`, copies the scratch db's
-   per-function rows into `/var/lib/tcc-metrics/codesize-detail.db` via
-   `--detail-db`, and measures RP2350 perf if the board answers.
+1. `build-and-test` (cloud runner) runs the full test suite.
+2. `codesize` (cloud runner) runs `metrics/record.py --no-correctness` against a
+   throwaway scratch db to measure code size (via `regression_disasm.py`) and
+   compile time (the code-size corpus's wall time), and uploads the db.
+3. `firmware` (cloud runner) builds the RP2350 images and uploads them.
+4. `metrics` (self-hosted Pi, `needs: [codesize, firmware]`) imports the scratch
+   db's code-size rollup and compile-time rows into the persistent
+   `/var/lib/tcc-metrics/metrics.db` via `record.py --import-codesize-from
+   <scratch db>`, copies its per-function rows into
+   `/var/lib/tcc-metrics/codesize-detail.db` via `--detail-db`, then runs the
+   downloaded images on the board: the benchmark (`--perf-skip-build`) and the
+   floating-point conformance suite.
 
-`build-and-measure` and `rp2350-perf` record under the same synthetic host
+`codesize` and `metrics` record under the same synthetic host
 key (`METRICS_HOST: armv8m-metrics`, set at the workflow level) so they land
 on **one** run row per commit instead of two — the db keys `runs` by
 `(commit_sha, host)`, and both `gate.py` and the Grafana dashboard assume
 one host owns every metric for a commit. `--import-codesize-from` is what
 makes that work: it copies `codesize_rollup`/`compile_time` rows for the
 matching commit from another metrics db instead of recomputing them, so the
-`rp2350-perf` job's `upsert_run` (which always clears a run's child tables
-before re-populating them) doesn't need to redo `build-and-measure`'s
+`metrics` job's `upsert_run` (which always clears a run's child tables
+before re-populating them) doesn't need to redo `codesize`'s
 measurement to fill them back in. Per-function `codesize_func` rows are not
 imported into Grafana's DB; `--detail-db` syncs them to the standalone detail
 DB instead.

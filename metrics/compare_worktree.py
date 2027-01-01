@@ -157,6 +157,7 @@ def measure_worktree(scratch_db: str, args) -> tuple[sqlite3.Connection, int, st
         jobs=args.jobs, codesize_detail=True, import_codesize_from=None,
         detail_db=None, detail_keep=None, perf_host=args.perf_host,
         perf_identity=args.perf_identity, perf_strict=False,
+        perf_skip_build=False,
         cycles_suite=args.cycles_suite, cycles_shift=args.cycles_shift_eff,
         scratch=args.scratch or tempfile.gettempdir())
 
@@ -231,7 +232,7 @@ def measure_commit_baseline(conn, ref, args) -> tuple[int, str, str, bool]:
         db=None, seed_lo=args.seed_lo, seed_hi=args.seed_hi, mode=args.mode,
         jobs=args.jobs, codesize_detail=True, import_codesize_from=None,
         detail_db=None, detail_keep=None, perf_host=None, perf_identity=None,
-        perf_strict=False, cycles_suite=args.cycles_suite,
+        perf_strict=False, perf_skip_build=False, cycles_suite=args.cycles_suite,
         cycles_shift=args.cycles_shift_eff,
         scratch=args.scratch or tempfile.gettempdir())
     try:
