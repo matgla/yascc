@@ -48,11 +48,20 @@ TCC_ROOT = (HERE / "../..").resolve()
 SDK_PATH = HERE / "libs" / "pico-sdk"
 
 
-def build_image(compiler: str, opt_level: str, fp_lib: str, mfpu: str, clean: bool) -> Path:
-    """Configure and build the fp_conformance image; return the .elf path."""
+def build_image(compiler: str, opt_level: str, fp_lib: str, mfpu: str, clean: bool,
+                skip_build: bool = False) -> Path:
+    """Configure and build the fp_conformance image; return the .elf path.
+    With SKIP_BUILD, only return the path of the image built earlier."""
     suffix = "tcc" if compiler == "TCC" else "gcc"
     tag = f"{suffix}_O{opt_level}_{fp_lib}" + (f"_{mfpu}" if mfpu else "")
     build_dir = HERE / f"build_fp_{tag}"
+    target = f"fp_conformance_{suffix}"
+    elf = build_dir / f"{target}.elf"
+
+    if skip_build:
+        if not elf.exists():
+            raise SystemExit(f"--skip-build: no image at {elf} -- build it first (--build-only)")
+        return elf
 
     if clean and build_dir.exists():
         shutil.rmtree(build_dir)
@@ -81,7 +90,6 @@ def build_image(compiler: str, opt_level: str, fp_lib: str, mfpu: str, clean: bo
         raise SystemExit(f"cmake configure failed for {tag}")
 
     print(f"[build] compiling {tag} ...")
-    target = f"fp_conformance_{suffix}"
     r = subprocess.run(["cmake", "--build", str(build_dir), "--target", target, "-j", "8"],
                        env=env, capture_output=True, text=True)
     if r.returncode != 0:
@@ -89,7 +97,6 @@ def build_image(compiler: str, opt_level: str, fp_lib: str, mfpu: str, clean: bo
         print(r.stderr, file=sys.stderr)
         raise SystemExit(f"build failed for {tag}")
 
-    elf = build_dir / f"{target}.elf"
     if not elf.exists():
         raise SystemExit(f"expected image not produced: {elf}")
 
@@ -196,7 +203,9 @@ def run_matrix(args) -> int:
     for mode, (fp_lib, mfpu, ftz) in MATRIX_MODES.items():
         for opt in MATRIX_OPT_LEVELS:
             print(f"\n=== {mode} -O{opt} ===")
-            elf = build_image(args.compiler, opt, fp_lib, mfpu, args.clean)
+            elf = build_image(args.compiler, opt, fp_lib, mfpu, args.clean, args.skip_build)
+            if args.build_only:
+                continue
             ok, output, errors = upload_and_run(elf, args.host, args.port,
                                                 identity=args.identity, password=args.password)
             if not ok:
@@ -205,6 +214,8 @@ def run_matrix(args) -> int:
                 continue
             failures = report(output, allow_ftz=ftz)
             results[(mode, opt)] = "PASS" if failures == 0 else ("NOVERDICT" if failures < 0 else f"FAIL({failures})")
+    if args.build_only:
+        return 0
     print("\nFP conformance matrix:")
     print(f"  {'mode':<20}" + "".join(f"-O{o:<10}" for o in MATRIX_OPT_LEVELS))
     for mode in MATRIX_MODES:
@@ -234,7 +245,10 @@ def main() -> int:
                    help="run softfp / hardfp+softdouble / hardfp+dcp at -O0/-O1/-O2 "
                         "(ignores --opt-level, --fp-lib, --mfpu, --allow-ftz)")
     p.add_argument("--clean", action="store_true", help="wipe the build dir first")
-    p.add_argument("--skip-build", action="store_true", help="reuse the existing image")
+    build_mode = p.add_mutually_exclusive_group()
+    build_mode.add_argument("--skip-build", action="store_true", help="reuse the existing image")
+    build_mode.add_argument("--build-only", action="store_true",
+                            help="build the image and stop; needs no board")
     p.add_argument("--serial-log", help="write the raw serial capture here")
     args = p.parse_args()
 
@@ -242,7 +256,9 @@ def main() -> int:
         return 0 if run_matrix(args) == 0 else 1
 
     elf = build_image(args.compiler, args.opt_level, args.fp_lib, args.mfpu,
-                      args.clean and not args.skip_build)
+                      args.clean, args.skip_build)
+    if args.build_only:
+        return 0
 
     where = "locally" if (args.host is None or is_local_host(args.host)) else f"on {args.host}"
     print(f"[run] flashing and running {where} ...")

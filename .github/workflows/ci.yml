@@ -254,13 +254,66 @@ jobs:
           path: ${{ runner.temp }}/codesize.log
           if-no-files-found: warn
 
+  # The RP2350 images the metrics job runs, built here so that the Pi and its
+  # board are held only for flashing and measuring. Building them on the Pi took
+  # about 8 of the 10 minutes it held the board.
+  firmware:
+    runs-on: ubuntu-latest
+    permissions:
+      packages: read
+    container:
+      image: ghcr.io/matgla/tinycc-armv8m:0.1.0
+      options: --user root
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install cmake
+        # The Dockerfile has it, the 0.1.0 image does not.
+        run: command -v cmake || { apt-get update && apt-get install -y --no-install-recommends cmake; }
+
+      - name: Build cross compiler
+        # No --debug / --enable-asan: the other cloud jobs run the tests under
+        # ASan, and the code this compiler emits does not depend on either.
+        run: ./configure --enable-cross --enable-O2 && make cross -j$(nproc)
+
+      - name: Build benchmark images
+        run: python3 -u tests/benchmarks/run_benchmark.py --build-only --opt-level all
+
+      - name: Build floating-point conformance images
+        # The configurations the metrics job runs; see its conformance step.
+        run: |
+          set -e
+          fp() { python3 -u tests/benchmarks/run_fp_conformance.py --build-only --opt-level 1 "$@"; }
+          fp
+          fp --fp-lib rp2350fp
+          fp --fp-lib rp2350fp --mfpu rp2350
+
+      - name: Upload benchmark firmware
+        # Paths in the artifact are relative to tests/benchmarks, the files'
+        # common parent directory.
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-firmware
+          path: |
+            tests/benchmarks/build_pico_*/minimal_uart_picosdk_*.elf
+            tests/benchmarks/build_fp_*/fp_conformance_*.elf
+          retention-days: 7
+          if-no-files-found: error
+
   # RP2350 hardware perf on the self-hosted Pi -- the only part that needs the
   # board. Code size comes from the cloud `codesize` job's artifact (imported
-  # via --import-codesize-from), so the Pi runs ONLY run_benchmark.py, not the
-  # slow corpus compile. Both jobs check out the same run SHA (github.sha), so
-  # the import matches by commit_sha.
+  # via --import-codesize-from) and the images from the `firmware` job's, so the
+  # Pi compiles nothing. All three jobs check out the same run SHA (github.sha),
+  # so the import matches by commit_sha.
   metrics:
-    needs: codesize
+    needs: [codesize, firmware]
     runs-on: [self-hosted, rpi5, pimoroni_pico_plus2]
     # 180, not 120: the board-touching steps below can spend up to 90 min waiting
     # on the cross-repo board lock (see 'Import codesize + record perf') before
@@ -280,26 +333,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          submodules: recursive
-          # depth 1 is enough: `make cross` stamps a version string via git
-          # rev-parse/log -1/diff (no history walk) and record.py runs
-          # `git show -s HEAD`.
+          # No submodules: nothing is compiled here. Depth 1 is enough:
+          # record.py runs `git show -s HEAD`.
           fetch-depth: 1
 
-      - name: Build cross compiler
-        # armv8m-yasc is a *cross* compiler: it targets ARMv8-M but the binary
-        # itself is host-native, so it must be built on this aarch64 Pi rather
-        # than shared from an x86_64 runner (an x86_64 build can't exec here --
-        # the shell would fall back to interpreting it: "Syntax error: )
-        # unexpected"). Needed here because run_benchmark.py builds the RP2350
-        # perf firmware with this freshly built armv8m-yasc.
-        #
-        # No --debug / --enable-asan here: the cloud jobs already run the tests
-        # under ASan, this compiler only builds benchmark firmware (its output
-        # does not depend on either), and on the Pi's four cores ASan + -g cost
-        # 2.3x the CPU of the build (182 s vs 79 s measured on x86) and slow
-        # every benchmark compile after it.
-        run: ./configure --enable-cross --enable-O2 && make cross -j$(nproc)
+      - name: Download benchmark firmware
+        # Into the build directories --skip-build looks in. The checkout above
+        # cleaned this persistent workspace, so no image of an earlier run is left.
+        uses: actions/download-artifact@v4
+        with:
+          name: benchmark-firmware
+          path: tests/benchmarks
 
       - name: Download cloud codesize db
         uses: actions/download-artifact@v4
@@ -354,6 +398,7 @@ jobs:
               --detail-db "$CODESIZE_DETAIL_DB" --detail-keep 20 \
               --host "$METRICS_HOST" --trigger "${{ github.event_name }}" \
               --perf-host "$PERF_HOST" --perf-identity "$PERF_IDENTITY" --perf-strict \
+              --perf-skip-build \
               --branch mob --keep 20
 
       - name: Verify metrics.db is Grafana-readable
@@ -417,7 +462,7 @@ jobs:
             }
           fi
           echo "--- soft-float baseline ---"
-          python3 tests/benchmarks/run_fp_conformance.py "$PERF_HOST" \
+          python3 -u tests/benchmarks/run_fp_conformance.py "$PERF_HOST" --skip-build \
               --identity "$PERF_IDENTITY" --opt-level 1
           # --allow-ftz only on the DCP configurations: it flushes subnormals to
           # zero and has no path that doesn't (pico-sdk's own dcp_canned.inc.S
@@ -426,10 +471,10 @@ jobs:
           # the step.  The baseline above deliberately does NOT get it, so soft
           # float stays held to full IEEE-754.
           echo "--- RP2350 DCP library ---"
-          python3 tests/benchmarks/run_fp_conformance.py "$PERF_HOST" \
+          python3 -u tests/benchmarks/run_fp_conformance.py "$PERF_HOST" --skip-build \
               --identity "$PERF_IDENTITY" --opt-level 1 --fp-lib rp2350fp --allow-ftz
           echo "--- RP2350 DCP inline codegen ---"
-          python3 tests/benchmarks/run_fp_conformance.py "$PERF_HOST" \
+          python3 -u tests/benchmarks/run_fp_conformance.py "$PERF_HOST" --skip-build \
               --identity "$PERF_IDENTITY" --opt-level 1 --fp-lib rp2350fp --mfpu rp2350 \
               --allow-ftz
 

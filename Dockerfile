@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y \
     gcc \
     g++ \
     make \
+    cmake \
     git \
     wget \
     curl \

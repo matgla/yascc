@@ -212,7 +212,24 @@ def benchmark_build_dir(compiler: str, opt_level: str, fp_lib: str = "softfp", m
     return Path(__file__).parent / f"build_pico_{compiler.lower()}_O{opt_level}{fp_tag}"
 
 
-def build_compiler(compiler: str, ssh_host: str, opt_level: str = "1",
+def benchmark_image_path(compiler: str, opt_level: str, fp_lib: str = "softfp", mfpu: str = "") -> Path:
+    """The .elf build_compiler() leaves for one combination."""
+    return (benchmark_build_dir(compiler, opt_level, fp_lib, mfpu)
+            / f"minimal_uart_picosdk_{compiler.lower()}.elf")
+
+
+def prebuilt_image(compiler: str, opt_level: str, fp_lib: str = "softfp",
+                   mfpu: str = "") -> Tuple[Path, Dict[str, int]]:
+    """The image --skip-build runs; exits when it was never built."""
+    elf_path = benchmark_image_path(compiler, opt_level, fp_lib, mfpu)
+    if not elf_path.exists():
+        print(f"--skip-build: no image at {elf_path} -- build it first "
+              f"(--build-only, or check --fp-lib/--mfpu)")
+        sys.exit(1)
+    return elf_path, get_binary_size(elf_path)
+
+
+def build_compiler(compiler: str, ssh_host: Optional[str], opt_level: str = "1",
                    fp_lib: str = "softfp", mfpu: str = "") -> Tuple[bool, Optional[Path], Dict[str, int]]:
     """Build benchmark for specified compiler (tcc or gcc)."""
     print(f"\n{'='*50}")
@@ -278,7 +295,7 @@ def build_compiler(compiler: str, ssh_host: str, opt_level: str = "1",
         update_compiler_marker(build_dir, compiler)
 
     # Check ELF file
-    elf_file = build_dir / f"minimal_uart_picosdk_{compiler.lower()}.elf"
+    elf_file = benchmark_image_path(compiler, opt_level, fp_lib, mfpu)
     if not elf_file.exists():
         print(f"Build failed: {elf_file} not found")
         return False, None, {}
@@ -1425,7 +1442,10 @@ def main():
     parser.add_argument("--port", "-p", type=int, default=22, help="SSH port (default: 22)")
     parser.add_argument("--identity", "-i", help="SSH identity file")
     parser.add_argument("--password", help="SSH password")
-    parser.add_argument("--skip-build", action="store_true", help="Skip build, use existing binaries")
+    build_mode = parser.add_mutually_exclusive_group()
+    build_mode.add_argument("--skip-build", action="store_true", help="Skip build, use existing binaries")
+    build_mode.add_argument("--build-only", action="store_true",
+                            help="Build the images and stop; needs no host or board")
     parser.add_argument("--only", choices=["tcc", "gcc"], help="Only run one compiler")
     parser.add_argument("--output", "-o", help="Save comparison to file")
     parser.add_argument("--serial-log", help="Save full raw UART/serial log to file")
@@ -1488,9 +1508,22 @@ def main():
         print("\nDone!")
         return
 
+    levels = {"both": ["0", "1"], "all": ["0", "1", "2"]}.get(args.opt_level, [args.opt_level])
+    compilers = [args.only] if args.only else ["tcc", "gcc"]
+
+    if args.build_only:
+        for opt_level in levels:
+            for compiler in compilers:
+                fp = (args.fp_lib, args.mfpu) if compiler == "tcc" else ()
+                success, _, _ = build_compiler(compiler, None, opt_level, *fp)
+                if not success:
+                    print(f"{compiler.upper()} -O{opt_level} build failed!")
+                    sys.exit(1)
+        return
+
     # Validate host is provided for hardware runs
     if not args.host:
-        parser.error("host is required when not using --load-data")
+        parser.error("host is required when not using --load-data or --build-only")
 
     # Parse host
     if "@" in args.host:
@@ -1518,13 +1551,7 @@ def main():
                     if args.only == "tcc":
                         sys.exit(1)
             else:
-                elf_path = (benchmark_build_dir("tcc", opt_level, args.fp_lib, args.mfpu)
-                            / "minimal_uart_picosdk_tcc.elf")
-                if not elf_path.exists():
-                    print(f"--skip-build: no image at {elf_path} -- build it first "
-                          f"(drop --skip-build, or check --fp-lib/--mfpu)")
-                    sys.exit(1)
-                size_info = get_binary_size(elf_path)
+                elf_path, size_info = prebuilt_image("tcc", opt_level, args.fp_lib, args.mfpu)
 
             if elf_path and elf_path.exists():
                 success, output, raw_serial_output = upload_and_run(
@@ -1566,8 +1593,7 @@ def main():
                     if args.only == "gcc":
                         sys.exit(1)
             else:
-                elf_path = Path(__file__).parent / f"build_pico_gcc_O{opt_level}/minimal_uart_picosdk_gcc.elf"
-                size_info = get_binary_size(elf_path)
+                elf_path, size_info = prebuilt_image("gcc", opt_level)
 
             if elf_path and elf_path.exists():
                 success, output, raw_serial_output = upload_and_run(
@@ -1667,10 +1693,7 @@ def main():
         all_results[f'tcc_o{args.opt_level}'] = tcc_result
         all_results[f'gcc_o{args.opt_level}'] = gcc_result
 
-    _levels = {"0": ["0"], "1": ["1"], "2": ["2"],
-               "both": ["0", "1"], "all": ["0", "1", "2"]}[args.opt_level]
-    _comps = [args.only] if args.only else ["tcc", "gcc"]
-    expected_keys = [f"{c}_o{l}" for c in _comps for l in _levels]
+    expected_keys = [f"{c}_o{l}" for c in compilers for l in levels]
 
     # Save to file if requested
     if args.output:

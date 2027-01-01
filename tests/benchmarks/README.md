@@ -39,6 +39,7 @@ Options:
   -O {0,1,both}        Optimization level (default: 1)
   --only {tcc,gcc}     Run only one compiler
   --skip-build         Skip build, use existing binaries
+  --build-only         Build the images and stop; needs no host or board
   -o OUTPUT            Save results to file
   --serial-log FILE    Save full raw UART log to file
   -i IDENTITY          SSH identity file
