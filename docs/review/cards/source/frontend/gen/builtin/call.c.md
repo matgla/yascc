@@ -130,30 +130,6 @@
 
 **Open.**  nothing.
 
-## `gen_ir_void_call_args`
-
-- hash: b20f1a53a2
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: rewrites
-
-**Says.**  Emits FUNCPARAMVAL for each arg plus FUNCCALLVOID to a helper symbol; pushes no result.
-
-**Needs.**
-1. argc args are valid SValues with vr/r consistent.
-2. vstack has room for the helper symbol.
-3. call id is fresh (next_call_id++) so params pair with the call.
-
-**Checked by.**
-1. callers (fortify.c, gen_vfp_ret_transfer) build args from vtop copies; no check in the function.
-2. vpush_helper_func checks vstack overflow.
-3. line 109 takes the id before any put.
-
-**Tried.**  call_id pairing exercised by memmove/memchr program out/a3.c (13/13 lines ran, same).
-
-**Open.**  Fortify path not run; arg evaluation order is the caller's.
-
 ## `gen_vfp_ret_transfer`
 
 - hash: 7ca966e31b

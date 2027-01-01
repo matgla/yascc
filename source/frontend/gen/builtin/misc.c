@@ -122,15 +122,11 @@ ST_FUNC void vpush_return_address(void)
   vtop->c.i = 0;
 }
 
-/* Emit an IR function call to a library helper for a builtin.
- * Arguments are already on the vstack (1 or 2 args).
- * func_tok: TOK_xxx or tok_alloc_const("name") for the target function
- * argc: number of arguments (1 or 2), already on vstack
- * ret_type: VT_INT, VT_FLOAT, VT_DOUBLE, etc.
- * Pops argc args from vstack, pushes the result. */
-void gen_builtin_libcall(int func_tok, int argc, int ret_type)
+/* Emit the FUNCPARAMVALs and the call of helper FUNC_TOK.  DEST, when given, is set to a new temp
+ * of type RET_CTYPE that receives the result; without it the call is void.  Returns the call's id. */
+static int emit_helper_call(SValue *args, int argc, int func_tok, const CType *ret_ctype, SValue *dest)
 {
-  const int new_call_id = tcc_state->ir->next_call_id++;
+  const int call_id = tcc_state->ir->next_call_id++;
   SValue param_num;
   svalue_init(&param_num);
   param_num.vr = -1;
@@ -138,67 +134,60 @@ void gen_builtin_libcall(int func_tok, int argc, int ret_type)
 
   for (int i = 0; i < argc; i++)
   {
-    param_num.c.i = TCCIR_ENCODE_PARAM(new_call_id, i);
-    tcc_ir_put(tcc_state->ir, TCCIR_OP_FUNCPARAMVAL, &vtop[i - (argc - 1)], &param_num, NULL);
-  }
-
-  vpush_helper_func(func_tok);
-  /* -Wtainted-format: a builtin's helper copies what the builtin copies */
-  if (tcc_state->ir->taint_on && !NOEVAL_WANTED)
-    tcc_ir_taint_note_call(tcc_state->ir, new_call_id, vtop->sym, NULL);
-
-  SValue call_id_sv = tcc_ir_svalue_call_id_argc(new_call_id, argc);
-  SValue dest;
-  svalue_init(&dest);
-  dest.type.t = ret_type;
-  dest.r = 0;
-  dest.vr = tcc_ir_get_vreg_temp(tcc_state->ir);
-  tcc_ir_put(tcc_state->ir, TCCIR_OP_FUNCCALLVAL, &vtop[0], &call_id_sv, &dest);
-
-  vtop -= (argc + 1); /* pop func + args */
-  vpushi(0);
-  vtop->type.t = ret_type;
-  vtop->vr = dest.vr;
-  vtop->r = REG_IRET;
-}
-
-/* Emit an IR function call with arguments from an SValue array (not from vstack).
- * args[0..argc-1] are the arguments.
- * Pushes the result onto the vstack with the given return type; returns the
- * call's id. */
-int gen_ir_call_args(SValue *args, int argc, int func_tok, CType *ret_ctype)
-{
-  const int new_call_id = tcc_state->ir->next_call_id++;
-  SValue param_num;
-  svalue_init(&param_num);
-  param_num.vr = -1;
-  param_num.r = VT_CONST;
-
-  for (int i = 0; i < argc; i++)
-  {
-    param_num.c.i = TCCIR_ENCODE_PARAM(new_call_id, i);
+    param_num.c.i = TCCIR_ENCODE_PARAM(call_id, i);
     tcc_ir_put(tcc_state->ir, TCCIR_OP_FUNCPARAMVAL, &args[i], &param_num, NULL);
   }
 
   vpush_helper_func(func_tok);
-  /* -Wtainted-format: a builtin's helper copies what the builtin copies */
-  if (tcc_state->ir->taint_on && !NOEVAL_WANTED)
-    tcc_ir_taint_note_call(tcc_state->ir, new_call_id, vtop->sym, NULL);
+  SValue call_id_sv = tcc_ir_svalue_call_id_argc(call_id, argc);
+  if (dest)
+  {
+    /* -Wtainted-format: a builtin's helper copies what the builtin copies */
+    if (tcc_state->ir->taint_on && !NOEVAL_WANTED)
+      tcc_ir_taint_note_call(tcc_state->ir, call_id, vtop->sym, NULL);
+    svalue_init(dest);
+    dest->type = *ret_ctype;
+    dest->r = 0;
+    dest->vr = tcc_ir_get_vreg_temp(tcc_state->ir);
+  }
+  tcc_ir_put(tcc_state->ir, dest ? TCCIR_OP_FUNCCALLVAL : TCCIR_OP_FUNCCALLVOID, &vtop[0], &call_id_sv, dest);
+  --vtop; /* the helper's symbol */
+  return call_id;
+}
 
-  SValue call_id_sv = tcc_ir_svalue_call_id_argc(new_call_id, argc);
-  SValue dest;
-  svalue_init(&dest);
-  dest.type = *ret_ctype;
-  dest.r = 0;
-  dest.vr = tcc_ir_get_vreg_temp(tcc_state->ir);
-  tcc_ir_put(tcc_state->ir, TCCIR_OP_FUNCCALLVAL, &vtop[0], &call_id_sv, &dest);
-
-  --vtop; /* pop function */
+static void vpush_call_result(const SValue *dest)
+{
   vpushi(0);
-  vtop->type = dest.type;
-  vtop->vr = dest.vr;
+  vtop->type = dest->type;
+  vtop->vr = dest->vr;
   vtop->r = REG_IRET;
-  return new_call_id;
+}
+
+/* Call helper FUNC_TOK (TOK_xxx or tok_alloc_const("name")) with the top ARGC values of the vstack
+ * and replace them by the result, of basic type RET_TYPE. */
+void gen_builtin_libcall(int func_tok, int argc, int ret_type)
+{
+  CType ret_ctype = {.t = ret_type};
+  SValue dest;
+  emit_helper_call(&vtop[1 - argc], argc, func_tok, &ret_ctype, &dest);
+  vtop -= argc;
+  vpush_call_result(&dest);
+}
+
+/* Call helper FUNC_TOK with args[0..argc-1], which are not on the vstack, and push the result.
+ * Returns the call's id. */
+int gen_ir_call_args(SValue *args, int argc, int func_tok, CType *ret_ctype)
+{
+  SValue dest;
+  int call_id = emit_helper_call(args, argc, func_tok, ret_ctype, &dest);
+  vpush_call_result(&dest);
+  return call_id;
+}
+
+/* The same for a helper that returns nothing: pushes nothing. */
+void gen_ir_void_call_args(SValue *args, int argc, int func_tok)
+{
+  emit_helper_call(args, argc, func_tok, NULL, NULL);
 }
 
 /* ------------------------------------------------------------------------ */
