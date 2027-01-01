@@ -79,6 +79,33 @@ static void run_ssa_prep_passes(TCCIRState *ir)
   DUMP_IR_AFTER_PASS(ir, "ssa_prep");
 }
 
+/* ssa_opt_rotate has folded what it exposed, all but what sccp sees.  The rest
+ * has new work only after a change: sccp's, or cprop's where rotation moved
+ * blocks without rotating a loop. */
+static void early_ssa_fold_after_rotate(IRSSAOptCtx *ectx)
+{
+  int ch = 0;
+  if (!TCC_OPT(tcc_state, opt_const_prop))
+    return;
+  if (!tcc_ir_opt_pass_disabled("ssa:sccp"))
+    ch += ssa_opt_sccp(ectx);
+  if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
+    ch += ssa_opt_cprop(ectx);
+  if (!ch)
+    return;
+  if (!tcc_ir_opt_pass_disabled("ssa:fold"))
+    ssa_opt_fold(ectx);
+  if (!tcc_ir_opt_pass_disabled("ssa:branch"))
+    ssa_opt_branch(ectx);
+  if (!tcc_ir_opt_pass_disabled("ssa:phi_simplify"))
+    ssa_opt_phi_simplify(ectx);
+  if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
+    ssa_opt_cprop(ectx);
+  ssa_opt_dce_light(ectx);
+  if (!ssa_opt_refresh_cfg(ectx))
+    tcc_ir_ssa_opt_rebuild(ectx);
+}
+
 static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, int did_unroll)
 {
   TCCIRState *ir = ectx->ir;
@@ -95,23 +122,7 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
     did_rotate = ssa_opt_rotate(ectx);
     DUMP_IR_AFTER_PASS(ir, "ssa:rotate");
     if (did_rotate) {
-      if (TCC_OPT(tcc_state, opt_const_prop)) {
-        if (!tcc_ir_opt_pass_disabled("ssa:sccp"))
-          ssa_opt_sccp(ectx);
-        if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
-          ssa_opt_cprop(ectx);
-        if (!tcc_ir_opt_pass_disabled("ssa:fold"))
-          ssa_opt_fold(ectx);
-        if (!tcc_ir_opt_pass_disabled("ssa:branch"))
-          ssa_opt_branch(ectx);
-        if (!tcc_ir_opt_pass_disabled("ssa:phi_simplify"))
-          ssa_opt_phi_simplify(ectx);
-        if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
-          ssa_opt_cprop(ectx);
-        ssa_opt_dce_light(ectx);
-        if (!ssa_opt_refresh_cfg(ectx))
-          tcc_ir_ssa_opt_rebuild(ectx);
-      }
+      early_ssa_fold_after_rotate(ectx);
     }
   } else {
     DUMP_IR_AFTER_PASS(ir, "ssa:rotate");
@@ -138,23 +149,7 @@ static void run_early_ssa_finish_last(IRSSAOptCtx *ectx, int *key, int key_n, in
         int did_rot_post = ssa_opt_rotate(ectx);
         if (did_rot_post) {
           did_rotate += did_rot_post;
-          if (TCC_OPT(tcc_state, opt_const_prop)) {
-            if (!tcc_ir_opt_pass_disabled("ssa:sccp"))
-              ssa_opt_sccp(ectx);
-            if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
-              ssa_opt_cprop(ectx);
-            if (!tcc_ir_opt_pass_disabled("ssa:fold"))
-              ssa_opt_fold(ectx);
-            if (!tcc_ir_opt_pass_disabled("ssa:branch"))
-              ssa_opt_branch(ectx);
-            if (!tcc_ir_opt_pass_disabled("ssa:phi_simplify"))
-              ssa_opt_phi_simplify(ectx);
-            if (!tcc_ir_opt_pass_disabled("ssa:cprop"))
-              ssa_opt_cprop(ectx);
-            ssa_opt_dce_light(ectx);
-            if (!ssa_opt_refresh_cfg(ectx))
-              tcc_ir_ssa_opt_rebuild(ectx);
-          }
+          early_ssa_fold_after_rotate(ectx);
         }
       }
     }
