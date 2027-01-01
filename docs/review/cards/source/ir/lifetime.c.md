@@ -3248,24 +3248,6 @@ That a view parameter really is not stored elsewhere (through another parameter 
 
 **Open.**  nothing.
 
-## `dp_var`
-
-- hash: b02280c5d0
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Index of vreg in the followed-variable list, -1 when not followed.
-
-**Needs.**  none beyond the types.
-
-**Checked by.**  callers test -1 (8448, 8464 bounds on base).
-
-**Tried.**  nothing.
-
-**Open.**  nothing.
-
 ## `dp_frame_source`
 
 - hash: fd3cdcc0e6
@@ -3705,42 +3687,6 @@ q2.c c (ternary of two addresses) gets "'x' may be used uninitialized" as an err
 
 **Open.**  See `lifetime-field-borrow-ternary-false-error.md` for `?:` merges rejected at L9691; also note `c->key = p + 1` (arithmetic on a local `VAR` copy of `c->buf`) is rejected because `ve_block` L10354 does not propagate `lo64` from a `VAR` source in `ADD`/`SUB`.
 
-## `ve_owned`
-
-- hash: c9687a450d
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Index of vreg among the owned variables, or -1.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  none beyond the types
-
-**Tried.**  out/g.c (an owned local stored in a global) ran all 5 lines: same.
-
-**Open.**  nothing
-
-## `ve_ostore`
-
-- hash: a8e192657a
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  1 when instruction I lies in a recorded store into an owned pointer.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  none beyond the types
-
-**Tried.**  out/e.c, g.c ran 3 of 5 lines (not 9728-9729): same.
-
-**Open.**  nothing
-
 ## `ve_candidate`
 
 - hash: 4928394c4f
@@ -3758,42 +3704,6 @@ q2.c c (ternary of two addresses) gets "'x' may be used uninitialized" as an err
 2. lt_grow doubles at power-of-two counts
 
 **Tried.**  out/g.c (`gp = p` with p owned: 'a view of 'p' is stored in global 'gp'') ran all 10 lines: same.
-
-**Open.**  nothing
-
-## `ve_call`
-
-- hash: 9c1cc057b5
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Decodes call id and param index from an operand and returns the call's record or NULL.
-
-**Needs.**  1. the id is in range of lt_calls and c->ncalls
-
-**Checked by.**  1. line 9753 tests both bounds (id>=0 checked; k is not range-checked, callers pass it to ve_dealloc_arg which checks)
-
-**Tried.**  out/e.c, f.c, g.c (calls of free / sink) ran all 5 lines: same.
-
-**Open.**  nothing
-
-## `ve_var`
-
-- hash: a086bb1107
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Index of vreg among the followed variables, or -1.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  none beyond the types
-
-**Tried.**  out/e.c, f.c, g.c ran all 5 lines: same.
 
 **Open.**  nothing
 
@@ -3878,24 +3788,6 @@ q2.c c (ternary of two addresses) gets "'x' may be used uninitialized" as an err
 
 **Open.**  not attacked with a program; no unique-vreg guarantee in lt_vars checked.
 
-## `ve_int_name`
-
-- hash: 06141d6d9c
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Name of an index variable from lt_inames, or "?".
-
-**Needs.**  none beyond the types
-
-**Checked by.**  none beyond the types
-
-**Tried.**  out/g.c (`a[i].key` in the message) ran 4 of 5 lines: same.
-
-**Open.**  nothing
-
 ## `ve_dealloc_arg`
 
 - hash: 2d6552a4ca
@@ -3940,24 +3832,6 @@ q2.c c (ternary of two addresses) gets "'x' may be used uninitialized" as an err
 
 **Open.**  address-taken pointer locals changed through memory; not attacked with a program.
 
-## `ve_iseen`
-
-- hash: e541cfcd52
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  1 if KEY was seen before, else records it and returns 0.
-
-**Needs.**  1. keys unique per (line,item,callee)
-
-**Checked by.**  1. key = (line*64+it)*2+callee; collisions need it>=64 (nitems unchecked here)
-
-**Tried.**  out/f.c, g.c ran 5 of 7 lines (never a repeated key, 9924-9925): same.
-
-**Open.**  key aliasing for >=64 items not looked at
-
 ## `tcc_ir_lt_inline_mark`
 
 - hash: c609478ac5
@@ -3995,26 +3869,6 @@ q2.c c (ternary of two addresses) gets "'x' may be used uninitialized" as an err
 **Tried.**  out/c2.c (inlined `first(x)`): ran, judge `same`.
 
 **Open.**  Not checked that every inline expansion path calls it.
-
-## `lt_owned_store`
-
-- hash: 86d9650da7
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Returns 1 when instruction i lies in a recorded owned-store range.
-
-**Needs.**  1. Ranges are recorded for every store into owned memory (vstore.c: tcc_ir_lt_note_owned_store).
-2. Ranges stay valid after optimisation moves instructions (the check runs on the unoptimised IR).
-
-**Checked by.**  1. vstore.c:187 (not in this group).
-2. NOTHING seen here; the check runs before the passes.
-
-**Tried.**  not tried
-
-**Open.**  The recording side is outside the group.
 
 ## `tcc_ir_lt_note_implicit`
 
@@ -5266,26 +5120,6 @@ cast address (7652-7663 counts them as a full set); asm goto edges in yasc; `tcc
 
 **Open.**  Nothing.
 
-## `bs_var`
-
-- hash: 5be5ff3b06
-- status: draft
-- report: none
-- by: Antigravity, 2026-12-15
-- kind: fact
-
-**Says.**  Returns the index in `c->vars[0 .. c->nv - 1]` matching `vreg`, or `-1` if not found.
-
-**Needs.**
-1. `c` is non-null, and if `c->nv > 0`, `c->vars` has at least `c->nv` entries.
-
-**Checked by.**
-1. Callers `bs_vreg` (`L8887`) and `bs_block` (`L9005`) run after `lt_block_scope_check` populates `c.vars` and `c.nv`.
-
-**Tried.**  `probe.yc` (`review_pipeline.py eval` same): 5 of 5 lines of bs_var ran.
-
-**Open.**  Nothing.
-
 ## `bs_vreg`
 
 - hash: b2b7030fe1
@@ -5816,26 +5650,6 @@ cast address (7652-7663 counts them as a full set); asm goto edges in yasc; `tcc
 1. `tcc_ir_view_escape_check` (`L10654, L10663`) zero-initializes `in` with `tcc_mallocz` / `memset(..., 0, ...)`.
 
 **Tried.**  `probe.yc` (`review_pipeline.py eval` same): 2 of 2 lines of ve_origin_join ran.
-
-**Open.**  Nothing.
-
-## `ve_ovar`
-
-- hash: 22b6ee1a7a
-- status: draft
-- report: none
-- by: Antigravity, 2026-12-15
-- kind: fact
-
-**Says.**  Returns the index in `c->ovar[0 .. c->nov - 1]` matching `vreg`, or `-1` if `vreg` is not tracked as a local origin variable.
-
-**Needs.**
-1. `c` is non-null and `0 <= c->nov <= 16`.
-
-**Checked by.**
-1. `tcc_ir_view_escape_check` (`L10590`) inserts at most `c.nov < 16` entries into `c.ovar[16]`.
-
-**Tried.**  `probe.yc` (`review_pipeline.py eval` same): 5 of 5 lines of ve_ovar ran.
 
 **Open.**  Nothing.
 
@@ -6967,26 +6781,6 @@ cast address (7652-7663 counts them as a full set); asm goto edges in yasc; `tcc
 
 **Open.**  Nothing.
 
-## `tg_vl`
-
-- hash: 3dc8e75d2b
-- status: draft
-- report: none
-- by: Antigravity, 2026-12-15
-- kind: fact
-
-**Says.**  Returns the index in `t->vl[0 .. t->nvl - 1]` matching vreg `vr` (a local or dispatch temp holding a copied tag), or `-1` if absent.
-
-**Needs.**
-1. `t` is non-null, and if `t->nvl > 0`, `t->vl` has `t->nvl` entries.
-
-**Checked by.**
-1. `tcc_ir_tag_check` (`L13518-13535`) grows `t.vl` on each addition; `tg_value_key` and `tg_instr` pass `t` after `t.vl` is built.
-
-**Tried.**  `probe.yc` (`review_pipeline.py eval` same): 5 of 5 lines of tg_vl ran.
-
-**Open.**  Nothing.
-
 ## `tg_value_key`
 
 - hash: f35d26528e
@@ -7476,26 +7270,6 @@ cast address (7652-7663 counts them as a full set); asm goto edges in yasc; `tcc
 **Tried.**  `probe.yc` (`review_pipeline.py eval` same): did not run under default probe flags.
 
 **Open.**  See `restrict-member-borrow-whole-object-false-error.md`.
-
-## `rs_in_inline`
-
-- hash: 101160fad4
-- status: draft
-- report: none
-- by: Antigravity, 2026-12-15
-- kind: fact
-
-**Says.**  Returns 1 if instruction index `i` falls inside any inlined-callee instruction interval `[lt_inl[2*k], lt_inl[2*k+1])`, else 0.
-
-**Needs.**
-1. `ir != NULL` and `ir->lt_inl` holds at least `2 * ir->lt_nb_inl` entries.
-
-**Checked by.**
-1. Caller `tcc_ir_restrict_check` (`L10954`) passes `ir`; `ir->lt_inl` is maintained alongside `ir->lt_nb_inl`.
-
-**Tried.**  `probe.yc` (`review_pipeline.py eval` same): did not run under default probe flags.
-
-**Open.**  nothing
 
 ## `rs_name`
 
