@@ -1114,4 +1114,60 @@ UT_TEST(test_cprop_assign_narrow_roundtrip)
   return 0;
 }
 
+/* ========================================================================
+ * Two rules that undo each other: the single-use rule put `&g` into T's only
+ * use, and a CSE rule made that use read T again.  The IR came out the same,
+ * but every run reported a change, so the driver ran to its iteration cap.
+ * ======================================================================== */
+
+UT_TEST(test_cprop_symref_deref_use_settles)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/4);
+  utb_pools_init(c.ir);
+  static Sym g;
+  memset(&g, 0, sizeof(g));
+  g.v = 1;
+
+  /* t0 = &g; t1 = *t0 */
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(0, I32),
+                utb_symref(c.ir, &g, 0, 0, 0, I32));
+  ssa_add_instr(&c, TCCIR_OP_LOAD, utb_temp(1, I32), utb_lval(utb_temp(0, I32)));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_ctx_rebuild(&c);
+
+  ssa_opt_cprop(c.ctx);
+  UT_ASSERT_EQ(ssa_opt_cprop(c.ctx), 0);
+
+  ssa_ctx_free(&c);
+  return 0;
+}
+
+UT_TEST(test_cprop_symref_copy_use_settles)
+{
+  ssa_ctx c = ssa_ctx_new(/*blocks=*/1, /*temps=*/4);
+  utb_pools_init(c.ir);
+  static Sym g;
+  memset(&g, 0, sizeof(g));
+  g.v = 1;
+
+  /* t0 = &g; t1 = t0; t2 = phi(t1): the phi keeps the copy */
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(0, I32),
+                utb_symref(c.ir, &g, 0, 0, 0, I32));
+  ssa_add_instr(&c, TCCIR_OP_ASSIGN, utb_temp(1, I32), utb_temp(0, I32));
+
+  ssa_ctx_build_cfg(&c);
+  ssa_ctx_build_ssa_plain(&c);
+  ssa_add_phi(&c, /*block=*/0, utb_vreg(utb_temp(2, I32)),
+              (int32_t[]){ utb_vreg(utb_temp(1, I32)) }, 1);
+  ssa_ctx_rebuild(&c);
+
+  ssa_opt_cprop(c.ctx);
+  UT_ASSERT_EQ(ssa_opt_cprop(c.ctx), 0);
+
+  ssa_ctx_free(&c);
+  return 0;
+}
+
 UT_COVERS("ssa:cprop");

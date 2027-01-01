@@ -236,6 +236,11 @@ typedef struct SsaLoopInfo {
 
 /* Natural loop of header `h`: 1 and member[]/out filled, 0 if `h` heads none.  `work` holds num_blocks ints. */
 int ssa_opt_collect_loop(struct TCCIRState *ir, IRCFG *cfg, int h, uint8_t *member, int *work, SsaLoopInfo *out);
+/* Every loop, in header order, is_nested set for one inside another of them
+ * (one_entry: of those entered from one block only).  `member`, `work`: room
+ * for num_blocks each; `loops`: the same. */
+int ssa_opt_collect_loops(struct TCCIRState *ir, IRCFG *cfg, int one_entry, uint8_t *member, int *work,
+                          SsaLoopInfo *loops);
 int ssa_opt_cfg_has_loop(IRCFG *cfg);
 int ssa_opt_is_def_quad(struct TCCIRState *ir, const IRQuadCompact *q);
 int ssa_opt_prev_non_nop(const struct TCCIRState *ir, const IRBasicBlock *bb, int before);

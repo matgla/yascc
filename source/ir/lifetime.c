@@ -10041,9 +10041,11 @@ static void lt_dangling_check(TCCIRState *ir, Sym *func, const LtCalls *calls)
     memset(reached, 0, nb);
     reached[0] = 1;
     c.report = 0;
-    for (int changed = nitems > 0; changed;)
+    /* again only for what a back edge changed: a block further on in the
+       order sees the change in the same round */
+    for (int again = nitems > 0; again;)
     {
-      changed = 0;
+      again = 0;
       for (int r = 0; r < c.cfg->rpo_count; r++)
       {
         int b = c.cfg->rpo_order[r];
@@ -10057,7 +10059,10 @@ static void lt_dangling_check(TCCIRState *ir, Sym *func, const LtCalls *calls)
           int t = bb->succs[k];
           uint32_t m = in[t] | (t == c.ne_succ ? c.f & ~c.ne_clear : c.f);
           if (m != in[t] || !reached[t])
-            in[t] = m, reached[t] = 1, changed = 1;
+          {
+            in[t] = m, reached[t] = 1;
+            again |= c.cfg->blocks[t].rpo_number <= bb->rpo_number;
+          }
         }
       }
     }
@@ -10753,7 +10758,7 @@ static void lt_block_scope_check(TCCIRState *ir, const LtCalls *calls)
       bs_prepare_mem(&c);
     }
     /* the variables that may be given its address: a linear look, twice
-       for copies between them (the dataflow decides where) */
+       for copies between them, if any (the dataflow decides where) */
     if (!c.tflag)
     {
       c.tflag = tcc_mallocz(c.ntemps + 1);
@@ -10763,7 +10768,7 @@ static void lt_block_scope_check(TCCIRState *ir, const LtCalls *calls)
     }
     c.nv = 0;
     c.nlocs = 0;
-    for (int pass = 0; pass < 2; pass++)
+    for (int pass = 0; pass < 2 && (!pass || c.nv || c.nlocs); pass++)
     {
       memset(c.tflag, 0, c.ntemps + 1);
       memset(c.callv, 0, calls->n + 1);
@@ -10844,9 +10849,10 @@ static void lt_block_scope_check(TCCIRState *ir, const LtCalls *calls)
       memset(c.callv, 0, calls->n + 1);
       reached[0] = 1;
       c.report = 0;
-      for (int changed = 1; changed;)
+      /* (again only for what a back edge changed, as in lt_dangling_check) */
+      for (int again = 1; again;)
       {
-        changed = 0;
+        again = 0;
         for (int r = 0; r < c.cfg->rpo_count; r++)
         {
           int b = c.cfg->rpo_order[r];
@@ -10864,7 +10870,10 @@ static void lt_block_scope_check(TCCIRState *ir, const LtCalls *calls)
             if (leaves && !bs_in(&c, c.cfg->blocks[t].start_idx))
               d |= l, l = 0;
             if ((in_l[t] | l) != in_l[t] || (in_d[t] | d) != in_d[t] || !reached[t])
-              in_l[t] |= l, in_d[t] |= d, reached[t] = 1, changed = 1;
+            {
+              in_l[t] |= l, in_d[t] |= d, reached[t] = 1;
+              again |= c.cfg->blocks[t].rpo_number <= bb->rpo_number;
+            }
           }
         }
       }

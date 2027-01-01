@@ -1445,24 +1445,9 @@ static int slcs_pass_once(IRSSAOptCtx *ctx)
 
   const int nb = cfg->num_blocks;
   uint8_t *member = tcc_malloc((size_t)nb);
-  uint8_t *other_m = tcc_malloc((size_t)nb);
   int *work = tcc_malloc(sizeof(int) * (size_t)nb);
   SsaLoopInfo *cands = tcc_malloc(sizeof(SsaLoopInfo) * (size_t)(nb > 0 ? nb : 1));
-  int nc = 0;
-
-  for (int h = 0; h < nb; h++) {
-    SsaLoopInfo lc;
-    if (ssa_opt_collect_loop(ir, cfg, h, member, work, &lc) && lc.noutside == 1)
-      cands[nc++] = lc;
-  }
-  for (int i = 0; i < nc; i++) {
-    SsaLoopInfo dummy;
-    ssa_opt_collect_loop(ir, cfg, cands[i].header, other_m, work, &dummy);
-    for (int j = 0; j < nc; j++) {
-      if (i != j && other_m[cands[j].header])
-        cands[j].is_nested = 1;
-    }
-  }
+  const int nc = ssa_opt_collect_loops(ir, cfg, 1, member, work, cands);
 
   IREscapedVars esc;
   ir_opt_collect_escaped_vars(ir, &esc);
@@ -1472,7 +1457,7 @@ static int slcs_pass_once(IRSSAOptCtx *ctx)
    * is runtime-bounded while its inner loop is constant. */
   for (int pass_nested = 0; pass_nested < 2 && !changed; pass_nested++) {
     for (int i = 0; i < nc && !changed; i++) {
-      if (cands[i].is_nested != pass_nested)
+      if (cands[i].is_nested != pass_nested || cands[i].real_insns > SLCS_MAX_SPAN)
         continue;
       SsaLoopInfo lc;
       if (!ssa_opt_collect_loop(ir, cfg, cands[i].header, member, work, &lc))
@@ -1484,7 +1469,6 @@ static int slcs_pass_once(IRSSAOptCtx *ctx)
 
   tcc_free(cands);
   tcc_free(work);
-  tcc_free(other_m);
   tcc_free(member);
   return changed;
 }

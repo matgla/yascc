@@ -612,11 +612,11 @@ static int lge_decide_guard(IRSSAOptCtx *ctx, const LgeFact *facts, int nfacts,
       if (lge_extract_pred(ctx, facts, nfacts, d, &dp) &&
           (s == dp.taken_b || s == dp.nt_b)) {
         int d_cond = (s == dp.taken_b) ? dp.cond : invert_condition(dp.cond);
-        int lhs_ok = (dp.lhs.kind != LGE_VAL_VREG) || lge_vreg_valid_from_succ(ctx, dp.lhs.vr, s);
-        int rhs_ok = (dp.rhs.kind != LGE_VAL_VREG) || lge_vreg_valid_from_succ(ctx, dp.rhs.vr, s);
-        if (d_cond >= 0 && lhs_ok && rhs_ok) {
+        if (d_cond >= 0) {
           int r = lge_imply(&dp, d_cond, out_g);
-          if (r == 0 || r == 1) {
+          if ((r == 0 || r == 1) &&
+              (dp.lhs.kind != LGE_VAL_VREG || lge_vreg_valid_from_succ(ctx, dp.lhs.vr, s)) &&
+              (dp.rhs.kind != LGE_VAL_VREG || lge_vreg_valid_from_succ(ctx, dp.rhs.vr, s))) {
             *out_taken = r;
             return 1;
           }

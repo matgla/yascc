@@ -2156,26 +2156,9 @@ static int eu_pass_once(IRSSAOptCtx *ctx, int midexit_mode,
 
   const int nb = cfg->num_blocks;
   uint8_t *member = tcc_malloc((size_t)nb);
-  uint8_t *other_m = tcc_malloc((size_t)nb);
   int *work = tcc_malloc(sizeof(int) * (size_t)nb);
   SsaLoopInfo *loops = tcc_malloc(sizeof(SsaLoopInfo) * (size_t)(nb > 0 ? nb : 1));
-  int nloops = 0;
-
-  for (int h = 0; h < nb; h++) {
-    SsaLoopInfo li;
-    if (ssa_opt_collect_loop(ir, cfg, h, member, work, &li))
-      loops[nloops++] = li;
-  }
-
-  /* Mark nested headers (headers sitting inside another header's natural loop). */
-  for (int i = 0; i < nloops; i++) {
-    SsaLoopInfo dummy;
-    ssa_opt_collect_loop(ir, cfg, loops[i].header, other_m, work, &dummy);
-    for (int j = 0; j < nloops; j++) {
-      if (i != j && other_m[loops[j].header])
-        loops[j].is_nested = 1;
-    }
-  }
+  const int nloops = ssa_opt_collect_loops(ir, cfg, 0, member, work, loops);
 
   int changed = 0;
   /* Try outermost leaf loops first, then nested leaf loops.  Only unroll
@@ -2184,7 +2167,7 @@ static int eu_pass_once(IRSSAOptCtx *ctx, int midexit_mode,
   for (int pass_nested = 0; pass_nested < 2 && !changed; pass_nested++) {
     for (int i = 0; i < nloops && !changed; i++) {
       int h = loops[i].header;
-      if (loops[i].is_nested != pass_nested || !loops[i].is_leaf)
+      if (loops[i].is_nested != pass_nested || !loops[i].is_leaf || loops[i].real_insns > EU_MAX_SPAN)
         continue;
       if (was_leaf && (h >= orig_nb || !was_leaf[h]))
         continue;
@@ -2199,7 +2182,6 @@ static int eu_pass_once(IRSSAOptCtx *ctx, int midexit_mode,
 
   tcc_free(loops);
   tcc_free(work);
-  tcc_free(other_m);
   tcc_free(member);
   return changed;
 }
