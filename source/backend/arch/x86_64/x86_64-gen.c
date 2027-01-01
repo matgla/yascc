@@ -1036,6 +1036,7 @@ ST_FUNC void tcc_gen_machine_nl_setjmp_mop(MachineOperand buf, MachineOperand de
   store_value(&dest, SCR0);
 }
 static int reg_in_place(const MachineOperand *m, int w64);
+static int value_reg(const MachineOperand *m, int size, int scratch);
 static int x86_widen_feeds_pair(TCCIRState *ir, int a_idx);
 static int x86_prev_insn(TCCIRState *ir, int i);
 static int x86_ext_pair_direct(TCCIRState *ir, int second_idx);
@@ -1800,7 +1801,7 @@ ST_FUNC void tcc_gen_machine_store_mop(MachineOperand dest, MachineOperand src, 
       emit_extend(d, size, !dest.is_unsigned);
     return;
   }
-  load_value(SCR1, &src);
+  const int r = value_reg(&src, mop_size(&dest), SCR1);
   /* A vreg's home -- its register or spill slot -- gets the value as
    * store_value writes it: a narrow TEMP extended to a word, which every
    * later read loads whole (ARM: "a STORE into a narrow TEMP extends to a
@@ -1810,39 +1811,45 @@ ST_FUNC void tcc_gen_machine_store_mop(MachineOperand dest, MachineOperand src, 
   {
     const int size = mop_size(&dest);
     if (size < 4 && !is_fp(&dest))
-      emit_extend(SCR1, size, !dest.is_unsigned);
-    store_value(&dest, SCR1);
+    {
+      emit_extend_rr(SCR1, r, size, !dest.is_unsigned);
+      store_value(&dest, SCR1);
+    }
+    else
+      store_value(&dest, r);
     return;
   }
-  store_to(SCR1, mem_of(&dest, SCR0), mop_size(&dest));
+  store_to(r, mem_of(&dest, SCR0), mop_size(&dest));
 }
 
 ST_FUNC void tcc_gen_machine_lea_mop(MachineOperand dest, MachineOperand src)
 {
+  const int r = dest.kind == MACH_OP_REG && !dest.needs_deref && x86_reg_ok(dest.u.reg.r0) ? dest.u.reg.r0 : SCR0;
   switch (src.kind)
   {
   case MACH_OP_FRAME_ADDR:
-    emit_lea_mem(SCR0, X86_FRAME, src.u.frame.offset);
+    emit_lea_mem(r, X86_FRAME, src.u.frame.offset);
     break;
   /* A SPILL is a vreg's home: LEA of a vreg is its value (an address a pass
    * put there -- global_addr_hoist replaces LEA's symbol with the vreg that
    * holds it), as on ARM; only FRAME_ADDR names a local's slot. */
   case MACH_OP_PARAM_STACK:
-    emit_lea_mem(SCR0, X86_FRAME, 16 + src.u.param.offset);
+    emit_lea_mem(r, X86_FRAME, 16 + src.u.param.offset);
     break;
   case MACH_OP_SYMBOL:
-    emit_lea_rip(SCR0, src.u.sym.sym, src.u.sym.addend);
+    emit_lea_rip(r, src.u.sym.sym, src.u.sym.addend);
     break;
   case MACH_OP_CHAIN_REL:
-    emit_chain_level(SCR0, chain_depth(&src));
-    emit_lea_mem(SCR0, SCR0, src.u.chain.offset);
+    emit_chain_level(r, chain_depth(&src));
+    emit_lea_mem(r, r, src.u.chain.offset);
     break;
   default:
-    load_value(SCR0, &src);
+    load_value(r, &src);
     break;
   }
   dest.is_64bit = 1;
-  store_value(&dest, SCR0);
+  if (r == SCR0)
+    store_value(&dest, SCR0);
 }
 
 /* ---- arithmetic ------------------------------------------------------------------ */
@@ -1944,6 +1951,8 @@ static void load_src2(const MachineOperand *src2, uint32_t barrel_shift, int w64
 }
 
 static void emit_alu_imm(int ext, int r, int32_t imm, int w64);
+static int x86_alu_mem(const MachineOperand *m, int w64, int avoid, int *base, int32_t *disp);
+static void emit_alu_mem(int opc_rm_r, int d, int base, int32_t disp, int w64);
 
 /* ---- operands used in place ------------------------------------------------
  * A register operand can be an instruction's operand as it is when the bits
@@ -1957,6 +1966,16 @@ static int reg_in_place(const MachineOperand *m, int w64)
     return 0;
   const int size = mop_size(m);
   return w64 ? size == 8 : size >= 4;
+}
+
+/* A register whose low `size` bytes are m's value: m's own, or the scratch
+ * one with m loaded into it. */
+static int value_reg(const MachineOperand *m, int size, int scratch)
+{
+  if (m->kind == MACH_OP_REG && !m->needs_deref && x86_reg_ok(m->u.reg.r0) && !is_fp(m) && size <= mop_size(m))
+    return m->u.reg.r0;
+  load_value(scratch, m);
+  return scratch;
 }
 
 /* The value load_value would give an immediate operand, when an instruction
@@ -1988,6 +2007,13 @@ static void emit_cmp(const MachineOperand *src1, const MachineOperand *src2, uin
     if (reg_in_place(src2, w64))
     {
       emit_alu_rr(0x39, src1->u.reg.r0, src2->u.reg.r0, w64); /* cmp reg, reg */
+      return;
+    }
+    int base;
+    int32_t disp;
+    if (x86_alu_mem(src2, w64, -1, &base, &disp))
+    {
+      emit_alu_mem(0x39, src1->u.reg.r0, base, disp, w64); /* cmp reg, [mem] */
       return;
     }
   }
@@ -2260,8 +2286,12 @@ static void x86_data_processing_mop_impl(MachineOperand src1, MachineOperand src
       return;
     }
   }
-  const int w = dest.is_64bit || src1.is_64bit;
+  int w = dest.is_64bit || src1.is_64bit;
   int n;
+  /* a mask without its top bit: the upper half is 0 either way */
+  if (w && op == TCCIR_OP_AND && !(barrel_shift & 0xFF) && src2.kind == MACH_OP_IMM && !src2.needs_deref &&
+      src2.u.imm.val >= 0 && src2.u.imm.val <= INT32_MAX && reg_in_place(&src1, 0))
+    w = 0;
   if (op == TCCIR_OP_CMP)
   {
     emit_cmp(&src1, &src2, barrel_shift, src1.is_64bit || src2.is_64bit);
@@ -2366,6 +2396,15 @@ static void x86_data_processing_mop_impl(MachineOperand src1, MachineOperand src
       }
       emit_mov_rr(SCR1, d, 1);
       b2 = SCR1;
+    }
+    /* the low byte or halfword: movzx */
+    if (op == TCCIR_OP_AND && bimm && (bv == 0xFF || bv == 0xFFFF) && s1r && !x86_dp_flags)
+    {
+      rex(0, d, 0, src1.u.reg.r0, bv == 0xFF);
+      ob(0x0F);
+      ob(bv == 0xFF ? 0xB6 : 0xB7);
+      modrm_rr(d, src1.u.reg.r0);
+      return;
     }
     /* d = a + b / a +- imm with d apart from both and no flags wanted: one
      * lea instead of mov + add */
@@ -2479,8 +2518,12 @@ slow:
       emit_shift_imm(n, SCR0, (int)(src2.u.imm.val & (w ? 63 : 31)), w);
     else
     {
-      load_src2(&src2, barrel_shift, w);
-      emit_shift_by_reg(n, SCR0, SCR1, w);
+      int cnt = SCR1;
+      if (barrel_shift & 0xFF)
+        load_src2(&src2, barrel_shift, w);
+      else
+        cnt = value_reg(&src2, 4, SCR1);
+      emit_shift_by_reg(n, SCR0, cnt, w);
     }
     if (dest.kind != MACH_OP_NONE)
       store_value(&dest, SCR0);
@@ -2732,10 +2775,10 @@ static void x86_muldiv_mop_impl(MachineOperand src1, MachineOperand src2, Machin
       return;
     }
   }
-  load_value(SCR0, &src1);
-  load_value(SCR1, &src2);
   if (op == TCCIR_OP_MUL)
   {
+    load_value(SCR0, &src1);
+    load_value(SCR1, &src2);
     emit_imul(w);
     store_value(&dest, SCR0);
     return;
@@ -2744,9 +2787,20 @@ static void x86_muldiv_mop_impl(MachineOperand src1, MachineOperand src2, Machin
   const int rem = op == TCCIR_OP_IMOD || op == TCCIR_OP_UMOD;
   if (!sgn && op != TCCIR_OP_UDIV && op != TCCIR_OP_UMOD)
     tcc_error("x86_64 backend: mul/div op %d not implemented yet", (int)op);
-  emit_push(TREG_RAX);
-  emit_push(TREG_RDX);
-  emit_mov_rr(TREG_RAX, SCR0, 1);
+  const int num = value_reg(&src1, w ? 8 : 4, SCR0);
+  int den = value_reg(&src2, w ? 8 : 4, SCR1);
+  if (den == TREG_RAX || den == TREG_RDX) /* written before the division reads it */
+  {
+    emit_mov_rr(SCR1, den, 1);
+    den = SCR1;
+  }
+  /* rax and rdx are saved, but for the one that gets the result */
+  const int q = reg_in_place(&dest, 0) ? dest.u.reg.r0 : SCR0;
+  if (q != TREG_RAX)
+    emit_push(TREG_RAX);
+  if (q != TREG_RDX)
+    emit_push(TREG_RDX);
+  emit_mov_rr(TREG_RAX, num, 1);
   if (sgn)
   {
     rex(w, 0, 0, 0, 0);
@@ -2754,13 +2808,16 @@ static void x86_muldiv_mop_impl(MachineOperand src1, MachineOperand src2, Machin
   }
   else
     emit_alu_rr(0x31, TREG_RDX, TREG_RDX, 0); /* xor edx, edx */
-  rex(w, 0, 0, SCR1, 0);
+  rex(w, 0, 0, den, 0);
   ob(0xF7);
-  modrm_rr(sgn ? 7 : 6, SCR1); /* idiv / div r10 */
-  emit_mov_rr(SCR0, rem ? TREG_RDX : TREG_RAX, 1);
-  emit_pop(TREG_RDX);
-  emit_pop(TREG_RAX);
-  store_value(&dest, SCR0);
+  modrm_rr(sgn ? 7 : 6, den); /* idiv / div */
+  emit_mov_rr(q, rem ? TREG_RDX : TREG_RAX, 1);
+  if (q != TREG_RDX)
+    emit_pop(TREG_RDX);
+  if (q != TREG_RAX)
+    emit_pop(TREG_RAX);
+  if (q == SCR0)
+    store_value(&dest, SCR0);
 }
 
 /* 32x32 -> 64 multiplies: extend both, one 64-bit imul */
@@ -5262,8 +5319,8 @@ ST_FUNC void tcc_gen_machine_func_call_mop(MachineOperand func_mop, IROperand ca
     }
     else
     {
-      load_value(SCR0, &mops[a]);
-      emit_store_mem(SCR0, TREG_RSP, locs[a].stack_off, 8);
+      /* (an int's upper half is the caller's to leave as it is) */
+      emit_store_mem(value_reg(&mops[a], 4, SCR0), TREG_RSP, locs[a].stack_off, 8);
     }
   }
   /* xmm arguments: those held in xmm registers by one parallel copy (they
@@ -5296,8 +5353,7 @@ ST_FUNC void tcc_gen_machine_func_call_mop(MachineOperand func_mop, IROperand ca
 
   if (callee_tmp >= 0)
   {
-    load_value(SCR0, &func_mop);
-    emit_store_mem(SCR0, TREG_RSP, tmp_base + 8 * callee_tmp, 8);
+    emit_store_mem(value_reg(&func_mop, 8, SCR0), TREG_RSP, tmp_base + 8 * callee_tmp, 8);
   }
 
   X86ParamMove moves[6];

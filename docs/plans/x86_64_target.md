@@ -22,8 +22,7 @@ emulation. The ARM cross and the device `tcc` must not change.
 The target works: IR programs, the GCC torture suite, SysV interop with gcc and linking against glibc. How it was built, step by step
 with the bugs on the way, is in this file's history: `git show e4dedc88:docs/plans/x86_64_target.md`.
 
-Open, with a task: the register copies under "Code quality". `__int128` is
-[step 6 of the arm64 plan](arm64/06_int128.md).
+Open: `__int128`, [step 6 of the arm64 plan](arm64/06_int128.md).
 
 `-mcmodel=medium` puts zero-filled objects over 64 KB into `.lbss`, which the linker places last, and the code takes their address from the
 GOT. gcc uses `movabs`; the GOT needs no relocation in the code, and our programs are position-independent. Initialised objects stay in
@@ -98,9 +97,7 @@ yasc -O2 runs in 0.57x of yasc -O0's time.  memcpy and array_sum now beat gcc
 call to an SSE2 helper (psadbw / pmaddwd / paddd), a loop idiom rather than a
 vectorizer -- other loop shapes stay scalar.  The string builtins go to
 libtcc1's __tcc_* (that also keeps a program's own strlen out of them, which
-the gcc builtins tests check): __tcc_strlen is SSE2 on x86_64.  Left: ~14% of
-the instructions are `mov reg, reg` ([task](../tasks/x86-register-moves.md)).
-Single runs vary by
+the gcc builtins tests check): __tcc_strlen is SSE2 on x86_64.  Single runs vary by
 ~3% (qsort by 30%), so compare binaries back to back.
 
 #### The frame (2027-01-02)
@@ -128,6 +125,25 @@ which partial unrolling had already brought level with gcc).
 The table above no longer holds: no loop is vectorized
 ([bug](../bugs/x86-vectorizer-takes-no-loop.md)), and the mean against gcc
 is 1.16.
+
+#### Register copies (2027-01-02)
+
+`mov reg, reg` over `tests/benchmarks` at -O2: 23.9% of the instructions before,
+8.8% after (gcc 10.2%), with 19% fewer instructions in all (6998 -> 5691).
+
+- `x86:mask_wide` (`x86_64-narrow.c`): `table[(unsigned char)(x >> 8)]` of a
+  64-bit x is one `movzx`, where narrowing, mask and widening each had a copy.
+  721 of the 1307 instructions, 704 of them in rijndael's tables.
+- A store, a stack argument, a comparison with memory, a shift count and a
+  division use the register their operand is in (`value_reg`), not r10/r11.
+- A division saves rax and rdx only when they do not get the result.
+
+What is left is the two-address form of a value that stays live (216 of 498),
+zero extensions (107) and parameters moved out of their argument register (48).
+
+Time: 0.998x (geomean, 29 benchmarks back to back; bubble_sort 0.92x,
+linked_list 0.96x), since a register copy costs next to nothing.  qsort varies
+by 30% from run to run.
 
 #### Vectorizer (2026-11-26)
 

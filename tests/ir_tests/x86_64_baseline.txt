@@ -1,6 +1,6 @@
 # Tests passing on x86_64 (scripts/x86_64_gate.py --update).  Generated;
 # the gate fails when one of them stops passing.
-# passing: 30898
+# passing: 30911
 test_address_of_packed_member.py::test_aligned_place_in_a_packed_struct_is_fine
 test_address_of_packed_member.py::test_code_unchanged[-O0]
 test_address_of_packed_member.py::test_code_unchanged[-O1]
@@ -23530,6 +23530,19 @@ test_x86_64_mcmodel.py::test_objects_past_2_gb[yasc-yasc--O1]
 test_x86_64_mcmodel.py::test_objects_past_2_gb[yasc-yasc--O2]
 test_x86_64_mcmodel.py::test_objects_past_2_gb[yasc-yasc--Os]
 test_x86_64_mcmodel.py::test_the_small_model_is_the_default
+test_x86_64_moves.py::test_mask_of_a_narrowed_value
+test_x86_64_moves.py::test_operand_in_its_register[compare]
+test_x86_64_moves.py::test_operand_in_its_register[divide]
+test_x86_64_moves.py::test_operand_in_its_register[stack argument]
+test_x86_64_moves.py::test_operand_in_its_register[store]
+test_x86_64_moves.py::test_same_as_gcc[masks--O0]
+test_x86_64_moves.py::test_same_as_gcc[masks--O1]
+test_x86_64_moves.py::test_same_as_gcc[masks--O2]
+test_x86_64_moves.py::test_same_as_gcc[masks--Os]
+test_x86_64_moves.py::test_same_as_gcc[operands--O0]
+test_x86_64_moves.py::test_same_as_gcc[operands--O1]
+test_x86_64_moves.py::test_same_as_gcc[operands--O2]
+test_x86_64_moves.py::test_same_as_gcc[operands--Os]
 test_yasc_alias.py::test_a_local_hides_the_alias
 test_yasc_alias.py::test_alias_follows_the_namespace
 test_yasc_alias.py::test_alias_is_a_name_elsewhere

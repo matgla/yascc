@@ -313,6 +313,8 @@ int tcc_ir_vreg_coalesced(struct TCCIRState *ir, int32_t vreg);
  * vector loop in front (x86_64-vectorize.c). */
 int tcc_ir_opt_x86_sum_idiom(struct TCCIRState *ir);
 int tcc_ir_opt_x86_vectorize(struct TCCIRState *ir);
+/* A mask of a narrowed 64-bit value is done on the wide one (x86_64-narrow.c). */
+int tcc_ir_opt_x86_mask_wide(struct TCCIRState *ir);
 #endif
 int tcc_ir_insert_instructions_before(struct TCCIRState *ir, int before_idx, struct IRQuadCompact *new_q, int count);
 int tcc_ir_insert_instruction_before(struct TCCIRState *ir, int before_idx, struct IRQuadCompact *new_q);
