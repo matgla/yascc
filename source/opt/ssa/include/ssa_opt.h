@@ -146,25 +146,6 @@ void tcc_ir_opt_run_ssa_early_ctx(IRSSAOptCtx *ctx);
 void tcc_ir_opt_run_ssa_early_interlevel_ctx(IRSSAOptCtx *ctx);
 int ssa_opt_refresh_cfg(IRSSAOptCtx *ctx);
 
-static inline int ssa_opt_cfg_has_loop(IRCFG *cfg)
-{
-  if (!cfg || cfg->num_blocks <= 1)
-    return 0;
-  if (!cfg->dom_tin)
-    tcc_ir_cfg_compute_dominators(cfg);
-  for (int b = 0; b < cfg->num_blocks; b++) {
-    if (cfg->dom_tin[b] < 0)
-      continue;
-    const IRBasicBlock *bb = &cfg->blocks[b];
-    for (int s = 0; s < bb->num_succs; s++) {
-      int sb = bb->succs[s];
-      if (sb >= 0 && sb < cfg->num_blocks && tcc_ir_cfg_dominates(cfg, sb, b))
-        return 1;
-    }
-  }
-  return 0;
-}
-
 /* Run a generator table over all instructions */
 int ssa_opt_run_gens(IRSSAOptCtx *ctx, const IRSSAOptGen *gens, int count);
 
@@ -234,8 +215,51 @@ void ssa_edit_commit(IRSSAOptCtx *ctx);
 void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n);
 int  ssa_edit_check(IRSSAOptCtx *ctx);
 void ssa_edit_abort(IRSSAOptCtx *ctx);
+/* Gives jumps past the last instruction a block of their own to land in. */
+void ssa_edit_materialize_epilogue_void(IRSSAOptCtx *ctx);
+
+typedef struct SsaLoopInfo {
+  int header;
+  int latch;       /* >= 0 when unique back-edge latch, else -1 */
+  int nlatches;
+  int noutside;
+  int single_outside;
+  int real_insns;
+  int is_leaf;
+  int is_nested;
+} SsaLoopInfo;
+
+/* Natural loop of header `h`: 1 and member[]/out filled, 0 if `h` heads none.  `work` holds num_blocks ints. */
+int ssa_opt_collect_loop(struct TCCIRState *ir, IRCFG *cfg, int h, uint8_t *member, int *work, SsaLoopInfo *out);
+int ssa_opt_cfg_has_loop(IRCFG *cfg);
+int ssa_opt_is_def_quad(struct TCCIRState *ir, const IRQuadCompact *q);
+int ssa_opt_prev_non_nop(const struct TCCIRState *ir, const IRBasicBlock *bb, int before);
+int ssa_opt_last_non_nop(const struct TCCIRState *ir, const IRBasicBlock *bb);
+int ssa_opt_block_reads_flags(const struct TCCIRState *ir, const IRBasicBlock *bb);
+int ssa_opt_jump_target_block(IRSSAOptCtx *ctx, int jidx);
+int ssa_opt_other_succ(const IRBasicBlock *bb, int taken_blk);
 
 IRSSAVregInfo *ssa_opt_vinfo(IRSSAOptCtx *ctx, int32_t vreg);
+
+#ifdef PREG_SPILLED /* IROperand is known */
+/* The copy that is TEMP `vr`'s one definition, its operand in *src: PLAIN moves the bits,
+ * EXTENDS is a narrow LOAD from a register, which extends as *src's type says. */
+enum { SSA_COPY_NONE, SSA_COPY_PLAIN, SSA_COPY_EXTENDS };
+int ssa_opt_copy_src(IRSSAOptCtx *ctx, int32_t vr, IROperand *src);
+/* The constant `op` holds, through copies, masks and phis of equal constants; a 32-bit one
+ * comes sign-extended.  With `member`, no definition may lie in those blocks. */
+int ssa_opt_resolve_const(IRSSAOptCtx *ctx, IROperand op, const uint8_t *member, int64_t *out);
+int ssa_opt_resolve_vreg_const(IRSSAOptCtx *ctx, int32_t vr, const uint8_t *member, int64_t *out);
+int ssa_opt_resolve_vreg_const32(IRSSAOptCtx *ctx, int32_t vr, int32_t *out);
+/* The constant every operand of `phi` holds, but those from `skip` blocks (a loop: the value on entry). */
+int ssa_opt_resolve_phi_const(IRSSAOptCtx *ctx, const IRPhiNode *phi, const uint8_t *skip, int64_t *out);
+/* Where the address TEMP `vr` holds comes from, through copies, LEA and constant offsets: *root is
+ * a stack slot or a symbol as an address, a VAR/PARAM, or the TEMP no such instruction defines.
+ * 0 when a value on the way has no single definition. */
+int ssa_opt_addr_root(IRSSAOptCtx *ctx, int32_t vr, IROperand *root, int64_t *off);
+/* The frame offset `off` bytes past such a root; 0 unless it is an unnamed slot, no parameter's. */
+int ssa_opt_frame_root_offset(IROperand root, int64_t off, int *out);
+#endif
 /* Non-zero if `vr` holds one value across the function: a single-def (or
  * zero-def) TEMP, or a PARAM never directly written and never address-taken. */
 int ssa_opt_vreg_is_stable(IRSSAOptCtx *ctx, int32_t vr);

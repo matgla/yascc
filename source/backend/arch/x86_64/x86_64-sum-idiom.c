@@ -126,7 +126,7 @@ static int si_plain_int_var(TCCIRState *ir, IROperand o)
   const int32_t vr = si_var_vr(o);
   if (vr < 0 || o.btype != IROP_BTYPE_INT32)
     return 0;
-  IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+  IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
   /* (is_lvalue: still in its slot before promotion -- not aliasing) */
   return iv && !iv->addrtaken && !iv->is_volatile && !iv->is_float && !iv->is_llong;
 }
@@ -153,7 +153,7 @@ static int si_invariant(TCCIRState *ir, IROperand o, int lo, int hi)
     return 0;
   if (var >= 0)
   {
-    IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+    IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
     if (!iv || iv->addrtaken || iv->is_volatile)
       return 0;
   }

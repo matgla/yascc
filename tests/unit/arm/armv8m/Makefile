@@ -82,6 +82,7 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/ir/stack.c \
 	$(TOP)/source/ir/ssa.c \
 	$(TOP)/source/memory/sort.c \
+	$(TOP)/source/memory/tok_map.c \
 	$(TOP)/source/memory/unique_ptr.c \
 	$(TOP)/source/memory/vector.c \
 	$(TOP)/source/opt/ssa/scalar/gvn.c \
@@ -271,6 +272,7 @@ UT_MODULE_SRCS := \
 		$(TOP)/source/backend/arch/arm/ssa_opt_arm.c \
 		$(TOP)/source/opt/late/fusion/shift64_dead_half.c \
 		$(TOP)/source/backend/arch/arm/thumb/arm-thumb-asm.c \
+		$(TOP)/source/frontend/asm_constraint.c \
 		$(TOP)/source/backend/arch/arm/arm-link.c \
 		$(TOP)/source/obj/tccld.c \
 		$(TOP)/source/support/tccdebug.c \
@@ -318,6 +320,7 @@ UT_COVERAGE_ONLY_SRCS := \
 	$(TOP)/source/opt/ssa/engine/block_layout.c \
 	$(TOP)/source/opt/ssa/engine/cfg_edit.c \
 	$(TOP)/source/opt/ssa/engine/rewrite.c \
+	$(TOP)/source/opt/ssa/engine/const_resolve.c \
 	$(TOP)/source/opt/ssa/engine/stack_resolve.c \
 	$(TOP)/source/opt/ssa/engine/driver.c \
 	$(TOP)/source/opt/ssa/cfg/branch.c \
@@ -838,10 +841,13 @@ $(COV_STAMP3):
 # multi-definition vregs through tcc_ir_vreg_has_single_def, an out-of-line IR
 # query that lives in the opt module (the cross build gets it from libopt.a).
 # vector.c: inline/analysis.c's free-name scan of a replayed callee body.
+# const_string_eval.c: the constant strcmp/memcmp/memchr results.
 UT3_MODULE_SRCS := \
 	$(TOP)/source/ir/tccir_operand.c \
 	$(TOP)/source/memory/sort.c \
+	$(TOP)/source/memory/tok_map.c \
 	$(TOP)/source/memory/vector.c \
+	$(TOP)/source/opt/util/const_string_eval.c \
 	$(TOP)/source/opt/util/vreg_query.c
 UT3_MODULE_OBJS := $(patsubst $(TOP)/%.c,$(BUILD_DIR3)/%.o,$(UT3_MODULE_SRCS))
 
@@ -1048,6 +1054,7 @@ $(COV_STAMP7):
 	@touch $@
 
 UT7_MODULE_SRCS := \
+	$(TOP)/source/memory/tok_map.c \
 	$(TOP)/source/frontend/tccpp.c
 UT7_MODULE_OBJS := $(patsubst $(TOP)/%.c,$(BUILD_DIR7)/%.o,$(UT7_MODULE_SRCS))
 
@@ -1366,6 +1373,7 @@ UT11_MODULE_SRCS := \
 	$(TOP)/source/opt/ssa/engine/block_layout.c \
 	$(TOP)/source/opt/ssa/engine/cfg_edit.c \
 	$(TOP)/source/opt/ssa/engine/rewrite.c \
+	$(TOP)/source/opt/ssa/engine/const_resolve.c \
 	$(TOP)/source/opt/ssa/engine/stack_resolve.c \
 	$(TOP)/source/opt/ssa/engine/driver.c \
 	$(TOP)/source/opt/ssa/scalar/cprop.c \
@@ -1528,6 +1536,7 @@ $(COV_STAMP12):
 
 UT12_MODULE_SRCS := \
 	$(TOP)/source/memory/sort.c \
+	$(TOP)/source/memory/tok_map.c \
 	$(TOP)/source/memory/unique_ptr.c \
 	$(TOP)/source/memory/vector.c
 UT12_MODULE_OBJS := $(patsubst $(TOP)/%.c,$(BUILD_DIR12)/%.o,$(UT12_MODULE_SRCS))
@@ -1541,6 +1550,7 @@ UT12_LOCAL_SRCS := \
 	test_chunk_map.c \
 	test_small_sequence.c \
 	test_sort.c \
+	test_tok_map.c \
 	test_unique_ptr.c \
 	test_vector.c \
 	stubs_unique_ptr.c

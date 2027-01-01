@@ -31,29 +31,6 @@
 #include "cfg.h"
 #include "licm.h"
 
-static int nsdr_operand_by_slot(TCCIRState *ir, IRQuadCompact *q, int k, IROperand *out)
-{
-  if (k == 0)
-  {
-    if (!irop_config[q->op].has_dest)
-      return 0;
-    *out = tcc_ir_op_get_dest(ir, q);
-  }
-  else if (k == 1)
-  {
-    if (!irop_config[q->op].has_src1)
-      return 0;
-    *out = tcc_ir_op_get_src1(ir, q);
-  }
-  else
-  {
-    if (!irop_config[q->op].has_src2)
-      return 0;
-    *out = tcc_ir_op_get_src2(ir, q);
-  }
-  return 1;
-}
-
 int tcc_ir_opt_null_store_dom_return(TCCIRState *ir)
 {
   int n = ir->next_instruction_index;
@@ -91,7 +68,7 @@ int tcc_ir_opt_null_store_dom_return(TCCIRState *ir)
     for (int k = 0; k <= 2; k++)
     {
       IROperand op2;
-      if (!nsdr_operand_by_slot(ir, q, k, &op2))
+      if (!ir_opt_get_operand(ir, q, k, &op2))
         continue;
       if (irop_is_sym(op2))
       {
@@ -121,7 +98,7 @@ int tcc_ir_opt_null_store_dom_return(TCCIRState *ir)
     for (int k = 0; k <= 2; k++)
     {
       IROperand op;
-      if (!nsdr_operand_by_slot(ir, q, k, &op))
+      if (!ir_opt_get_operand(ir, q, k, &op))
         continue;
       int32_t vr = irop_get_vreg(op);
       if (vr < 0)

@@ -44,24 +44,6 @@
 
 **Open.**  Stale use lists after rewrites in the same pass.
 
-## `sl_store_byte_width`
-
-- hash: 97e73f1b2b
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09 (merged into dce.c 2026-12-17)
-- kind: fact
-
-**Says.**  Maps a btype to its store width in bytes. Returns 0 for any other type, which callers treat as unmodelled.
-
-**Needs.**  none beyond the types.
-
-**Checked by.**  The default case returns 0, and the callers shown in code.md (dead_global_stores.c) reject 0.
-
-**Tried.**  Nothing beyond p1.c and p2.c (INT32 only).
-
-**Open.**  nothing
-
 ## `dce_temp_worklist`
 
 - hash: a07c1e5b68

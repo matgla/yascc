@@ -960,9 +960,8 @@ static void compute_stack_layout(TCCIRState *ir, int func_var)
         if (p <= max_vreg_pos)
           live_vregs[RA_LIVE_BIT(vrs[k]) / 8] |= (1 << (RA_LIVE_BIT(vrs[k]) % 8));
       }
-      if (tcc_ir_op_is_mac(q->op) || q->op == TCCIR_OP_LOAD_INDEXED ||
-          q->op == TCCIR_OP_STORE_INDEXED) {
-        int32_t av = irop_get_vreg(tcc_ir_op_get_accum(ir, q));
+      {
+        int32_t av = irop_get_vreg(tcc_ir_op_operand(ir, q, 3));
         if (av >= 0 && TCCIR_DECODE_VREG_TYPE(av) != 0) {
           int p = TCCIR_DECODE_VREG_POSITION(av);
           if (p <= max_vreg_pos)
@@ -1011,7 +1010,7 @@ static void compute_stack_layout(TCCIRState *ir, int func_var)
             continue;
           int vr = irop_get_vreg(*o);
           if (vr >= 0) {
-            IRLiveInterval *li = tcc_ir_get_live_interval(ir, vr);
+            IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, vr);
             if (li) {
               if (li->allocation.r0 != PREG_NONE &&
                   !(li->allocation.r0 & PREG_SPILLED) &&
@@ -1087,7 +1086,7 @@ static void compute_stack_layout(TCCIRState *ir, int func_var)
             continue;
           int vr = irop_get_vreg(*o);
           if (vr >= 0) {
-            IRLiveInterval *li = tcc_ir_get_live_interval(ir, vr);
+            IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, vr);
             if (li) {
               if (li->allocation.r0 != PREG_NONE &&
                   !(li->allocation.r0 & PREG_SPILLED) &&

@@ -256,24 +256,6 @@ its block.
 
 **Open.**  Plain `setjmp()` is a CALL in this IR (only `__builtin_setjmp` is `TCCIR_OP_SETJMP`, frontend `primary.c` 854-881), so a function using `setjmp()` *is* SSA-renamed; that its locals survive the `longjmp` is left to the returns-twice property of the call, outside this group. Line 160 (asm goto) was not reached.
 
-## `ssa_btype_read_bytes`
-
-- hash: 27a0d081f0
-- status: draft
-- report: none
-- by: GLM-5.4 (low), 2026-12-05
-- kind: fact
-
-**Says.**  Returns the access width in bytes of a scalar btype (1, 2, 4, 8), 0 for STRUCT/FUNC and anything else.
-
-**Needs.**  none beyond the types (the table matches the target: `long long`/`double` 8, float/int/pointer 4).
-
-**Checked by.**  table (lines 405-411).
-
-**Tried.**  p_promo.c `l9`/`l10` (short and unsigned char reads), p_single.c `qs` (`long long` field). Nothing broke.
-
-**Open.**  Lines 406 and 410 ran in no program; a 0 return is the conservative direction everywhere it is used.
-
 ## `ssa_global_var_pos`
 
 - hash: 95dacfb7c1

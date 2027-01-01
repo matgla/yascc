@@ -1052,24 +1052,6 @@ measured how many functions of each program were vectorized with the intended re
 
 **Open.**  Whether an x86 pipeline ever sees POSTINC before vectorize; not proven unreachable by test.
 
-## `vz_slot`
-
-- hash: 23fd6f28a4
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Operand slot w (0..3) of q, or none when the op lacks it.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  none (trivial)
-
-**Tried.**  nothing (trivial)
-
-**Open.**  nothing
-
 ## `vz_names`
 
 - hash: ed82fb1072

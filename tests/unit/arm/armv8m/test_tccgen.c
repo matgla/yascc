@@ -2250,7 +2250,7 @@ UT_TEST(test_is_vector_type_and_make_vector)
   return 0;
 }
 
-UT_TEST(test_compute_aapcs_natural_alignment)
+UT_TEST(test_ctype_aapcs_alignment)
 {
   CType i = simple_type(VT_INT);
   CType c = simple_type(VT_BYTE);
@@ -2258,9 +2258,9 @@ UT_TEST(test_compute_aapcs_natural_alignment)
   Sym f_int, f_char, head;
   CType st;
 
-  UT_ASSERT_EQ(compute_aapcs_natural_alignment(&i), 4);
-  UT_ASSERT_EQ(compute_aapcs_natural_alignment(&c), 1);
-  UT_ASSERT_EQ(compute_aapcs_natural_alignment(&d), 8);
+  UT_ASSERT_EQ(ctype_aapcs_alignment(&i), 4);
+  UT_ASSERT_EQ(ctype_aapcs_alignment(&c), 1);
+  UT_ASSERT_EQ(ctype_aapcs_alignment(&d), 8);
 
   /* struct { char; int; } -> natural alignment of widest member = 4 */
   f_int = sym_for_type(simple_type(VT_INT), 4, 0);
@@ -2271,7 +2271,7 @@ UT_TEST(test_compute_aapcs_natural_alignment)
   head.next = &f_char;
   st = simple_type(VT_STRUCT);
   st.ref = &head;
-  UT_ASSERT_EQ(compute_aapcs_natural_alignment(&st), 4);
+  UT_ASSERT_EQ(ctype_aapcs_alignment(&st), 4);
   return 0;
 }
 
@@ -2302,22 +2302,22 @@ UT_TEST(test_fold_builtin_str_and_mem)
 {
   int off = -99;
 
-  UT_ASSERT_EQ(fold_builtin_strcmp_result("abc", "abc"), 0);
-  UT_ASSERT(fold_builtin_strcmp_result("abc", "abd") < 0);
-  UT_ASSERT(fold_builtin_strcmp_result("abd", "abc") > 0);
+  UT_ASSERT_EQ(ir_opt_fold_strcmp_result("abc", "abc"), 0);
+  UT_ASSERT(ir_opt_fold_strcmp_result("abc", "abd") < 0);
+  UT_ASSERT(ir_opt_fold_strcmp_result("abd", "abc") > 0);
 
-  UT_ASSERT_EQ(fold_builtin_strncmp_result("abcX", "abcY", 3), 0);
-  UT_ASSERT(fold_builtin_strncmp_result("abcX", "abcY", 4) < 0);
-  UT_ASSERT_EQ(fold_builtin_strncmp_result("a", "b", 0), 0);
+  UT_ASSERT_EQ(ir_opt_fold_strncmp_result("abcX", "abcY", 3), 0);
+  UT_ASSERT(ir_opt_fold_strncmp_result("abcX", "abcY", 4) < 0);
+  UT_ASSERT_EQ(ir_opt_fold_strncmp_result("a", "b", 0), 0);
 
-  UT_ASSERT_EQ(fold_builtin_memcmp_result("abc", "abc", 3), 0);
-  UT_ASSERT(fold_builtin_memcmp_result("abc", "abd", 3) < 0);
+  UT_ASSERT_EQ(ir_opt_fold_memcmp_result("abc", "abc", 3), 0);
+  UT_ASSERT(ir_opt_fold_memcmp_result("abc", "abd", 3) < 0);
 
-  UT_ASSERT(fold_builtin_memchr_offset("hello", 'l', 5, &off));
+  UT_ASSERT(ir_opt_fold_memchr_offset("hello", 'l', 5, &off));
   UT_ASSERT_EQ(off, 2);
-  UT_ASSERT(fold_builtin_memchr_offset("hello", 'z', 5, &off));
+  UT_ASSERT(ir_opt_fold_memchr_offset("hello", 'z', 5, &off));
   UT_ASSERT_EQ(off, -1);
-  UT_ASSERT(!fold_builtin_memchr_offset("hello", 'l', 5, NULL));
+  UT_ASSERT(!ir_opt_fold_memchr_offset("hello", 'l', 5, NULL));
   return 0;
 }
 

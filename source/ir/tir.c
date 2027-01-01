@@ -87,13 +87,6 @@ static int tir_op_lookup(const char *s)
   return -1;
 }
 
-static int tir_slot3(int op)
-{
-  return op == TCCIR_OP_MLA || op == TCCIR_OP_UMAAL || (op >= TCCIR_OP_SMLABB && op <= TCCIR_OP_SMLATT) ||
-         op == TCCIR_OP_SELECT || op == TCCIR_OP_FMA || op == TCCIR_OP_FMS || op == TCCIR_OP_FNMS ||
-         op == TCCIR_OP_LOAD_INDEXED || op == TCCIR_OP_STORE_INDEXED;
-}
-
 static const struct
 {
   int tok;
@@ -1148,8 +1141,7 @@ void tcc_ir_tir_save(TCCIRState *ir, Sym *sym)
   for (int i = 0; i < ir->next_instruction_index; i++)
   {
     IRQuadCompact *q = &ir->compact_instructions[i];
-    int n = irop_config[q->op].has_dest + irop_config[q->op].has_src1 + irop_config[q->op].has_src2 +
-            (tir_slot3(q->op) ? 1 : 0);
+    int n = ir_op_operand_count(q->op);
     for (int k = 0; k < n; k++)
     {
       IROperand op = ir->iroperand_pool[q->operand_base + k];
@@ -1317,7 +1309,7 @@ void tcc_ir_tir_save(TCCIRState *ir, Sym *sym)
       fprintf(o, "%s", k++ ? ", " : " ");
       tir_write_op(&w, ir->iroperand_pool[q->operand_base + slot++], kind);
     }
-    if (tir_slot3(q->op))
+    if (ir_op_has(q->op, IROP_A_SLOT3))
     {
       fprintf(o, "%s", k++ ? ", " : " ");
       tir_write_op(&w, ir->iroperand_pool[q->operand_base + 3], 0);
@@ -2034,7 +2026,7 @@ static void tir_infer_ivs(TirReader *r)
       ir->leaffunc = 0;
     /* data stored to, or whose address is taken, may change (the frontend's
        possibly_written): global_init_prop would fold its loads otherwise */
-    const int nops = irop_config[q->op].has_dest + irop_config[q->op].has_src1 + irop_config[q->op].has_src2;
+    const int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
     {
       IROperand o = ir->iroperand_pool[q->operand_base + k];
@@ -2119,7 +2111,7 @@ int tcc_ir_tir_load(TCCIRState *ir, Sym *sym)
     }
     const IRRegistersConfig cfg = irop_config[op];
     const int want = cfg.has_dest + cfg.has_src1 + cfg.has_src2;
-    const int slot3 = tir_slot3(op);
+    const int slot3 = ir_op_has(op, IROP_A_SLOT3);
     IROperand ops[4];
     int n = 0;
     while (tok != ';')

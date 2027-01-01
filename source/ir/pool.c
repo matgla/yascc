@@ -55,6 +55,14 @@ int tcc_ir_pool_add(TCCIRState *ir, IROperand irop)
   return ir->iroperand_pool_count++;
 }
 
+int tcc_ir_pool_reserve(TCCIRState *ir, int n)
+{
+  const int first = ir->iroperand_pool_count;
+  while (n-- > 0)
+    tcc_ir_pool_add(ir, IROP_NONE);
+  return first;
+}
+
 /* Before a pipeline: drop operands no instruction refers to, lay the rest out in
  * instruction order, and reseat both arrays at their real size.  44% of the pool
  * is dead by the time registers are allocated, and these two arrays are most of a
@@ -72,9 +80,7 @@ void tcc_ir_settle(TCCIRState *ir)
   for (int i = 0; i < n; i++)
   {
     const IRQuadCompact *q = &ir->compact_instructions[i];
-    int k = ir_op_slot_count(q->op);
-    if (ir_op_has(q->op, IROP_A_SLOT3))
-      k = 4;
+    int k = ir_op_operand_count(q->op);
     slots += k;
     if (k)
     {
@@ -89,9 +95,7 @@ void tcc_ir_settle(TCCIRState *ir)
   for (int i = 0; i < n; i++)
   {
     IRQuadCompact *q = &ir->compact_instructions[i];
-    int k = ir_op_slot_count(q->op);
-    if (ir_op_has(q->op, IROP_A_SLOT3))
-      k = 4;
+    int k = ir_op_operand_count(q->op);
     if (in_place)
     {
       if (k && (int)q->operand_base != wp)

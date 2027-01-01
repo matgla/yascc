@@ -37,7 +37,7 @@ int tcc_ir_operand_names_volatile_var(const TCCIRState *ir, IROperand op)
   int32_t v = irop_get_vreg(op);
   if (v < 0 || !tcc_ir_vreg_is_valid((TCCIRState *)ir, v))
     return 0;
-  IRLiveInterval *iv = tcc_ir_get_live_interval((TCCIRState *)ir, v);
+  IRLiveInterval *iv = tcc_ir_vreg_live_interval((TCCIRState *)ir, v);
   return iv && iv->is_volatile;
 }
 

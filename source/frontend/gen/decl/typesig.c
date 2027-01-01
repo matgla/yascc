@@ -40,6 +40,7 @@
  * units: the same members, in order, of compatible types). */
 
 #include "gen_priv.h"
+#include "memory/tok_map.h"
 
 static void ts_type(char *buf, int buf_size, CType *type, const char *varstr, int param);
 
@@ -246,57 +247,11 @@ typedef struct TsLoc
   unsigned char seen; /* a struct: its record is written */
 } TsLoc;
 
-static TsLoc *ts_locs;
-static int ts_nlocs, ts_cap; /* ts_cap a power of 2 */
-
-static TsLoc *ts_loc(int v, int add)
-{
-  unsigned h;
-  if (!ts_cap)
-  {
-    if (!add)
-      return NULL;
-    ts_cap = 64;
-    ts_locs = tcc_mallocz(ts_cap * sizeof *ts_locs);
-  }
-  for (h = (unsigned)v * 2654435761u;; h++)
-  {
-    TsLoc *l = &ts_locs[h & (ts_cap - 1)];
-    if (l->v == v)
-      return l;
-    if (!l->v)
-    {
-      if (!add)
-        return NULL;
-      if (2 * (ts_nlocs + 1) > ts_cap)
-      {
-        TsLoc *old = ts_locs;
-        int n = ts_cap;
-        ts_cap *= 2;
-        ts_locs = tcc_mallocz(ts_cap * sizeof *ts_locs);
-        for (int i = 0; i < n; i++)
-          if (old[i].v)
-          {
-            unsigned g = (unsigned)old[i].v * 2654435761u;
-            while (ts_locs[g & (ts_cap - 1)].v)
-              g++;
-            ts_locs[g & (ts_cap - 1)] = old[i];
-          }
-        tcc_free(old);
-        return ts_loc(v, add);
-      }
-      ts_nlocs++;
-      l->v = v;
-      return l;
-    }
-  }
-}
+static TccTokMap ts_locs = TCC_TOK_MAP(TsLoc);
 
 void tcc_typesig_reset(void)
 {
-  tcc_free(ts_locs);
-  ts_locs = NULL;
-  ts_nlocs = ts_cap = 0;
+  tcc_tok_map_clear(&ts_locs);
 }
 
 /* V (a global's token, or a struct tag's with SYM_STRUCT) declared (or, with
@@ -311,7 +266,7 @@ void tcc_typesig_note(int v, int line, int defined)
   if (!f || (v & ~SYM_STRUCT) >= SYM_FIRST_ANOM)
     return;
   fn = tcc_filename_intern(f->filename);
-  l = ts_loc(v, 1);
+  l = tcc_tok_map_add(&ts_locs, v);
   if (defined && !l->def_file)
     l->def_file = fn, l->def_line = line;
   else if (!defined && !l->decl_file)
@@ -322,7 +277,7 @@ void tcc_typesig_note(int v, int line, int defined)
    declaration of a 'U' (else the other one) */
 static void ts_kind(char *buf, int size, int kind, int v)
 {
-  TsLoc *l = ts_loc(v, 0);
+  TsLoc *l = tcc_tok_map_find(&ts_locs, v);
   const char *f = NULL;
   int line = 0;
   if (l)
@@ -424,7 +379,7 @@ static void ts_structs(TCCState *s1, CType *type, const char *unit, int depth)
   }
   else if (bt == VT_STRUCT && !IS_ENUM(type->t) && ref->c >= 0)
   {
-    TsLoc *l = ts_loc(ref->v, 1); /* also marks an anonymous one */
+    TsLoc *l = tcc_tok_map_add(&ts_locs, ref->v); /* also marks an anonymous one */
     if (l->seen)
       return;
     l->seen = 1;

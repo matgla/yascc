@@ -19,6 +19,7 @@
 
 #define USING_GLOBALS
 #include "tcc.h"
+#include <limits.h>
 
 #define I32 IROP_BTYPE_INT32
 
@@ -732,6 +733,129 @@ UT_TEST(test_cfg_edit_copy_block_slot3)
   UT_ASSERT_EQ(found_copy_scale2, 1);
 
   free_ctx(ctx, ir);
+  return 0;
+}
+
+/* One TEMP defined by `op` from `src`, resolved: 0 when it is no constant. */
+static int resolve_one(TccIrOp op, IROperand d, IROperand mid, IROperand imm, int shifted, int64_t *out)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 4;
+  add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(0), imm, IROP_NONE);
+  add_raw(ir, op, d, mid, IROP_NONE);
+  add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, d, IROP_NONE);
+  if (shifted) {
+    ir->barrel_shifts_len = ir->max_orig_index + 1;
+    ir->barrel_shifts = tcc_mallocz(ir->barrel_shifts_len);
+    ir->barrel_shifts[ir->compact_instructions[1].orig_index] = (1 << 5) | 4;
+  }
+  IRCFG *cfg;
+  IRSSAState *ssa;
+  IRSSAOptCtx *ctx = make_ctx(ir, &cfg, &ssa);
+  int ok = ssa_opt_resolve_vreg_const(ctx, irop_get_vreg(d), NULL, out);
+  if (shifted) {
+    tcc_free(ir->barrel_shifts);
+    ir->barrel_shifts = NULL;
+    ir->barrel_shifts_len = 0;
+  }
+  free_ctx(ctx, ir);
+  return ok;
+}
+
+UT_TEST(test_resolve_const_copies)
+{
+  int64_t v = 0;
+  IROperand narrow = utb_temp(0, IROP_BTYPE_INT8), wide = utb_temp(1, IROP_BTYPE_INT64);
+
+  UT_ASSERT(resolve_one(TCCIR_OP_ASSIGN, mk_tmp(1), mk_tmp(0), mk_imm(-3), 0, &v));
+  UT_ASSERT_EQ((int)v, -3);
+  /* a narrow LOAD extends as its source says, an ASSIGN moves the bits */
+  UT_ASSERT(resolve_one(TCCIR_OP_LOAD, mk_tmp(1), narrow, mk_imm(200), 0, &v));
+  UT_ASSERT_EQ((int)v, -56);
+  narrow.is_unsigned = 1;
+  UT_ASSERT(resolve_one(TCCIR_OP_LOAD, mk_tmp(1), narrow, mk_imm(300), 0, &v));
+  UT_ASSERT_EQ((int)v, 44);
+  UT_ASSERT(resolve_one(TCCIR_OP_ASSIGN, mk_tmp(1), narrow, mk_imm(300), 0, &v));
+  UT_ASSERT_EQ((int)v, 300);
+  /* a 32 -> 64-bit copy zero-extends: -3 would be wrong */
+  UT_ASSERT(!resolve_one(TCCIR_OP_ASSIGN, wide, mk_tmp(0), mk_imm(-3), 0, &v));
+  /* the copy shifts its source */
+  UT_ASSERT(!resolve_one(TCCIR_OP_ASSIGN, mk_tmp(1), mk_tmp(0), mk_imm(5), 1, &v));
+  return 0;
+}
+
+UT_TEST(test_addr_root)
+{
+  TCCIRState *ir = utb_new();
+  ir->next_temporary_variable = 8;
+  IROperand slot = irop_make_stackoff(-1, -32, 0, 0, I32), held = irop_make_stackoff(-1, -32, 1, 0, I32);
+  add_raw(ir, TCCIR_OP_LEA, mk_tmp(0), slot, IROP_NONE);
+  add_raw(ir, TCCIR_OP_ADD, mk_tmp(1), mk_tmp(0), mk_imm(12));
+  add_raw(ir, TCCIR_OP_SUB, mk_tmp(2), mk_tmp(1), mk_imm(4));
+  add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(3), held, IROP_NONE); /* the address is in the slot */
+  add_raw(ir, TCCIR_OP_MUL, mk_tmp(4), mk_tmp(0), mk_imm(3));
+  add_raw(ir, TCCIR_OP_ADD, mk_tmp(5), mk_tmp(4), mk_imm(8));
+  add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(6), mk_tmp(2), IROP_NONE);
+  add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(6), mk_tmp(1), IROP_NONE);
+  add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, mk_tmp(6), IROP_NONE);
+  IRCFG *cfg;
+  IRSSAState *ssa;
+  IRSSAOptCtx *ctx = make_ctx(ir, &cfg, &ssa);
+
+  IROperand root;
+  int64_t off;
+  int frame = 0;
+  int32_t slot_vr;
+  UT_ASSERT(ssa_opt_addr_root(ctx, tmp_vr(2), &root, &off));
+  UT_ASSERT_EQ(irop_get_tag(root), IROP_TAG_STACKOFF);
+  UT_ASSERT_EQ((int)off, 8);
+  UT_ASSERT(ssa_opt_resolve_frame_addr(ctx, tmp_vr(2), &frame, &slot_vr));
+  UT_ASSERT_EQ(frame, -24);
+  UT_ASSERT_EQ(ssa_opt_resolve_lea_stackloc(ctx, tmp_vr(2)), -24);
+  UT_ASSERT(!ssa_opt_resolve_frame_addr(ctx, tmp_vr(3), &frame, &slot_vr));
+  UT_ASSERT_EQ(ssa_opt_resolve_lea_stackloc(ctx, tmp_vr(3)), INT_MIN);
+  /* no address instruction: the TEMP is the root */
+  UT_ASSERT(ssa_opt_addr_root(ctx, tmp_vr(5), &root, &off));
+  UT_ASSERT_EQ(irop_get_vreg(root), tmp_vr(4));
+  UT_ASSERT_EQ((int)off, 8);
+  UT_ASSERT(!ssa_opt_addr_root(ctx, tmp_vr(6), &root, &off));
+  free_ctx(ctx, ir);
+  return 0;
+}
+
+UT_TEST(test_resolve_const_phi_and_member)
+{
+  for (int other = 7; other <= 8; other++) {
+    /* B0: t0 = 7; JUMPIF -> B2.  B1: t1 = other; JUMP B3.  B2: t2 = 7.  B3: t3 = phi; t4 = t3 & 6 */
+    TCCIRState *ir = utb_new();
+    ir->next_temporary_variable = 5;
+    add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(0), mk_imm(7), IROP_NONE);
+    add_raw(ir, TCCIR_OP_JUMPIF, mk_imm(4), mk_tmp(0), IROP_NONE);
+    add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(1), mk_imm(other), IROP_NONE);
+    add_raw(ir, TCCIR_OP_JUMP, mk_imm(5), IROP_NONE, IROP_NONE);
+    add_raw(ir, TCCIR_OP_ASSIGN, mk_tmp(2), mk_imm(7), IROP_NONE);
+    add_raw(ir, TCCIR_OP_AND, mk_tmp(4), mk_tmp(3), mk_imm(6));
+    add_raw(ir, TCCIR_OP_RETURNVALUE, IROP_NONE, mk_tmp(4), IROP_NONE);
+    IRCFG *cfg;
+    IRSSAState *ssa;
+    IRSSAOptCtx *ctx = make_ctx(ir, &cfg, &ssa);
+    int b1 = cfg->instr_to_block[2], b2 = cfg->instr_to_block[4], b3 = cfg->instr_to_block[5];
+    int32_t vrs[2] = {tmp_vr(1), tmp_vr(2)};
+    int preds[2] = {b1, b2};
+    IRPhiNode *phi = add_phi_with_preds(ssa, b3, tmp_vr(3), vrs, preds, 2);
+    tcc_ir_ssa_opt_rebuild(ctx);
+
+    int64_t v = 0;
+    UT_ASSERT_EQ(ssa_opt_resolve_vreg_const(ctx, tmp_vr(4), NULL, &v), other == 7);
+    if (other == 7)
+      UT_ASSERT_EQ((int)v, 6);
+    uint8_t blocks[8] = {0};
+    blocks[b1] = 1;
+    UT_ASSERT(!ssa_opt_resolve_vreg_const(ctx, tmp_vr(4), blocks, &v));
+    UT_ASSERT(ssa_opt_resolve_phi_const(ctx, phi, blocks, &v));
+    UT_ASSERT_EQ((int)v, 7);
+    free_ctx(ctx, ir);
+  }
   return 0;
 }
 

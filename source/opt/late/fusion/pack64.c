@@ -318,13 +318,7 @@ int tcc_ir_opt_pack64_from_stack_stores(TCCIRState *ir)
     /* LOAD has 2 operand slots but PACK64 needs 3; reusing operand_base would
      * overflow the src2 write into the next instruction's slot, so allocate
      * fresh slots at the pool tail and re-point operand_base. */
-    tcc_ir_pool_ensure(ir, 3);
-    int new_base = ir->iroperand_pool_count;
-    if (new_base + 3 > ir->iroperand_pool_capacity)
-      continue;
-    tcc_ir_pool_add(ir, IROP_NONE);
-    tcc_ir_pool_add(ir, IROP_NONE);
-    tcc_ir_pool_add(ir, IROP_NONE);
+    int new_base = tcc_ir_pool_reserve(ir, 3);
     ir->iroperand_pool[new_base + 0] = dest;
     ir->iroperand_pool[new_base + 1] = lo_val;
     ir->iroperand_pool[new_base + 2] = hi_val;

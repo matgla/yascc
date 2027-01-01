@@ -21,6 +21,7 @@
 
 #define USING_GLOBALS
 #include "tcc.h"
+#include "memory/tok_map.h"
 
 #include <sys/stat.h>
 #ifndef _WIN32
@@ -3803,45 +3804,12 @@ typedef struct DefineSlot
   int tok; /* 0 = empty */
   Sym *s;
 } DefineSlot;
-static DefineSlot *define_map;
-static int define_map_nb, define_map_mask;
+static TccTokMap define_map = TCC_TOK_MAP(DefineSlot);
 
 static Sym **define_slot(int tok, int create)
 {
-  unsigned h;
-  if (!define_map)
-  {
-    if (!create)
-      return NULL;
-    define_map_mask = 63;
-    define_map = tcc_mallocz((define_map_mask + 1) * sizeof *define_map);
-  }
-  for (h = (unsigned)tok * 2654435761u;; h++)
-  {
-    DefineSlot *e = &define_map[h & define_map_mask];
-    if (e->tok == tok)
-      return &e->s;
-    if (e->tok)
-      continue;
-    if (!create)
-      return NULL;
-    if (2 * (define_map_nb + 1) > define_map_mask + 1)
-    {
-      DefineSlot *old = define_map;
-      int n = define_map_mask + 1;
-      define_map_mask = 2 * n - 1;
-      define_map = tcc_mallocz(2 * n * sizeof *define_map);
-      define_map_nb = 0;
-      for (int i = 0; i < n; i++)
-        if (old[i].tok)
-          *define_slot(old[i].tok, 1) = old[i].s;
-      tcc_free(old);
-      return define_slot(tok, 1);
-    }
-    define_map_nb++;
-    e->tok = tok;
-    return &e->s;
-  }
+  DefineSlot *e = create ? tcc_tok_map_add(&define_map, tok) : tcc_tok_map_find(&define_map, tok);
+  return e ? &e->s : NULL;
 }
 
 static void define_set(TokenSym *ts, Sym *s)
@@ -10630,9 +10598,7 @@ ST_FUNC void tccpp_delete(TCCState *s)
   if (n > total_idents)
     total_idents = n;
   toksym_free_all();
-  tcc_free(define_map); /* the macros' map goes with the names */
-  define_map = NULL;
-  define_map_nb = define_map_mask = 0;
+  tcc_tok_map_clear(&define_map); /* the macros' map goes with the names */
   tcc_free(table_ident);
   table_ident = NULL;
   table_ident_alloc = 0;

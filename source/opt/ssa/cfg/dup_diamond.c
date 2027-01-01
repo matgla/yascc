@@ -59,12 +59,6 @@ static int dd_last_real(TCCIRState *ir, int lo, int hi)
   return -1;
 }
 
-static int dd_annotated(TCCIRState *ir, IRQuadCompact *q)
-{
-  return tcc_ir_barrel_shift_at(ir, q) || tcc_ir_shift64_dead_half_at(ir, q) || tcc_ir_zero_half64_at(ir, q) ||
-         tcc_ir_bfi_params_at(ir, q);
-}
-
 /* Does arm block `x` (single pred `head`) end by reaching `join`, with no other way out? */
 static int dd_arm_reaches(IRSSAOptCtx *ctx, int x, int head, int join)
 {
@@ -149,7 +143,7 @@ static int32_t dd_root(IRSSAOptCtx *ctx, DDMatch *m, int32_t vr)
     if (vi->def_instr < 0)
       break;
     IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-    if (dq->op != TCCIR_OP_ASSIGN || dd_annotated(ir, dq))
+    if (dq->op != TCCIR_OP_ASSIGN || tcc_ir_quad_is_annotated(ir, dq))
       break;
     IROperand d = tcc_ir_op_get_dest(ir, dq), s = tcc_ir_op_get_src1(ir, dq);
     int32_t sv = irop_get_vreg(s);
@@ -192,22 +186,6 @@ static int dd_operand_equiv(IRSSAOptCtx *ctx, DDMatch *m, IROperand o2, IROperan
   return r == dd_root(ctx, m, v1) && dd_stable(ctx, m, r);
 }
 
-static int dd_slot_count(int op)
-{
-  return ir_op_has(op, IROP_A_SLOT3) ? 4 : 3;
-}
-
-static IROperand dd_slot(TCCIRState *ir, IRQuadCompact *q, int s)
-{
-  if (s == 1 && irop_config[q->op].has_src1)
-    return tcc_ir_op_get_src1(ir, q);
-  if (s == 2 && irop_config[q->op].has_src2)
-    return tcc_ir_op_get_src2(ir, q);
-  if (s == 3 && ir_op_has(q->op, IROP_A_SLOT3))
-    return ir->iroperand_pool[q->operand_base + 3];
-  return IROP_NONE;
-}
-
 /* A whole, direct access to a VAR's own slot. */
 static int dd_var_slot(TCCIRState *ir, IROperand o)
 {
@@ -236,7 +214,7 @@ static int dd_is_var_store(TCCIRState *ir, IRQuadCompact *q)
 /* Pure computation, a plain load, or a VAR value store: what a matched arm may hold. */
 static int dd_arm_op_ok(TCCIRState *ir, IRQuadCompact *q)
 {
-  if (dd_annotated(ir, q) || !irop_config[q->op].has_dest)
+  if (tcc_ir_quad_is_annotated(ir, q) || !irop_config[q->op].has_dest)
     return 0;
   uint32_t allow = DD_HZ_READS | (dd_is_var_store(ir, q) ? DD_HZ_VAR_WRITE : 0);
   return !ir_q_hazards(ir, q, IR_HZ_ALL & ~allow);
@@ -280,8 +258,8 @@ static int dd_match_arm(IRSSAOptCtx *ctx, DDMatch *m, IRBasicBlock *b2, IRBasicB
     IRQuadCompact *q2 = &ir->compact_instructions[l2[i]], *q1 = &ir->compact_instructions[l1[i]];
     if (q2->op != q1->op)
       return 0;
-    for (int s = 1; s < dd_slot_count(q2->op); s++)
-      if (!dd_operand_equiv(ctx, m, dd_slot(ir, q2, s), dd_slot(ir, q1, s)))
+    for (int s = 1; s < 4; s++)
+      if (!dd_operand_equiv(ctx, m, tcc_ir_op_operand(ir, q2, s), tcc_ir_op_operand(ir, q1, s)))
         return 0;
     IROperand d2 = tcc_ir_op_get_dest(ir, q2), d1 = tcc_ir_op_get_dest(ir, q1);
     int32_t w = irop_get_vreg(d2), v = irop_get_vreg(d1);
@@ -414,8 +392,7 @@ static int dd_vars_ok(IRSSAOptCtx *ctx, DDMatch *m, DDiamond *d2, DDiamond *d1)
     int blk = cfg->instr_to_block[i];
     int writes = irop_config[q->op].has_dest && q->op != TCCIR_OP_STORE_INDEXED && q->op != TCCIR_OP_STORE_POSTINC;
     for (int s = 0; s < 4; s++) {
-      IROperand o = s == 0 ? (irop_config[q->op].has_dest ? tcc_ir_op_get_dest(ir, q) : IROP_NONE)
-                           : (s < dd_slot_count(q->op) ? dd_slot(ir, q, s) : IROP_NONE);
+      IROperand o = tcc_ir_op_operand(ir, q, s);
       int32_t ov = irop_get_vreg(o);
       for (int k = 0; k < m->nvar; k++) {
         if (ov != m->w[k] && ov != m->v[k])
@@ -511,7 +488,7 @@ static int dd_try(IRSSAOptCtx *ctx, DDMatch *m, DDiamond *d1)
   if (!dd_diamond_at(ctx, d1->join, &d2) || d2.join == d1->head || d2.arm[0] == d1->head || d2.arm[1] == d1->head)
     return 0;
   IRQuadCompact *t1 = &ir->compact_instructions[d1->test], *t2 = &ir->compact_instructions[d2.test];
-  if (t1->op != t2->op || dd_annotated(ir, t1) || dd_annotated(ir, t2))
+  if (t1->op != t2->op || tcc_ir_quad_is_annotated(ir, t1) || tcc_ir_quad_is_annotated(ir, t2))
     return 0;
   if (d2.tok == d1->tok) {
     m->side[0] = 0;
@@ -523,8 +500,8 @@ static int dd_try(IRSSAOptCtx *ctx, DDMatch *m, DDiamond *d1)
     return 0;
   }
   m->nmap = m->nvar = m->nphi = 0;
-  for (int s = 1; s < dd_slot_count(t2->op); s++)
-    if (!dd_operand_equiv(ctx, m, dd_slot(ir, t2, s), dd_slot(ir, t1, s)))
+  for (int s = 1; s < 4; s++)
+    if (!dd_operand_equiv(ctx, m, tcc_ir_op_operand(ir, t2, s), tcc_ir_op_operand(ir, t1, s)))
       return 0;
   if (!dd_middle_ok(ir, ctx->cfg->blocks[d1->join].start_idx, d2.test))
     return 0;

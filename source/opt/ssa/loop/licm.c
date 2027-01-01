@@ -36,8 +36,6 @@ TCC_DBG_ENV_FLAG(licm_yf_stats, "TCC_YF_STATS")
 #define FPH_MAX_PER_LOOP 4
 #define FPH_MAX_OCC 32
 #define FPH_YF_ARGS 16
-#define LICM_MAX_ADDR_TEMPS 4
-#define LICM_MAX_MEM_PARAMS 16
 
 typedef struct SsaLicmVregSet
 {
@@ -64,29 +62,9 @@ typedef struct SsaLoopBudget
   uint8_t has_guard;
 } SsaLoopBudget;
 
-static int slicm_max_vreg_pos(const TCCIRState *ir)
-{
-  int max = ir->next_local_variable;
-  if (ir->next_temporary_variable > max)
-    max = ir->next_temporary_variable;
-  if (ir->next_parameter > max)
-    max = ir->next_parameter;
-  return max;
-}
-
-static int slicm_vset_key(int32_t vr, int stride)
-{
-  if (vr < 0)
-    return -1;
-  int t = TCCIR_DECODE_VREG_TYPE(vr), p = TCCIR_DECODE_VREG_POSITION(vr);
-  if (t < 0 || t > 3 || vr != TCCIR_ENCODE_VREG(t, p) || p >= stride)
-    return -1;
-  return t * stride + p;
-}
-
 static void slicm_build_vreg_facts(TCCIRState *ir, SsaLicmVregSet *addr_taken, uint16_t **out_def_totals)
 {
-  int stride = slicm_max_vreg_pos(ir) + 1;
+  int stride = ir_opt_max_vreg_pos(ir) + 1;
   size_t sz = (size_t)4 * (size_t)stride + 1;
   addr_taken->stride = stride;
   addr_taken->bits = tcc_mallocz(sz);
@@ -99,7 +77,7 @@ static void slicm_build_vreg_facts(TCCIRState *ir, SsaLicmVregSet *addr_taken, u
     if (irop_config[q->op].has_dest) {
       IROperand d = tcc_ir_op_get_dest(ir, q);
       if (irop_dest_defines_vreg(d)) {
-        int dk = slicm_vset_key(irop_get_vreg(d), stride);
+        int dk = ir_opt_vset_key(irop_get_vreg(d), stride);
         if (dk >= 0 && totals[dk] < 0xFFFFu)
           totals[dk]++;
       }
@@ -112,7 +90,7 @@ static void slicm_build_vreg_facts(TCCIRState *ir, SsaLicmVregSet *addr_taken, u
         continue;
       IROperand op = (s == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, s != 0);
       if (irop_get_tag(op) == IROP_TAG_STACKOFF && !op.is_lval) {
-        int k = slicm_vset_key(irop_get_vreg(op), stride);
+        int k = ir_opt_vset_key(irop_get_vreg(op), stride);
         if (k >= 0)
           addr_taken->bits[k] = 1;
       }
@@ -130,7 +108,7 @@ static int slicm_is_addr_taken(TCCIRState *ir, const SsaLicmVregSet *addr_taken,
   IRLiveInterval *li = tcc_ir_try_get_live_interval(ir, vr);
   if (li && li->addrtaken)
     return 1;
-  int k = slicm_vset_key(vr, addr_taken->stride);
+  int k = ir_opt_vset_key(vr, addr_taken->stride);
   return (k >= 0) ? addr_taken->bits[k] : 1;
 }
 
@@ -222,12 +200,6 @@ static int slicm_q_may_clobber_memory(TCCIRState *ir, IRQuadCompact *q, const Ss
   return 0;
 }
 
-static int slicm_is_plain_reg(IROperand o)
-{
-  return irop_get_tag(o) == IROP_TAG_VREG && irop_get_vreg(o) >= 0 && !o.is_lval && !irop_is_local(o) &&
-         !irop_is_llocal(o) && !irop_is_sym(o) && !o.is_complex;
-}
-
 static int slicm_is_value_consumer(int op)
 {
   switch (op) {
@@ -295,8 +267,8 @@ static int slicm_q_is_speculatable_compute(TCCIRState *ir, const SsaLicmVregSet 
     return 1;
 #endif
   case TCCIR_OP_LOAD:
-    if (slicm_is_plain_reg(tcc_ir_op_get_dest(ir, q)) &&
-        slicm_is_plain_reg(tcc_ir_op_get_src1(ir, q)))
+    if (ir_opt_is_plain_reg(tcc_ir_op_get_dest(ir, q)) &&
+        ir_opt_is_plain_reg(tcc_ir_op_get_src1(ir, q)))
       return 1;
     return slicm_x86_var_read(ir, addr_taken, q);
   default:
@@ -789,237 +761,20 @@ static int slicm_find_global_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
  * Load Class 2B: Anonymous Frame-Slot Reads in ALU Ops
  * ============================================================================ */
 
-typedef struct SsaLicmSlotCtx
+static int slicm_phi_reads(void *opaque, int32_t vr)
 {
-  int writes_frame; /* -1 until computed */
-  int n;
-  int32_t key_off[8];
-  signed char key_bt[8];
-  signed char verdict[8];
-} SsaLicmSlotCtx;
+  IRSSAVregInfo *vi = ssa_opt_vinfo(opaque, vr);
+  for (int u = 0; vi && u < vi->use_count; u++)
+    if (vi->uses[u].kind == SSA_USE_PHI)
+      return 1;
+  return 0;
+}
 
 static int slicm_is_direct_slot_read(TCCIRState *ir, IROperand op)
 {
   return irop_get_tag(op) == IROP_TAG_STACKOFF && op.is_lval && irop_is_local(op) &&
          !irop_is_llocal(op) && irop_get_vreg(op) == -1 && !irop_is_ldouble(op) && !op.is_complex &&
          !tcc_ir_access_is_volatile(ir, op);
-}
-
-static int slicm_name_is_noncapturing_mem(const char *nm)
-{
-  if (!nm)
-    return 0;
-  if (ir_opt_is_memcpy_or_memmove_name(nm))
-    return 1;
-  if (!strcmp(nm, "memset"))
-    return 1;
-  if (strncmp(nm, "__aeabi_mem", 11))
-    return 0;
-  static const char kinds[] = "set\0set4\0set8\0clr\0clr4\0clr8";
-  for (const char *k = kinds; k < kinds + sizeof(kinds); k += strlen(k) + 1)
-    if (!strcmp(nm + 11, k))
-      return 1;
-  return 0;
-}
-
-static int slicm_quad_operands(TCCIRState *ir, int idx, IROperand *out)
-{
-  IRQuadCompact *q = &ir->compact_instructions[idx];
-  int n = 0;
-  if (irop_config[q->op].has_dest)
-    out[n++] = tcc_ir_op_get_dest(ir, q);
-  if (irop_config[q->op].has_src1)
-    out[n++] = tcc_ir_op_get_src1(ir, q);
-  if (irop_config[q->op].has_src2)
-    out[n++] = tcc_ir_op_get_src2(ir, q);
-  if (tcc_ir_op_is_mac(q->op) || ir_op_has(q->op, IROP_A_SLOT3))
-    out[n++] = ir->iroperand_pool[q->operand_base + 3];
-  return n;
-}
-
-static int slicm_vreg_touched_elsewhere(IRSSAOptCtx *ctx, int32_t vr, int def_idx)
-{
-  if (vr < 0)
-    return 0;
-  if (TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP) {
-    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-    if (vi && ssa_opt_def_total(vi) == 1 && vi->def_instr == def_idx)
-      return vi->use_count > 0;
-  }
-  TCCIRState *ir = ctx->ir;
-  for (int i = 0; i < ir->next_instruction_index; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if (i == def_idx || q->op == TCCIR_OP_NOP)
-      continue;
-    IROperand ops[4];
-    int n = slicm_quad_operands(ir, i, ops);
-    for (int k = 0; k < n; k++)
-      if (irop_has_vreg(ops[k]) && !irop_is_immediate(ops[k]) && irop_get_vreg(ops[k]) == vr)
-        return 1;
-  }
-  return 0;
-}
-
-static int slicm_instr_in_loop(IRCFG *cfg, const SsaNaturalLoop *lp, int idx)
-{
-  if (idx < 0 || idx >= cfg->num_instrs)
-    return 0;
-  int b = cfg->instr_to_block[idx];
-  return b >= 0 && b < cfg->num_blocks && lp->in_loop[b];
-}
-
-static int slicm_slot_addr_escapes(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp, IROperand slot)
-{
-  TCCIRState *ir = ctx->ir;
-  IRCFG *cfg = ctx->cfg;
-  int32_t addr_tmp[LICM_MAX_ADDR_TEMPS];
-  int n_addr = 0;
-  int ok_param[LICM_MAX_MEM_PARAMS];
-  int n_ok = 0;
-  int64_t slot_base = irop_get_stack_offset(slot);
-  int slot_size = ir_opt_store_btype_size_bytes(irop_get_btype(slot));
-  int64_t slot_end = slot_base + (slot_size > 0 ? slot_size : 1);
-
-  if (ir->captured_count > 0 || ir->has_static_chain || (tcc_state && tcc_state->nb_nested_funcs > 0))
-    return 1;
-
-  for (int i = 0; i < ir->next_instruction_index; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op == TCCIR_OP_NOP)
-      continue;
-    IROperand ops[4];
-    int n = slicm_quad_operands(ir, i, ops);
-    int refs = 0;
-    for (int k = 0; k < n && !refs; k++) {
-      int64_t ab, ae;
-      if (ops[k].is_lval || irop_get_tag(ops[k]) != IROP_TAG_STACKOFF)
-        continue;
-      if (!irop_is_llocal(ops[k]) &&
-          ir_opt_stack_slot_range_for_offset(ir, irop_get_stack_offset(ops[k]), &ab, &ae) &&
-          (slot_end <= ab || slot_base >= ae))
-        continue;
-      refs = 1;
-    }
-    if (!refs)
-      continue;
-    if (q->op != TCCIR_OP_LEA || slicm_instr_in_loop(cfg, lp, i))
-      return 1;
-    IROperand d = tcc_ir_op_get_dest(ir, q);
-    int32_t dv = irop_get_vreg(d);
-    if (d.is_lval || dv < 0 || TCCIR_DECODE_VREG_TYPE(dv) != TCCIR_VREG_TYPE_TEMP)
-      return 1;
-    IRSSAVregInfo *dvi = ssa_opt_vinfo(ctx, dv);
-    if (dvi) {
-      for (int u = 0; u < dvi->use_count; u++)
-        if (dvi->uses[u].kind == SSA_USE_PHI)
-          return 1;
-    }
-    if (n_addr >= LICM_MAX_ADDR_TEMPS)
-      return 1;
-    addr_tmp[n_addr++] = dv;
-  }
-  if (n_addr == 0)
-    return 0;
-
-  for (int i = 0; i < ir->next_instruction_index; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op != TCCIR_OP_FUNCCALLVAL && q->op != TCCIR_OP_FUNCCALLVOID)
-      continue;
-    Sym *callee = tcc_ir_op_src1_sym(ir, q);
-    if (!callee || !slicm_name_is_noncapturing_mem(ir_opt_helper_table_name(callee)))
-      continue;
-    if (slicm_instr_in_loop(cfg, lp, i))
-      continue;
-    if (q->op == TCCIR_OP_FUNCCALLVAL &&
-        slicm_vreg_touched_elsewhere(ctx, tcc_ir_op_dest_vreg(ir, q), i))
-      continue;
-    for (int k = 0; k < 4; k++) {
-      int pi = ir_opt_get_call_param_index(ir, i, k);
-      if (pi < 0)
-        continue;
-      if (n_ok >= LICM_MAX_MEM_PARAMS)
-        return 1;
-      ok_param[n_ok++] = pi;
-    }
-  }
-
-  for (int i = 0; i < ir->next_instruction_index; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op == TCCIR_OP_NOP)
-      continue;
-    IROperand ops[4];
-    int n = slicm_quad_operands(ir, i, ops);
-    int reads = 0, allowed = 0;
-    for (int k = 0; k < n && !reads; k++) {
-      int is_dest = irop_config[q->op].has_dest && k == 0;
-      if (is_dest && !ops[k].is_lval)
-        continue;
-      if (!irop_has_vreg(ops[k]) || irop_is_immediate(ops[k]))
-        continue;
-      for (int a = 0; a < n_addr; a++) {
-        if (irop_get_vreg(ops[k]) == addr_tmp[a]) {
-          reads = 1;
-          break;
-        }
-      }
-    }
-    if (!reads)
-      continue;
-    for (int k = 0; k < n_ok && !allowed; k++)
-      allowed = (ok_param[k] == i);
-    if (!allowed)
-      return 1;
-  }
-  return 0;
-}
-
-static int slicm_loop_writes_frame(TCCIRState *ir, IRCFG *cfg, const SsaNaturalLoop *lp)
-{
-  for (int lb = 0; lb < lp->nblocks; lb++) {
-    const IRBasicBlock *bb = &cfg->blocks[lp->blocks[lb]];
-    for (int ii = bb->start_idx; ii < bb->end_idx; ii++) {
-      IRQuadCompact *q = &ir->compact_instructions[ii];
-      switch (q->op) {
-      case TCCIR_OP_NOP:
-        continue;
-      case TCCIR_OP_BLOCK_COPY:
-      case TCCIR_OP_INLINE_ASM:
-      case TCCIR_OP_ASM_OUTPUT:
-      case TCCIR_OP_VLA_ALLOC:
-        return 1;
-      default:
-        break;
-      }
-      if (irop_config[q->op].has_dest) {
-        IROperand d = tcc_ir_op_get_dest(ir, q);
-        if (irop_get_tag(d) == IROP_TAG_STACKOFF && irop_get_vreg(d) < 0)
-          return 1;
-      }
-    }
-  }
-  return 0;
-}
-
-static int slicm_slot_read_is_invariant(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
-                                        IROperand slot, SsaLicmSlotCtx *sctx)
-{
-  int32_t off = (int32_t)irop_get_stack_offset(slot);
-  int bt = irop_get_btype(slot);
-  if (sctx->writes_frame < 0)
-    sctx->writes_frame = slicm_loop_writes_frame(ctx->ir, ctx->cfg, lp);
-  if (sctx->writes_frame)
-    return 0;
-  for (int i = 0; i < sctx->n; i++)
-    if (sctx->key_off[i] == off && sctx->key_bt[i] == (signed char)bt)
-      return sctx->verdict[i];
-  int v = !slicm_slot_addr_escapes(ctx, lp, slot);
-  if (sctx->n < (int)(sizeof(sctx->key_off) / sizeof(sctx->key_off[0]))) {
-    sctx->key_off[sctx->n] = off;
-    sctx->key_bt[sctx->n] = (signed char)bt;
-    sctx->verdict[sctx->n] = (signed char)v;
-    sctx->n++;
-  }
-  return v;
 }
 
 /* ============================================================================
@@ -1233,7 +988,7 @@ static void slicm_fph_note_write_placed(IRSSAOptCtx *ctx, const SsaNaturalLoop *
         slicm_fph_strip(ctx, lp, addr_taken, irop_get_vreg(w), 4, 0, &wr, &woff)) {
       have_wpos = 1;
       if (!variable_off)
-        wwidth = ir_opt_store_btype_size_bytes(irop_get_btype(w));
+        wwidth = irop_btype_bytes(irop_get_btype(w));
     }
   }
 
@@ -1604,7 +1359,7 @@ static int slicm_find_field_ptr_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
           memset(&locs[found], 0, sizeof(locs[found]));
           locs[found].root = root;
           locs[found].off = byte_off;
-          locs[found].width = ir_opt_store_btype_size_bytes(irop_get_btype(dest));
+          locs[found].width = irop_btype_bytes(irop_get_btype(dest));
           locs[found].alive = 1;
           locs[found].marked = 1;
           locs[found].form_a_idx = -1;
@@ -1654,7 +1409,7 @@ static int slicm_find_field_ptr_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
             memset(&locs[found], 0, sizeof(locs[found]));
             locs[found].root = root;
             locs[found].off = off;
-            locs[found].width = ir_opt_store_btype_size_bytes(irop_get_btype(s));
+            locs[found].width = irop_btype_bytes(irop_get_btype(s));
             locs[found].alive = 1;
             locs[found].marked = 1;
             locs[found].form_a_idx = -1;
@@ -1897,7 +1652,7 @@ static int slicm_loop_has_vla_or_bad_entry(TCCIRState *ir, IRCFG *cfg, const Ssa
 static int slicm_operand_is_invariant(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
                                       const SsaLicmVregSet *addr_taken,
                                       const uint16_t *def_totals, int may_clobber,
-                                      const uint8_t *is_inv, SsaLicmSlotCtx *slot_ctx,
+                                      const uint8_t *is_inv, IRSlotInvariance *slot_ctx,
                                       IROperand op)
 {
   TCCIRState *ir = ctx->ir;
@@ -1906,7 +1661,7 @@ static int slicm_operand_is_invariant(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
 
   if (op.is_lval || irop_op_is_lval(op)) {
     if (slicm_is_direct_slot_read(ir, op))
-      return slicm_slot_read_is_invariant(ctx, lp, op, slot_ctx);
+      return ir_opt_slot_read_is_invariant(ctx->ir, ctx->cfg, lp->in_loop, op, slot_ctx, slicm_phi_reads, ctx);
     int32_t vr = irop_get_vreg(op);
     if (vr >= 0 && irop_is_local(op) && !irop_is_llocal(op) &&
         TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_VAR &&
@@ -1946,7 +1701,7 @@ static int slicm_operand_is_invariant(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
   if (vt == TCCIR_VREG_TYPE_PARAM) {
     if (slicm_is_volatile_vreg(ir, vr))
       return 0;
-    int dk = slicm_vset_key(vr, addr_taken->stride);
+    int dk = ir_opt_vset_key(vr, addr_taken->stride);
     if (dk < 0 || def_totals[dk] != 0)
       return 0;
     if (slicm_is_addr_taken(ir, addr_taken, vr) && may_clobber)
@@ -1977,7 +1732,7 @@ static int slicm_q_is_hoistable_general_load(IRSSAOptCtx *ctx, const SsaNaturalL
                                              const uint16_t *def_totals, int may_clobber,
                                              const SsaGLHWrites *gwrites,
                                              const struct YfAlias *ya,
-                                             const uint8_t *is_inv, SsaLicmSlotCtx *slot_ctx,
+                                             const uint8_t *is_inv, IRSlotInvariance *slot_ctx,
                                              IRQuadCompact *q)
 {
   TCCIRState *ir = ctx->ir;
@@ -1986,7 +1741,7 @@ static int slicm_q_is_hoistable_general_load(IRSSAOptCtx *ctx, const SsaNaturalL
   if (tcc_ir_instr_access_is_volatile(ir, q))
     return 0;
   IROperand d = tcc_ir_op_get_dest(ir, q);
-  if (!slicm_is_plain_reg(d) || irop_get_btype(d) == IROP_BTYPE_STRUCT || irop_is_ldouble(d))
+  if (!ir_opt_is_plain_reg(d) || irop_get_btype(d) == IROP_BTYPE_STRUCT || irop_is_ldouble(d))
     return 0;
 
   IROperand s1 = tcc_ir_op_get_src1(ir, q);
@@ -2056,7 +1811,7 @@ static int slicm_find_compute_and_general_loads(IRSSAOptCtx *ctx, const SsaNatur
 {
   TCCIRState *ir = ctx->ir;
   IRCFG *cfg = ctx->cfg;
-  SsaLicmSlotCtx slot_ctx;
+  IRSlotInvariance slot_ctx;
   slot_ctx.writes_frame = -1;
   slot_ctx.n = 0;
 
@@ -2101,7 +1856,7 @@ static int slicm_find_compute_and_general_loads(IRSSAOptCtx *ctx, const SsaNatur
             continue;
         }
       } else if (dt == TCCIR_VREG_TYPE_VAR) {
-        int dk = slicm_vset_key(dvr, addr_taken->stride);
+        int dk = ir_opt_vset_key(dvr, addr_taken->stride);
         if (dk < 0 || def_totals[dk] != 1 ||
             slicm_is_volatile_vreg(ir, dvr) ||
             slicm_is_addr_taken(ir, addr_taken, dvr))
@@ -2289,7 +2044,7 @@ static int slicm_sole_reader_of_sources(IRSSAOptCtx *ctx, int idx)
     IROperand s = (side == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, side != 0);
     if (irop_is_immediate(s) || irop_get_tag(s) == IROP_TAG_SYMREF)
       continue;
-    if (!slicm_is_plain_reg(s))
+    if (!ir_opt_is_plain_reg(s))
       return 0;
     int32_t vr = irop_get_vreg(s);
     nsrc++;
@@ -2306,7 +2061,7 @@ static int slicm_sole_reader_of_sources(IRSSAOptCtx *ctx, int idx)
       if (o->op == TCCIR_OP_NOP)
         continue;
       IROperand ops[4];
-      int n = slicm_quad_operands(ir, i, ops);
+      int n = ir_opt_quad_operands(ir, i, ops);
       for (int k = 0; k < n; k++)
         if (irop_has_vreg(ops[k]) && !irop_is_immediate(ops[k]) && irop_get_vreg(ops[k]) == vr)
           return 0;
@@ -2353,7 +2108,7 @@ static void slicm_cand_use_stats(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
         if (q->op == TCCIR_OP_NOP)
           continue;
         IROperand ops[4];
-        int n = slicm_quad_operands(ir, ii, ops);
+        int n = ir_opt_quad_operands(ir, ii, ops);
         int start_k = (irop_config[q->op].has_dest && !ops[0].is_lval) ? 1 : 0;
         for (int k = start_k; k < n; k++) {
           if (irop_has_vreg(ops[k]) && !irop_is_immediate(ops[k]) && irop_get_vreg(ops[k]) == dvr) {
@@ -2396,7 +2151,7 @@ static int slicm_def_has_use_outside_trial(IRSSAOptCtx *ctx, const int *instr_to
     if (q->op == TCCIR_OP_NOP)
       continue;
     IROperand ops[4];
-    int n = slicm_quad_operands(ir, i, ops);
+    int n = ir_opt_quad_operands(ir, i, ops);
     int start_k = (irop_config[q->op].has_dest && !ops[0].is_lval) ? 1 : 0;
     for (int k = start_k; k < n; k++) {
       if (irop_has_vreg(ops[k]) && !irop_is_immediate(ops[k]) && irop_get_vreg(ops[k]) == dvr) {

@@ -679,8 +679,8 @@ static int dce_zero_vla_ssa(IRSSAOptCtx *ctx)
           IROperand dest = tcc_ir_op_get_dest(ir, qj);
           if (irop_get_tag(dest) == IROP_TAG_STACKOFF && irop_is_local(dest)) {
             int32_t d_off = irop_get_stack_offset(dest);
-            int dw = sl_store_byte_width(irop_get_btype(dest));
-            int sw = sl_store_byte_width(irop_get_btype(size_op));
+            int dw = irop_btype_bytes(irop_get_btype(dest));
+            int sw = irop_btype_bytes(irop_get_btype(size_op));
             if (d_off == slot) {
               if (dw > 0 && sw > 0 && dw >= sw &&
                   tcc_ir_op_src1_is_imm(ir, qj) && tcc_ir_op_src1_imm(ir, qj) == 0)
@@ -846,7 +846,7 @@ static int dpi_operand_is_volatile(TCCIRState *ir, IROperand op)
   if (!irop_is_sym(op) && !irop_is_llocal(op)) {
     int32_t vr = irop_get_vreg(op);
     if (vr >= 0 && tcc_ir_vreg_is_valid(ir, vr)) {
-      IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+      IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
       if (iv && iv->is_volatile)
         return 1;
     }
@@ -1293,7 +1293,7 @@ int dce_dead_pre_inf(IRSSAOptCtx *ctx)
     for (int v = 0; v < nv; v++) {
       int32_t vr = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, v);
       if (v_at && !v_at[v] && tcc_ir_vreg_is_valid(ir, vr)) {
-        IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+        IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
         if (iv && !iv->nested_home)
           iv->addrtaken = 0;
       }
@@ -1301,7 +1301,7 @@ int dce_dead_pre_inf(IRSSAOptCtx *ctx)
     for (int p = 0; p < np; p++) {
       int32_t vr = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_PARAM, p);
       if (p_at && !p_at[p] && tcc_ir_vreg_is_valid(ir, vr)) {
-        IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+        IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
         if (iv && !iv->nested_home)
           iv->addrtaken = 0;
       }

@@ -92,6 +92,40 @@ static inline int ir_op_has(int op, uint32_t mask)
   return (ir_op_props[op] & mask) != 0;
 }
 
+/* 1 when `op` keeps an operand at pool[operand_base + 3]: a MAC's accumulator,
+ * an indexed access's scale, a SELECT's condition, __builtin_apply's size, a
+ * post-increment's step.  The last has no src2 and so no IROP_A_SLOT3: its
+ * operands are not consecutive (ir_op_operand_count). */
+static inline int ir_op_has_slot3(int op)
+{
+  return ir_op_has(op, IROP_A_SLOT3) || op == TCCIR_OP_LOAD_POSTINC || op == TCCIR_OP_STORE_POSTINC;
+}
+
+/* 1 when `op` has operand s: 0 dest, 1 src1, 2 src2, 3 the fourth. */
+static inline int ir_op_has_operand(int op, int s)
+{
+  return s == 0   ? irop_config[op].has_dest
+         : s == 1 ? irop_config[op].has_src1
+         : s == 2 ? irop_config[op].has_src2
+                  : ir_op_has_slot3(op);
+}
+
+/* How many operands `op` keeps from pool[operand_base] on, without a gap. */
+static inline int ir_op_operand_count(int op)
+{
+  return irop_config[op].has_dest + irop_config[op].has_src1 + irop_config[op].has_src2 + ir_op_has(op, IROP_A_SLOT3);
+}
+
+/* Ops whose src1/src2/accum symref operand is a plain value the backend
+ * materializes into a register (so replacing the symref with a vreg holding
+ * that address is identical).  A whitelist, not a blacklist: ops that require a
+ * literal symref operand (BLOCK_COPY's memcpy source, a FUNCCALL branch target,
+ * SWITCH data tables) or that don't carry an address value are simply absent. */
+int ir_op_loads_symref_operand(TccIrOp op);
+
+/* Operand s of q -- 0 dest, 1 src1, 2 src2, 3 the fourth -- or IROP_NONE. */
+IROperand tcc_ir_op_operand(const TCCIRState *ir, const IRQuadCompact *q, int s);
+
 /* A set of opcodes, for the few places that must name individual ops (a
  * legacy helper's exact op list, see ir_range_safe_except). */
 typedef struct IROpSet

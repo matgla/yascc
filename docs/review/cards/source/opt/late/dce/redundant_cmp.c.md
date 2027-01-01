@@ -104,24 +104,6 @@ recompute the same flags.
 reached on ARM).  Pool-indexed operands with equal values but different pool indices are refused (a missed
 optimization, not a miscompile).
 
-## `rcmp_next_real`
-
-- hash: 60b1c2e2cf
-- status: draft
-- report: none
-- by: Antigravity, 2026-12-16
-- kind: fact
-
-**Says.**  Trivial helper: returns the smallest index `>= from` with `op != TCCIR_OP_NOP`, or `-1` if none exists before `n`.
-
-**Needs.**  None beyond the types (`from >= 0`).
-
-**Checked by.**  Callers in `tcc_ir_opt_redundant_cmp` (`redundant_cmp.c:199, 222, 250`) pass `i + 1 >= 1`, `L > j >= 1`, and `j + 1 >= 2`.
-
-**Tried.**  `out/p09_trap_and_nc.c` (5/5 lines covered, `same`).
-
-**Open.**  Nothing.
-
 ## `rcmp_is_terminator`
 
 - hash: 5b88bb59b0

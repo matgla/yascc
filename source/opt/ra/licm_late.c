@@ -144,72 +144,20 @@ typedef struct RlicmVregSet
   int stride;
 } RlicmVregSet;
 
-static int rlicm_vset_key(int32_t vr, int stride)
-{
-  if (vr < 0)
-    return -1;
-  int t = TCCIR_DECODE_VREG_TYPE(vr), p = TCCIR_DECODE_VREG_POSITION(vr);
-  if (t < 0 || t > 3 || vr != TCCIR_ENCODE_VREG(t, p) || p >= stride)
-    return -1;
-  return t * stride + p;
-}
-
-static int rlicm_quad_operands(TCCIRState *ir, int idx, IROperand *out)
-{
-  IRQuadCompact *q = &ir->compact_instructions[idx];
-  const IROperand *pool = ir->iroperand_pool;
-  const uint32_t count = (uint32_t)ir->iroperand_pool_count;
-  uint32_t slot = q->operand_base;
-  int n = 0;
-  if (irop_config[q->op].has_dest) {
-    out[n++] = slot < count ? pool[slot] : IROP_NONE;
-    slot++;
-  }
-  if (irop_config[q->op].has_src1) {
-    out[n++] = slot < count ? pool[slot] : IROP_NONE;
-    slot++;
-  }
-  if (irop_config[q->op].has_src2)
-    out[n++] = slot < count ? pool[slot] : IROP_NONE;
-  if (q->op == TCCIR_OP_MLA)
-    out[n++] = tcc_ir_op_get_accum(ir, q);
-  return n;
-}
-
-static int rlicm_max_vreg_pos(TCCIRState *ir)
-{
-  int max = ir->next_local_variable;
-  if (ir->next_temporary_variable > max)
-    max = ir->next_temporary_variable;
-  if (ir->next_parameter > max)
-    max = ir->next_parameter;
-  return max;
-}
-
-static int rlicm_quad_mentions_vr(TCCIRState *ir, const IRQuadCompact *q, int32_t vr)
-{
-  const IROperand *pool = ir->iroperand_pool + q->operand_base;
-  const int n = tcc_ir_quad_operand_words(ir, q);
-  for (int k = 0; k < n; k++)
-    if (IROP_VREG_BITS(pool[k]) == (uint32_t)vr)
-      return 1;
-  return 0;
-}
-
 static void rlicm_addr_taken_set_build(TCCIRState *ir, RlicmVregSet *set)
 {
-  set->stride = rlicm_max_vreg_pos(ir) + 1;
+  set->stride = ir_opt_max_vreg_pos(ir) + 1;
   set->bits = tcc_mallocz((size_t)4 * set->stride + 1);
   for (int i = 0; i < ir->next_instruction_index; i++) {
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
     IROperand ops[4];
-    int nops = rlicm_quad_operands(ir, i, ops);
+    int nops = ir_opt_quad_operands(ir, i, ops);
     for (int k = irop_config[q->op].has_dest ? 1 : 0; k < nops; k++) {
       int key;
       if (irop_get_tag(ops[k]) == IROP_TAG_STACKOFF && !ops[k].is_lval &&
-          (key = rlicm_vset_key(irop_get_vreg(ops[k]), set->stride)) >= 0)
+          (key = ir_opt_vset_key(irop_get_vreg(ops[k]), set->stride)) >= 0)
         set->bits[key] = 1;
     }
   }
@@ -221,7 +169,7 @@ static int rlicm_addr_taken(TCCIRState *ir, RlicmVregSet *set, int32_t vr)
     return 1;
   if (!set->bits)
     rlicm_addr_taken_set_build(ir, set);
-  int key = rlicm_vset_key(vr, set->stride);
+  int key = ir_opt_vset_key(vr, set->stride);
   if (key < 0)
     return rlicm_vreg_addr_taken_anywhere(ir, vr);
   return set->bits[key];
@@ -269,7 +217,7 @@ static int rlicm_x86_var_read(TCCIRState *ir, RlicmVregSet *addr_taken, IRQuadCo
   const IROperand s = tcc_ir_op_get_src1(ir, q);
   if (!rlicm_is_direct_var_read(ir, addr_taken, s))
     return 0;
-  IRLiveInterval *li = tcc_ir_get_live_interval(ir, irop_get_vreg(s));
+  IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, irop_get_vreg(s));
   return li && !li->is_llong && !li->is_float && !li->is_complex;
 #else
   (void)ir, (void)addr_taken, (void)q;
@@ -279,14 +227,14 @@ static int rlicm_x86_var_read(TCCIRState *ir, RlicmVregSet *addr_taken, IRQuadCo
 
 static ir_insn_idx_t *rlicm_def_totals_build(TCCIRState *ir, IRCFG *cfg, int *stride)
 {
-  *stride = rlicm_max_vreg_pos(ir) + 1;
+  *stride = ir_opt_max_vreg_pos(ir) + 1;
   ir_insn_idx_t *totals = tcc_mallocz(sizeof(ir_insn_idx_t) * ((size_t)4 * *stride + 1));
   for (int bi = 0; bi < cfg->num_blocks; bi++) {
     for (int i = cfg->blocks[bi].start_idx; i < cfg->blocks[bi].end_idx; i++) {
       IRQuadCompact *q = &ir->compact_instructions[i];
       if (q->op == TCCIR_OP_NOP || !irop_config[q->op].has_dest)
         continue;
-      int key = rlicm_vset_key(tcc_ir_op_dest_vreg(ir, q), *stride);
+      int key = ir_opt_vset_key(tcc_ir_op_dest_vreg(ir, q), *stride);
       if (key >= 0)
         totals[key]++;
     }
@@ -361,200 +309,6 @@ static int rlicm_is_direct_slot_read(IROperand op)
          !irop_is_llocal(op) && irop_get_vreg(op) == -1 && !irop_access_is_volatile(op);
 }
 
-static int rlicm_name_is_noncapturing_mem(const char *nm)
-{
-  if (!nm)
-    return 0;
-  if (ir_opt_is_memcpy_or_memmove_name(nm))
-    return 1;
-  if (!strcmp(nm, "memset"))
-    return 1;
-  if (strncmp(nm, "__aeabi_mem", 11))
-    return 0;
-  static const char kinds[] = "set\0set4\0set8\0clr\0clr4\0clr8";
-  for (const char *k = kinds; k < kinds + sizeof(kinds); k += strlen(k) + 1)
-    if (!strcmp(nm + 11, k))
-      return 1;
-  return 0;
-}
-
-static int rlicm_instr_in_loop(IRCFG *cfg, const uint8_t *in_loop, int idx)
-{
-  for (int bi = 0; bi < cfg->num_blocks; bi++)
-    if (in_loop[bi] && idx >= cfg->blocks[bi].start_idx && idx < cfg->blocks[bi].end_idx)
-      return 1;
-  return 0;
-}
-
-static int rlicm_vreg_touched_elsewhere(TCCIRState *ir, int32_t vr, int def_idx)
-{
-  if (vr < 0)
-    return 0;
-  for (int i = 0; i < ir->next_instruction_index; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if (i != def_idx && q->op != TCCIR_OP_NOP && rlicm_quad_mentions_vr(ir, q, vr))
-      return 1;
-  }
-  return 0;
-}
-
-#define RLICM_MAX_ADDR_TEMPS 4
-#define RLICM_MAX_MEM_PARAMS 16
-
-static int rlicm_slot_addr_escapes(TCCIRState *ir, IRCFG *cfg, const uint8_t *in_loop, IROperand slot)
-{
-  int32_t addr_tmp[RLICM_MAX_ADDR_TEMPS];
-  int n_addr = 0;
-  int ok_param[RLICM_MAX_MEM_PARAMS];
-  int n_ok = 0;
-  int64_t slot_base = irop_get_stack_offset(slot);
-  int slot_size = ir_opt_store_btype_size_bytes(irop_get_btype(slot));
-  int64_t slot_end = slot_base + (slot_size > 0 ? slot_size : 1);
-
-  if (ir->captured_count > 0 || ir->has_static_chain || (tcc_state && tcc_state->nb_nested_funcs > 0))
-    return 1;
-  for (int i = 0; i < ir->next_instruction_index; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    IROperand ops[4], d;
-    int n, refs = 0;
-    int32_t dv;
-    if (q->op == TCCIR_OP_NOP)
-      continue;
-    n = rlicm_quad_operands(ir, i, ops);
-    for (int k = 0; k < n && !refs; k++) {
-      int64_t ab, ae;
-      if (ops[k].is_lval || irop_get_tag(ops[k]) != IROP_TAG_STACKOFF)
-        continue;
-      if (!irop_is_llocal(ops[k]) &&
-          ir_opt_stack_slot_range_for_offset(ir, irop_get_stack_offset(ops[k]), &ab, &ae) &&
-          (slot_end <= ab || slot_base >= ae))
-        continue;
-      refs = 1;
-    }
-    if (!refs)
-      continue;
-    if (q->op != TCCIR_OP_LEA || rlicm_instr_in_loop(cfg, in_loop, i))
-      return 1;
-    d = tcc_ir_op_get_dest(ir, q);
-    dv = irop_get_vreg(d);
-    if (d.is_lval || dv < 0 || TCCIR_DECODE_VREG_TYPE(dv) != TCCIR_VREG_TYPE_TEMP)
-      return 1;
-    if (n_addr >= RLICM_MAX_ADDR_TEMPS)
-      return 1;
-    addr_tmp[n_addr++] = dv;
-  }
-  if (n_addr == 0)
-    return 0;
-
-  for (int i = 0; i < ir->next_instruction_index; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    Sym *callee;
-    if (q->op != TCCIR_OP_FUNCCALLVAL && q->op != TCCIR_OP_FUNCCALLVOID)
-      continue;
-    callee = tcc_ir_op_src1_sym(ir, q);
-    if (!callee || !rlicm_name_is_noncapturing_mem(ir_opt_helper_table_name(callee)))
-      continue;
-    if (rlicm_instr_in_loop(cfg, in_loop, i))
-      continue;
-    if (q->op == TCCIR_OP_FUNCCALLVAL &&
-        rlicm_vreg_touched_elsewhere(ir, tcc_ir_op_dest_vreg(ir, q), i))
-      continue;
-    for (int k = 0; k < 4; k++) {
-      int pi = ir_opt_get_call_param_index(ir, i, k);
-      if (pi < 0)
-        continue;
-      if (n_ok >= RLICM_MAX_MEM_PARAMS)
-        return 1;
-      ok_param[n_ok++] = pi;
-    }
-  }
-
-  for (int i = 0; i < ir->next_instruction_index; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    IROperand ops[4];
-    int n, reads = 0, allowed = 0;
-    if (q->op == TCCIR_OP_NOP)
-      continue;
-    n = rlicm_quad_operands(ir, i, ops);
-    for (int k = 0; k < n && !reads; k++) {
-      int is_dest = irop_config[q->op].has_dest && k == 0;
-      if (is_dest && !ops[k].is_lval)
-        continue;
-      for (int a = 0; a < n_addr; a++)
-        if (irop_get_vreg(ops[k]) == addr_tmp[a]) {
-          reads = 1;
-          break;
-        }
-    }
-    if (!reads)
-      continue;
-    for (int k = 0; k < n_ok && !allowed; k++)
-      allowed = (ok_param[k] == i);
-    if (!allowed)
-      return 1;
-  }
-  return 0;
-}
-
-static int rlicm_loop_writes_frame(TCCIRState *ir, IRCFG *cfg, const uint8_t *in_loop)
-{
-  for (int bi = 0; bi < cfg->num_blocks; bi++) {
-    if (!in_loop[bi])
-      continue;
-    for (int ii = cfg->blocks[bi].start_idx; ii < cfg->blocks[bi].end_idx; ii++) {
-      IRQuadCompact *q = &ir->compact_instructions[ii];
-      switch (q->op) {
-      case TCCIR_OP_NOP:
-        continue;
-      case TCCIR_OP_BLOCK_COPY:
-      case TCCIR_OP_INLINE_ASM:
-      case TCCIR_OP_ASM_OUTPUT:
-      case TCCIR_OP_VLA_ALLOC:
-        return 1;
-      default:
-        break;
-      }
-      if (irop_config[q->op].has_dest) {
-        IROperand d = tcc_ir_op_get_dest(ir, q);
-        if (irop_get_tag(d) == IROP_TAG_STACKOFF && irop_get_vreg(d) < 0)
-          return 1;
-      }
-    }
-  }
-  return 0;
-}
-
-typedef struct
-{
-  int writes_frame;
-  int n;
-  int32_t key_off[8];
-  signed char key_bt[8];
-  signed char verdict[8];
-} RlicmSlotCtx;
-
-static int rlicm_slot_read_is_invariant(TCCIRState *ir, IRCFG *cfg, const uint8_t *in_loop,
-                                        IROperand slot, RlicmSlotCtx *ctx)
-{
-  int32_t off = irop_get_stack_offset(slot);
-  int bt = irop_get_btype(slot);
-  int v;
-  if (ctx->writes_frame < 0)
-    ctx->writes_frame = rlicm_loop_writes_frame(ir, cfg, in_loop);
-  if (ctx->writes_frame)
-    return 0;
-  for (int i = 0; i < ctx->n; i++)
-    if (ctx->key_off[i] == off && ctx->key_bt[i] == (signed char)bt)
-      return ctx->verdict[i];
-  v = !rlicm_slot_addr_escapes(ir, cfg, in_loop, slot);
-  if (ctx->n < (int)(sizeof(ctx->key_off) / sizeof(ctx->key_off[0]))) {
-    ctx->key_off[ctx->n] = off;
-    ctx->key_bt[ctx->n] = (signed char)bt;
-    ctx->verdict[ctx->n] = (signed char)v;
-    ctx->n++;
-  }
-  return v;
-}
 
 static void rlicm_note_mentions(TCCIRState *ir, IRCFG *cfg, const int *blocks, int nblocks, RlicmVTab *defs,
                                 const uint8_t *is_invariant)
@@ -566,7 +320,7 @@ static void rlicm_note_mentions(TCCIRState *ir, IRCFG *cfg, const int *blocks, i
       if (q->op == TCCIR_OP_NOP)
         continue;
       const IROperand *pool = ir->iroperand_pool + q->operand_base;
-      const int n = tcc_ir_quad_operand_words(ir, q);
+      const int n = ir_op_operand_count(q->op);
       for (int k = 0; k < n; k++) {
         const uint32_t bits = IROP_VREG_BITS(pool[k]);
         int again = 0;
@@ -623,18 +377,12 @@ static int rlicm_op_is_speculatable(int op)
   }
 }
 
-static int rlicm_is_plain_reg(IROperand o)
-{
-  return irop_get_tag(o) == IROP_TAG_VREG && irop_get_vreg(o) >= 0 && !o.is_lval && !irop_is_local(o) &&
-         !irop_is_llocal(o) && !irop_is_sym(o) && !o.is_complex;
-}
-
 static int rlicm_q_is_speculatable(TCCIRState *ir, IRQuadCompact *q)
 {
   if (rlicm_op_is_speculatable(q->op))
     return 1;
-  return q->op == TCCIR_OP_LOAD && rlicm_is_plain_reg(tcc_ir_op_get_dest(ir, q)) &&
-         rlicm_is_plain_reg(tcc_ir_op_get_src1(ir, q));
+  return q->op == TCCIR_OP_LOAD && ir_opt_is_plain_reg(tcc_ir_op_get_dest(ir, q)) &&
+         ir_opt_is_plain_reg(tcc_ir_op_get_src1(ir, q));
 }
 
 static int rlicm_q_is_stable_load(TCCIRState *ir, IRQuadCompact *q)
@@ -642,7 +390,7 @@ static int rlicm_q_is_stable_load(TCCIRState *ir, IRQuadCompact *q)
   if (q->op != TCCIR_OP_LOAD && q->op != TCCIR_OP_LOAD_INDEXED)
     return 0;
   IROperand d = tcc_ir_op_get_dest(ir, q), s1 = tcc_ir_op_get_src1(ir, q);
-  if (!rlicm_is_plain_reg(d) || irop_is_64bit(d) || tcc_ir_instr_access_is_volatile(ir, q))
+  if (!ir_opt_is_plain_reg(d) || irop_is_64bit(d) || tcc_ir_instr_access_is_volatile(ir, q))
     return 0;
   if (irop_get_tag(s1) != IROP_TAG_VREG || irop_get_vreg(s1) < 0 || irop_is_local(s1) || irop_is_llocal(s1) || irop_is_sym(s1) ||
       s1.is_complex)
@@ -650,7 +398,7 @@ static int rlicm_q_is_stable_load(TCCIRState *ir, IRQuadCompact *q)
   if (q->op == TCCIR_OP_LOAD)
     return s1.is_lval;
   IROperand s2 = tcc_ir_op_get_src2(ir, q);
-  return !s1.is_lval && (rlicm_is_plain_reg(s2) || (irop_is_immediate(s2) && !irop_is_sym(s2) && !s2.is_lval));
+  return !s1.is_lval && (ir_opt_is_plain_reg(s2) || (irop_is_immediate(s2) && !irop_is_sym(s2) && !s2.is_lval));
 }
 
 static int rlicm_mla_split_candidate(TCCIRState *ir, IRQuadCompact *q, const RlicmVTab *defs)
@@ -658,20 +406,20 @@ static int rlicm_mla_split_candidate(TCCIRState *ir, IRQuadCompact *q, const Rli
   if (q->op != TCCIR_OP_MLA)
     return 0;
   IROperand d = tcc_ir_op_get_dest(ir, q);
-  if (!rlicm_is_plain_reg(d) || irop_is_64bit(d))
+  if (!ir_opt_is_plain_reg(d) || irop_is_64bit(d))
     return 0;
   for (int side = 0; side < 2; side++) {
     IROperand o = tcc_ir_op_get_src1_or_2(ir, q, side != 0);
     if (irop_is_immediate(o) && !irop_is_sym(o) && !o.is_lval && !irop_is_64bit(o))
       continue;
-    if (!rlicm_is_plain_reg(o) || irop_is_64bit(o))
+    if (!ir_opt_is_plain_reg(o) || irop_is_64bit(o))
       return 0;
     const RlicmVInfo *e = rlicm_vt_find(defs, irop_get_vreg(o));
     if (e && !e->hoisted)
       return 0;
   }
   IROperand c = tcc_ir_op_get_accum(ir, q);
-  return ((rlicm_is_plain_reg(c) && !irop_is_64bit(c)) ||
+  return ((ir_opt_is_plain_reg(c) && !irop_is_64bit(c)) ||
           (irop_get_tag(c) == IROP_TAG_SYMREF && !c.is_lval && !irop_is_local(c)) ||
           (irop_is_immediate(c) && !c.is_lval && !irop_is_64bit(c)));
 }
@@ -682,7 +430,7 @@ static int rlicm_late_register_cost(TCCIRState *ir, int idx, int *register_cost)
   IROperand dest = tcc_ir_op_get_dest(ir, q);
   int32_t credited = -1;
   int cost = 1;
-  if (!rlicm_is_plain_reg(dest) || irop_is_64bit(dest))
+  if (!ir_opt_is_plain_reg(dest) || irop_is_64bit(dest))
     return 0;
   int n_sides = (q->op == TCCIR_OP_MLA) ? 3 : 2;
   for (int side = 0; side < n_sides; side++) {
@@ -695,7 +443,7 @@ static int rlicm_late_register_cost(TCCIRState *ir, int idx, int *register_cost)
       continue;
     if (q->op == TCCIR_OP_LOAD && side == 0 && src.is_lval)
       src.is_lval = 0;
-    if (!rlicm_is_plain_reg(src) || irop_is_64bit(src))
+    if (!ir_opt_is_plain_reg(src) || irop_is_64bit(src))
       return 0;
     int32_t vr = irop_get_vreg(src);
     if (vr == credited)
@@ -706,12 +454,10 @@ static int rlicm_late_register_cost(TCCIRState *ir, int idx, int *register_cost)
       if (i == idx || oq->op == TCCIR_OP_NOP)
         continue;
       IROperand ops[4];
-      int n = rlicm_quad_operands(ir, i, ops);
-      if (ir_op_has(oq->op, IROP_A_SLOT3) && n < 4)
-        ops[n++] = ir->iroperand_pool[oq->operand_base + 3];
+      int n = ir_opt_quad_operands(ir, i, ops);
       for (int k = 0; k < n; k++) {
         if (k == 0 && irop_config[oq->op].has_dest &&
-            rlicm_q_is_speculatable(ir, oq) && rlicm_is_plain_reg(ops[k]))
+            rlicm_q_is_speculatable(ir, oq) && ir_opt_is_plain_reg(ops[k]))
           continue;
         if (irop_has_vreg(ops[k]) && !irop_is_immediate(ops[k]) && irop_get_vreg(ops[k]) == vr)
           other_use = 1;
@@ -922,7 +668,7 @@ int ssa_opt_licm_late(TCCIRState *ir)
           }
         }
 
-        RlicmSlotCtx slot_ctx;
+        IRSlotInvariance slot_ctx;
         int inv_changed = 1;
         int any_invariant = 0;
         slot_ctx.writes_frame = -1;
@@ -967,7 +713,7 @@ int ssa_opt_licm_late(TCCIRState *ir)
                   int outside_def = 0;
                   if (!def_totals)
                     def_totals = rlicm_def_totals_build(ir, cfg, &def_totals_stride);
-                  int od_key = rlicm_vset_key(dvr, def_totals_stride);
+                  int od_key = ir_opt_vset_key(dvr, def_totals_stride);
                   if (od_key >= 0)
                     outside_def = def_totals[od_key] > (de ? de->def_count : 0);
                   for (int obi = 0; od_key < 0 && obi < cfg->num_blocks && !outside_def; obi++) {
@@ -999,7 +745,7 @@ int ssa_opt_licm_late(TCCIRState *ir)
                   s = (oi == 2) ? tcc_ir_op_get_accum(ir, q) : tcc_ir_op_get_src1_or_2(ir, q, oi != 0);
                   if (!(s.is_lval || irop_op_is_lval(s))) continue;
                   if (rlicm_is_direct_slot_read(s) &&
-                      rlicm_slot_read_is_invariant(ir, cfg, in_loop, s, &slot_ctx))
+                      ir_opt_slot_read_is_invariant(ir, cfg, in_loop, s, &slot_ctx, NULL, NULL))
                     continue;
                   if (rlicm_is_direct_var_read(ir, &addr_taken, s))
                     continue;

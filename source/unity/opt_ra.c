@@ -21,8 +21,6 @@
 #undef USING_GLOBALS
 #include "../opt/ra/licm_late.c"
 #undef RLICM_LOOP_MAY_CLOBBER
-#undef RLICM_MAX_ADDR_TEMPS
-#undef RLICM_MAX_MEM_PARAMS
 #undef USING_GLOBALS
 #include "../opt/ra/load_sink.c"
 #undef RA_LOAD_SINK_HOPS

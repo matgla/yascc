@@ -14,19 +14,19 @@
 
 #define I32 IROP_BTYPE_INT32
 
-/* ============================================ ir_opt_store_btype_size_bytes */
+/* ============================================ irop_btype_bytes */
 
 UT_TEST(test_store_btype_size_all_widths)
 {
-  UT_ASSERT_EQ(ir_opt_store_btype_size_bytes(IROP_BTYPE_INT8), 1);
-  UT_ASSERT_EQ(ir_opt_store_btype_size_bytes(IROP_BTYPE_INT16), 2);
-  UT_ASSERT_EQ(ir_opt_store_btype_size_bytes(IROP_BTYPE_INT32), 4);
-  UT_ASSERT_EQ(ir_opt_store_btype_size_bytes(IROP_BTYPE_FLOAT32), 4);
-  UT_ASSERT_EQ(ir_opt_store_btype_size_bytes(IROP_BTYPE_INT64), 8);
-  UT_ASSERT_EQ(ir_opt_store_btype_size_bytes(IROP_BTYPE_FLOAT64), 8);
+  UT_ASSERT_EQ(irop_btype_bytes(IROP_BTYPE_INT8), 1);
+  UT_ASSERT_EQ(irop_btype_bytes(IROP_BTYPE_INT16), 2);
+  UT_ASSERT_EQ(irop_btype_bytes(IROP_BTYPE_INT32), 4);
+  UT_ASSERT_EQ(irop_btype_bytes(IROP_BTYPE_FLOAT32), 4);
+  UT_ASSERT_EQ(irop_btype_bytes(IROP_BTYPE_INT64), 8);
+  UT_ASSERT_EQ(irop_btype_bytes(IROP_BTYPE_FLOAT64), 8);
   /* Btypes not handled by the switch (STRUCT=4, FUNC=5, out-of-range). */
-  UT_ASSERT_EQ(ir_opt_store_btype_size_bytes(IROP_BTYPE_STRUCT), 0);
-  UT_ASSERT_EQ(ir_opt_store_btype_size_bytes(99), 0);
+  UT_ASSERT_EQ(irop_btype_bytes(IROP_BTYPE_STRUCT), 0);
+  UT_ASSERT_EQ(irop_btype_bytes(99), 0);
   return 0;
 }
 
@@ -176,7 +176,7 @@ UT_TEST(test_stack_slot_range_zero_size_slot_skipped)
   return 0;
 }
 
-UT_COVERS("ir_opt_store_btype_size_bytes");
+UT_COVERS("irop_btype_bytes");
 UT_COVERS("stackoff_same_slot");
 UT_COVERS("operand_references_slot");
 UT_COVERS("is_stack_address_operand");

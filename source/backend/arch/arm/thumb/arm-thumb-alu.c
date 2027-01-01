@@ -38,6 +38,7 @@
  * multiply/divide/modulo and compare lowering of MachineOperands. */
 
 #include "arm-thumb-gen.h"
+#include "thop_bitfield.h"
 
 /* tcc_gen_machine_data_processing_mop: MachineOperand-based entry point for
  * arithmetic/logic operations.  Called from ir/codegen.c when dest does not
@@ -1752,45 +1753,40 @@ static void data_processing_mop_impl(MachineOperand src1, MachineOperand src2, M
   thumb_emit_data_processing_mop32(&src1, &src2, &dest, op, handler, flags, barrel_shift & 0xFFFFu);
 }
 
-/* tcc_gen_machine_ubfx_mop: emit UBFX Rd, Rn, #lsb, #width.
- * src2 encodes lsb (bits 0-4) and width (bits 5-9). */
-void tcc_gen_machine_ubfx_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest)
+/* dest = the field of src1 that src2 names -- lsb in bits 0-4, width in bits 5-9 (0 = 8) --
+ * sign- or zero-extended. */
+static void thumb_emit_bitfield_extract(MachineOperand src1, const MachineOperand *src2, const MachineOperand *dest,
+                                        int is_signed)
 {
   MachineCodegenContext ctx = {0};
-  int rd = mach_get_dest_reg(&ctx, &dest, 0);
-  uint32_t excl = (1u << (uint32_t)rd);
-  int param = (src2.kind == MACH_OP_IMM) ? (int)src2.u.imm.val : 0;
+  const uint32_t rd = (uint32_t)mach_get_dest_reg(&ctx, dest, 0);
+  const int param = (src2->kind == MACH_OP_IMM) ? (int)src2->u.imm.val : 0;
+  const int lsb = param & 0x1F, width = ((param >> 5) & 0x1F) ? (param >> 5) & 0x1F : 8;
   /* The field may live in the HIGH word of a 64-bit source: `(v >> 52) & 0x7FF`
    * is one UBFX on that word, with no shift in front of it. */
   if ((param & UBFX_HI_HALF) && src1.is_64bit && !src1.needs_deref)
     src1 = mach_make_hi_half(&src1);
-  int rn = mach_ensure_in_reg(&ctx, &src1, excl);
-  int lsb = param & 0x1F;
-  int width = (param >> 5) & 0x1F;
-  if (width == 0)
-    width = 8;
-  /* A low byte or halfword is UXTB / UXTH, which has a 16-bit form for low
-   * registers; UBFX is always 32 bits. */
-  if (lsb == 0 && (width == 8 || width == 16))
-  {
-    if (width == 8)
-      ot_check(th_uxtb((uint32_t)rd, (uint32_t)rn, THUMB_SHIFT_DEFAULT, ENFORCE_ENCODING_NONE));
-    else
-      ot_check(th_uxth((uint32_t)rd, (uint32_t)rn, THUMB_SHIFT_DEFAULT, ENFORCE_ENCODING_NONE));
-    mach_writeback_dest(&dest, rd);
-    mach_release_all(&ctx);
-    return;
-  }
-  int widthm1 = width - 1;
-  int imm3 = (lsb >> 2) & 0x7;
-  int imm2 = lsb & 0x3;
-  /* Thumb-2 UBFX encoding: 11110 0 11 1100 Rn | 0 imm3 Rd imm2 0 widthm1 */
-  thumb_opcode op;
-  op.size = 4;
-  op.opcode = 0xF3C00000 | ((uint32_t)rn << 16) | ((uint32_t)imm3 << 12) | ((uint32_t)rd << 8) | ((uint32_t)imm2 << 6) | (uint32_t)widthm1;
-  ot(op);
-  mach_writeback_dest(&dest, rd);
+  const uint32_t rn = (uint32_t)mach_ensure_in_reg(&ctx, &src1, 1u << rd);
+  /* A low byte or halfword is [SU]XTB / [SU]XTH, which has a 16-bit form for low
+   * registers; [SU]BFX is always 32 bits. */
+  if (lsb == 0 && width == 8)
+    ot_check((is_signed ? th_sxtb : th_uxtb)(rd, rn, THUMB_SHIFT_DEFAULT, ENFORCE_ENCODING_NONE));
+  else if (lsb == 0 && width == 16)
+    ot_check((is_signed ? th_sxth : th_uxth)(rd, rn, THUMB_SHIFT_DEFAULT, ENFORCE_ENCODING_NONE));
+  else
+    ot_check((is_signed ? th_sbfx : th_ubfx)(rd, rn, lsb, width));
+  mach_writeback_dest(dest, (int)rd);
   mach_release_all(&ctx);
+}
+
+void tcc_gen_machine_ubfx_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest)
+{
+  thumb_emit_bitfield_extract(src1, &src2, &dest, 0);
+}
+
+void tcc_gen_machine_sbfx_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest)
+{
+  thumb_emit_bitfield_extract(src1, &src2, &dest, 1);
 }
 
 /* tcc_machine_has_bit_ops: does the active core encode clz/rbit/rev/rev16?
@@ -1915,43 +1911,6 @@ ST_FUNC void tcc_gen_machine_bitop1_mop(MachineOperand src1, MachineOperand dest
   mach_release_all(&ctx);
 }
 
-/* tcc_gen_machine_sbfx_mop: emit SBFX Rd, Rn, #lsb, #width.
- * src2 encodes lsb (bits 0-4) and width (bits 5-9).  Same field layout as UBFX;
- * only the base opcode differs (0xF3400000 vs 0xF3C00000). */
-void tcc_gen_machine_sbfx_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest)
-{
-  MachineCodegenContext ctx = {0};
-  int rd = mach_get_dest_reg(&ctx, &dest, 0);
-  uint32_t excl = (1u << (uint32_t)rd);
-  int rn = mach_ensure_in_reg(&ctx, &src1, excl);
-  int param = (src2.kind == MACH_OP_IMM) ? (int)src2.u.imm.val : 0;
-  int lsb = param & 0x1F;
-  int width = (param >> 5) & 0x1F;
-  if (width == 0)
-    width = 8;
-  /* SXTB / SXTH: 16 bits for low registers, like UXTB / UXTH above. */
-  if (lsb == 0 && (width == 8 || width == 16))
-  {
-    if (width == 8)
-      ot_check(th_sxtb((uint32_t)rd, (uint32_t)rn, THUMB_SHIFT_DEFAULT, ENFORCE_ENCODING_NONE));
-    else
-      ot_check(th_sxth((uint32_t)rd, (uint32_t)rn, THUMB_SHIFT_DEFAULT, ENFORCE_ENCODING_NONE));
-    mach_writeback_dest(&dest, rd);
-    mach_release_all(&ctx);
-    return;
-  }
-  int widthm1 = width - 1;
-  int imm3 = (lsb >> 2) & 0x7;
-  int imm2 = lsb & 0x3;
-  /* Thumb-2 SBFX encoding: 11110 0 11 0100 Rn | 0 imm3 Rd imm2 0 widthm1 */
-  thumb_opcode op;
-  op.size = 4;
-  op.opcode = 0xF3400000 | ((uint32_t)rn << 16) | ((uint32_t)imm3 << 12) | ((uint32_t)rd << 8) | ((uint32_t)imm2 << 6) | (uint32_t)widthm1;
-  ot(op);
-  mach_writeback_dest(&dest, rd);
-  mach_release_all(&ctx);
-}
-
 /* tcc_gen_machine_bfi_mop: emit BFI Rd, Rn, #lsb, #width.
  * src1 = host word (moved into Rd, the BFI base, if not already there),
  * src2 = value supplying the field bits (only its low `width` bits are used),
@@ -1981,13 +1940,7 @@ void tcc_gen_machine_bfi_mop(MachineOperand src1, MachineOperand src2, MachineOp
   int msb = lsb + width - 1;
   if (msb > 31)
     msb = 31;
-  int imm3 = (lsb >> 2) & 0x7;
-  int imm2 = lsb & 0x3;
-  /* Thumb-2 BFI: 11110 0 11 0110 Rn | 0 imm3 Rd imm2 0 msb */
-  thumb_opcode op;
-  op.size = 4;
-  op.opcode = 0xF3600000 | ((uint32_t)rn << 16) | ((uint32_t)imm3 << 12) | ((uint32_t)rd << 8) | ((uint32_t)imm2 << 6) | (uint32_t)msb;
-  ot(op);
+  ot_check(th_bfi((uint32_t)rd, (uint32_t)rn, (uint32_t)lsb, (uint32_t)(msb - lsb + 1)));
   mach_writeback_dest(&dest, rd);
   mach_release_all(&ctx);
 }

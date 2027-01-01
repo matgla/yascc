@@ -323,3 +323,42 @@ int evaluate_compare_condition_cmp_operands(int64_t val1, int64_t val2, int cond
     return evaluate_compare_condition(val1, val2, cond);
   }
 }
+
+int ir_opt_setif_window_cond(TCCIRState *ir, const IRQuadCompact *q)
+{
+  if (q->op == TCCIR_OP_SETIF)
+    return (int)tcc_ir_op_src1_imm(ir, q);
+  if (q->op != TCCIR_OP_SELECT || tcc_ir_barrel_shift_at(ir, q))
+    return -1;
+  IROperand yes = tcc_ir_op_get_src1(ir, q), no = tcc_ir_op_get_src2(ir, q);
+  if (!irop_is_plain_imm(yes) || !irop_is_plain_imm(no))
+    return -1;
+  int64_t y = irop_get_imm64_ex(ir, yes), n = irop_get_imm64_ex(ir, no);
+  int cond = (int)tcc_ir_op_cond_imm(ir, q);
+  if (y == 1 && n == 0)
+    return cond;
+  if (y == 0 && n == 1)
+    return invert_cond_token(cond);
+  return -1;
+}
+
+int ir_opt_setif_window_op_ok(TCCIRState *ir, const IRQuadCompact *q)
+{
+  TccIrOp op = q->op;
+  /* BLOCK_COPY lowers to a helper call that clobbers the flags; SWITCH_LOAD
+   * only ever feeds a SWITCH_TABLE dispatch. */
+  if (op == TCCIR_OP_BLOCK_COPY || op == TCCIR_OP_SWITCH_LOAD)
+    return 0;
+  /* A 64-bit ADD/SUB cannot be emitted without the flags: thumb_emit_data_processing_mop64
+   * lowers it to ADDS/ADC or SUBS/SBC so the carry reaches the high word.  The
+   * opcode carries no IR_HZ_FLAGS_SET (a 32-bit ADD is flag-safe through
+   * flags_safe()), so the hazard bits do not see it and the window gate must. */
+  if ((op == TCCIR_OP_ADD || op == TCCIR_OP_SUB) &&
+      (irop_get_btype(tcc_ir_op_get_dest(ir, q)) == IROP_BTYPE_INT64 ||
+       irop_get_btype(tcc_ir_op_get_src1(ir, q)) == IROP_BTYPE_INT64 ||
+       irop_get_btype(tcc_ir_op_get_src2(ir, q)) == IROP_BTYPE_INT64))
+    return 0;
+  return !ir_op_has(op, IR_HZ_FLAGS_SET | IR_HZ_FLAGS_READ | IR_HZ_BRANCH | IR_HZ_RETURN | IR_HZ_CALL |
+                            IR_HZ_CALL_PARAM | IR_HZ_CALL_SEQ | IR_HZ_ASM | IR_HZ_VLA | IR_HZ_NONLOCAL | IR_HZ_CHAIN |
+                            IR_HZ_TRAP | IR_HZ_UPDATES_SRC | IR_HZ_HINT);
+}

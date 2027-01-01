@@ -373,33 +373,6 @@ ST_FUNC void subst_asm_operand(CString *add_str, SValue *sv, int modifier)
   }
 }
 
-/* generate prolog and epilog code for asm statement */
-/* The IR operand that loads or stores an asm operand's value.
- *
- * op->vt went through tcc_ir_fill_registers, so it is already resolved: a
- * spilled variable's c.i is its final frame home.  But it keeps its vreg, and
- * machine_op_from_ir, handed a STACKOFF with a vreg, resolves it again -- it
- * reads the offset as the front end's (original_offset plus a sub-component
- * delta) and adds `offset - original_offset` to the allocation.  Applied to an
- * already-final offset that moves the access by the spill slot's distance
- * from the variable's original one: Zig's HardFault handler stored
- * `mrs %[out], psp` to [sp, #-488] and built the exit frame from a stale PSP.
- * Restating the offset as the original one leaves the allocation exactly as
- * fill_registers found it. */
-static IROperand asm_operand_irop(const SValue *sv)
-{
-  TCCIRState *ir = tcc_state->ir;
-  IROperand src = svalue_to_iroperand(ir, sv);
-  const int vr = irop_get_vreg(src);
-  if (irop_get_tag(src) == IROP_TAG_STACKOFF && src.btype != IROP_BTYPE_STRUCT && vr >= 0)
-  {
-    IRLiveInterval *interval = tcc_ir_try_get_live_interval(ir, vr);
-    if (interval)
-      src.u.imm32 = interval->original_offset;
-  }
-  return src;
-}
-
 /* Is the operand's own value 64-bit?  In a register constraint it then lives
  * in the pair (reg, reg+1), and both words have to be moved between that pair
  * and the value's home (a register pair, a spill slot, a global, a constant). */
@@ -435,7 +408,6 @@ static int operand_prefers_reg_pair(ASMOperand *operands, int i)
  * pair holds the two halves separately, mirroring asm_bfx_extract's size>32
  * path.  Only a value operand: a memory constraint hands the asm the object,
  * and a write-only output has no value to extract. */
-static const char *skip_constraint_modifiers(const char *p);
 static int asm_bitfield_info(const SValue *sv, int *pos, int *size, int *container_bits);
 
 static int operand_needs_bf_pair(ASMOperand *operands, int i)
@@ -446,7 +418,7 @@ static int operand_needs_bf_pair(ASMOperand *operands, int i)
   if (strpbrk(operands[i].constraint, "mQoV<>"))
     return 0;
   {
-    const char *cs = skip_constraint_modifiers(operands[i].constraint);
+    const char *cs = asm_skip_constraint_modifiers(operands[i].constraint);
     if (*cs == 'p')
       return 0;
   }
@@ -1734,145 +1706,38 @@ ST_FUNC void asm_gen_code(ASMOperand *operands, int nb_operands, int nb_outputs,
   }
 }
 
-/* return the constraint priority (we allocate first the lowest
-   numbered constraints) */
-static inline int constraint_priority(const char *str)
+/* Allocation priority of a constraint letter (asm_constraint_priority), or -1. */
+ST_FUNC int asm_constraint_letter_priority(int c)
 {
-  int priority, c, pr;
-
-  /* we take the lowest priority */
-  priority = 0;
-  for (;;)
+  switch (c)
   {
-    c = *str;
-    if (c == '\0')
-      break;
-    str++;
-    switch (c)
-    {
-    case ',':
-      continue;
-    case '*':
-      /* GCC register-preference hint: ignore the next letter for costing. */
-      if (*str)
-        str++;
-      continue;
-    case '#':
-      /* GCC reload-preference hint: ignore the rest of this alternative. */
-      while (*str && *str != ',')
-        str++;
-      continue;
-    case 'l': // in ARM mode, that's  an alias for 'r' [ARM].
-    case 'r': // register [general]
-    case 'p': // valid memory address for load,store [general]
-    case 't': // single-precision VFP register [ARM]
-    case 'w': // double-precision VFP register [ARM]
-      pr = 3;
-      break;
-    case 'M': // integer constant for shifts [ARM]
-    case 'I': // integer valid for data processing instruction immediate
-    case 'J': // integer in range -4095...4095
-    case 'K': // integer valid for data processing instruction immediate when
-              // inverted (one's complement) [ARM Thumb-2]
-    case 'L': // integer valid for data processing instruction immediate when
-              // inverted (two's complement) [ARM Thumb-2]
-    case 'n': // immediate integer operand with a known numeric value
+  case 'l': // in ARM mode, that's  an alias for 'r' [ARM].
+  case 'r': // register [general]
+  case 'p': // valid memory address for load,store [general]
+  case 't': // single-precision VFP register [ARM]
+  case 'w': // double-precision VFP register [ARM]
+    return 3;
+  case 'M': // integer constant for shifts [ARM]
+  case 'I': // integer valid for data processing instruction immediate
+  case 'J': // integer in range -4095...4095
+  case 'K': // integer valid for data processing instruction immediate when
+            // inverted (one's complement) [ARM Thumb-2]
+  case 'L': // integer valid for data processing instruction immediate when
+            // inverted (two's complement) [ARM Thumb-2]
+  case 'n': // immediate integer operand with a known numeric value
 
-    case 'i': // immediate integer operand, including symbolic constants
-    case 's': // immediate integer operand whose value is not an explicit integer
-              // [general]
-    case 'Q': // memory reference with a single base register [ARM]
-    case 'o': // offsettable memory [general]
-    case 'V': // non-offsettable memory [general]
-    case 'm': // memory operand [general]
-    case 'g': // general-purpose-register, memory, immediate integer [general]
-    case 'X': // any operand whatsoever [general]
-      pr = 4;
-      break;
-    default:
-      tcc_error("unknown constraint '%c'", c);
-    }
-    if (pr > priority)
-      priority = pr;
-  }
-  return priority;
-}
-
-static const char *skip_constraint_modifiers(const char *p)
-{
-  /* Constraint modifier:
-      =   Operand is written to by this instruction
-      +   Operand is both read and written to by this instruction
-      %   Instruction is commutative for this operand and the following operand.
-
-     Per-alternative constraint modifier:
-      &   Operand is clobbered before the instruction is done using the input
-     operands
-  */
-  while (*p == '=' || *p == '&' || *p == '+' || *p == '%')
-    p++;
-  return p;
-}
-
-/* What asm_compute_constraints would say that needs no register: said at
-   the asm statement (the parse drops it and goes on, as gcc), not when its
-   function is generated. */
-ST_FUNC void asm_check_constraints(ASMOperand *operands, int nb_operands, int nb_outputs)
-{
-  uint32_t referenced[MAX_ASM_OPERANDS] = {0};
-  for (int i = 0; i < nb_operands; i++)
-  {
-    const char *str = operands[i].constraint, *p;
-    for (p = str; *p; p++)
-      if ((*p == '+' || *p == '&') && i >= nb_outputs)
-        tcc_error("'%c' modifier can only be applied to outputs", *p);
-    str = skip_constraint_modifiers(str);
-    int alt_idx = 0;
-    for (p = str; *p; alt_idx++)
-    {
-      const char *end = strchr(p, ',');
-      char abuf[64];
-      size_t alen = end ? (size_t)(end - p) : strlen(p);
-      if (alen >= sizeof(abuf))
-        alen = sizeof(abuf) - 1;
-      memcpy(abuf, p, alen);
-      abuf[alen] = '\0';
-      const char *ap = skip_constraint_modifiers(abuf);
-      if (isnum(*ap) || *ap == '[')
-      {
-        int k = find_constraint(operands, nb_operands, ap, NULL);
-        if ((unsigned)k >= (unsigned)i || i < nb_outputs)
-          tcc_error("invalid reference in constraint %d ('%s')", i, ap);
-        if (alt_idx < 32)
-        {
-          if (referenced[k] & (1u << alt_idx))
-            tcc_error("cannot reference twice the same operand");
-          referenced[k] |= 1u << alt_idx;
-        }
-      }
-      else if (!operands[i].regvar)
-      {
-        /* gcc's register-preference hints: '*' ignores the next letter, '#'
-           the rest of the alternative */
-        char buf[64];
-        int n = 0;
-        for (const char *q = ap; *q && n < (int)sizeof buf - 1; q++)
-        {
-          if (*q == '*' && q[1])
-            q++;
-          else if (*q == '#')
-            while (q[1] && q[1] != ',')
-              q++;
-          else
-            buf[n++] = *q;
-        }
-        buf[n] = 0;
-        constraint_priority(buf);
-      }
-      if (!end)
-        break;
-      p = end + 1;
-    }
+  case 'i': // immediate integer operand, including symbolic constants
+  case 's': // immediate integer operand whose value is not an explicit integer
+            // [general]
+  case 'Q': // memory reference with a single base register [ARM]
+  case 'o': // offsettable memory [general]
+  case 'V': // non-offsettable memory [general]
+  case 'm': // memory operand [general]
+  case 'g': // general-purpose-register, memory, immediate integer [general]
+  case 'X': // any operand whatsoever [general]
+    return 4;
+  default:
+    return -1;
   }
 }
 
@@ -1938,7 +1803,7 @@ instruction
   {
     op = &operands[i];
     str = op->constraint;
-    str = skip_constraint_modifiers(str);
+    str = asm_skip_constraint_modifiers(str);
     if (isnum(*str) || *str == '[')
     {
       /* this is a reference to another constraint */
@@ -1958,21 +1823,7 @@ instruction
     }
     else
     {
-      const char *end = strchr(str, ',');
-      if (end)
-      {
-        char abuf[64];
-        size_t alen = (size_t)(end - str);
-        if (alen >= sizeof(abuf))
-          alen = sizeof(abuf) - 1;
-        memcpy(abuf, str, alen);
-        abuf[alen] = '\0';
-        op->priority = constraint_priority(abuf);
-      }
-      else
-      {
-        op->priority = constraint_priority(str);
-      }
+      op->priority = asm_constraint_priority(str);
     }
   }
 

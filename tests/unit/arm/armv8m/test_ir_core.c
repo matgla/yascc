@@ -11,7 +11,6 @@
 #include "ut.h"
 
 extern IRLiveInterval *tcc_ir_try_get_live_interval(TCCIRState *ir, int vreg);
-extern IRLiveInterval *tcc_ir_get_live_interval(TCCIRState *ir, int vreg);
 
 static SValue sv_var(int vreg)
 {
@@ -1032,15 +1031,6 @@ UT_TEST(test_try_get_live_interval_null_and_invalid)
   UT_ASSERT(tcc_ir_try_get_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, 1000000)) == NULL);
   UT_ASSERT(tcc_ir_try_get_live_interval(ir, t0) == tcc_ir_vreg_live_interval(ir, t0));
 
-  tcc_ir_free(ir);
-  return 0;
-}
-
-UT_TEST(test_get_live_interval_matches_vreg_live_interval)
-{
-  TCCIRState *ir = tcc_ir_alloc();
-  int v0 = tcc_ir_vreg_alloc_var(ir);
-  UT_ASSERT(tcc_ir_get_live_interval(ir, v0) == tcc_ir_vreg_live_interval(ir, v0));
   tcc_ir_free(ir);
   return 0;
 }

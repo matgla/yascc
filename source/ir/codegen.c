@@ -1273,7 +1273,7 @@ void tcc_ir_codegen_drop_return(TCCIRState *ir)
     {
       if (tcc_ir_vreg_is_valid(ir, dest.vr))
       {
-        IRLiveInterval *interval = tcc_ir_get_live_interval(ir, dest.vr);
+        IRLiveInterval *interval = tcc_ir_vreg_live_interval(ir, dest.vr);
         interval->start = INTERVAL_NOT_STARTED;
         interval->end = 0;
       }
@@ -2255,7 +2255,7 @@ static int try_reassign_scratch_conflict(TCCIRState *ir, int r, int insn_i, uint
   LSLiveInterval *ls_iv = &ls->intervals[holder];
 
   /* Get the IRLiveInterval for the same vreg to check for float/double/llong. */
-  IRLiveInterval *ir_iv = tcc_ir_get_live_interval(ir, (int)ls_iv->vreg);
+  IRLiveInterval *ir_iv = tcc_ir_vreg_live_interval(ir, (int)ls_iv->vreg);
   if (!ir_iv)
     return -1;
   /* Skip floating-point and 64-bit intervals. */
@@ -2686,7 +2686,7 @@ static int try_demote_scratch_conflict(TCCIRState *ir, int r, int insn_i, const 
   if (ls_iv->reg_type != LS_REG_TYPE_INT || ls_iv->r1 >= 0)
     return -1;
 
-  IRLiveInterval *ir_iv = tcc_ir_get_live_interval(ir, (int)ls_iv->vreg);
+  IRLiveInterval *ir_iv = tcc_ir_vreg_live_interval(ir, (int)ls_iv->vreg);
   if (!ir_iv)
     return -1;
   if (ir_iv->is_float || ir_iv->is_double || ir_iv->is_llong || ir_iv->is_complex || ir_iv->use_vfp)
@@ -2825,7 +2825,7 @@ static void mop_fixup_subcomponent(MachineOperand *mop, const IROperand *op, TCC
   int vreg = irop_get_vreg(*op);
   if (vreg <= 0 || irop_get_tag(*op) != IROP_TAG_STACKOFF || op->btype == IROP_BTYPE_STRUCT)
     return;
-  IRLiveInterval *interval = tcc_ir_get_live_interval(ir, vreg);
+  IRLiveInterval *interval = tcc_ir_vreg_live_interval(ir, vreg);
   if (!interval)
     return;
   int32_t delta = op->u.imm32 - interval->original_offset;
@@ -2936,7 +2936,7 @@ static void ir_codegen_pre_patch_funcparam_allocations(TCCIRState *ir)
     if (irop_op_is_lval(nq_src1))
       continue;
 
-    IRLiveInterval *li = tcc_ir_get_live_interval(ir, dest_vr);
+    IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, dest_vr);
     if (!li || li->start != (uint32_t)i || li->phi_pinned || li->addrtaken)
       continue;
 
@@ -3102,7 +3102,7 @@ static bool ir_codegen_before_ret_peephole(TCCIRState *ir, int i, const IROperan
      * copy duplicated onto both an early-return arm and an in-loop arm by
      * ra:branch_thread + ra:return_sink), li->end > j and patching the global
      * allocation to R0 would clobber whatever occupies R0 on that later arm. */
-    IRLiveInterval *li = tcc_ir_get_live_interval(ir, dest_vr);
+    IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, dest_vr);
     if (!li || li->start != (uint32_t)i || li->end != (uint32_t)j || li->phi_pinned || li->addrtaken)
       return false;
 
@@ -3137,7 +3137,7 @@ static bool ir_codegen_before_ret_peephole(TCCIRState *ir, int i, const IROperan
      * definitions and no later uses.  If li->start < i, another instruction
      * (e.g. conditional set on an alternate path) also defines the vreg;
      * patching the global allocation would break that earlier instruction. */
-    IRLiveInterval *li = tcc_ir_get_live_interval(ir, dest_vr);
+    IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, dest_vr);
     if (!li || li->start != (uint32_t)i || li->end != (uint32_t)j || li->phi_pinned || li->addrtaken)
       return false;
 
@@ -3151,7 +3151,7 @@ static bool ir_codegen_before_ret_peephole(TCCIRState *ir, int i, const IROperan
     if (dest_needs_pair != needs_pair)
       return false;
 
-    IRLiveInterval *dest_li = tcc_ir_get_live_interval(ir, assign_dest_vr);
+    IRLiveInterval *dest_li = tcc_ir_vreg_live_interval(ir, assign_dest_vr);
     if (!dest_li)
       return false;
 
@@ -3203,7 +3203,7 @@ static bool ir_codegen_before_ret_peephole(TCCIRState *ir, int i, const IROperan
       return false;
     }
 
-    IRLiveInterval *li = tcc_ir_get_live_interval(ir, dest_vr);
+    IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, dest_vr);
     if (!li || li->start != (uint32_t)i || li->phi_pinned || li->addrtaken)
     {
       return false;
@@ -3398,7 +3398,7 @@ static int ir_codegen_vreg_in_reg_not_aliased(TCCIRState *ir, int32_t vreg)
     return 0;
   if (tcc_ir_vreg_flag_addrtaken_get(ir, vreg))
     return 0;
-  IRLiveInterval *li = tcc_ir_get_live_interval(ir, vreg);
+  IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, vreg);
   if (!li)
     return 0;
   int r = li->allocation.r0;
@@ -4186,10 +4186,7 @@ static int *ir_codegen_temp_uses(TCCIRState *ir, int *count)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    int nops = irop_config[q->op].has_dest + irop_config[q->op].has_src1 + irop_config[q->op].has_src2;
-    if (tcc_ir_op_has_value_slot3(q->op) || q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_STORE_INDEXED ||
-        q->op == TCCIR_OP_SELECT)
-      nops++;
+    int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
     {
       int32_t vr = irop_get_vreg(ir->iroperand_pool[q->operand_base + k]);
@@ -4467,7 +4464,7 @@ uint32_t tcc_ir_caller_save_mask_at(TCCIRState *ir, int call_idx)
     const LSLiveInterval *lsi = &ir->ls.intervals[ir->ls.caller_save_idx[c]];
     if (lsi->start >= (uint32_t)call_idx || lsi->end <= (uint32_t)call_idx)
       continue;
-    IRLiveInterval *li = tcc_ir_get_live_interval(ir, (int32_t)lsi->vreg);
+    IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, (int32_t)lsi->vreg);
     if (!li)
       continue;
     int r = li->allocation.r0;
@@ -4482,7 +4479,7 @@ uint32_t tcc_ir_caller_save_mask_at(TCCIRState *ir, int call_idx)
     int dv = irop_get_vreg(d);
     if (dv >= 0)
     {
-      IRLiveInterval *dl = tcc_ir_get_live_interval(ir, dv);
+      IRLiveInterval *dl = tcc_ir_vreg_live_interval(ir, dv);
       if (dl)
       {
         if (dl->allocation.r0 != PREG_NONE && !(dl->allocation.r0 & PREG_SPILLED) && dl->allocation.r0 < 16)
@@ -7719,7 +7716,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
                                                      ir->next_instruction_index, &demote_ref_cache);
                 if (dv >= 0)
                 {
-                  IRLiveInterval *dli = tcc_ir_get_live_interval(ir, dv);
+                  IRLiveInterval *dli = tcc_ir_vreg_live_interval(ir, dv);
                   if (!dli || !demote_to_param_home(dli, dv))
                     demoted_vregs[demoted_count++] = dv;
                   any_fixup = 1;
@@ -7896,7 +7893,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
         for (int k = 0; k < demoted_count; k++)
         {
           int off = slot_base + k * 4;
-          IRLiveInterval *dli = tcc_ir_get_live_interval(ir, demoted_vregs[k]);
+          IRLiveInterval *dli = tcc_ir_vreg_live_interval(ir, demoted_vregs[k]);
           if (dli)
           {
             dli->allocation.r0 = PREG_SPILLED | PREG_REG_NONE;

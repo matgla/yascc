@@ -232,7 +232,7 @@ static int32_t vz_varlike(IROperand o)
 
 static int vz_plain_var(TCCIRState *ir, int32_t vr)
 {
-  IRLiveInterval *iv = vr >= 0 ? tcc_ir_get_live_interval(ir, vr) : NULL;
+  IRLiveInterval *iv = vr >= 0 ? tcc_ir_vreg_live_interval(ir, vr) : NULL;
   return iv && !iv->addrtaken && !iv->is_volatile;
 }
 
@@ -241,7 +241,7 @@ static int vz_plain_int_var(TCCIRState *ir, IROperand o)
   const int32_t vr = vz_var_vr(o);
   if (vr < 0 || o.btype != IROP_BTYPE_INT32 || !vz_plain_var(ir, vr))
     return 0;
-  IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+  IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
   return !iv->is_float && !iv->is_llong && !iv->is_complex;
 }
 
@@ -276,28 +276,12 @@ static int32_t vz_qdef(TCCIRState *ir, const IRQuadCompact *q)
 
 static int vz_ivx(const void *zv, int32_t vr);
 
-/* operand slot w (0 dest .. 3 the fourth) of q, or none */
-static IROperand vz_slot(TCCIRState *ir, const IRQuadCompact *q, int w)
-{
-  switch (w)
-  {
-  case 0:
-    return irop_config[q->op].has_dest ? tcc_ir_op_get_dest(ir, q) : irop_make_none();
-  case 1:
-    return irop_config[q->op].has_src1 ? tcc_ir_op_get_src1(ir, q) : irop_make_none();
-  case 2:
-    return irop_config[q->op].has_src2 ? tcc_ir_op_get_src2(ir, q) : irop_make_none();
-  default:
-    return ir_op_has(q->op, IROP_A_SLOT3) ? tcc_ir_op_get_scale(ir, q) : irop_make_none();
-  }
-}
-
 /* q names vreg vr in some operand */
 static int vz_names(TCCIRState *ir, const IRQuadCompact *q, int32_t vr)
 {
   for (int w = 0; w < 4; w++)
   {
-    const IROperand o = vz_slot(ir, q, w);
+    const IROperand o = tcc_ir_op_operand(ir, q, w);
     if (!irop_is_none(o) && irop_get_vreg(o) == vr)
       return 1;
   }
@@ -1231,7 +1215,7 @@ static int vz_walk(Vz *z)
     if (bs && (q->op != TCCIR_OP_ADD && q->op != TCCIR_OP_SUB && q->op != TCCIR_OP_AND && q->op != TCCIR_OP_OR &&
                q->op != TCCIR_OP_XOR && q->op != TCCIR_OP_MUL))
       VZ_FAIL();
-    const IROperand d = vz_slot(ir, q, 0), s1 = vz_slot(ir, q, 1), s2 = vz_slot(ir, q, 2);
+    const IROperand d = tcc_ir_op_operand(ir, q, 0), s1 = tcc_ir_op_operand(ir, q, 1), s2 = tcc_ir_op_operand(ir, q, 2);
     const int32_t dv = vz_qdef(ir, q);
     const int dvar = dv >= 0 && TCCIR_DECODE_VREG_TYPE(dv) == TCCIR_VREG_TYPE_VAR;
     /* a variable may only be i (the increment), acc (the reduction) or
@@ -1707,7 +1691,7 @@ static int vz_walk(Vz *z)
       continue;
     for (int w = 0; w < 4; w++)
     {
-      const IROperand o = vz_slot(ir, q, w);
+      const IROperand o = tcc_ir_op_operand(ir, q, w);
       if (!irop_is_none(o) && o.tag == IROP_TAG_VREG && TCCIR_DECODE_VREG_TYPE(irop_get_vreg(o)) == TCCIR_VREG_TYPE_TEMP &&
           vz_find(z, irop_get_vreg(o)))
         VZ_FAIL();
@@ -1734,7 +1718,7 @@ static int vz_vars(Vz *z)
     /* reads first: the operands other than the definition */
     for (int w = 0; w < 4; w++)
     {
-      const IROperand o = vz_slot(ir, q, w);
+      const IROperand o = tcc_ir_op_operand(ir, q, w);
       const int32_t vr = irop_is_none(o) ? -1 : irop_get_vreg(o);
       if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_VAR || (w == 0 && vr == dv) || vz_ivx(z, vr) >= 0)
         continue;

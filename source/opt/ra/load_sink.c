@@ -120,8 +120,6 @@ static void ra_ls_scan(TCCIRState *ir, RaLsInfo *li)
       ra_ls_count_ref(li, tcc_ir_op_get_src2(ir, q));
     if (ir_op_has(q->op, IROP_A_SLOT3))
       ra_ls_count_ref(li, ir->iroperand_pool[q->operand_base + 3]);
-    if (tcc_ir_op_is_mac(q->op))
-      ra_ls_count_ref(li, tcc_ir_op_get_accum(ir, q));
     int32_t dv[2] = {ra_ls_def(ir, q), -1};
     if (ir_op_has(q->op, IR_HZ_UPDATES_SRC) && irop_config[q->op].has_src1)
       dv[1] = irop_get_vreg(tcc_ir_op_get_src1(ir, q)); /* the advanced pointer */
@@ -137,13 +135,6 @@ static void ra_ls_scan(TCCIRState *ir, RaLsInfo *li)
         li->pwritten[p] = 1;
     }
   }
-}
-
-/* A plain register value operand: a vreg read, not memory through it. */
-static int ra_ls_plain(IROperand o)
-{
-  return irop_get_tag(o) == IROP_TAG_VREG && irop_get_vreg(o) >= 0 && !o.is_lval && !irop_is_local(o) &&
-         !irop_is_llocal(o) && !irop_is_sym(o) && !o.is_complex;
 }
 
 /* Pointer `v` as (root, offset): through copies and constant ADDs of
@@ -172,9 +163,9 @@ static int ra_ls_root(TCCIRState *ir, const RaLsInfo *li, int32_t v, int lo, int
     IRQuadCompact *q = &ir->compact_instructions[li->def_at[p]];
     IROperand s1 = irop_config[q->op].has_src1 ? tcc_ir_op_get_src1(ir, q) : IROP_NONE;
     int follow = 0;
-    if (q->op == TCCIR_OP_ASSIGN && ra_ls_plain(s1) && irop_get_btype(s1) == IROP_BTYPE_INT32)
+    if (q->op == TCCIR_OP_ASSIGN && ir_opt_is_plain_reg(s1) && irop_get_btype(s1) == IROP_BTYPE_INT32)
       follow = 1;
-    else if (q->op == TCCIR_OP_ADD && ra_ls_plain(s1) && irop_get_btype(s1) == IROP_BTYPE_INT32 &&
+    else if (q->op == TCCIR_OP_ADD && ir_opt_is_plain_reg(s1) && irop_get_btype(s1) == IROP_BTYPE_INT32 &&
              tcc_ir_op_src2_is_imm(ir, q) && !tcc_ir_barrel_shift_at(ir, q))
     {
       IROperand c = tcc_ir_op_get_src2(ir, q);
@@ -250,8 +241,6 @@ static int ra_ls_names(TCCIRState *ir, IRQuadCompact *q, int32_t v)
     o[no++] = tcc_ir_op_get_src2(ir, q);
   if (ir_op_has(q->op, IROP_A_SLOT3))
     o[no++] = ir->iroperand_pool[q->operand_base + 3];
-  if (tcc_ir_op_is_mac(q->op))
-    o[no++] = tcc_ir_op_get_accum(ir, q);
   for (int m = 0; m < no; m++)
     if (!irop_is_immediate(o[m]) && irop_has_vreg(o[m]) && irop_get_vreg(o[m]) == v)
       return 1;
@@ -279,7 +268,7 @@ static int32_t ra_ls_sum_base(TCCIRState *ir, IRQuadCompact *q)
   if ((q->op != TCCIR_OP_ADD && q->op != TCCIR_OP_SUB) || tcc_ir_barrel_shift_at(ir, q))
     return -1;
   IROperand d = tcc_ir_op_get_dest(ir, q), a = tcc_ir_op_get_src1(ir, q), c = tcc_ir_op_get_src2(ir, q);
-  if (!ra_ls_plain(d) || irop_get_btype(d) != IROP_BTYPE_INT32 || !ra_ls_plain(a) ||
+  if (!ir_opt_is_plain_reg(d) || irop_get_btype(d) != IROP_BTYPE_INT32 || !ir_opt_is_plain_reg(a) ||
       irop_get_btype(a) != IROP_BTYPE_INT32 || irop_get_tag(c) != IROP_TAG_IMM32 || c.is_lval)
     return -1;
   int32_t v = irop_get_vreg(a);
@@ -325,7 +314,7 @@ int ra_load_sink(TCCIRState *ir)
     if (q->op != TCCIR_OP_LOAD && q->op != TCCIR_OP_LOAD_INDEXED && sum_base < 0)
       continue;
     IROperand d = tcc_ir_op_get_dest(ir, q);
-    if (!ra_ls_plain(d) || irop_get_btype(d) != IROP_BTYPE_INT32 || tcc_ir_instr_access_is_volatile(ir, q))
+    if (!ir_opt_is_plain_reg(d) || irop_get_btype(d) != IROP_BTYPE_INT32 || tcc_ir_instr_access_is_volatile(ir, q))
       continue;
     int32_t lbase = sum_base, ldisp = 0;
     IROperand lacc = d;
@@ -354,7 +343,7 @@ int ra_load_sink(TCCIRState *ir)
           irop_get_vreg(tcc_ir_op_get_src1(ir, kq)) == dv)
       {
         IROperand v = tcc_ir_op_get_src1(ir, kq);
-        if (ra_ls_plain(v))
+        if (ir_opt_is_plain_reg(v))
           use = k;
         break;
       }
@@ -456,32 +445,6 @@ static int tiv_op_ok(int op)
 }
 
 /* reads of VR anywhere, its defining dests aside */
-static int tiv_uses(TCCIRState *ir, int32_t vr)
-{
-  int n = 0;
-  for (int i = 0; i < ir->next_instruction_index; i++)
-  {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op == TCCIR_OP_NOP)
-      continue;
-    const IRRegistersConfig *rc = &irop_config[q->op];
-    if (rc->has_dest)
-    {
-      IROperand d = tcc_ir_op_get_dest(ir, q);
-      if (irop_get_vreg(d) == vr && !irop_dest_defines_vreg(d))
-        n++;
-    }
-    if (rc->has_src1 && tcc_ir_op_src1_vreg(ir, q) == vr)
-      n++;
-    if (rc->has_src2 && tcc_ir_op_src2_vreg(ir, q) == vr)
-      n++;
-    if (tcc_ir_op_is_mac(q->op) || q->op == TCCIR_OP_SELECT || q->op == TCCIR_OP_LOAD_INDEXED ||
-        q->op == TCCIR_OP_STORE_INDEXED)
-      if (irop_get_vreg(ir->iroperand_pool[q->operand_base + (rc->has_dest + rc->has_src1 + rc->has_src2)]) == vr)
-        n++;
-  }
-  return n;
-}
 
 int ra_tmp_into_var(TCCIRState *ir)
 {
@@ -517,7 +480,7 @@ int ra_tmp_into_var(TCCIRState *ir)
     IRLiveInterval *li = tcc_ir_try_get_live_interval(ir, v);
     if (!li || li->addrtaken || li->is_volatile || tcc_ir_vreg_flag_addrtaken_get(ir, v))
       continue;
-    if (tiv_uses(ir, t) != 1)
+    if (ir_opt_vreg_use_count(ir, t) != 1)
       continue;
     IROperand nd = irop_make_vreg(v, irop_get_btype(d));
     nd.is_unsigned = d.is_unsigned;
@@ -570,7 +533,7 @@ int ra_and64_test_half(TCCIRState *ir)
     int tok = (int)tcc_ir_op_src1_imm(ir, uq);
     if (tok != TOK_EQ && tok != TOK_NE)
       continue;
-    if (tiv_uses(ir, t) != 1)
+    if (ir_opt_vreg_use_count(ir, t) != 1)
       continue;
     int line = q->line_num;
     int32_t w = tcc_ir_vreg_alloc_temp(ir), r = tcc_ir_vreg_alloc_temp(ir), h = -1;
@@ -585,7 +548,7 @@ int ra_and64_test_half(TCCIRState *ir)
       h = tcc_ir_vreg_alloc_temp(ir);
       if (h < 0)
         continue;
-      IRLiveInterval *hli = tcc_ir_get_live_interval(ir, h);
+      IRLiveInterval *hli = tcc_ir_vreg_live_interval(ir, h);
       if (hli)
         hli->is_llong = 1;
       IROperand hv = irop_make_vreg(h, IROP_BTYPE_INT64);

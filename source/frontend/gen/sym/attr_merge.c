@@ -23,6 +23,7 @@
  * Split out of tccgen.c; see docs/plan_tccgen_split.md. */
 
 #include "gen_priv.h"
+#include "memory/tok_map.h"
 
 /* Merge symbol attributes.  */
 void merge_symattr(struct SymAttr *sa, struct SymAttr *sa1)
@@ -134,51 +135,7 @@ typedef struct DeclPlace
 #define DP_MAX_FILE ((1u << 11) - 1)
 #define DP_MAX_LINE ((1 << 21) - 1)
 
-static DeclPlace *dp_locs;
-static int dp_n, dp_cap; /* dp_cap a power of 2 */
-
-static DeclPlace *dp_loc(int v, int add)
-{
-  unsigned h;
-  if (!dp_cap)
-  {
-    if (!add)
-      return NULL;
-    dp_cap = 64;
-    dp_locs = tcc_mallocz(dp_cap * sizeof *dp_locs);
-  }
-  for (h = (unsigned)v * 2654435761u;; h++)
-  {
-    DeclPlace *l = &dp_locs[h & (dp_cap - 1)];
-    if (l->v == v)
-      return l;
-    if (!l->v)
-    {
-      if (!add)
-        return NULL;
-      if (4 * (dp_n + 1) > 3 * dp_cap)
-      {
-        DeclPlace *old = dp_locs;
-        int i, n = dp_cap;
-        dp_cap *= 2;
-        dp_locs = tcc_mallocz(dp_cap * sizeof *dp_locs);
-        for (i = 0; i < n; i++)
-          if (old[i].v)
-          {
-            unsigned g = (unsigned)old[i].v * 2654435761u;
-            while (dp_locs[g & (dp_cap - 1)].v)
-              g++;
-            dp_locs[g & (dp_cap - 1)] = old[i];
-          }
-        tcc_free(old);
-        return dp_loc(v, add);
-      }
-      dp_n++;
-      l->v = v;
-      return l;
-    }
-  }
-}
+static TccTokMap dp_locs = {.row_size = sizeof(DeclPlace), .dense = 1};
 
 /* The place of the declaration before this one of V, and this one's place:
  * external_sym() is called for the declaration being parsed, so what was
@@ -205,7 +162,7 @@ void decl_place_here(int v)
     ;
   if (nf == tcc_state->nb_interned_files || nf > (int)DP_MAX_FILE)
     return;
-  l = dp_loc(v, 1);
+  l = tcc_tok_map_add(&dp_locs, v);
   if (l->line == line && l->file == nf)
     return; /* the same declaration, met again: keep what we captured */
   if (l->line > 0)
@@ -216,11 +173,9 @@ void decl_place_here(int v)
 
 void decl_place_free(void)
 {
-  tcc_free(dp_locs);
-  dp_locs = NULL;
+  tcc_tok_map_clear(&dp_locs);
   dp_prev_file = NULL;
   dp_prev_v = dp_prev_line = 0;
-  dp_n = dp_cap = 0;
 }
 
 /* The note that follows a redefinition error: where the declaration it

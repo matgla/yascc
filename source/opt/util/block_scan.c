@@ -281,6 +281,14 @@ int ir_opt_next_non_nop(TCCIRState *ir, int start)
   return -1;
 }
 
+int ir_opt_prev_non_nop(const TCCIRState *ir, int before, int first)
+{
+  for (int i = before - 1; i >= first; i--)
+    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
+      return i;
+  return -1;
+}
+
 int ir_skip_nops_forward(TCCIRState *ir, int start, int n)
 {
   if (start < 0) return n; /* unresolved target: report not-found */

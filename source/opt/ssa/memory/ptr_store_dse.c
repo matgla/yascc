@@ -142,7 +142,7 @@ static int psd_store_range(IRSSAOptCtx *ctx, const uint8_t *param_redef, int aff
   }
   if (!affine && btype != IROP_BTYPE_INT32 && btype != IROP_BTYPE_FLOAT32)
     return 0;
-  const int w = ir_opt_store_btype_size_bytes(btype);
+  const int w = irop_btype_bytes(btype);
   if (w <= 0)
     return 0;
   int64_t o;

@@ -43,7 +43,6 @@ enum
 {
   SDS_MAX_BITS = 2048,
   SDS_MAX_WORDS = SDS_MAX_BITS / 32,
-  SDS_HOPS = 32
 };
 
 /* ============================================================================
@@ -389,7 +388,7 @@ static int sds_op_byte_width(IROperand op)
   int bt = irop_get_btype(op);
   if (bt == IROP_BTYPE_STRUCT)
     return 0;
-  int w = sl_store_byte_width(bt);
+  int w = irop_btype_bytes(bt);
   if (w <= 0)
     return 0;
   if (op.is_complex)
@@ -585,7 +584,7 @@ static int sds_get_var_root(SdsState *s, int var_pos)
     return -1;
   if (s->var_to_root[var_pos] >= 0)
     return s->var_to_root[var_pos];
-  IRLiveInterval *li = tcc_ir_get_live_interval(
+  IRLiveInterval *li = tcc_ir_vreg_live_interval(
       s->ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, var_pos));
   int sz = (li && (li->is_llong || li->is_double)) ? 8 : 4;
   SdsRoot p;
@@ -836,135 +835,48 @@ static void sds_escape_root(SdsState *s, int r)
 static int sds_resolve_ptr_exact(SdsState *s, int32_t vr, int *out_root, int64_t *out_off)
 {
   TCCIRState *ir = s->ir;
+  IROperand root = irop_make_vreg(vr, IROP_BTYPE_INT32);
   int64_t acc = 0;
+  if (vr < 0 || (TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP && !ssa_opt_addr_root(s->ctx, vr, &root, &acc)))
+    return 0;
+  vr = irop_get_vreg(root);
 
-  for (int hop = 0; hop < SDS_HOPS; hop++) {
-    if (vr < 0)
+  if (irop_is_sym(root)) {
+    IRPoolSymref *sr = irop_get_symref_ex(ir, root);
+    if (!sr || !sr->sym)
       return 0;
-    int vt = TCCIR_DECODE_VREG_TYPE(vr);
-    int vp = TCCIR_DECODE_VREG_POSITION(vr);
-    if (vt == TCCIR_VREG_TYPE_PARAM) {
-      if (vp < 0 || vp >= s->nparam || s->param_redef[vp] || s->param_has_addr[vp] ||
-          tcc_ir_vreg_flag_addrtaken_get(ir, vr))
-        return 0;
-      *out_root = sds_get_ptr_root(s, vr, -1, 0);
-      *out_off = acc;
-      return *out_root >= 0;
-    }
-    if (vt != TCCIR_VREG_TYPE_TEMP)
+    *out_off = sr->addend + acc;
+    *out_root = sds_get_global_root(s, sr->sym, out_off);
+    return *out_root >= 0;
+  }
+  if (irop_is_local(root)) {
+    int64_t foff = 0;
+    int fr = sds_addr_operand_root(s, root, &foff);
+    if (fr < 0)
       return 0;
-
-    IRSSAVregInfo *vi = ssa_opt_vinfo(s->ctx, vr);
-    if (!vi || ssa_opt_def_total(vi) != 1 || vi->def_instr < 0)
-      return 0;
-
-    IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-    if (tcc_ir_instr_access_is_volatile(ir, dq))
-      return 0;
-
-    if (dq->op == TCCIR_OP_LEA) {
-      IROperand src = tcc_ir_op_get_src1(ir, dq);
-      if (irop_is_sym(src) && !irop_is_local(src) && !src.is_lval) {
-        IRPoolSymref *sr = irop_get_symref_ex(ir, src);
-        if (!sr || !sr->sym)
-          return 0;
-        int64_t goff = sr->addend + acc;
-        *out_root = sds_get_global_root(s, sr->sym, &goff);
-        *out_off = goff;
-        return *out_root >= 0;
-      }
-      int32_t svr = irop_get_vreg(src);
-      if (svr >= 0 && TCCIR_DECODE_VREG_TYPE(svr) == TCCIR_VREG_TYPE_VAR && !irop_is_llocal(src)) {
-        *out_root = sds_get_var_root(s, TCCIR_DECODE_VREG_POSITION(svr));
-        *out_off = acc;
-        return *out_root >= 0;
-      }
-      if (svr >= 0 && TCCIR_DECODE_VREG_TYPE(svr) == TCCIR_VREG_TYPE_PARAM && !irop_is_llocal(src)) {
-        *out_root = sds_get_param_root(s, TCCIR_DECODE_VREG_POSITION(svr));
-        *out_off = acc;
-        return *out_root >= 0;
-      }
-      int64_t foff = 0;
-      int fr = sds_addr_operand_root(s, src, &foff);
-      if (fr >= 0) {
-        *out_off = foff + acc;
-        *out_root = sds_retarget_frame_off(s, fr, *out_off);
-        return *out_root >= 0;
-      }
-      return 0;
-    }
-
-    if (dq->op == TCCIR_OP_ASSIGN ||
-        (dq->op == TCCIR_OP_STORE && !tcc_ir_op_dest_is_lval(ir, dq))) {
-      IROperand src = tcc_ir_op_get_src1(ir, dq);
-      if (tcc_ir_barrel_shift_at(ir, dq))
-        return 0;
-      if (irop_is_sym(src) && !irop_is_local(src) && !src.is_lval) {
-        IRPoolSymref *sr = irop_get_symref_ex(ir, src);
-        if (!sr || !sr->sym)
-          return 0;
-        int64_t goff = sr->addend + acc;
-        *out_root = sds_get_global_root(s, sr->sym, &goff);
-        *out_off = goff;
-        return *out_root >= 0;
-      }
-      int64_t foff = 0;
-      int fr = sds_addr_operand_root(s, src, &foff);
-      if (fr >= 0) {
-        *out_off = foff + acc;
-        *out_root = sds_retarget_frame_off(s, fr, *out_off);
-        return *out_root >= 0;
-      }
-      if (!src.is_lval && !irop_is_local(src) && !irop_is_llocal(src) &&
-          irop_get_tag(src) == IROP_TAG_VREG && irop_get_vreg(src) >= 0) {
-        vr = irop_get_vreg(src);
-        continue;
-      }
-    }
-
-    if ((dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB) && !tcc_ir_barrel_shift_at(ir, dq)) {
-      IROperand s1 = tcc_ir_op_get_src1(ir, dq);
-      IROperand s2 = tcc_ir_op_get_src2(ir, dq);
-      if (!s1.is_lval && !irop_is_sym(s2) && !s2.is_lval && irop_is_immediate(s2)) {
-        int64_t d = (int32_t)irop_get_imm64_ex(ir, s2);
-        acc += (dq->op == TCCIR_OP_ADD) ? d : -d;
-        int64_t foff = 0;
-        int fr = sds_addr_operand_root(s, s1, &foff);
-        if (fr >= 0) {
-          *out_off = foff + acc;
-          *out_root = sds_retarget_frame_off(s, fr, *out_off);
-          return *out_root >= 0;
-        }
-        if (irop_is_sym(s1) && !irop_is_local(s1)) {
-          IRPoolSymref *sr = irop_get_symref_ex(ir, s1);
-          if (sr && sr->sym) {
-            int64_t goff = sr->addend + acc;
-            *out_root = sds_get_global_root(s, sr->sym, &goff);
-            *out_off = goff;
-            return *out_root >= 0;
-          }
-        }
-        if (!irop_is_local(s1) && !irop_is_llocal(s1) &&
-            irop_get_tag(s1) == IROP_TAG_VREG && irop_get_vreg(s1) >= 0) {
-          vr = irop_get_vreg(s1);
-          continue;
-        }
-      }
-    }
-
-    if (dq->op == TCCIR_OP_SELECT)
-      return 0;
-
-    /* Any other single-def TEMP (e.g. loaded pointer or call result) is its own pointer root. */
-    int *pt = sds_pt_slot(s, vr);
-    if (pt && *pt >= 0)
-      return 0; /* derived from a frame object with dynamic offset */
-    *out_root = sds_get_ptr_root(s, vr, -1, 0);
-    *out_off = acc;
+    *out_off = foff + acc;
+    *out_root = sds_retarget_frame_off(s, fr, *out_off);
     return *out_root >= 0;
   }
 
-  return 0;
+  int vp = TCCIR_DECODE_VREG_POSITION(vr);
+  if (TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_PARAM) {
+    if (vp >= s->nparam || s->param_redef[vp] || s->param_has_addr[vp] || tcc_ir_vreg_flag_addrtaken_get(ir, vr))
+      return 0;
+  } else {
+    /* Any other single-def TEMP (e.g. loaded pointer or call result) is its own pointer root. */
+    IRSSAVregInfo *vi = TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP ? ssa_opt_vinfo(s->ctx, vr) : NULL;
+    if (!vi || vi->def_instr < 0)
+      return 0;
+    const IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
+    int *pt = sds_pt_slot(s, vr);
+    if (dq->op == TCCIR_OP_SELECT || tcc_ir_instr_access_is_volatile(ir, dq) ||
+        (pt && *pt >= 0)) /* derived from a frame object with dynamic offset */
+      return 0;
+  }
+  *out_root = sds_get_ptr_root(s, vr, -1, 0);
+  *out_off = acc;
+  return *out_root >= 0;
 }
 
 /* Classify an lval memory operand (read or direct STORE dest):
@@ -975,7 +887,7 @@ static int sds_classify_lval_op(SdsState *s, IROperand op, int width_btype, int 
                                 int *out_root, int64_t *out_lo, int64_t *out_hi)
 {
   TCCIRState *ir = s->ir;
-  int w = (width_btype == IROP_BTYPE_STRUCT) ? 0 : sl_store_byte_width(width_btype);
+  int w = (width_btype == IROP_BTYPE_STRUCT) ? 0 : irop_btype_bytes(width_btype);
   if (w > 0 && is_complex)
     w *= irop_complex_mul(op);
 
@@ -2175,7 +2087,7 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
               s.roots[r].sym && (s.roots[r].sym->type.t & VT_VOLATILE))
             ok = 0;
           if (s.roots[r].kind == SDS_ROOT_VAR) {
-            IRLiveInterval *li = tcc_ir_get_live_interval(
+            IRLiveInterval *li = tcc_ir_vreg_live_interval(
                 ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, s.roots[r].id));
             if (li && li->is_volatile) ok = 0;
           }

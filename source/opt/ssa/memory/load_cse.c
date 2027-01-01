@@ -435,20 +435,6 @@ static void sstore_remove_offset(GLoadState *st, int offset)
     st->sstores[k] = st->sstores[--st->scount];
 }
 
-static int slot_btype_bytes(int btype)
-{
-  switch (btype) {
-  case IROP_BTYPE_INT8: return 1;
-  case IROP_BTYPE_INT16: return 2;
-  case IROP_BTYPE_INT32:
-  case IROP_BTYPE_FLOAT32:
-  case IROP_BTYPE_FUNC: return 4;
-  case IROP_BTYPE_INT64:
-  case IROP_BTYPE_FLOAT64: return 8;
-  default: return 8;
-  }
-}
-
 /* A store narrower than a word keeps only the low 8/16 bits and the reload
  * extends them (sign or zero, by the load's type).  Forwarding the stored TEMP
  * -- or an immediate the narrow slot cannot hold -- as a plain ASSIGN hands the
@@ -486,12 +472,12 @@ static int narrow_store_imm_forwardable(int btype, IROperand imm)
 
 static void sstore_invalidate_overlap(GLoadState *st, int offset, int btype)
 {
-  int size = slot_btype_bytes(btype);
+  int size = ir_opt_slot_btype_bytes(btype);
   int lo = offset;
   int hi = offset + size;
   for (int k = 0; k < st->scount; k++) {
     SStoreEntry *e = &st->sstores[k];
-    int esize = slot_btype_bytes(e->btype);
+    int esize = ir_opt_slot_btype_bytes(e->btype);
     int elo = e->stack_offset;
     int ehi = elo + esize;
     /* skip exact size+offset match; sstore_track_* overwrites it */
@@ -619,14 +605,14 @@ static int gstore_find(const GLoadState *st, Sym *sym, int64_t addend, int btype
  * load of the old type would forward the stale value.  Drop it. */
 static void gstore_invalidate_overlap(GLoadState *st, Sym *sym, int64_t addend, int btype)
 {
-  int size = slot_btype_bytes(btype);
+  int size = ir_opt_slot_btype_bytes(btype);
   int64_t lo = addend;
   int64_t hi = addend + size;
   for (int k = 0; k < st->gscount; k++) {
     GStoreEntry *e = &st->gstores[k];
     if (!sym_may_same_object(e->sym, sym))
       continue;
-    int esize = slot_btype_bytes(e->btype);
+    int esize = ir_opt_slot_btype_bytes(e->btype);
     int64_t elo = e->addend;
     int64_t ehi = elo + esize;
     if (e->sym == sym && e->addend == addend && esize == size && e->btype == btype)
@@ -997,7 +983,7 @@ static void iload_kill_for_store(GLoadState *st, int32_t store_base_vr, int stor
       kill = 1;
     } else {
       int eo = (int)e->idx_imm * (1 << e->scale);
-      int eh = eo + slot_btype_bytes(e->btype);
+      int eh = eo + ir_opt_slot_btype_bytes(e->btype);
       if (eo < store_hi && eh > store_lo)
         kill = 1;
     }
@@ -1122,7 +1108,7 @@ static void iload_kill_for_stack_store(IRSSAOptCtx *ctx, GLoadState *st, int32_t
         kill = 1;
       } else {
         int eo = (int)e->idx_imm * (1 << e->scale);
-        int eh = eo + slot_btype_bytes(e->btype);
+        int eh = eo + ir_opt_slot_btype_bytes(e->btype);
         if (eo < store_hi && eh > store_lo)
           kill = 1;
       }
@@ -1163,7 +1149,7 @@ static void iload_kill_for_direct_stack_store(IRSSAOptCtx *ctx, GLoadState *st,
         kill = 1;
       } else {
         int elo = e->base_off + (int)e->idx_imm * (1 << e->scale);
-        int ehi = elo + slot_btype_bytes(e->btype);
+        int ehi = elo + ir_opt_slot_btype_bytes(e->btype);
         if (elo < store_hi && ehi > store_lo)
           kill = 1;
       }
@@ -1183,7 +1169,7 @@ static void iload_kill_for_direct_stack_store(IRSSAOptCtx *ctx, GLoadState *st,
           kill = 1;
         } else {
           int elo = base_off + (int)e->idx_imm * (1 << e->scale);
-          int ehi = elo + slot_btype_bytes(e->btype);
+          int ehi = elo + ir_opt_slot_btype_bytes(e->btype);
           if (elo < store_hi && ehi > store_lo)
             kill = 1;
         }
@@ -1905,7 +1891,7 @@ static int gload_process_block(IRSSAOptCtx *ctx, const LcseDefCounts *dc,
           int32_t store_base_vr = irop_get_vreg(dest);
           int store_btype = q->op == TCCIR_OP_STORE_INDEXED ? irop_get_btype(tcc_ir_op_get_src1(ir, q))
                                                             : irop_get_btype(dest);
-          int size = slot_btype_bytes(store_btype);
+          int size = ir_opt_slot_btype_bytes(store_btype);
           int store_lo = 0, store_hi = size;
           int can_check = 0;
           int store_to_stack = 0;
@@ -1987,7 +1973,7 @@ static int gload_process_block(IRSSAOptCtx *ctx, const LcseDefCounts *dc,
           /* real slot: vreg -1 (offset is identity); named local: VAR vreg + placeholder offset */
           int off_exact = (irop_get_vreg(dest) < 0);
           iload_kill_for_direct_stack_store(ctx, st, irop_get_stack_offset(dest),
-                                            slot_btype_bytes(irop_get_btype(dest)),
+                                            ir_opt_slot_btype_bytes(irop_get_btype(dest)),
                                             off_exact);
         }
         IROperand src = tcc_ir_op_get_src1(ir, q);
@@ -2272,7 +2258,7 @@ static int gload_process_block(IRSSAOptCtx *ctx, const LcseDefCounts *dc,
         {
           int qoff = irop_get_stack_offset(qdest);
           int qbt = irop_get_btype(qdest);
-          int qsz = slot_btype_bytes(qbt);
+          int qsz = ir_opt_slot_btype_bytes(qbt);
           sstore_invalidate_overlap(st, qoff, qbt);
           sstore_remove_offset(st, qoff);
           iload_kill_for_direct_stack_store(ctx, st, qoff, qsz, 1);
@@ -2740,46 +2726,29 @@ static int lcse_csf_single_def(IRSSAOptCtx *ctx, int32_t vr)
 
 static int lcse_csf_resolve_ptr(IRSSAOptCtx *ctx, int32_t vr, Sym **sym_out, int64_t *off_out)
 {
-  TCCIRState *ir = ctx->ir;
-  int64_t acc = 0;
-  for (int guard = 0; guard < 32; guard++) {
-    int d = lcse_csf_single_def(ctx, vr);
-    if (d < 0)
+  IROperand root;
+  int64_t off;
+  int frame;
+  if (!ssa_opt_addr_root(ctx, vr, &root, &off))
+    return 0;
+  if (irop_is_sym(root)) {
+    IRPoolSymref *sr = irop_get_symref_ex(ctx->ir, root);
+    if (!sr || !sr->sym)
       return 0;
-    IRQuadCompact *dq = &ir->compact_instructions[d];
-    if (dq->op != TCCIR_OP_ADD && dq->op != TCCIR_OP_SUB && dq->op != TCCIR_OP_ASSIGN && dq->op != TCCIR_OP_LEA)
-      return 0;
-    IROperand s1 = tcc_ir_op_get_src1(ir, dq);
-    if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB) {
-      if (!tcc_ir_op_src2_is_imm(ir, dq) || tcc_ir_op_src2_is_sym(ir, dq) || tcc_ir_op_src2_is_lval(ir, dq))
-        return 0;
-      int64_t c = tcc_ir_op_src2_imm(ir, dq);
-      acc += (dq->op == TCCIR_OP_SUB) ? -c : c;
-    }
-    if (irop_is_sym(s1) && !s1.is_lval) {
-      IRPoolSymref *sr = irop_get_symref_ex(ir, s1);
-      if (!sr || !sr->sym)
-        return 0;
-      *sym_out = sr->sym;
-      *off_out = (int64_t)sr->addend + acc;
-      return 1;
-    }
-    if (irop_get_tag(s1) == IROP_TAG_STACKOFF && irop_is_local(s1) && !s1.is_lval && !s1.is_param &&
-        irop_get_vreg(s1) == -1) {
-      *sym_out = NULL;
-      *off_out = (int64_t)irop_get_stack_offset(s1) + acc;
-      return 1;
-    }
-    if (s1.is_lval || irop_is_local(s1) || irop_get_vreg(s1) < 0)
-      return 0;
-    vr = irop_get_vreg(s1);
+    *sym_out = sr->sym;
+    *off_out = (int64_t)sr->addend + off;
+    return 1;
   }
-  return 0;
+  if (!irop_is_local(root) || !ssa_opt_frame_root_offset(root, off, &frame))
+    return 0;
+  *sym_out = NULL;
+  *off_out = frame;
+  return 1;
 }
 
 static int lcse_csf_op_bytes(IROperand op)
 {
-  int sz = ir_opt_store_btype_size_bytes(irop_get_btype(op));
+  int sz = irop_btype_bytes(irop_get_btype(op));
   if (sz > 0 && op.is_complex)
     sz *= irop_complex_mul(op);
   return sz;

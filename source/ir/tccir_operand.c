@@ -1137,14 +1137,6 @@ int irop_type_size_align(IROperand op, int *align_out)
   return 0; // Unknown size
 }
 
-/* Compute the AAPCS "natural alignment" of a struct for parameter passing.
- * AAPCS defines composite alignment as the max alignment of fundamental
- * data type members.  This differs from the struct's storage alignment
- * because __attribute__((aligned)) on the struct itself does NOT affect
- * parameter passing, and __attribute__((packed)) DOES reduce it.
- * Returns the natural alignment (minimum 1). */
-static int compute_aapcs_member_alignment(CType *ct);
-
 static int is_plausible_sym_ptr(const Sym *s)
 {
   uintptr_t p = (uintptr_t)s;
@@ -1163,19 +1155,20 @@ static int is_plausible_sym_ptr(const Sym *s)
   return 1;
 }
 
-int ctype_aapcs_alignment(CType *ct)
-{
-  return compute_aapcs_member_alignment(ct);
-}
-
-static int compute_aapcs_member_alignment(CType *ct)
+/* Compute the AAPCS "natural alignment" of a struct for parameter passing.
+ * AAPCS defines composite alignment as the max alignment of fundamental
+ * data type members.  This differs from the struct's storage alignment
+ * because __attribute__((aligned)) on the struct itself does NOT affect
+ * parameter passing, and __attribute__((packed)) DOES reduce it.
+ * The one rule for both sides of a call: the caller, the prologue and va_arg.
+ * Returns the natural alignment (minimum 1). */
+int ctype_aapcs_alignment(const CType *ct)
 {
   if (!ct)
     return 4;
-  int bt = ct->t & VT_BTYPE;
-  if (bt != VT_STRUCT)
+  /* A wide _BitInt has VT_STRUCT as its base type but no members to walk. */
+  if ((ct->t & VT_BTYPE) != VT_STRUCT || IS_BITINT_WIDE(ct->t))
   {
-    /* Fundamental type — use its natural alignment */
     int align;
     type_size(ct, &align);
     return align > 0 ? align : 1;
@@ -1197,7 +1190,7 @@ static int compute_aapcs_member_alignment(CType *ct)
     if ((f->type.t & VT_BTYPE) == VT_STRUCT)
     {
       /* Recurse into nested structs */
-      member_align = compute_aapcs_member_alignment(&f->type);
+      member_align = ctype_aapcs_alignment(&f->type);
       /* The nested struct's own alignment counts too: an aligned(N) on the
        * member's type (a typedef's, or on the struct definition) is in its
        * storage alignment, not in f->a.aligned, and the recursion above
@@ -1230,8 +1223,11 @@ static int compute_aapcs_member_alignment(CType *ct)
      * alignment is 1 (packed overrides natural alignment). */
     if (f->a.packed || s->a.packed)
       member_align = 1;
-    /* An alignment given on the member itself counts, packed or not -- see
-     * compute_aapcs_natural_alignment, which this mirrors. */
+    /* An alignment given on the member itself (_Alignas, aligned) counts,
+     * packed or not: gcc's doubleword test reads each field's DECL_ALIGN,
+     * which includes it.  Zig's C backend emits exactly that shape --
+     * `zig_align(8) zig_packed(union {...}) payload` -- and gcc passed such
+     * a struct from an even register while tcc used the next free one. */
     if (f->a.aligned && (1 << (f->a.aligned - 1)) > member_align)
       member_align = 1 << (f->a.aligned - 1);
     if (member_align > max_align)
@@ -1250,7 +1246,7 @@ int irop_aapcs_alignment(IROperand op)
   if (op.btype == IROP_BTYPE_STRUCT)
   {
     CType *ct = tcc_ir_pool_get_ctype_ptr(tcc_state->ir, op.u.s.ctype_idx);
-    return compute_aapcs_member_alignment(ct);
+    return ctype_aapcs_alignment(ct);
   }
   int align;
   irop_type_size_align(op, &align);
@@ -1266,11 +1262,6 @@ int irop_aapcs_alignment(IROperand op)
  * tcc_ir_op_get_src1 alone.  One definition here costs nothing at the
  * call sites and removes the duplication.
  * ------------------------------------------------------------------- */
-
-int ir_op_slot_count(TccIrOp op)
-{
-  return irop_config[op].has_dest + irop_config[op].has_src1 + irop_config[op].has_src2;
-}
 
 /* inlined in the header for non-tcc builds; see TCC_IROP_INLINE_ACCESSORS */
 #ifndef TCC_IROP_INLINE_ACCESSORS
@@ -2244,3 +2235,39 @@ int irop_dest_defines_vreg_w(int32_t w)
   return 0;
 }
 #endif
+
+int tcc_ir_quad_is_annotated(const TCCIRState *ir, const IRQuadCompact *q)
+{
+  return tcc_ir_barrel_shift_at(ir, q) != 0 || tcc_ir_shift64_dead_half_at(ir, q) != 0 ||
+         tcc_ir_zero_half64_at(ir, q) != 0 || tcc_ir_bfi_params_at(ir, q) != 0;
+}
+
+int irop_concrete_frame_offset(IROperand op, int *off)
+{
+  if (irop_is_none(op) || irop_get_vreg(op) >= 0 || op.is_param)
+    return 0;
+  int tag = irop_get_tag(op);
+  if (tag != IROP_TAG_STACKOFF && !(tag == IROP_TAG_VREG && (irop_is_local(op) || irop_is_llocal(op))))
+    return 0;
+  *off = irop_get_stack_offset(op);
+  return 1;
+}
+
+int irop_btype_bytes(int btype)
+{
+  switch (btype)
+  {
+  case IROP_BTYPE_INT8:
+    return 1;
+  case IROP_BTYPE_INT16:
+    return 2;
+  case IROP_BTYPE_INT32:
+  case IROP_BTYPE_FLOAT32:
+    return 4;
+  case IROP_BTYPE_INT64:
+  case IROP_BTYPE_FLOAT64:
+    return 8;
+  default:
+    return 0;
+  }
+}

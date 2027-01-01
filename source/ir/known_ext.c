@@ -466,20 +466,6 @@ static int ke_writes_operands(int op)
          op == TCCIR_OP_ASM_INPUT || op == TCCIR_OP_ASM_OUTPUT;
 }
 
-static IROperand ke_slot(TCCIRState *ir, IRQuadCompact *q, int s)
-{
-  if (s == 0)
-    return irop_config[q->op].has_dest ? tcc_ir_op_get_dest(ir, q) : IROP_NONE;
-  if (s == 1)
-    return irop_config[q->op].has_src1 ? tcc_ir_op_get_src1(ir, q) : IROP_NONE;
-  if (s == 2)
-    return irop_config[q->op].has_src2 ? tcc_ir_op_get_src2(ir, q) : IROP_NONE;
-  if (tcc_ir_op_is_mac(q->op) || q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_STORE_INDEXED ||
-      q->op == TCCIR_OP_SELECT)
-    return ir->iroperand_pool[q->operand_base + 3];
-  return IROP_NONE;
-}
-
 /* The TEMP a plain (register) destination defines, or -1. */
 static int ke_plain_def(const KnownExt *ke, IRQuadCompact *q)
 {
@@ -798,7 +784,7 @@ int tcc_ir_known_ext(TCCIRState *ir, IRSSAState *ssa)
       continue;
     for (int s = 0; s < 4; s++)
     {
-      IROperand o = ke_slot(ir, q, s);
+      IROperand o = tcc_ir_op_operand(ir, q, s);
       int pos = ke_temp_pos(&ke, o);
       if (pos < 0)
         continue;

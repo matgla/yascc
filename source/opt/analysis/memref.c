@@ -32,58 +32,19 @@
  * offset.  `sym_out` NULL means a frame (StackLoc) base.  Returns 1 on success. */
 static int memref_resolve_ptr(TCCIRState *ir, int32_t vr, int at_idx, struct Sym **sym_out, int64_t *off_out)
 {
-  int64_t acc = 0;
-  int before = at_idx;
-  for (int guard = 0; guard < 32; guard++)
-  {
-    if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-      return 0;
-    if (!tcc_ir_vreg_has_single_def(ir, vr))
-      return 0;
-    int d = tcc_ir_find_defining_instruction(ir, vr, before);
-    if (d < 0)
-      return 0;
-    IRQuadCompact *dq = &ir->compact_instructions[d];
-    if (dq->op != TCCIR_OP_ADD && dq->op != TCCIR_OP_SUB && dq->op != TCCIR_OP_ASSIGN && dq->op != TCCIR_OP_LEA)
-      return 0;
-    IROperand s1 = tcc_ir_op_get_src1(ir, dq);
-    if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB)
-    {
-      if (!tcc_ir_op_src2_is_imm(ir, dq) || tcc_ir_op_src2_is_sym(ir, dq))
-        return 0;
-      int64_t c = tcc_ir_op_src2_imm(ir, dq);
-      acc += (dq->op == TCCIR_OP_SUB) ? -c : c;
-    }
-    /* Terminal: a global &sym+addend. */
-    if (irop_is_sym(s1) && !s1.is_lval)
-    {
-      IRPoolSymref *sr = irop_get_symref_ex(ir, s1);
-      if (!sr || !sr->sym)
-        return 0;
-      *sym_out = sr->sym;
-      *off_out = (int64_t)sr->addend + acc;
-      return 1;
-    }
-    /* Terminal: an own-frame StackLoc address. */
-    if (irop_get_tag(s1) == IROP_TAG_STACKOFF && irop_is_local(s1) && !s1.is_lval && irop_get_vreg(s1) == -1)
-    {
-      *sym_out = NULL;
-      *off_out = (int64_t)irop_get_stack_offset(s1) + acc;
-      return 1;
-    }
-    /* Chain through another TEMP. */
-    if (s1.is_lval || irop_get_vreg(s1) < 0)
-      return 0;
-    vr = irop_get_vreg(s1);
-    before = d;
-  }
-  return 0;
+  const IRAddrWalk w = {.max_hops = 32, .flags = IR_AW_SUB | IR_AW_SYMREF | IR_AW_ANY_VREG | IR_AW_LATEST_DEF | IR_AW_SINGLE_DEF};
+  IRAddrKey k;
+  if (!ir_opt_addr_walk(ir, vr, at_idx, &w, &k))
+    return 0;
+  *sym_out = (struct Sym *)k.sym;
+  *off_out = k.off;
+  return 1;
 }
 
 MemLoc memloc_of(TCCIRState *ir, IROperand op, int at_idx)
 {
   MemLoc m = {MEMLOC_NONE, NULL, 0, 0};
-  int sz = ir_opt_store_btype_size_bytes(irop_get_btype(op));
+  int sz = irop_btype_bytes(irop_get_btype(op));
   m.size = sz > 0 ? sz : 0;
 
   /* Direct global symref deref: &sym+addend. */

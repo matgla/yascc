@@ -85,7 +85,6 @@ int tcc_ir_vreg_is_ignored(TCCIRState *ir, int vreg)
  * ============================================================================ */
 
 /* Forward declaration for interval initialization */
-static void ir_vreg_intervals_init(IRLiveInterval *intervals, int count);
 
 /* Resize one interval array to exactly `cap` entries; a new tail is zeroed and
  * initialised.  The array moves: no caller may keep an IRLiveInterval pointer
@@ -97,7 +96,7 @@ static void ir_vreg_intervals_resize(IRLiveInterval **intervals, int *size, int 
   if (cap > used)
   {
     memset(&(*intervals)[used], 0, sizeof(IRLiveInterval) * (cap - used));
-    ir_vreg_intervals_init(&(*intervals)[used], cap - used);
+    tcc_ir_vreg_intervals_init(&(*intervals)[used], cap - used);
   }
   *size = cap;
 }
@@ -137,7 +136,7 @@ void tcc_ir_temp_intervals_resize(TCCIRState *ir, int count)
   for (int i = old_n; i < new_n; i++)
   {
     chunks[i] = tcc_mallocz(sizeof(IRLiveInterval) * IR_TEMP_INTERVAL_CHUNK);
-    ir_vreg_intervals_init(chunks[i], IR_TEMP_INTERVAL_CHUNK);
+    tcc_ir_vreg_intervals_init(chunks[i], IR_TEMP_INTERVAL_CHUNK);
   }
   ir->temporary_variables_live_intervals = chunks;
   ir->temporary_variables_live_intervals_size = new_n << IR_TEMP_INTERVAL_CHUNK_BITS;
@@ -186,7 +185,7 @@ int tcc_ir_vreg_alloc_var(TCCIRState *ir)
 void tcc_ir_vreg_interval_default(IRLiveInterval *iv)
 {
   memset(iv, 0, sizeof *iv);
-  ir_vreg_intervals_init(iv, 1);
+  tcc_ir_vreg_intervals_init(iv, 1);
 }
 
 /* Allocate a parameter virtual register */
@@ -232,7 +231,7 @@ int tcc_ir_vreg_alloc_static_chain(TCCIRState *ir)
 }
 
 /* Initialize interval start fields */
-static void ir_vreg_intervals_init(IRLiveInterval *intervals, int count)
+void tcc_ir_vreg_intervals_init(IRLiveInterval *intervals, int count)
 {
   for (int i = 0; i < count; ++i)
   {
@@ -295,7 +294,7 @@ void tcc_ir_vreg_compact_vars(TCCIRState *ir, const int *map, int old_n, int new
   if (new_n < n)
   {
     memset(&iv[new_n], 0, sizeof(IRLiveInterval) * (n - new_n));
-    ir_vreg_intervals_init(&iv[new_n], n - new_n);
+    tcc_ir_vreg_intervals_init(&iv[new_n], n - new_n);
   }
   ir->next_local_variable = new_n;
 }

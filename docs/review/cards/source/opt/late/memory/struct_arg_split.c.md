@@ -30,25 +30,6 @@
 **Open.**
 `sas-ijmp-label-not-an-entry.md` is already open. The missing `TCCIR_OP_STORE`-to-`VAR` and address-taken-`VAR` checks in `sas_may_def` (`struct_arg_split.c:177`) are latent if an earlier pass leaves a `VAR` directly in `STORE`'s `src1`.
 
-## `sas_nops`
-
-- hash: b66f9988e6
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Number of pool operands of an op: dest+src1+src2, plus the slot-3 operand unless the op is UMAAL.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  1. op_props/irop_config tables; same expression as sra.c:792, slot_const_store_fold.c:71, param_copy_alias.c:49.
-2. UMAAL is created by regalloc_entry.c after every pass ("unseen by every pass before"), so this pass never sees it.
-
-**Tried.**  none beyond the types
-
-**Open.**  nothing
-
 ## `sas_frame_ref`
 
 - hash: 450c6c4fd9

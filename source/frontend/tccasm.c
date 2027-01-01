@@ -3663,15 +3663,13 @@ static void asm_out_edge_stubs(ASMOperand *operands, int nb_operands, int nb_out
 static int asm_output_needs_swap(const ASMOperand *op)
 {
   const SValue *ov = op->vt;
-  const char *cstr = op->constraint;
+  const char *cstr = asm_skip_constraint_modifiers(op->constraint);
 
   if (!ov || !(ov->r & VT_LVAL) || (ov->type.t & VT_ARRAY))
     return 0;
   /* a bit-field says it by its member (gv, vstore) */
   if (!ov->sso_reversed && !((ov->type.t & VT_BITFIELD) && ov->type.ref && ov->type.ref->a.sso_be))
     return 0;
-  while (*cstr == '=' || *cstr == '&' || *cstr == '+' || *cstr == '%')
-    ++cstr;
   return !strpbrk(cstr, "mQoV");
 }
 
@@ -3759,23 +3757,6 @@ ST_FUNC void tcc_asm_emit_inline(ASMOperand *operands, int nb_operands, int nb_o
   cstr_free_s(&astr);
 }
 
-static void maybe_substitute_inline_const_arg(SValue *sv)
-{
-  if (!tcc_state->in_inline_expansion)
-    return;
-  if ((sv->r & (VT_VALMASK | VT_LVAL)) != (VT_LOCAL | VT_LVAL))
-    return;
-
-  for (int i = 0; i < tcc_state->inline_const_arg_count; i++)
-  {
-    if (tcc_state->inline_const_args[i].vreg == sv->vr && tcc_state->inline_const_args[i].stack_offset == sv->c.i)
-    {
-      *sv = tcc_state->inline_const_args[i].value;
-      return;
-    }
-  }
-}
-
 static void parse_asm_operands(ASMOperand *operands, int *nb_operands_ptr, int is_output)
 {
   ASMOperand *op;
@@ -3825,11 +3806,9 @@ static void parse_asm_operands(ASMOperand *operands, int *nb_operands_ptr, int i
        * belongs ("bad expression syntax"). */
       if (!is_output)
       {
-        const char *c = op->constraint;
-        while (*c == '=' || *c == '&' || *c == '+' || *c == '%')
-          ++c;
+        const char *c = asm_skip_constraint_modifiers(op->constraint);
         if (!strpbrk(c, "mQoV"))
-          maybe_substitute_inline_const_arg(vtop);
+          inline_subst_const_arg(vtop);
       }
 #ifdef CONFIG_TCC_BCHECK
       /* -b: checked now, before the asm's operands are set up (a call in
@@ -4250,9 +4229,7 @@ ST_FUNC void asm_instr(void)
      * Only the marker operands are marked; the codegen reads ia->values. */
     for (i = 0; i < nb_operands; ++i)
     {
-      const char *cstr = operands[i].constraint;
-      while (*cstr == '=' || *cstr == '&' || *cstr == '+' || *cstr == '%')
-        ++cstr;
+      const char *cstr = asm_skip_constraint_modifiers(operands[i].constraint);
       if (!strpbrk(cstr, "mQoV") || !(operands[i].vt->r & VT_LVAL))
         continue;
       operands[i].vt->volatile_access = 1;

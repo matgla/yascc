@@ -217,7 +217,7 @@ static int stack_vreg_slot_cmp(const void *a, const void *b)
 static void stack_vreg_slot_note(TCCIRState *ir, int vreg, int slot)
 {
   TCCStackLayout *layout = &ir->stack_layout;
-  if (!tcc_ir_get_live_interval(ir, vreg))
+  if (!tcc_ir_vreg_live_interval(ir, vreg))
     return;
   TCCStackVregSlot *e = &layout->vreg_slots[layout->vreg_slot_count];
   e->vreg = vreg;
@@ -269,7 +269,7 @@ void tcc_ir_stack_build(TCCIRState *ir)
    * We iterate over the allocator's interval list (ir->ls.intervals) which is
    * typically much smaller than the total number of vregs created. We extract
    * all slot metadata directly from LSLiveInterval to avoid expensive
-   * tcc_ir_get_live_interval() lookups per interval.
+   * tcc_ir_vreg_live_interval() lookups per interval.
    */
   const int n = ir->ls.next_interval_index;
   if (n <= 0)
@@ -363,7 +363,7 @@ const TCCStackSlot *tcc_ir_stack_slot_by_vreg(const TCCIRState *ir, int vreg)
 {
   if (!ir || !tcc_ir_vreg_is_valid((TCCIRState *)ir, vreg))
     return NULL;
-  if (!tcc_ir_get_live_interval((TCCIRState *)ir, vreg))
+  if (!tcc_ir_vreg_live_interval((TCCIRState *)ir, vreg))
     return NULL;
   const TCCStackLayout *layout = &ir->stack_layout;
   int lo = 0, hi = layout->vreg_slot_count - 1;
@@ -416,7 +416,7 @@ int tcc_ir_stack_slot_count(TCCIRState *ir)
 
 void tcc_ir_stack_reg_assign(TCCIRState *ir, int vreg, int offset, int r0, int r1)
 {
-  IRLiveInterval *interval = tcc_ir_get_live_interval(ir, vreg);
+  IRLiveInterval *interval = tcc_ir_vreg_live_interval(ir, vreg);
   if (!interval)
     return;
   /* If variable is spilled (offset != 0), mark r0 with PREG_SPILLED flag */

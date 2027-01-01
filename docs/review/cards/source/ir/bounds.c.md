@@ -222,24 +222,6 @@ Union of coverage: every line of the function ran (1625 and 1706-1708 in p2, 162
 
 **Open.**  OR/XOR with a lo < 0 is rejected, so no other input.
 
-## `ab_width`
-
-- hash: 0abf6bb351
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  The byte width of an access type (1, 2, 4, 8), 0 for anything else.
-
-**Needs.**  none beyond the types (0 means not followed; safe).
-
-**Checked by.**  switch 611-625.
-
-**Tried.**  p1-p5.
-
-**Open.**  nothing.
-
 ## `ab_obj_ref`
 
 - hash: 6e2bf80831

@@ -1,23 +1,5 @@
 # source/ir/type.c
 
-## `tcc_ir_type_is_float`
-
-- hash: 575a78873d
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-11
-- kind: fact
-
-**Says.**  True for float, double, long double, qfloat base types (also when VT_COMPLEX is set).
-
-**Needs.**  none beyond the types
-
-**Checked by.**  none beyond the types (trivial)
-
-**Tried.**  Ran in sw1.c and cx1.c (judge: same).
-
-**Open.**  nothing
-
 ## `tcc_ir_type_is_double`
 
 - hash: 1e6c5eb4e0

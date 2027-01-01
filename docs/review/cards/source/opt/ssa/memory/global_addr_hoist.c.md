@@ -659,24 +659,6 @@ PIC/-msingle-pic-base builds (the judge builds without them).
 
 **Open.**  nothing
 
-## `gah_op_hoistable`
-
-- hash: 0c75baafc4
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Predicate: ops whose symref value operand may become a vreg.
-
-**Needs.**  1. whitelist excludes ops needing literal symrefs
-
-**Checked by.**  1: switch 240-257 (whitelist).
-
-**Tried.**  none
-
-**Open.**  nothing
-
 ## `lah_op_hoistable`
 
 - hash: 82afd1f8a5

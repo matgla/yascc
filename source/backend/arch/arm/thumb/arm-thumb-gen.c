@@ -487,7 +487,7 @@ int mach_var_owns_spill_slot(int vreg)
 {
   if (vreg < 0 || TCCIR_DECODE_VREG_TYPE(vreg) != TCCIR_VREG_TYPE_VAR || !tcc_state->ir)
     return 0;
-  IRLiveInterval *li = tcc_ir_get_live_interval(tcc_state->ir, vreg);
+  IRLiveInterval *li = tcc_ir_vreg_live_interval(tcc_state->ir, vreg);
   return li && !li->addrtaken && !li->is_lvalue && !li->is_volatile && !li->is_struct;
 }
 

@@ -103,29 +103,6 @@ static int inline_wrapper_cap_hit(Sym *fs, InlineFunc *fn)
   return fn->caller_count >= INLINE_WRAPPER_PER_CALLER;
 }
 
-/* Emit an IR void function call with arguments from an SValue array.
- * args[0..argc-1] are the arguments. Does not push a result. */
-void gen_ir_void_call_args(SValue *args, int argc, int func_tok)
-{
-  const int new_call_id = tcc_state->ir->next_call_id++;
-  SValue param_num;
-  svalue_init(&param_num);
-  param_num.vr = -1;
-  param_num.r = VT_CONST;
-
-  for (int i = 0; i < argc; i++)
-  {
-    param_num.c.i = TCCIR_ENCODE_PARAM(new_call_id, i);
-    tcc_ir_put(tcc_state->ir, TCCIR_OP_FUNCPARAMVAL, &args[i], &param_num, NULL);
-  }
-
-  vpush_helper_func(func_tok);
-
-  SValue call_id_sv = tcc_ir_svalue_call_id_argc(new_call_id, argc);
-  tcc_ir_put(tcc_state->ir, TCCIR_OP_FUNCCALLVOID, &vtop[0], &call_id_sv, NULL);
-  --vtop;
-}
-
 /* Move a VFP-returned value (gfunc_sret_vfp_words) between s0..s(words-1)
  * and the buffer at *ptr: a call to __tcc_vfp_ret_ld (callee exit: buffer to
  * registers) or __tcc_vfp_ret_st (caller, right after the call: registers to
@@ -1599,28 +1576,6 @@ static __attribute__((noinline)) void funcall_materialize_const_cplx_arg(void)
 
 /* Out-of-line sprintf/fputs lowerings so `unary_funcall_body()` keeps its
  * stack frame well under the inline/inline_decl recursion budgets. */
-static __attribute__((noinline)) void funcall_nop_or_rollback_params(
-    int call_id, int ir_idx_before_first_param, int ir_idx_before_args)
-{
-  if (ir_idx_before_first_param >= 0)
-  {
-    int current_end = tcc_state->ir->next_instruction_index;
-    for (int i = ir_idx_before_first_param; i < current_end; i++)
-    {
-      if (tcc_state->ir->compact_instructions[i].op == TCCIR_OP_FUNCPARAMVAL)
-      {
-        IROperand src2 = tcc_ir_get_src2(tcc_state->ir, i);
-        int encoded_call_id = TCCIR_DECODE_CALL_ID((uint32_t)irop_get_imm64_ex(tcc_state->ir, src2));
-        if (encoded_call_id == call_id)
-          tcc_state->ir->compact_instructions[i].op = TCCIR_OP_NOP;
-      }
-    }
-  }
-  else
-  {
-    tcc_state->ir->next_instruction_index = ir_idx_before_args;
-  }
-}
 
 static __attribute__((noinline)) int funcall_sprintf_family(
     SValue *saved_args, int nb_real_args, int call_id,
@@ -1640,7 +1595,7 @@ static __attribute__((noinline)) int funcall_sprintf_family(
   if (!copy_src_sv)
     return 0;
 
-  funcall_nop_or_rollback_params(call_id, ir_idx_before_first_param, ir_idx_before_args);
+  nop_or_rollback_call_params(call_id, ir_idx_before_first_param, ir_idx_before_args);
 
   SValue sc_args[2];
   sc_args[0] = saved_args[0];
@@ -1656,7 +1611,7 @@ static __attribute__((noinline)) int funcall_fputs_family(
     SValue *saved_args, int call_id,
     int ir_idx_before_first_param, int ir_idx_before_args)
 {
-  funcall_nop_or_rollback_params(call_id, ir_idx_before_first_param, ir_idx_before_args);
+  nop_or_rollback_call_params(call_id, ir_idx_before_first_param, ir_idx_before_args);
 
   SValue param_num;
   SValue strlen_dest;
@@ -2658,7 +2613,7 @@ static void unary_funcall_body(void)
         (inline_body_has_apply_args(inline_fn->func_str) || body_uses_frame_builtins(inline_fn->func_str)))
       force_always_inline = 0;
     /* Note: has_inline_asm no longer blocks always_inline expansion.
-     * tccasm.c's maybe_substitute_inline_const_arg() substitutes constant
+     * tccasm.c's inline_subst_const_arg() substitutes constant
      * arguments for 'n'/'i' asm constraints during inline replay, so
      * always_inline+asm functions with constant call-site arguments work
      * correctly (e.g. pr27528: insn1(2), insn1(400), insn1(__LINE__)).
@@ -3064,7 +3019,7 @@ static void unary_funcall_body(void)
         }
 
         /* Only record the constant when the body never writes/addresses the
-         * parameter: tccasm.c's maybe_substitute_inline_const_arg() feeds it to
+         * parameter: tccasm.c's inline_subst_const_arg() feeds it to
          * inline-asm operands, and if the body assigns to the parameter first,
          * the asm must see the new value, not the argument. */
         if (force_always_inline && inline_arg_is_constant_like(&saved_args[pi]) &&

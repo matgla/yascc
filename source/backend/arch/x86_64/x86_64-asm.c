@@ -1215,80 +1215,51 @@ again:
  * registers (reserved_regs); asm_gen_code loads the inputs and stores the
  * outputs through the backend's operand helpers (x86_64-gen.c). */
 
-/* return the constraint priority (we allocate first the lowest
-   numbered constraints) */
-static inline int constraint_priority(const char *str)
+/* Allocation priority of a constraint letter (asm_constraint_priority), or -1. */
+ST_FUNC int asm_constraint_letter_priority(int c)
 {
-    int priority, c, pr;
-
-    priority = 0;
-    for(;;) {
-        c = *str;
-        if (c == '\0')
-            break;
-        str++;
-        switch(c) {
-        case ',':
-            continue;
-        case 'A':
-            pr = 0;
-            break;
-        case 'a':
-        case 'b':
-        case 'c':
-        case 'd':
-        case 'S':
-        case 'D':
-            pr = 1;
-            break;
-        case 'q':
-        case 'Q':
-            pr = 2;
-            break;
-        case 't':
-        case 'u':
-            pr = 1;
-            break;
-        case 'r':
-        case 'R':
-        case 'p':
-        case 'x':
-            pr = 3;
-            break;
-        case 'N':
-        case 'M':
-        case 'I':
-        case 'J':
-        case 'K':
-        case 'L':
-        case 'O':
-        case 'Z':
-        case 'e':
-        case 'n':
-        case 'i':
-        case 's':
-        case 'm':
-        case 'o':
-        case 'V':
-        case 'g':
-        case 'X':
-            pr = 4;
-            break;
-        default:
-            tcc_error("unknown constraint '%c'", c);
-            pr = 0;
-        }
-        if (pr > priority)
-            priority = pr;
+    switch(c) {
+    case 'A':
+        return 0;
+    case 'a':
+    case 'b':
+    case 'c':
+    case 'd':
+    case 'S':
+    case 'D':
+        return 1;
+    case 'q':
+    case 'Q':
+        return 2;
+    case 't':
+    case 'u':
+        return 1;
+    case 'r':
+    case 'R':
+    case 'p':
+    case 'x':
+        return 3;
+    case 'N':
+    case 'M':
+    case 'I':
+    case 'J':
+    case 'K':
+    case 'L':
+    case 'O':
+    case 'Z':
+    case 'e':
+    case 'n':
+    case 'i':
+    case 's':
+    case 'm':
+    case 'o':
+    case 'V':
+    case 'g':
+    case 'X':
+        return 4;
+    default:
+        return -1;
     }
-    return priority;
-}
-
-static const char *skip_constraint_modifiers(const char *p)
-{
-    while (*p == '=' || *p == '&' || *p == '+' || *p == '%')
-        p++;
-    return p;
 }
 
 /* If T (a token) is of the form "%reg" returns the register
@@ -1324,44 +1295,6 @@ ST_FUNC int asm_parse_regvar (int t)
 static const uint8_t asm_any_regs[] = {0, 1, 2, 6, 7, 8, 9, 3, 12, 13, 14, 15};
 #define NB_ASM_ANY_REGS ((int)sizeof(asm_any_regs))
 
-ST_FUNC void asm_check_constraints(ASMOperand *operands, int nb_operands, int nb_outputs)
-{
-    uint32_t referenced[MAX_ASM_OPERANDS] = {0};
-    for (int i = 0; i < nb_operands; i++) {
-        const char *str = operands[i].constraint, *p;
-        for (p = str; *p; p++)
-            if ((*p == '+' || *p == '&') && i >= nb_outputs)
-                tcc_error("'%c' modifier can only be applied to outputs", *p);
-        str = skip_constraint_modifiers(str);
-        int alt_idx = 0;
-        for (p = str; *p; alt_idx++) {
-            const char *end = strchr(p, ',');
-            char abuf[64];
-            size_t alen = end ? (size_t)(end - p) : strlen(p);
-            if (alen >= sizeof(abuf))
-                alen = sizeof(abuf) - 1;
-            memcpy(abuf, p, alen);
-            abuf[alen] = '\0';
-            const char *ap = skip_constraint_modifiers(abuf);
-            if (isnum(*ap) || *ap == '[') {
-                int k = find_constraint(operands, nb_operands, ap, NULL);
-                if ((unsigned)k >= (unsigned)i || i < nb_outputs)
-                    tcc_error("invalid reference in constraint %d ('%s')", i, ap);
-                if (alt_idx < 32) {
-                    if (referenced[k] & (1u << alt_idx))
-                        tcc_error("cannot reference twice the same operand");
-                    referenced[k] |= 1u << alt_idx;
-                }
-            } else {
-                constraint_priority(ap);
-            }
-            if (!end)
-                break;
-            p = end + 1;
-        }
-    }
-}
-
 ST_FUNC void asm_compute_constraints(ASMOperand *operands,
                                     int nb_operands, int nb_outputs,
                                     const uint8_t *clobber_regs,
@@ -1387,7 +1320,7 @@ ST_FUNC void asm_compute_constraints(ASMOperand *operands,
     for(i=0;i<nb_operands;i++) {
         op = &operands[i];
         str = op->constraint;
-        str = skip_constraint_modifiers(str);
+        str = asm_skip_constraint_modifiers(str);
         if (isnum(*str) || *str == '[') {
             k = find_constraint(operands, nb_operands, str, NULL);
             if ((unsigned)k >= i || i < nb_outputs)
@@ -1402,18 +1335,7 @@ ST_FUNC void asm_compute_constraints(ASMOperand *operands,
             op->priority = 1;
             op->reg = op->regvar - 1;
         } else {
-            const char *end = strchr(str, ',');
-            if (end) {
-                char abuf[64];
-                size_t alen = (size_t)(end - str);
-                if (alen >= sizeof(abuf))
-                    alen = sizeof(abuf) - 1;
-                memcpy(abuf, str, alen);
-                abuf[alen] = '\0';
-                op->priority = constraint_priority(abuf);
-            } else {
-                op->priority = constraint_priority(str);
-            }
+            op->priority = asm_constraint_priority(str);
         }
     }
 
@@ -1466,6 +1388,11 @@ ST_FUNC void asm_compute_constraints(ASMOperand *operands,
         switch(c) {
         case ',':
         case '=':
+        case '*':
+            goto try_next;
+        case '#':
+            while (*str && *str != ',')
+                str++;
             goto try_next;
         case '+':
             op->is_rw = 1;
@@ -1738,22 +1665,6 @@ ST_FUNC void subst_asm_operand(CString *add_str,
         }
         asm_print_reg(add_str, reg, size);
     }
-}
-
-/* The IR operand that loads or stores an asm operand's value (see
-   arm-thumb-asm.c: the offset is restated as the original one, so
-   machine_op_from_ir does not apply the allocation delta twice). */
-static IROperand asm_operand_irop(const SValue *sv)
-{
-    TCCIRState *ir = tcc_state->ir;
-    IROperand src = svalue_to_iroperand(ir, sv);
-    const int vr = irop_get_vreg(src);
-    if (irop_get_tag(src) == IROP_TAG_STACKOFF && src.btype != IROP_BTYPE_STRUCT && vr >= 0) {
-        IRLiveInterval *interval = tcc_ir_try_get_live_interval(ir, vr);
-        if (interval)
-            src.u.imm32 = interval->original_offset;
-    }
-    return src;
 }
 
 static int asm_irop_btype(int bt)

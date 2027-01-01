@@ -27,7 +27,7 @@
 #include "ut.h"
 
 int tcc_ir_opt_memmove_to_indexed_stores(TCCIRState *ir);
-int ir_opt_store_btype_size_bytes(int btype); /* ir/opt_alias.c */
+int irop_btype_bytes(int btype); /* ir/opt_alias.c */
 
 #define I32 IROP_BTYPE_INT32
 #define I64 IROP_BTYPE_INT64
@@ -76,7 +76,7 @@ static uint64_t utb_range_coverage(TCCIRState *ir, int base, int total)
     if (irop_get_tag(d) != IROP_TAG_STACKOFF || !irop_is_local(d))
       continue;
     int off = (int)irop_get_imm64_ex(ir, d);
-    int sz = ir_opt_store_btype_size_bytes(irop_get_btype(d));
+    int sz = irop_btype_bytes(irop_get_btype(d));
     if (sz <= 0)
       continue;
     for (int b = off; b < off + sz; b++)

@@ -49,20 +49,7 @@ int ir_xform_range_preserves_memory(TCCIRState *ir, int lo, int hi);
  * memory a pointer can name: a load moved across it would read the old value
  * (docs/bugs/deref-indexed-load-moves-above-local-write.md). Callers that move
  * a read up past (lo,hi) must also ask this. */
-static inline int ir_xform_range_writes_addrtaken(TCCIRState *ir, int lo, int hi)
-{
-  for (int j = lo + 1; j < hi; j++) {
-    IRQuadCompact *q = &ir->compact_instructions[j];
-    if (!irop_config[q->op].has_dest)
-      continue;
-    IROperand d = tcc_ir_op_get_dest(ir, q);
-    if (d.is_lval || !irop_has_vreg(d))
-      continue;
-    if (tcc_ir_vreg_flag_addrtaken_get(ir, irop_get_vreg(d)))
-      return 1;
-  }
-  return 0;
-}
+int ir_xform_range_writes_addrtaken(TCCIRState *ir, int lo, int hi);
 
 /* 1 if straight-line (from_idx, to_idx) keeps vr1/vr2 unchanged (direct defs
  * and, when addrtaken, intervening memory writes/calls/inline-asm). */

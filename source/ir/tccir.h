@@ -1783,7 +1783,8 @@ struct IRSSAState;
 void tcc_ir_dump_ssa_after_pass(TCCIRState *ir, struct IRSSAState *ssa, const char *pass_name);
 void tcc_ir_set_addrtaken(TCCIRState *ir, int vreg);
 
-IRLiveInterval *tcc_ir_get_live_interval(TCCIRState *ir, int vreg);
+/* The live interval of a vreg.  One out of range is fatal; NULL only before the arrays exist. */
+IRLiveInterval *tcc_ir_vreg_live_interval(TCCIRState *ir, int vreg);
 IRLiveInterval *tcc_ir_try_get_live_interval(TCCIRState *ir, int vreg);
 void tcc_ir_backpatch(TCCIRState *ir, int t, int target_address);
 void tcc_ir_backpatch_to_here(TCCIRState *ir, int t);
@@ -1810,7 +1811,6 @@ void tcc_ir_spill_cache_invalidate_offset(SpillCache *cache, int offset);
  * Operand layout in pool: dest (if present), src1 (if present), src2 (if present).
  * Returns NULL if the operand is not used by this operation. */
 
-int ir_op_slot_count(TccIrOp op);
 
 /* ============================================================================
  * IROperand pool accessor functions - compact 8-byte operand access
@@ -1866,18 +1866,6 @@ const IROperand *tcc_ir_op_dest_ref(const TCCIRState *ir, const IRQuadCompact *q
  * IROP_VREG_BITS(op) == vr (position in bits 0-16, type in bits 28-31). */
 #define IROP_VREG_BITS(op) ((uint32_t)(op).vr & (((uint32_t)7 << TCCIR_VREG_TYPE_SHIFT) | TCCIR_VREG_POSITION_MASK))
 
-/* How many of q's pool slots hold its dest, src1, src2 and MLA's accumulator. */
-static inline int tcc_ir_quad_operand_words(const TCCIRState *ir, const IRQuadCompact *q)
-{
-  const IRRegistersConfig cfg = irop_config[q->op];
-  int n = (q->op == TCCIR_OP_MLA || tcc_ir_op_is_fma(q->op) || (q->op >= TCCIR_OP_SMLABB && q->op <= TCCIR_OP_SMLATT))
-              ? 4
-              : cfg.has_dest + cfg.has_src1 + cfg.has_src2;
-  if ((int)q->operand_base + n > ir->iroperand_pool_count)
-    n = ir->iroperand_pool_count - (int)q->operand_base;
-  return n;
-}
-
 IROperand tcc_ir_get_dest(const TCCIRState *ir, int index);
 
 /* Side tables keyed by orig_index; a 0 result means "no annotation" (including
@@ -1896,6 +1884,8 @@ uint8_t tcc_ir_zero_half64_at(const TCCIRState *ir, const IRQuadCompact *q);
 #define UBFX_HI_HALF 0x1000
 
 uint16_t tcc_ir_bfi_params_at(const TCCIRState *ir, const IRQuadCompact *q);
+/* Does a side table say more about q than its operands do (barrel shift, 64-bit half, bit field)? */
+int tcc_ir_quad_is_annotated(const TCCIRState *ir, const IRQuadCompact *q);
 int tcc_ir_fp_contract_at(const TCCIRState *ir, const IRQuadCompact *q);
 void tcc_ir_set_fp_contract(TCCIRState *ir, int orig_index);
 void tcc_ir_vreg_interval_default(IRLiveInterval *iv);

@@ -60,7 +60,6 @@ static int lcs_operand_is_volatile(TCCIRState *ir, IROperand op)
 #define SLCS_MAX_PARAMS      4
 #define SLCS_MAX_CALLS       32
 #define SLCS_MAX_PHIS        128
-#define SLCS_MAX_ESC         64
 #define SLCS_MAX_MEM         16
 
 typedef struct SlcsSlot {
@@ -73,12 +72,6 @@ typedef struct SlcsSlot {
 typedef struct SlcsCallSlot {
   SlcsSlot params[SLCS_MAX_PARAMS];
 } SlcsCallSlot;
-
-typedef struct SlcsEsc {
-  int32_t vr[SLCS_MAX_ESC];
-  int n;
-  int overflow;
-} SlcsEsc;
 
 typedef struct SlcsState {
   SlcsSlot *tmps;
@@ -95,7 +88,7 @@ typedef struct SlcsState {
   uint8_t cmp_known;
   uint8_t cmp_is_fp;
   uint8_t cmp_is_double;
-  const SlcsEsc *esc;
+  const IREscapedVars *esc;
 } SlcsState;
 
 typedef struct SlcsSoftcall {
@@ -356,79 +349,6 @@ static int slcs_op_supported(TccIrOp op)
   }
 }
 
-static void slcs_collect_escaped(TCCIRState *ir, SlcsEsc *e)
-{
-  e->n = 0;
-  e->overflow = 0;
-  for (int i = 0; i < ir->next_instruction_index; i++) {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    int32_t vr = -1;
-    if (q->op == TCCIR_OP_LEA || q->op == TCCIR_OP_ASM_INPUT)
-      vr = tcc_ir_op_src1_vreg(ir, q);
-    else if (q->op == TCCIR_OP_ASM_OUTPUT)
-      vr = tcc_ir_op_dest_vreg(ir, q);
-    else
-      continue;
-    if (vr < 0)
-      continue;
-    int ty = TCCIR_DECODE_VREG_TYPE(vr);
-    if (ty != TCCIR_VREG_TYPE_VAR && ty != TCCIR_VREG_TYPE_PARAM)
-      continue;
-    if (e->n >= SLCS_MAX_ESC) {
-      e->overflow = 1;
-      return;
-    }
-    e->vr[e->n++] = vr;
-  }
-}
-
-static int slcs_is_escaped(TCCIRState *ir, const SlcsEsc *e, int32_t vr)
-{
-  if (vr < 0)
-    return 0;
-  int ty = TCCIR_DECODE_VREG_TYPE(vr);
-  if (ty != TCCIR_VREG_TYPE_VAR && ty != TCCIR_VREG_TYPE_PARAM)
-    return 0;
-  if (e->overflow || tcc_ir_vreg_flag_addrtaken_get(ir, vr))
-    return 1;
-  IRLiveInterval *li = tcc_ir_try_get_live_interval(ir, vr);
-  if (li && (li->addrtaken || li->is_volatile || li->is_complex))
-    return 1;
-  for (int i = 0; i < e->n; i++)
-    if (e->vr[i] == vr)
-      return 1;
-  return 0;
-}
-
-static int slcs_block_reads_flags(const TCCIRState *ir, const IRBasicBlock *bb)
-{
-  for (int i = bb->start_idx; i < bb->end_idx; i++) {
-    TccIrOp op = ir->compact_instructions[i].op;
-    if (op == TCCIR_OP_NOP)
-      continue;
-    return op == TCCIR_OP_JUMPIF || op == TCCIR_OP_SETIF || op == TCCIR_OP_SELECT ||
-           ir_op_has(op, IR_HZ_FLAGS_READ);
-  }
-  return 0;
-}
-
-static int slcs_jump_target_blk(IRSSAOptCtx *ctx, int instr_idx)
-{
-  IRCFG *cfg = ctx->cfg;
-  int tgt = (int)tcc_ir_op_dest_imm(ctx->ir, &ctx->ir->compact_instructions[instr_idx]);
-  if (tgt < 0 || tgt >= cfg->num_instrs)
-    return -1;
-  return cfg->instr_to_block[tgt];
-}
-
-static int slcs_other_succ(const IRBasicBlock *bb, int taken_blk)
-{
-  for (int i = 0; i < bb->num_succs; i++)
-    if (bb->succs[i] != taken_blk)
-      return bb->succs[i];
-  return taken_blk;
-}
-
 static int slcs_is_def_quad(const TCCIRState *ir, const IRQuadCompact *q)
 {
   if (!irop_config[q->op].has_dest || q->op == TCCIR_OP_FUNCCALLVOID ||
@@ -437,91 +357,6 @@ static int slcs_is_def_quad(const TCCIRState *ir, const IRQuadCompact *q)
     return 0;
   IROperand d = tcc_ir_op_get_dest(ir, q);
   return irop_get_vreg(d) >= 0 && irop_dest_defines_vreg(d);
-}
-
-/* Resolve an SSA TEMP defined outside `member[]` to a constant value. */
-static int slcs_resolve_ext_temp(IRSSAOptCtx *ctx, const uint8_t *member,
-                                 int32_t vr, int64_t *out, int depth)
-{
-  if (depth > 8 || vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-    return 0;
-  TCCIRState *ir = ctx->ir;
-  IRCFG *cfg = ctx->cfg;
-  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-  if (!vi || ssa_opt_def_total(vi) != 1)
-    return 0;
-
-  if (vi->def_phi_block >= 0) {
-    int pb = vi->def_phi_block;
-    if (pb < 0 || pb >= cfg->num_blocks || member[pb])
-      return 0;
-    for (IRPhiNode *phi = ctx->ssa->block_phis[pb]; phi; phi = phi->next) {
-      if (phi->dest_vreg != vr)
-        continue;
-      if (phi->is_complex || phi->ldbl || phi->num_operands <= 0)
-        return 0;
-      int seen = 0;
-      int64_t common = 0;
-      for (int k = 0; k < phi->num_operands; k++) {
-        int pred = phi->operands[k].pred_block;
-        if (pred < 0 || pred >= cfg->num_blocks || cfg->dom_tin[pred] < 0)
-          continue;
-        int64_t ov = 0;
-        if (!slcs_resolve_ext_temp(ctx, member, phi->operands[k].vreg, &ov, depth + 1))
-          return 0;
-        ov = slcs_truncate(ov, phi->btype);
-        if (!seen) {
-          common = ov;
-          seen = 1;
-        } else if (common != ov) {
-          return 0;
-        }
-      }
-      if (!seen)
-        return 0;
-      *out = common;
-      return 1;
-    }
-    return 0;
-  }
-
-  int di = vi->def_instr;
-  if (di < 0 || di >= cfg->num_instrs || member[cfg->instr_to_block[di]])
-    return 0;
-  IRQuadCompact *dq = &ir->compact_instructions[di];
-  if (dq->op != TCCIR_OP_ASSIGN && dq->op != TCCIR_OP_LOAD)
-    return 0;
-  IROperand d = tcc_ir_op_get_dest(ir, dq);
-  IROperand s = tcc_ir_op_get_src1(ir, dq);
-  if (d.is_lval || irop_is_llocal(d) || d.is_complex || irop_is_ldouble(d) ||
-      tcc_ir_operand_names_volatile_var(ir, d))
-    return 0;
-  int dbt = irop_get_btype(d);
-  if (irop_is_immediate(s) && !s.is_lval) {
-    int64_t v = irop_get_imm64_ex(ir, s);
-    int sbt = irop_get_btype(s);
-    int is_fp = (sbt == IROP_BTYPE_FLOAT32 || sbt == IROP_BTYPE_FLOAT64 ||
-                 dbt == IROP_BTYPE_FLOAT32 || dbt == IROP_BTYPE_FLOAT64);
-    *out = is_fp ? v : slcs_truncate(v, dbt);
-    return 1;
-  }
-  if (!s.is_lval && irop_get_tag(s) == IROP_TAG_VREG && !irop_is_llocal(s) &&
-      !irop_is_sym(s) && !s.is_complex && !irop_is_ldouble(s)) {
-    int64_t sv = 0;
-    if (!slcs_resolve_ext_temp(ctx, member, irop_get_vreg(s), &sv, depth + 1))
-      return 0;
-    int sbt = irop_get_btype(s);
-    int is_fp = (sbt == IROP_BTYPE_FLOAT32 || sbt == IROP_BTYPE_FLOAT64 ||
-                 dbt == IROP_BTYPE_FLOAT32 || dbt == IROP_BTYPE_FLOAT64);
-    if (!is_fp) {
-      if (dq->op == TCCIR_OP_LOAD)
-        sv = slcs_fit_int(sv, sbt, s.is_unsigned);
-      sv = slcs_truncate(sv, dbt);
-    }
-    *out = sv;
-    return 1;
-  }
-  return 0;
 }
 
 static int slcs_read_vreg(IRSSAOptCtx *ctx, const uint8_t *member, const SlcsState *st,
@@ -536,11 +371,11 @@ static int slcs_read_vreg(IRSSAOptCtx *ctx, const uint8_t *member, const SlcsSta
   if (ty == TCCIR_VREG_TYPE_TEMP) {
     if (pos >= 0 && pos < st->n_tmps && st->tmps[pos].known) {
       raw = st->tmps[pos].value;
-    } else if (!slcs_resolve_ext_temp(ctx, member, vr, &raw, 0)) {
+    } else if (!ssa_opt_resolve_vreg_const(ctx, vr, member, &raw)) {
       return 0;
     }
   } else if (ty == TCCIR_VREG_TYPE_VAR) {
-    if (slcs_is_escaped(ctx->ir, st->esc, vr) || pos < 0 || pos >= st->n_vars || !st->vars[pos].known)
+    if (ir_opt_var_escaped(ctx->ir, st->esc, vr) || pos < 0 || pos >= st->n_vars || !st->vars[pos].known)
       return 0;
     raw = st->vars[pos].value;
   } else {
@@ -625,7 +460,7 @@ static int slcs_check_isolated_frame_slot(IRSSAOptCtx *ctx, int off)
             return 0;
           continue;
         } else {
-          int w = ir_opt_store_btype_size_bytes(irop_get_btype(o));
+          int w = irop_btype_bytes(irop_get_btype(o));
           if (w <= 0)
             return 0;
           shi = soff + w;
@@ -732,74 +567,6 @@ static int slcs_write_dest(const TCCIRState *ir, SlcsState *st, IROperand d, int
   return 1;
 }
 
-typedef struct SlcsLoopCand {
-  int header;
-  int single_outside;
-  int noutside;
-  int nlatches;
-  int real_insns;
-  int is_nested;
-} SlcsLoopCand;
-
-static int slcs_collect_loop(TCCIRState *ir, IRCFG *cfg, int h, uint8_t *member,
-                             int *work, SlcsLoopCand *out)
-{
-  const int nb = cfg->num_blocks;
-  memset(member, 0, (size_t)nb);
-  memset(out, 0, sizeof(*out));
-  out->header = h;
-  out->single_outside = -1;
-  if (cfg->dom_tin[h] < 0)
-    return 0;
-
-  const IRBasicBlock *hb = &cfg->blocks[h];
-  int wp = 0;
-  member[h] = 1;
-  for (int i = 0; i < hb->num_preds; i++) {
-    int p = hb->preds[i];
-    if (p < 0 || p >= nb || cfg->dom_tin[p] < 0)
-      continue;
-    if (tcc_ir_cfg_dominates(cfg, h, p)) {
-      out->nlatches++;
-      if (!member[p]) {
-        member[p] = 1;
-        work[wp++] = p;
-      }
-    } else {
-      out->noutside++;
-      out->single_outside = (out->noutside == 1) ? p : -1;
-    }
-  }
-  if (out->nlatches == 0 || out->noutside != 1 || out->single_outside < 0)
-    return 0;
-
-  while (wp > 0) {
-    int b = work[--wp];
-    const IRBasicBlock *bb = &cfg->blocks[b];
-    for (int i = 0; i < bb->num_preds; i++) {
-      int p = bb->preds[i];
-      if (p < 0 || p >= nb || cfg->dom_tin[p] < 0)
-        continue;
-      if (!tcc_ir_cfg_dominates(cfg, h, p))
-        return 0;
-      if (!member[p]) {
-        member[p] = 1;
-        work[wp++] = p;
-      }
-    }
-  }
-
-  for (int b = 0; b < nb; b++) {
-    if (!member[b])
-      continue;
-    for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
-      if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-        out->real_insns++;
-    }
-  }
-  return 1;
-}
-
 /* Seed non-escaped unpromoted VARs before entering `h` from `entry_pred`. */
 static void slcs_seed_entry_vars(IRSSAOptCtx *ctx, int entry_pred, int is_nested,
                                  const uint8_t *member, const uint8_t *var_written_in_loop,
@@ -826,7 +593,7 @@ static void slcs_seed_entry_vars(IRSSAOptCtx *ctx, int entry_pred, int is_nested
       continue;
     seen[pos] = 1;
     if ((q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_LOAD) &&
-        irop_dest_defines_vreg(d) && !slcs_is_escaped(ir, st->esc, dv) &&
+        irop_dest_defines_vreg(d) && !ir_opt_var_escaped(ir, st->esc, dv) &&
         !tcc_ir_operand_names_volatile_var(ir, d)) {
       int64_t sv = 0;
       IROperand s1 = tcc_ir_op_get_src1(ir, q);
@@ -876,7 +643,7 @@ static void slcs_seed_entry_vars(IRSSAOptCtx *ctx, int entry_pred, int is_nested
     IROperand d = tcc_ir_op_get_dest(ir, dq);
     int32_t dv = irop_get_vreg(d);
     if ((dq->op == TCCIR_OP_ASSIGN || dq->op == TCCIR_OP_STORE || dq->op == TCCIR_OP_LOAD) &&
-        irop_dest_defines_vreg(d) && !slcs_is_escaped(ir, st->esc, dv) &&
+        irop_dest_defines_vreg(d) && !ir_opt_var_escaped(ir, st->esc, dv) &&
         !tcc_ir_operand_names_volatile_var(ir, d)) {
       int64_t sv = 0;
       IROperand s1 = tcc_ir_op_get_src1(ir, dq);
@@ -903,7 +670,7 @@ static int slcs_eval_ext_const_op(IRSSAOptCtx *ctx, const uint8_t *member,
   if (!s.is_lval && irop_get_tag(s) == IROP_TAG_VREG && !irop_is_llocal(s) &&
       !irop_is_sym(s) && !s.is_complex && !irop_is_ldouble(s)) {
     int64_t v = 0;
-    if (!slcs_resolve_ext_temp(ctx, member, irop_get_vreg(s), &v, 0))
+    if (!ssa_opt_resolve_vreg_const(ctx, irop_get_vreg(s), member, &v))
       return 0;
     *out = slcs_truncate(v, IROP_BTYPE_INT32);
     return 1;
@@ -980,8 +747,8 @@ static void slcs_seed_entry_mem(IRSSAOptCtx *ctx, int entry_pred, int is_nested,
   }
 }
 
-static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
-                         const uint8_t *member, const SlcsEsc *esc)
+static int slcs_try_loop(IRSSAOptCtx *ctx, const SsaLoopInfo *lc,
+                         const uint8_t *member, const IREscapedVars *esc)
 {
   TCCIRState *ir = ctx->ir;
   IRCFG *cfg = ctx->cfg;
@@ -1054,7 +821,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
             if (dpos > max_tmp)
               max_tmp = dpos;
           } else if (dty == TCCIR_VREG_TYPE_VAR) {
-            if (slcs_is_escaped(ir, esc, dvr))
+            if (ir_opt_var_escaped(ir, esc, dvr))
               return 0;
             if (dpos > max_var)
               max_var = dpos;
@@ -1090,7 +857,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
               if (spos > max_tmp)
                 max_tmp = spos;
             } else if (sty == TCCIR_VREG_TYPE_VAR) {
-              if (slcs_is_escaped(ir, esc, svr))
+              if (ir_opt_var_escaped(ir, esc, svr))
                 return 0;
               if (spos > max_var)
                 max_var = spos;
@@ -1187,7 +954,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
       if (op == TCCIR_OP_NOP || op == TCCIR_OP_FUNCPARAMVOID)
         continue;
       if (op == TCCIR_OP_JUMP) {
-        next_blk = slcs_jump_target_blk(ctx, pc);
+        next_blk = ssa_opt_jump_target_block(ctx, pc);
         break;
       }
       if (op == TCCIR_OP_SWITCH_TABLE) {
@@ -1221,8 +988,8 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
                         : evaluate_compare_condition(st.cmp_v1, st.cmp_v2, tok);
         if (taken < 0)
           goto out;
-        int taken_blk = slcs_jump_target_blk(ctx, pc);
-        int ft_blk = slcs_other_succ(bb, taken_blk);
+        int taken_blk = ssa_opt_jump_target_block(ctx, pc);
+        int ft_blk = ssa_opt_other_succ(bb, taken_blk);
         next_blk = taken ? taken_blk : ft_blk;
         break;
       }
@@ -1410,7 +1177,7 @@ static int slcs_try_loop(IRSSAOptCtx *ctx, const SlcsLoopCand *lc,
       goto out;
 
     if (!member[next_blk]) {
-      if (slcs_block_reads_flags(ir, &cfg->blocks[next_blk]))
+      if (ssa_opt_block_reads_flags(ir, &cfg->blocks[next_blk]))
         goto out;
       exit_from = cur_blk;
       exit_blk = next_blk;
@@ -1680,25 +1447,25 @@ static int slcs_pass_once(IRSSAOptCtx *ctx)
   uint8_t *member = tcc_malloc((size_t)nb);
   uint8_t *other_m = tcc_malloc((size_t)nb);
   int *work = tcc_malloc(sizeof(int) * (size_t)nb);
-  SlcsLoopCand *cands = tcc_malloc(sizeof(SlcsLoopCand) * (size_t)(nb > 0 ? nb : 1));
+  SsaLoopInfo *cands = tcc_malloc(sizeof(SsaLoopInfo) * (size_t)(nb > 0 ? nb : 1));
   int nc = 0;
 
   for (int h = 0; h < nb; h++) {
-    SlcsLoopCand lc;
-    if (slcs_collect_loop(ir, cfg, h, member, work, &lc))
+    SsaLoopInfo lc;
+    if (ssa_opt_collect_loop(ir, cfg, h, member, work, &lc) && lc.noutside == 1)
       cands[nc++] = lc;
   }
   for (int i = 0; i < nc; i++) {
-    SlcsLoopCand dummy;
-    slcs_collect_loop(ir, cfg, cands[i].header, other_m, work, &dummy);
+    SsaLoopInfo dummy;
+    ssa_opt_collect_loop(ir, cfg, cands[i].header, other_m, work, &dummy);
     for (int j = 0; j < nc; j++) {
       if (i != j && other_m[cands[j].header])
         cands[j].is_nested = 1;
     }
   }
 
-  SlcsEsc esc;
-  slcs_collect_escaped(ir, &esc);
+  IREscapedVars esc;
+  ir_opt_collect_escaped_vars(ir, &esc);
 
   int changed = 0;
   /* Outermost candidates first; fall back to nested candidates if an outer loop
@@ -1707,8 +1474,8 @@ static int slcs_pass_once(IRSSAOptCtx *ctx)
     for (int i = 0; i < nc && !changed; i++) {
       if (cands[i].is_nested != pass_nested)
         continue;
-      SlcsLoopCand lc;
-      if (!slcs_collect_loop(ir, cfg, cands[i].header, member, work, &lc))
+      SsaLoopInfo lc;
+      if (!ssa_opt_collect_loop(ir, cfg, cands[i].header, member, work, &lc))
         continue;
       lc.is_nested = cands[i].is_nested;
       changed = slcs_try_loop(ctx, &lc, member, &esc);
@@ -1758,5 +1525,4 @@ int ssa_opt_loop_const_sim_ssa(IRSSAOptCtx *ctx)
 #undef SLCS_MAX_PARAMS
 #undef SLCS_MAX_CALLS
 #undef SLCS_MAX_PHIS
-#undef SLCS_MAX_ESC
 #undef SLCS_MAX_MEM

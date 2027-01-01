@@ -1,27 +1,5 @@
 # source/frontend/gen/type/size.c
 
-## `compute_aapcs_natural_alignment`
-
-- hash: 609a9aa578
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-10
-- kind: fact
-
-**Says.**  Returns the AAPCS doubleword-test alignment of a type: scalar alignment, or for a struct/union the max member alignment (packed forces 1, member `aligned` raises it).
-
-**Needs.**  1. Matches the caller-side copy compute_aapcs_member_alignment (tccir_operand.c), so va_arg and the call agree.
-2. Nested structs count by their members, not their own aligned attribute.
-3. Spilled member lists are walked via sym_first.
-
-**Checked by.**  1. Textually mirrored (lines 59-67 vs tccir_operand.c); a1.c ran 21 of 24 lines, caller and va_arg agreed.
-2. Line 49-50 recursion. (Arrays of aligned structs go through type_size and do count the struct's aligned attr: inconsistent with 2, but both copies do it.)
-3. Line 46 sym_first.
-
-**Tried.**  a1.c: va_arg after int for arrays of aligned struct, nested aligned struct, packed arrays, union member, bitfields: same.
-
-**Open.**  Whether gcc agrees on array-of-aligned-struct members is not checkable (hosts are x86); lines 44, 60, 67 not reached.
-
 ## `vla_elem_align`
 
 - hash: 0dc060328f

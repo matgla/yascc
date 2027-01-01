@@ -3,6 +3,9 @@
 #undef USING_GLOBALS
 #include "../opt/ssa/engine/cfg_edit.c"
 #undef USING_GLOBALS
+#include "../opt/ssa/engine/const_resolve.c"
+#undef CONST_RESOLVE_BUDGET
+#undef USING_GLOBALS
 #include "../opt/ssa/engine/driver.c"
 #undef P
 #undef SSA_COUNTOF
@@ -10,6 +13,7 @@
 #include "../opt/ssa/engine/rewrite.c"
 #undef USING_GLOBALS
 #include "../opt/ssa/engine/stack_resolve.c"
+#undef ADDR_ROOT_HOPS
 #undef USING_GLOBALS
 #include "../opt/ssa/engine/use_def.c"
 #undef SSA_USE_FIRST_CAP

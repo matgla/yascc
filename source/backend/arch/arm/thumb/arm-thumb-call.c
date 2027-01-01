@@ -5337,6 +5337,66 @@ ST_FUNC void tcc_gen_machine_prefetch_mop(MachineOperand addr, int rw)
   }
 }
 
+/* The jump buffer's address in a register. */
+static int setjmp_buffer_reg(MachineCodegenContext *ctx, const MachineOperand *buf)
+{
+  if (buf->kind == MACH_OP_NONE)
+  {
+    int reg = mach_alloc_scratch(ctx, 0x0FF0);
+    ot_check(th_mov_imm(reg, 0, flags_safe(), ENFORCE_ENCODING_NONE));
+    return reg;
+  }
+  /* Exclude r4-r11 as scratch candidates: a saved-scratch there would
+   * hold the buffer pointer when setjmp_save_r4_r11 runs, corrupting
+   * the saved register file (same class as the MLA scratch-pop bug). */
+  return mach_ensure_in_reg(ctx, buf, 0x0FF0);
+}
+
+/* r4-r11 to the 8 words at `base`. */
+static void setjmp_save_r4_r11(int base)
+{
+  for (int r = 4; r <= 11; r++)
+    ot_check_str_imm(r, base, 4 * (r - 4), 6, ENFORCE_ENCODING_NONE);
+}
+
+/* SP and the resume address to the buffer; then dest = 0, or 1 when a longjmp resumes here. */
+static void setjmp_save_sp_and_resume(MachineCodegenContext *ctx, int buf_reg, int sp_off, int resume_off,
+                                      const MachineOperand *dest)
+{
+  /* ---- save SP ---- */
+  ot_check_mov_reg(R_IP, R_SP, flags_safe(), THUMB_SHIFT_DEFAULT, ENFORCE_ENCODING_NONE, false);
+  ot_check_str_imm(R_IP, buf_reg, sp_off, 6, ENFORCE_ENCODING_NONE);
+
+  /* ---- save resume address (ADR IP, resume_label) ----
+   * The ADR immediate is the fixed distance to the resume label, so nothing
+   * may be emitted between ADR and label except the five instructions below:
+   * pick the destination register first (it can emit a scratch save) and
+   * flush the literal pool up front if it would otherwise fall in the window. */
+  int dest_reg = mach_get_dest_reg(ctx, dest, 0);
+  th_literal_pool_reserve_upcoming_bytes(24);
+  int adr_addr = ind;
+  int adr_pc = adr_addr + 4;
+  int adr_base = adr_pc & ~3;
+  int resume_label_addr = adr_addr + 20; /* 4(ORR)+4(STR)+4(MOV)+4(B) after ADR */
+  int adr_imm = resume_label_addr - adr_base;
+  ot_check(th_adr_imm(R_IP, adr_imm, ENFORCE_ENCODING_32BIT));
+
+  ot_check(th_orr_imm(R_IP, R_IP, 1, flags_safe(), ENFORCE_ENCODING_NONE)); /* Thumb bit */
+  ot_check_str_imm(R_IP, buf_reg, resume_off, 6, ENFORCE_ENCODING_NONE);
+
+  /* ---- normal path: return 0 ---- */
+  ot_check(th_mov_imm(dest_reg, 0, flags_safe(), ENFORCE_ENCODING_32BIT)); /* dest = 0 */
+  ot_check(th_b_t4(4));                                                                     /* B.W +4 (skip resume) */
+  codegen_internal_merge_point(); /* longjmp lands below */
+
+  /* ---- resume_label: longjmp lands here ---- */
+  if (ind != resume_label_addr)
+    tcc_ice("__builtin_setjmp resume label moved (pool flush inside ADR window)");
+  ot_check(th_mov_imm(dest_reg, 1, flags_safe(), ENFORCE_ENCODING_32BIT)); /* dest = 1 */
+  /* ---- end_label ---- */
+  mach_writeback_dest(dest, dest_reg);
+}
+
 /* __builtin_setjmp implementation for ARM Thumb-2.
  *
  * GCC's documented ABI gives __builtin_setjmp a 5-word buffer; callers
@@ -5359,79 +5419,18 @@ ST_FUNC void tcc_gen_machine_prefetch_mop(MachineOperand addr, int rw)
 ST_FUNC void tcc_gen_machine_setjmp_mop(MachineOperand buf, MachineOperand area, MachineOperand dest)
 {
   MachineCodegenContext ctx = {0};
-  int buf_reg;
+  int buf_reg = setjmp_buffer_reg(&ctx, &buf);
 
-  if (buf.kind == MACH_OP_NONE)
-  {
-    buf_reg = mach_alloc_scratch(&ctx, 0);
-    ot_check(th_mov_imm(buf_reg, 0, flags_safe(), ENFORCE_ENCODING_NONE));
-  }
-  else
-  {
-    /* Exclude r4-r11 as scratch candidates: a saved-scratch there would
-     * hold the buffer pointer when the area stores below run, corrupting
-     * the saved register file (same class as the MLA scratch-pop bug). */
-    buf_reg = mach_ensure_in_reg(&ctx, &buf, 0x0FF0);
-  }
-
-  /* ---- save callee-saved r4-r11 into the hidden frame area ----
-   * The area address is computed in IP (caller-saved) so the r4-r11
+  /* The area address is computed in IP (caller-saved) so the r4-r11
    * values stored are the untouched setjmp-time ones; a scratch from
    * mach_alloc_scratch could pick a callee-saved register. */
-  if (area.kind == MACH_OP_FRAME_ADDR)
-  {
-    tcc_machine_addr_of_stack_slot(R_IP, area.u.frame.offset, 0 /* not param */);
-  }
-  else
-  {
+  if (area.kind != MACH_OP_FRAME_ADDR)
     tcc_ice("setjmp save area must be a frame slot (kind %d)", (int)area.kind);
-  }
-  ot_check_str_imm(4, R_IP, 0, 6, ENFORCE_ENCODING_NONE);     /* r4  -> area[0] */
-  ot_check_str_imm(5, R_IP, 4, 6, ENFORCE_ENCODING_NONE);     /* r5  -> area[1] */
-  ot_check_str_imm(6, R_IP, 8, 6, ENFORCE_ENCODING_NONE);     /* r6  -> area[2] */
-  ot_check_str_imm(R_FP, R_IP, 12, 6, ENFORCE_ENCODING_NONE); /* r7  -> area[3] */
-  ot_check_str_imm(8, R_IP, 16, 6, ENFORCE_ENCODING_NONE);    /* r8  -> area[4] */
-  ot_check_str_imm(9, R_IP, 20, 6, ENFORCE_ENCODING_NONE);    /* r9  -> area[5] */
-  ot_check_str_imm(10, R_IP, 24, 6, ENFORCE_ENCODING_NONE);   /* r10 -> area[6] */
-  ot_check_str_imm(11, R_IP, 28, 6, ENFORCE_ENCODING_NONE);   /* r11 -> area[7] */
+  tcc_machine_addr_of_stack_slot(R_IP, area.u.frame.offset, 0 /* not param */);
+  setjmp_save_r4_r11(R_IP);
   ot_check_str_imm(R_IP, buf_reg, 12, 6, ENFORCE_ENCODING_NONE); /* &area -> buf[3] */
-
-  /* ---- save frame pointer ---- */
-  ot_check_str_imm(R_FP, buf_reg, 0, 6, ENFORCE_ENCODING_NONE); /* r7  -> buf[0]  */
-
-  /* ---- save SP ---- */
-  ot_check_mov_reg(R_IP, R_SP, flags_safe(), THUMB_SHIFT_DEFAULT, ENFORCE_ENCODING_NONE, false);
-  ot_check_str_imm(R_IP, buf_reg, 8, 6, ENFORCE_ENCODING_NONE); /* SP -> buf[2] */
-
-  /* ---- save resume address (ADR IP, resume_label) ----
-   * The ADR immediate is the fixed distance to the resume label, so nothing
-   * may be emitted between ADR and label except the five instructions below:
-   * pick the destination register first (it can emit a scratch save) and
-   * flush the literal pool up front if it would otherwise fall in the window. */
-  int dest_reg = mach_get_dest_reg(&ctx, &dest, 0);
-  th_literal_pool_reserve_upcoming_bytes(24);
-  int adr_addr = ind;
-  int adr_pc = adr_addr + 4;
-  int adr_base = adr_pc & ~3;
-  int resume_label_addr = adr_addr + 20; /* 4(ORR)+4(STR)+4(MOV)+4(B) after ADR */
-  int adr_imm = resume_label_addr - adr_base;
-  ot_check(th_adr_imm(R_IP, adr_imm, ENFORCE_ENCODING_32BIT));
-
-  ot_check(th_orr_imm(R_IP, R_IP, 1, flags_safe(), ENFORCE_ENCODING_NONE)); /* Thumb bit */
-  ot_check_str_imm(R_IP, buf_reg, 4, 6, ENFORCE_ENCODING_NONE);                              /* -> buf[1] */
-
-  /* ---- normal path: return 0 ---- */
-  ot_check(th_mov_imm(dest_reg, 0, flags_safe(), ENFORCE_ENCODING_32BIT)); /* dest = 0 */
-  ot_check(th_b_t4(4));                                                                     /* B.W +4 (skip resume) */
-  codegen_internal_merge_point(); /* longjmp lands below */
-
-  /* ---- resume_label: longjmp lands here ---- */
-  if (ind != resume_label_addr)
-    tcc_ice("__builtin_setjmp resume label moved (pool flush inside ADR window)");
-  ot_check(th_mov_imm(dest_reg, 1, flags_safe(), ENFORCE_ENCODING_32BIT)); /* dest = 1 */
-  /* ---- end_label ---- */
-
-  mach_writeback_dest(&dest, dest_reg);
+  ot_check_str_imm(R_FP, buf_reg, 0, 6, ENFORCE_ENCODING_NONE);  /* r7  -> buf[0]  */
+  setjmp_save_sp_and_resume(&ctx, buf_reg, 8, 4, &dest);
   mach_release_all(&ctx);
 }
 
@@ -5447,61 +5446,9 @@ ST_FUNC void tcc_gen_machine_setjmp_mop(MachineOperand buf, MachineOperand area,
 ST_FUNC void tcc_gen_machine_nl_setjmp_mop(MachineOperand buf, MachineOperand dest)
 {
   MachineCodegenContext ctx = {0};
-  int buf_reg;
-
-  if (buf.kind == MACH_OP_NONE)
-  {
-    buf_reg = mach_alloc_scratch(&ctx, 0);
-    ot_check(th_mov_imm(buf_reg, 0, flags_safe(), ENFORCE_ENCODING_NONE));
-  }
-  else
-  {
-    buf_reg = mach_ensure_in_reg(&ctx, &buf, 0);
-  }
-
-  /* ---- save callee-saved registers r4-r11 ---- */
-  ot_check_str_imm(4, buf_reg, 0, 6, ENFORCE_ENCODING_NONE);     /* r4  -> buf[0]  */
-  ot_check_str_imm(5, buf_reg, 4, 6, ENFORCE_ENCODING_NONE);     /* r5  -> buf[1]  */
-  ot_check_str_imm(6, buf_reg, 8, 6, ENFORCE_ENCODING_NONE);     /* r6  -> buf[2]  */
-  ot_check_str_imm(R_FP, buf_reg, 12, 6, ENFORCE_ENCODING_NONE); /* r7  -> buf[3]  */
-  ot_check_str_imm(8, buf_reg, 16, 6, ENFORCE_ENCODING_NONE);    /* r8  -> buf[4]  */
-  ot_check_str_imm(9, buf_reg, 20, 6, ENFORCE_ENCODING_NONE);    /* r9  -> buf[5]  */
-  ot_check_str_imm(10, buf_reg, 24, 6, ENFORCE_ENCODING_NONE);   /* r10 -> buf[6]  */
-  ot_check_str_imm(11, buf_reg, 28, 6, ENFORCE_ENCODING_NONE);   /* r11 -> buf[7]  */
-
-  /* ---- save SP ---- */
-  ot_check_mov_reg(R_IP, R_SP, flags_safe(), THUMB_SHIFT_DEFAULT, ENFORCE_ENCODING_NONE, false);
-  ot_check_str_imm(R_IP, buf_reg, 32, 6, ENFORCE_ENCODING_NONE); /* SP -> buf[8] */
-
-  /* ---- save resume address (ADR IP, resume_label) ----
-   * The ADR immediate is the fixed distance to the resume label, so nothing
-   * may be emitted between ADR and label except the five instructions below:
-   * pick the destination register first (it can emit a scratch save) and
-   * flush the literal pool up front if it would otherwise fall in the window. */
-  int dest_reg = mach_get_dest_reg(&ctx, &dest, 0);
-  th_literal_pool_reserve_upcoming_bytes(24);
-  int adr_addr = ind;
-  int adr_pc = adr_addr + 4;
-  int adr_base = adr_pc & ~3;
-  int resume_label_addr = adr_addr + 20; /* 4(ORR)+4(STR)+4(MOV)+4(B) after ADR */
-  int adr_imm = resume_label_addr - adr_base;
-  ot_check(th_adr_imm(R_IP, adr_imm, ENFORCE_ENCODING_32BIT));
-
-  ot_check(th_orr_imm(R_IP, R_IP, 1, flags_safe(), ENFORCE_ENCODING_NONE)); /* Thumb bit */
-  ot_check_str_imm(R_IP, buf_reg, 36, 6, ENFORCE_ENCODING_NONE);                             /* -> buf[9] */
-
-  /* ---- normal path: return 0 ---- */
-  ot_check(th_mov_imm(dest_reg, 0, flags_safe(), ENFORCE_ENCODING_32BIT)); /* dest = 0 */
-  ot_check(th_b_t4(4));                                                                     /* B.W +4 (skip resume) */
-  codegen_internal_merge_point(); /* longjmp lands below */
-
-  /* ---- resume_label: longjmp lands here ---- */
-  if (ind != resume_label_addr)
-    tcc_ice("__builtin_setjmp resume label moved (pool flush inside ADR window)");
-  ot_check(th_mov_imm(dest_reg, 1, flags_safe(), ENFORCE_ENCODING_32BIT)); /* dest = 1 */
-  /* ---- end_label ---- */
-
-  mach_writeback_dest(&dest, dest_reg);
+  int buf_reg = setjmp_buffer_reg(&ctx, &buf);
+  setjmp_save_r4_r11(buf_reg);
+  setjmp_save_sp_and_resume(&ctx, buf_reg, 32, 36, &dest);
   mach_release_all(&ctx);
 }
 

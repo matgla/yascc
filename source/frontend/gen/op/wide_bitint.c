@@ -148,24 +148,6 @@ static void wide_byte_addr(const SValue *sv, SValue *out)
   out->type = char_pointer_type;
 }
 
-static void wide_call_void(const char *name, SValue *args, int argc)
-{
-  const int call_id = tcc_state->ir->next_call_id++;
-  SValue param;
-  svalue_init(&param);
-  param.vr = -1;
-  param.r = VT_CONST;
-  for (int i = 0; i < argc; i++)
-  {
-    param.c.i = TCCIR_ENCODE_PARAM(call_id, i);
-    tcc_ir_put(tcc_state->ir, TCCIR_OP_FUNCPARAMVAL, &args[i], &param, NULL);
-  }
-  vpush_helper_func(tok_alloc_const(name));
-  SValue call_id_sv = tcc_ir_svalue_call_id_argc(call_id, argc);
-  tcc_ir_put(tcc_state->ir, TCCIR_OP_FUNCCALLVOID, &vtop[0], &call_id_sv, NULL);
-  --vtop; /* the helper function symbol */
-}
-
 static int wide_rel_op(int op)
 {
   switch (op)
@@ -241,7 +223,7 @@ void wide_bitint_cast(CType *type)
       args[1] = src;
       args[2] = wide_int_const(BITINT_WIDTH(type->t));
       args[3] = wide_int_const(!!(type->t & VT_UNSIGNED));
-      wide_call_void("__tcc_bitint_from_double", args, 4);
+      gen_ir_void_call_args(args, 4, tok_alloc_const("__tcc_bitint_from_double"));
       *vtop = dst;
       return;
     }
@@ -252,7 +234,7 @@ void wide_bitint_cast(CType *type)
     args[1] = src;
     args[2] = wide_int_const(BITINT_WIDTH(type->t));
     args[3] = wide_int_const(src_uns);
-    wide_call_void("__tcc_bitint_from_i64", args, 4);
+    gen_ir_void_call_args(args, 4, tok_alloc_const("__tcc_bitint_from_i64"));
     *vtop = dst;
     return;
   }
@@ -268,7 +250,7 @@ void wide_bitint_cast(CType *type)
     args[3] = wide_int_const(BITINT_WIDTH(type->t));
     args[4] = wide_int_const(!!(src.type.t & VT_UNSIGNED));
     args[5] = wide_int_const(!!(type->t & VT_UNSIGNED));
-    wide_call_void("__tcc_bitint_convert", args, 6);
+    gen_ir_void_call_args(args, 6, tok_alloc_const("__tcc_bitint_convert"));
     *vtop = dst;
     return;
   }
@@ -419,11 +401,11 @@ int wide_bitint_binary(int op)
   else
   {
     if (is_div || is_mod)
-      wide_call_void("__tcc_bitint_divmod", args, argc);
+      gen_ir_void_call_args(args, argc, tok_alloc_const("__tcc_bitint_divmod"));
     else if (is_shift)
-      wide_call_void("__tcc_bitint_shift", args, argc);
+      gen_ir_void_call_args(args, argc, tok_alloc_const("__tcc_bitint_shift"));
     else
-      wide_call_void("__tcc_bitint_binary", args, argc);
+      gen_ir_void_call_args(args, argc, tok_alloc_const("__tcc_bitint_binary"));
     vpop();
     vpop();
     vpushv(&result);

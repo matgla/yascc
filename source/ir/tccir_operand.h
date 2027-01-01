@@ -376,6 +376,10 @@ struct Sym *irop_get_sym(IROperand op);
 
 /* IROperand <-> SValue conversion functions */
 IROperand svalue_to_iroperand(struct TCCIRState *ir, const struct SValue *sv);
+
+/* frontend/asm_constraint.c: the operand for an asm operand resolved by
+ * tcc_ir_fill_registers. */
+IROperand asm_operand_irop(const struct SValue *sv);
 void iroperand_to_svalue(const struct TCCIRState *ir, IROperand op, struct SValue *out);
 
 /* Convert IROP_BTYPE to VT_BTYPE */
@@ -389,8 +393,8 @@ int irop_type_size_align(IROperand op, int *align_out);
  * ignoring __attribute__((aligned)) on the struct itself). */
 int irop_aapcs_alignment(IROperand op);
 
-/* AAPCS natural alignment from CType (for callee-side parameter layout). */
-int ctype_aapcs_alignment(struct CType *ct);
+/* The same from a CType (the prologue's parameter layout, va_arg). */
+int ctype_aapcs_alignment(const struct CType *ct);
 
 /* Get CType for struct operands (returns NULL for non-struct types) */
 struct CType *irop_get_ctype(IROperand op);
@@ -429,6 +433,9 @@ int irop_get_tag(const IROperand op);
 /* Extract btype from operand (using bitfield) */
 int irop_get_btype(const IROperand op);
 
+/* Bytes an access of this IROP_BTYPE_* covers; 0 when the type does not say (STRUCT, FUNC) */
+int irop_btype_bytes(int btype);
+
 /* A value SELECT lowers to one ITE block moving a SINGLE core register
  * (tcc_gen_machine_select_mop); 64-bit values live in register pairs and FP
  * values in VFP registers, neither of which that lowering moves, so
@@ -448,6 +455,8 @@ int irop_is_immediate(const IROperand op);
 /* Check if operand is a plain immediate (not a symref or lvalue).
  * Useful for passes that need a pure constant without symbol resolution. */
 int irop_is_plain_imm(const IROperand op);
+/* 1 and *off set for an operand machine_op_from_ir resolves to a concrete frame slot (its case 3: no vreg, stack-relative). */
+int irop_concrete_frame_offset(IROperand op, int *off);
 
 /* An absolute ADDRESS written as an lvalue immediate — `*(volatile T *)0x4000`
  * or a deref of a NULL constant.  irop_is_immediate deliberately answers "no"

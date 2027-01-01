@@ -39,28 +39,6 @@ out/asm.c, asmp.c: hits, but asmp.c has no copy at all (the pass changes nothing
 
 **Open.**  Weak: the local-source branch (413-415, 417), the volatile-destination (460, 464) and the sret-store lines (465-466) were never reached; out/lj.c (setjmp/longjmp around an sret copy) was "missed" (0 lines). Callers' matching (pca_match_chain, pca_match_call) were not reviewed. The first-operand-of-asm and tail-call cases were not tried beyond escape.c.
 
-## `pca_nops`
-
-- hash: a2ed5984a1
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Number of operand-pool slots an op uses (dest/src1/src2 plus the fourth slot of SLOT3 ops, except UMAAL).
-
-**Needs.**
-1. the count equals the operands the op really stores
-2. UMAAL's accumulator, left out, cannot hold a TEMP or slot a scan must see
-
-**Checked by.**
-1. irop_config has_* and IROP_A_SLOT3 (line 48-50), same formula as sra.c / slot_const_store_fold.c
-2. UMAAL is made in regalloc_entry.c after every pass, so this pass never sees it
-
-**Tried.**  p1.c (judged same): the scanning loops ran over real chains.
-
-**Open.**  Other ops with extra pool operands not in SLOT3 not checked.
-
 ## `pca_temp_pos`
 
 - hash: b6cbaae6cc

@@ -699,7 +699,7 @@ ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int s
     for (int vreg = 0; vreg < ir->next_parameter; ++vreg)
     {
       const int encoded_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_PARAM, vreg);
-      IRLiveInterval *interval = tcc_ir_get_live_interval(ir, encoded_vreg);
+      IRLiveInterval *interval = tcc_ir_vreg_live_interval(ir, encoded_vreg);
       if (!interval)
         continue;
       if (interval->incoming_reg0 >= 0 && interval->incoming_reg0 < 16)
@@ -711,7 +711,7 @@ ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int s
     for (int vreg = 0; vreg < ir->next_parameter; ++vreg)
     {
       const int encoded_vreg = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_PARAM, vreg);
-      IRLiveInterval *interval = tcc_ir_get_live_interval(ir, encoded_vreg);
+      IRLiveInterval *interval = tcc_ir_vreg_live_interval(ir, encoded_vreg);
 
       if (!interval)
         continue;

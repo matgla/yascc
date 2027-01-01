@@ -10,7 +10,6 @@
 #undef EU_MAX_FOLD
 #undef EU_MAX_PHIS
 #undef EU_MAX_SPAN
-#undef EU_MX_MAX_ESC
 #undef EU_MX_MAX_FWD
 #undef EU_MX_MAX_FWD_RD
 #undef EU_MX_MAX_TOTAL
@@ -37,15 +36,12 @@
 #undef FPH_YF_ARGS
 #undef GLH_MAX_PER_LOOP
 #undef GLH_MAX_WRITTEN
-#undef LICM_MAX_ADDR_TEMPS
-#undef LICM_MAX_MEM_PARAMS
 #undef SLICM_WINDOW_SIZE
 #undef SSA_LICM_MAX_ROUNDS
 #undef USING_GLOBALS
 #include "../opt/ssa/loop/loop_cand.c"
 #include "../opt/ssa/loop/loop_const_sim.c"
 #undef SLCS_MAX_CALLS
-#undef SLCS_MAX_ESC
 #undef SLCS_MAX_MEM
 #undef SLCS_MAX_OUTER_TRIPS
 #undef SLCS_MAX_PARAMS

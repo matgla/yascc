@@ -258,18 +258,6 @@ static const char *sra_ref_kind(int op, int s, IROperand o)
   return "alu-operand";
 }
 
-/* A frame slot the backend addresses directly, the same test frame.c uses. */
-static int sra_concrete(IROperand op, int *off)
-{
-  if (irop_is_none(op) || irop_get_vreg(op) >= 0 || op.is_param)
-    return 0;
-  int tag = irop_get_tag(op);
-  if (tag != IROP_TAG_STACKOFF && !(tag == IROP_TAG_VREG && (irop_is_local(op) || irop_is_llocal(op))))
-    return 0;
-  *off = irop_get_stack_offset(op);
-  return 1;
-}
-
 static int sra_type_has_float(CType *t, int depth)
 {
   if (depth > 8)
@@ -802,26 +790,6 @@ static int sra_wide_access(TCCIRState *ir, IRQuadCompact *q, int s, IROperand o)
   return (s == 1 || s == 2) && sra_wide_reader(q->op);
 }
 
-/* The ops that keep a fourth operand at operand_base + 3 (frame.c's list). */
-static int sra_op_has_slot3(int op)
-{
-  return ir_op_has(op, IROP_A_SLOT3) && !ir_opset_has(IR_LEGACY_GAP_OPS(TCCIR_OP_UMAAL), op);
-}
-
-/* Operand slot s (0-3) of q, or IROP_NONE. */
-static IROperand sra_operand(TCCIRState *ir, IRQuadCompact *q, int s)
-{
-  if (s == 0 && irop_config[q->op].has_dest)
-    return tcc_ir_op_get_dest(ir, q);
-  if (s == 1 && irop_config[q->op].has_src1)
-    return tcc_ir_op_get_src1(ir, q);
-  if (s == 2 && irop_config[q->op].has_src2)
-    return tcc_ir_op_get_src2(ir, q);
-  if (s == 3 && sra_op_has_slot3(q->op) && q->operand_base + 3 < (uint32_t)ir->iroperand_pool_count)
-    return ir->iroperand_pool[q->operand_base + 3];
-  return IROP_NONE;
-}
-
 static int sra_function_eligible(TCCIRState *ir)
 {
   if (tcc_state->do_debug || tcc_bounds_checking(tcc_state))
@@ -857,7 +825,7 @@ static int sra_function_eligible(TCCIRState *ir)
  * address TEMP (toff) -- the form tcc_ir_put gives far struct sources. */
 static int sra_param_at(IROperand o, int ntemp, const int32_t *toff, int *off)
 {
-  if (sra_concrete(o, off))
+  if (irop_concrete_frame_offset(o, off))
     return 1;
   int t;
   if (!o.is_lval || irop_is_llocal(o) || irop_is_local(o) || irop_get_tag(o) != IROP_TAG_VREG ||
@@ -907,7 +875,7 @@ static void sra_ins_add(TCCIRState *ir, SraInsList *l, int anchor, int after, Tc
     tcc_ir_pool_add(ir, src1);
   if (irop_config[op].has_src2)
     tcc_ir_pool_add(ir, src2);
-  if (sra_op_has_slot3(op))
+  if (ir_op_has_slot3(op))
     tcc_ir_pool_add(ir, irop_make_imm32(-1, 0, IROP_BTYPE_INT32)); /* an indexed access's scale */
 }
 
@@ -1152,7 +1120,7 @@ static IROperand sra_field_op(TCCIRState *ir, SraUnit *u, int at, int bt, int is
 {
   if (sra_var(u)[at] < 0)
     sra_var(u)[at] = tcc_ir_vreg_alloc_var(ir);
-  IRLiveInterval *iv = tcc_ir_get_live_interval(ir, sra_var(u)[at]);
+  IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, sra_var(u)[at]);
   IROperand rep = irop_make_stackoff(sra_var(u)[at], iv ? iv->original_offset : 0, 1, 0, bt);
   rep.is_unsigned = is_unsigned;
   rep.aux = IROP_AUX_NONVOLATILE;
@@ -1347,7 +1315,7 @@ static uint8_t *sra_addr_only_temps(TCCIRState *ir, int ntemp)
       int is_addsub = op == TCCIR_OP_ADD || op == TCCIR_OP_SUB;
       for (int s = 0; s < 3; s++)
       {
-        IROperand o = sra_operand(ir, q, s);
+        IROperand o = tcc_ir_op_operand(ir, q, s);
         int t = sra_temp_pos(o, ntemp);
         if (t < 0 || !aok[t])
           continue;
@@ -1808,7 +1776,7 @@ static int sra_forward_const_vars(TCCIRState *ir, int first_sra_var)
   uint8_t *bt = tcc_mallocz(nv);
   for (int k = 0; k < nv; k++)
   {
-    IRLiveInterval *iv = tcc_ir_get_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, k));
+    IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, k));
     if (!iv || iv->addrtaken || iv->is_volatile)
       st[k] = 2;
   }
@@ -1872,7 +1840,7 @@ static int sra_forward_const_vars(TCCIRState *ir, int first_sra_var)
       continue;
     for (int s = 0; s < 4; s++)
     {
-      IROperand o = sra_operand(ir, q, s);
+      IROperand o = tcc_ir_op_operand(ir, q, s);
       int32_t vr = irop_get_vreg(o);
       if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_VAR)
         continue;
@@ -2041,7 +2009,7 @@ static int sra_objects(TCCIRState *ir)
       int off, at, k;
       if (q->op == TCCIR_OP_LEA || q->op == TCCIR_OP_ASSIGN)
       {
-        if (!a.is_lval && !irop_is_llocal(a) && sra_concrete(a, &off) && (k = sra_find_unit(u, nu, off)) >= 0)
+        if (!a.is_lval && !irop_is_llocal(a) && irop_concrete_frame_offset(a, &off) && (k = sra_find_unit(u, nu, off)) >= 0)
           toff[t] = off, troot[t] = k;
         else if (q->op == TCCIR_OP_ASSIGN && !a.is_lval && (at = sra_temp_pos(a, ntemp)) >= 0 &&
                  toff[at] != SRA_NO_ADDR)
@@ -2125,7 +2093,7 @@ static int sra_objects(TCCIRState *ir)
           continue;
         IROperand a = tcc_ir_op_get_src1(ir, q);
         int off, at, w;
-        if ((!a.is_lval && !irop_is_llocal(a) && sra_concrete(a, &off) && sra_find_unit(u, nu, off) >= 0 &&
+        if ((!a.is_lval && !irop_is_llocal(a) && irop_concrete_frame_offset(a, &off) && sra_find_unit(u, nu, off) >= 0 &&
              q->op != TCCIR_OP_ADD && q->op != TCCIR_OP_SUB && q->op != TCCIR_OP_LOAD) ||
             (!a.is_lval && (at = sra_temp_pos(a, ntemp)) >= 0 && tmay[at]) ||
             (!irop_is_llocal(a) && (w = sra_var_pos(a, nvar)) >= 0 && vmay[w]))
@@ -2155,7 +2123,7 @@ static int sra_objects(TCCIRState *ir)
         {
           IROperand a = tcc_ir_op_get_src1(ir, q);
           int off, at, w;
-          if (!a.is_lval && !irop_is_llocal(a) && sra_concrete(a, &off) && sra_find_unit(u, nu, off) >= 0 &&
+          if (!a.is_lval && !irop_is_llocal(a) && irop_concrete_frame_offset(a, &off) && sra_find_unit(u, nu, off) >= 0 &&
               q->op != TCCIR_OP_ADD && q->op != TCCIR_OP_SUB && q->op != TCCIR_OP_LOAD)
             base = off;
           else if (!a.is_lval && (at = sra_temp_pos(a, ntemp)) >= 0 && toff[at] != SRA_NO_ADDR && troot[at] >= 0)
@@ -2178,7 +2146,7 @@ static int sra_objects(TCCIRState *ir)
     }
     for (int v = 0; v < nvar; v++)
     {
-      IRLiveInterval *iv = tcc_ir_get_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, v));
+      IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, v));
       if (!iv || iv->addrtaken || iv->is_volatile)
         vbad[v] = 3, vglob[v] = SRA_VMIX, vmay[v] = 1;
     }
@@ -2232,7 +2200,7 @@ static int sra_objects(TCCIRState *ir)
               IROperand a = tcc_ir_op_get_src1(ir, q);
               int off, at, w;
               int32_t base = SRA_NOT_ADDR;
-              if (!a.is_lval && !irop_is_llocal(a) && sra_concrete(a, &off) && q->op != TCCIR_OP_ADD &&
+              if (!a.is_lval && !irop_is_llocal(a) && irop_concrete_frame_offset(a, &off) && q->op != TCCIR_OP_ADD &&
                   q->op != TCCIR_OP_SUB && q->op != TCCIR_OP_LOAD)
                 base = off;
               else if (!a.is_lval && (at = sra_temp_pos(a, ntemp)) >= 0 && toff[at] != SRA_NO_ADDR)
@@ -2310,7 +2278,7 @@ static int sra_objects(TCCIRState *ir)
         IROperand a = tcc_ir_op_get_src1(ir, q);
         int off, at, w;
         int32_t base = SRA_NOT_ADDR, broot = -1;
-        if (!a.is_lval && !irop_is_llocal(a) && sra_concrete(a, &off) && q->op != TCCIR_OP_ADD &&
+        if (!a.is_lval && !irop_is_llocal(a) && irop_concrete_frame_offset(a, &off) && q->op != TCCIR_OP_ADD &&
             q->op != TCCIR_OP_SUB && q->op != TCCIR_OP_LOAD)
           base = off, broot = sra_find_unit(u, nu, off);
         else if (!a.is_lval && (at = sra_temp_pos(a, ntemp)) >= 0 && toff[at] != SRA_NO_ADDR)
@@ -2344,7 +2312,7 @@ static int sra_objects(TCCIRState *ir)
       /* Reads of VARs that may hold an address. */
       for (int s2 = 0; s2 < 4; s2++)
       {
-        IROperand o = sra_operand(ir, q, s2);
+        IROperand o = tcc_ir_op_operand(ir, q, s2);
         int v = sra_var_pos(o, nvar);
         if (v < 0 || (s2 == 0 && ((q->op != TCCIR_OP_STORE && q->op != TCCIR_OP_STORE_INDEXED && !irop_is_llocal(o)) ||
                                   sra_var_def(ir, q, nvar) == v)))
@@ -2446,7 +2414,7 @@ static int sra_objects(TCCIRState *ir)
     int base_slot = q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED ? 0 : 1;
     for (int s = 0; s < 4; s++)
     {
-      IROperand po = sra_operand(ir, q, s);
+      IROperand po = tcc_ir_op_operand(ir, q, s);
       int t = sra_temp_pos(po, ntemp);
       if (t < 0 || toff[t] == SRA_NO_ADDR)
         continue;
@@ -2495,7 +2463,7 @@ static int sra_objects(TCCIRState *ir)
           IROperand a = rq ? tcc_ir_op_get_src1(ir, rq) : IROP_NONE;
           int aoff;
           if (!rq || (rq->op != TCCIR_OP_LEA && rq->op != TCCIR_OP_ASSIGN) || a.is_lval || irop_is_llocal(a) ||
-              !sra_concrete(a, &aoff))
+              !irop_concrete_frame_offset(a, &aoff))
             ok = 0;
           else
             w.slot = a;
@@ -2539,7 +2507,7 @@ static int sra_objects(TCCIRState *ir)
     {
       int off;
       IROperand a = tcc_ir_op_get_src1(ir, &ir->compact_instructions[def_idx[t]]);
-      if (!sra_concrete(a, &off))
+      if (!irop_concrete_frame_offset(a, &off))
       {
         u[troot[t]].bad = 1;
         sra_dbg_at = tbad_at ? tbad_at[t] : -1;
@@ -2559,9 +2527,9 @@ static int sra_objects(TCCIRState *ir)
     int dt = ntemp > 0 ? sra_addr_def(ir, q, ntemp) : -1;
     for (int s = 0; s < 4; s++)
     {
-      IROperand o = sra_operand(ir, q, s);
+      IROperand o = tcc_ir_op_operand(ir, q, s);
       int off, k;
-      if (!sra_concrete(o, &off) || (k = sra_find_unit(u, nu, off)) < 0)
+      if (!irop_concrete_frame_offset(o, &off) || (k = sra_find_unit(u, nu, off)) < 0)
         continue;
       u[k].refs++;
       if (s == 1 && sra_vdef(vdefs, nvdef, i))
@@ -3059,7 +3027,7 @@ static int sra_objects(TCCIRState *ir)
       }
       if (sra_var(&u[k])[at] < 0)
         sra_var(&u[k])[at] = tcc_ir_vreg_alloc_var(ir);
-      IRLiveInterval *iv = tcc_ir_get_live_interval(ir, sra_var(&u[k])[at]);
+      IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, sra_var(&u[k])[at]);
       const int narrow = SB(&u[k])->width[at] && SB(&u[k])->width[at] < 4;
       const int extract = !is_store && abytes && abytes < SB(&u[k])->width[at] && SB(&u[k])->width[at] <= 4;
       const int rbt = narrow || extract ? IROP_BTYPE_INT32 : irop_get_btype(acc);
@@ -3100,7 +3068,7 @@ static int sra_objects(TCCIRState *ir)
     {
       for (int s2 = 1; s2 <= 2; s2++)
       {
-        IROperand o2 = sra_operand(ir, q, s2);
+        IROperand o2 = tcc_ir_op_operand(ir, q, s2);
         int t2 = sra_temp_pos(o2, ntemp);
         if (t2 < 0 || !o2.is_lval || irop_is_llocal(o2) || o2.is_complex || sra_btype_bytes(irop_get_btype(o2)) != 4 ||
             toff[t2] == SRA_NO_ADDR || troot[t2] < 0 || tbad[t2] || u[troot[t2]].bad ||
@@ -3160,7 +3128,7 @@ static int sra_objects(TCCIRState *ir)
             {
               if (sra_var(&u[k])[4 * w] < 0)
                 sra_var(&u[k])[4 * w] = tcc_ir_vreg_alloc_var(ir);
-              IRLiveInterval *iv = tcc_ir_get_live_interval(ir, sra_var(&u[k])[4 * w]);
+              IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, sra_var(&u[k])[4 * w]);
               wv = irop_make_stackoff(sra_var(&u[k])[4 * w], iv ? iv->original_offset : 0, 1, 0, IROP_BTYPE_INT32);
               wv.is_unsigned = 1;
               wv.aux = IROP_AUX_NONVOLATILE;
@@ -3190,9 +3158,9 @@ static int sra_objects(TCCIRState *ir)
     }
     for (int s = 0; s < 3; s++)
     {
-      IROperand o = sra_operand(ir, q, s);
+      IROperand o = tcc_ir_op_operand(ir, q, s);
       int off, k;
-      if (!sra_concrete(o, &off) || (k = sra_find_unit(u, nu, off)) < 0 || u[k].bad)
+      if (!irop_concrete_frame_offset(o, &off) || (k = sra_find_unit(u, nu, off)) < 0 || u[k].bad)
         continue;
       if (!o.is_lval)
         continue; /* a result buffer's address, or a kept TEMP's root */
@@ -3231,7 +3199,7 @@ static int sra_objects(TCCIRState *ir)
       const int extract = s == 1 && (q->op == TCCIR_OP_LOAD || q->op == TCCIR_OP_ASSIGN) && obytes &&
                           obytes < SB(&u[k])->width[at] && SB(&u[k])->width[at] <= 4;
       int bt = narrow || extract || irop_get_btype(o) == IROP_BTYPE_STRUCT ? IROP_BTYPE_INT32 : irop_get_btype(o);
-      IRLiveInterval *iv = tcc_ir_get_live_interval(ir, v);
+      IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, v);
       IROperand rep = irop_make_stackoff(v, iv ? iv->original_offset : 0, 1, 0, bt);
       rep.is_unsigned = narrow || extract || irop_get_btype(o) == IROP_BTYPE_STRUCT ? 1 : o.is_unsigned;
       rep.aux = IROP_AUX_NONVOLATILE;

@@ -596,7 +596,7 @@ int tcc_ir_opt_memmove_to_indexed_stores(TCCIRState *ir)
           }
           st_off = (int)irop_get_imm64_ex(ir, st_dest);
           st_off_found = 1;
-          st_size = ir_opt_store_btype_size_bytes(irop_get_btype(st_dest));
+          st_size = irop_btype_bytes(irop_get_btype(st_dest));
         }
         else if (irop_get_tag(st_dest) == IROP_TAG_VREG && st_dest.is_lval)
         {
@@ -611,7 +611,7 @@ int tcc_ir_opt_memmove_to_indexed_stores(TCCIRState *ir)
               st_store_lea = lea_k;
             }
             if (st_off_found)
-              st_size = ir_opt_store_btype_size_bytes(irop_get_btype(st_dest));
+              st_size = irop_btype_bytes(irop_get_btype(st_dest));
           }
         }
       }
@@ -639,7 +639,7 @@ int tcc_ir_opt_memmove_to_indexed_stores(TCCIRState *ir)
             }
           }
           if (st_off_found)
-            st_size = ir_opt_store_btype_size_bytes(irop_get_btype(st_src));
+            st_size = irop_btype_bytes(irop_get_btype(st_src));
         }
       }
 
@@ -766,7 +766,7 @@ int tcc_ir_opt_memmove_to_indexed_stores(TCCIRState *ir)
         if (irop_get_tag(sd) == IROP_TAG_STACKOFF && irop_is_local(sd) && sd.is_lval)
         {
           int sd_off = (int)irop_get_imm64_ex(ir, sd);
-          int sd_size = ir_opt_store_btype_size_bytes(irop_get_btype(sd));
+          int sd_size = irop_btype_bytes(irop_get_btype(sd));
           if (sd_size > 0 && sd_off >= tmp_base && sd_off + sd_size <= tmp_base + total_size)
           {
             if (n_dead_pre_stores < (int)(sizeof(dead_pre_stores) / sizeof(dead_pre_stores[0])))

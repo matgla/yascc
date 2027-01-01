@@ -484,7 +484,7 @@ static int ir_copy_is_free(TCCIRState *ir, IRQuadCompact *q)
       s.is_lval || irop_is_llocal(d) || irop_is_llocal(s) || irop_is_local(d) || irop_is_local(s) ||
       irop_get_btype(d) != irop_get_btype(s) || d.is_unsigned != s.is_unsigned)
     return 0;
-  IRLiveInterval *di = tcc_ir_get_live_interval(ir, dv), *si = tcc_ir_get_live_interval(ir, sv);
+  IRLiveInterval *di = tcc_ir_vreg_live_interval(ir, dv), *si = tcc_ir_vreg_live_interval(ir, sv);
   if (!di || !si || (di->allocation.r0 & PREG_SPILLED) || (si->allocation.r0 & PREG_SPILLED) ||
       (di->allocation.r0 & PREG_REG_NONE) == PREG_REG_NONE)
     return 0;

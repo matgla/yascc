@@ -49,7 +49,7 @@ static int sl_resolve_direct_op(IRSSAOptCtx *ctx, IROperand op,
       !irop_is_llocal(op)) {
     int32_t vr = irop_get_vreg(op);
     if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_VAR) {
-      int w = sl_store_byte_width(irop_get_btype(op));
+      int w = irop_btype_bytes(irop_get_btype(op));
       if (w == 0) {
         *out_unknown = 1;
         return 0;
@@ -66,7 +66,7 @@ static int sl_resolve_direct_op(IRSSAOptCtx *ctx, IROperand op,
       int32_t bv = -1;
       int eff = ssa_opt_resolve_lea_stackloc_ex(ctx, vr, &bv);
       if (eff != INT_MIN) {
-        int w = sl_store_byte_width(temp_width_btype);
+        int w = irop_btype_bytes(temp_width_btype);
         if (w == 0) {
           *out_unknown = 1;
           return 0;
@@ -106,7 +106,7 @@ static int sl_resolve_store_offset(IRSSAOptCtx *ctx, int instr_idx,
     }
     /* Width comes from the stored value: the dest btype is the pointer's, not the access. */
     IROperand src1 = tcc_ir_op_get_src1(ir, q);
-    int w = sl_store_byte_width(irop_get_btype(src1));
+    int w = irop_btype_bytes(irop_get_btype(src1));
     if (w == 0) {
       *out_unknown = 1;
       return 0;
@@ -138,7 +138,7 @@ static int sl_resolve_load_offset(IRSSAOptCtx *ctx, int instr_idx,
       *out_unknown = 1;
       return 0;
     }
-    int w = sl_store_byte_width(tcc_ir_op_dest_btype(ir, q));
+    int w = irop_btype_bytes(tcc_ir_op_dest_btype(ir, q));
     if (w == 0) {
       *out_unknown = 1;
       return 0;
@@ -214,7 +214,7 @@ int dce_dead_overwrite_stores(IRSSAOptCtx *ctx)
                 (TCCIR_DECODE_VREG_TYPE(sv) == TCCIR_VREG_TYPE_PARAM ||
                  TCCIR_DECODE_VREG_TYPE(sv) == TCCIR_VREG_TYPE_VAR) &&
                 tcc_ir_vreg_flag_addrtaken_get(ir, sv)) {
-              int w = sl_store_byte_width(irop_get_btype(s));
+              int w = irop_btype_bytes(irop_get_btype(s));
               if (w == 0)
                 npending = 0;
               else
@@ -230,7 +230,7 @@ int dce_dead_overwrite_stores(IRSSAOptCtx *ctx)
           continue;
         }
         int eff = INT_MIN;
-        int width = sl_store_byte_width(irop_get_btype(s));
+        int width = irop_btype_bytes(irop_get_btype(s));
         if (s.tag == IROP_TAG_STACKOFF && irop_is_local(s) && !irop_is_llocal(s)) {
           int32_t sv = irop_get_vreg(s);
           if (sv < 0 || TCCIR_DECODE_VREG_TYPE(sv) != TCCIR_VREG_TYPE_VAR)

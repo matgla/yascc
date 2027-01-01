@@ -48,6 +48,7 @@ coverage-tccgen/
 coverage-opt/
 *.gcda
 *.gcno
+*.gcov
 *.info
 
 win32/doc
@@ -101,12 +102,19 @@ tests/ir_tests/profile_baselines
 
 lib/fp/soft/test_aeabi_all
 lib/fp/soft/test_dmul_host
+lib/fp/soft/test_fcmp
+lib/fp/soft/test_fmul_debug
 lib/fp/soft/test_host
 tmp/
 
 .venv
 bin/
 .yasos-build
+tests/ir_tests/*.ymi
+tests/ir_tests/130_large_argument
+tests/ir_tests/93_integer_promotion
+tests/ir_tests/test_llong_add_signed
+tests/ir_tests/test_return64
 tests/ir_tests/pch_header_check
 tests/ir_tests/pch_usage_check
 pch/

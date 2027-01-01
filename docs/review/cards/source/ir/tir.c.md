@@ -88,28 +88,6 @@
 
 **Open.**  nothing
 
-## `tir_slot3`
-
-- hash: badab1d83f
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-10
-- kind: fact
-
-**Says.**  True for the ops that keep a fourth operand at pool[operand_base+3].
-
-**Needs.**
-1. Equals the set with IROP_A_SLOT3 in op_props.c (MLA, UMAAL, SMLA**, SELECT, FMA, FMS, FNMS, LOAD_INDEXED, STORE_INDEXED).
-2. SMLABB..SMLATT are contiguous in the enum.
-
-**Checked by.**
-1. compared by hand with op_props.c lines 30-116: same ten groups.
-2. tccir.h 280-283.
-
-**Tried.**  a1 (MLA/SELECT) and a2 (LOAD_INDEXED/STORE_INDEXED, FMA at -O2) saved and reloaded: same.
-
-**Open.**  A second list (tir_slot3) is not tied to the property flag; a new SLOT3 op needs both edited.
-
 ## `tir_build`
 
 - hash: 3c5702c170

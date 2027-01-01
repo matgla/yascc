@@ -602,24 +602,6 @@ sees addresses computed apart from the store. Width (2) rests on every producer 
 that invariant was not audited in the passes that replace a STORE's source. Post-increment forms and phi-defined t were
 not attacked.
 
-## `mla_instr_defines`
-
-- hash: 5d216ddf5b
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Same as arm_instr_defines_vreg: 1 if instruction idx writes vreg vr (non-lval dest).
-
-**Needs.**  none beyond the types
-
-**Checked by.**  n/a (trivial)
-
-**Tried.**  v1.c (verification, claude-opus-5-5: m1-m3, MUL whose PARAM sources are redefined on a branch or in a loop before the ADD, so mla_source_holds walks the CFG) ran 6 of 6 lines: same.
-
-**Open.**  nothing
-
 ## `arm_operand_addrtaken`
 
 - hash: 685218747f
@@ -771,24 +753,6 @@ not attacked.
 **Tried.**  p1,p2,p3: loops, branches between ADD and use with redefined a/b: correct results.
 
 **Open.**  Use at mem_idx in a block the ADD does not dominate: single-def temps are not constructed by the front end that way.
-
-## `arm_addreg_retarget_uses`
-
-- hash: 44a5b9c766
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Moves the use-list entry for mem_idx from t to a and b.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  n/a (trivial)
-
-**Tried.**  n/a
-
-**Open.**  nothing
 
 ## `ssa_gen_arm_fuse_load_combined`
 

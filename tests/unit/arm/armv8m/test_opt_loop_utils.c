@@ -263,6 +263,29 @@ UT_TEST(test_find_exit_no_jumpif_after_cmp_not_found)
 
 /* ============================================ insert_instr_at */
 
+UT_TEST(test_insert_instr_at_end_clears_stale_slot)
+{
+  /* The slot past the last instruction is raw realloc memory; a stray
+   * align_target there made the emitted code depend on heap contents. */
+  TCCIRState *ir = utb_new();
+  utb_pools_init(ir);
+  ir->compact_instructions_size = UTB_MAX_INSTR;
+  utb_emit(ir, TCCIR_OP_ASSIGN, utb_var(0, I32), utb_imm(0, I32), UTB_NONE);
+
+  int n = ir->next_instruction_index;
+  memset(&ir->compact_instructions[n], 0xff, sizeof(IRQuadCompact));
+  UT_ASSERT_EQ(insert_instr_at(ir, n, TCCIR_OP_ADD, utb_temp(5, I32), utb_imm(7, I32), utb_imm(9, I32)), n);
+
+  const IRQuadCompact *q = &ir->compact_instructions[n];
+  UT_ASSERT_EQ(utb_op(ir, n), TCCIR_OP_ADD);
+  UT_ASSERT_EQ(q->align_target, 0);
+  UT_ASSERT_EQ(q->unreachable, 0);
+  UT_ASSERT_EQ(q->is_variadic_call, 0);
+  UT_ASSERT_EQ(q->is_jump_target, 0);
+  utb_free(ir);
+  return 0;
+}
+
 UT_TEST(test_insert_instr_at_shifts_and_retargets_jumps)
 {
   /*   0: ASSIGN V0 = #0

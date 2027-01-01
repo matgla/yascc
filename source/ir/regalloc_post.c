@@ -1550,13 +1550,8 @@ static int ra_vreg_mentions(TCCIRState *ir, int32_t vr, int *last_def)
     }
     if ((rc->has_src1 && tcc_ir_op_src1_vreg(ir, q) == vr) || (rc->has_src2 && tcc_ir_op_src2_vreg(ir, q) == vr))
       hit = 1;
-    if (tcc_ir_op_is_mac(q->op) || q->op == TCCIR_OP_SELECT || q->op == TCCIR_OP_LOAD_INDEXED ||
-        q->op == TCCIR_OP_STORE_INDEXED)
-    {
-      IROperand x = ir->iroperand_pool[q->operand_base + (rc->has_dest + rc->has_src1 + rc->has_src2)];
-      if (irop_get_vreg(x) == vr)
-        hit = 1;
-    }
+    if (irop_get_vreg(tcc_ir_op_operand(ir, q, 3)) == vr)
+      hit = 1;
     n += hit;
   }
   return n;
@@ -1758,13 +1753,8 @@ static int ra_load_postinc_fuse(TCCIRState *ir)
               if ((rc->has_dest && irop_get_vreg(tcc_ir_op_get_dest(ir, mq)) == sv) ||
                   (rc->has_src1 && tcc_ir_op_src1_vreg(ir, mq) == sv) ||
                   (rc->has_src2 && tcc_ir_op_src2_vreg(ir, mq) == sv) ||
-                  (tcc_ir_op_is_mac(mq->op) && tcc_ir_op_accum_vreg(ir, mq) == sv) ||
+                  irop_get_vreg(tcc_ir_op_operand(ir, mq, 3)) == sv ||
                   mq->op == TCCIR_OP_FUNCCALLVOID || mq->op == TCCIR_OP_FUNCCALLVAL)
-                ok = 0;
-              /* an indexed access's index is its fourth operand */
-              if (ok && (mq->op == TCCIR_OP_LOAD_INDEXED || mq->op == TCCIR_OP_STORE_INDEXED ||
-                         mq->op == TCCIR_OP_SELECT) &&
-                  irop_get_vreg(ir->iroperand_pool[mq->operand_base + (rc->has_dest + rc->has_src1 + rc->has_src2)]) == sv)
                 ok = 0;
             }
             if (ok)
@@ -1842,13 +1832,7 @@ static int ra_load_postinc_fuse(TCCIRState *ir)
     IROperand incr = tcc_ir_op_get_src2(ir, aq);
 
     /* Four fresh pool slots: dest, ptr, unused, increment (see the header). */
-    int nb = ir->iroperand_pool_count;
-    tcc_ir_pool_add(ir, IROP_NONE);
-    tcc_ir_pool_add(ir, IROP_NONE);
-    tcc_ir_pool_add(ir, IROP_NONE);
-    tcc_ir_pool_add(ir, IROP_NONE);
-    if (nb + 3 >= ir->iroperand_pool_capacity)
-      continue;
+    int nb = tcc_ir_pool_reserve(ir, 4);
 
     q->op = is_load ? TCCIR_OP_LOAD_POSTINC : TCCIR_OP_STORE_POSTINC;
     q->operand_base = (uint32_t)nb;

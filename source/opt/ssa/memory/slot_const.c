@@ -317,69 +317,23 @@ static int sc_width(IROperand op)
   int bt = irop_get_btype(op);
   if (op.is_complex || irop_is_ldouble(op) || bt == IROP_BTYPE_STRUCT)
     return 0;
-  return ir_opt_store_btype_size_bytes(bt);
+  return irop_btype_bytes(bt);
 }
 
 static int sc_resolve_addr(ScState *s, int32_t vr, int *out_off)
 {
-  int32_t slot;
-  if (ssa_opt_resolve_frame_addr(s->ctx, vr, out_off, &slot))
+  IROperand root;
+  int64_t off;
+  int p;
+  if (!ssa_opt_addr_root(s->ctx, vr, &root, &off))
+    return 0;
+  if (ssa_opt_frame_root_offset(root, off, out_off))
     return 1;
-  if (!s->any_param_addr)
+  if (!s->any_param_addr || !sc_param_addr_op(s->ir, root, &p) || !s->param_has_addr[p] ||
+      off < 0 || off >= SC_PARAM_STRIDE)
     return 0;
-  TCCIRState *ir = s->ir;
-  int acc = 0;
-  for (int hop = 0; hop < 16; hop++)
-  {
-    if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-      return 0;
-    IRSSAVregInfo *vi = ssa_opt_vinfo(s->ctx, vr);
-    if (!vi || vi->def_instr < 0 || ssa_opt_def_total(vi) != 1)
-      return 0;
-    IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-    IROperand src = irop_config[dq->op].has_src1 ? tcc_ir_op_get_src1(ir, dq) : IROP_NONE;
-    int p = -1;
-    int direct = sc_param_addr_op(ir, src, &p) && s->param_has_addr[p];
-    int copy = irop_get_tag(src) == IROP_TAG_VREG && !src.is_lval && !irop_is_local(src) && !irop_is_llocal(src);
-    if (dq->op == TCCIR_OP_ASSIGN || dq->op == TCCIR_OP_LEA)
-    {
-      if (direct)
-      {
-        if (acc < 0 || acc >= SC_PARAM_STRIDE)
-          return 0;
-        *out_off = SC_PARAM_BAND + p * SC_PARAM_STRIDE + acc;
-        return 1;
-      }
-      if (dq->op == TCCIR_OP_ASSIGN && copy)
-      {
-        vr = irop_get_vreg(src);
-        continue;
-      }
-      return 0;
-    }
-    if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB)
-    {
-      if (tcc_ir_op_src2_tag(ir, dq) != IROP_TAG_IMM32 || tcc_ir_op_src2_is_lval(ir, dq))
-        return 0;
-      int d = tcc_ir_op_src2_imm32(ir, dq);
-      acc += dq->op == TCCIR_OP_ADD ? d : -d;
-      if (direct)
-      {
-        if (acc < 0 || acc >= SC_PARAM_STRIDE)
-          return 0;
-        *out_off = SC_PARAM_BAND + p * SC_PARAM_STRIDE + acc;
-        return 1;
-      }
-      if (copy)
-      {
-        vr = irop_get_vreg(src);
-        continue;
-      }
-      return 0;
-    }
-    return 0;
-  }
-  return 0;
+  *out_off = SC_PARAM_BAND + p * SC_PARAM_STRIDE + (int)off;
+  return 1;
 }
 
 static int sc_const_index_imm32(ScState *s, IRQuadCompact *q, int32_t *out_idx)
@@ -1170,14 +1124,6 @@ static int scsf_loc(IRSSAOptCtx *ctx, IROperand op, const uint8_t *param_set,
   return 0;
 }
 
-static int scsf_nops(int op)
-{
-  int n = irop_config[op].has_dest + irop_config[op].has_src1 + irop_config[op].has_src2;
-  if (ir_op_has(op, IROP_A_SLOT3) && !ir_opset_has(IR_LEGACY_GAP_OPS(TCCIR_OP_UMAAL), op))
-    n++;
-  return n;
-}
-
 static void scsf_forget_ptrs(ScsfWord *w, int *nw)
 {
   for (int k = 0; k < *nw;)
@@ -1230,7 +1176,7 @@ static int scsf_addr_taken(TCCIRState *ir, int n)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    const int nops = scsf_nops(q->op);
+    const int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
     {
       int32_t off;
@@ -1305,7 +1251,7 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
             irop_get_tag(v) == IROP_TAG_IMM32 && !v.is_lval &&
             !tcc_ir_access_is_volatile(ir, d))
         {
-          const int width = ir_opt_store_btype_size_bytes(d.btype);
+          const int width = irop_btype_bytes(d.btype);
           const uint32_t imm = (uint32_t)irop_get_imm32(v);
           if (width == 4 && d.btype == IROP_BTYPE_INT32 && (base_vr >= 0 || !(off & 3)))
           {
@@ -1342,7 +1288,7 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
         IROperand d = tcc_ir_op_get_dest(ir, q), s1 = tcc_ir_op_get_src1(ir, q);
         IROperand idx = tcc_ir_op_get_src2(ir, q), sc = tcc_ir_op_get_scale(ir, q);
         int32_t bvr = -1, boff = 0;
-        int width = ir_opt_store_btype_size_bytes(irop_get_btype(s1));
+        int width = irop_btype_bytes(irop_get_btype(s1));
         if (!d.is_lval && irop_get_tag(d) == IROP_TAG_VREG && !irop_is_local(d) &&
             irop_is_immediate(idx) && irop_is_immediate(sc) && width > 0 &&
             scsf_base_vreg(ctx, irop_get_vreg(d), param_set, &bvr, &boff))
@@ -1387,7 +1333,7 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
       {
         int32_t bvr = -1, off = 0;
         IROperand d = tcc_ir_op_get_dest(ir, q);
-        int width = ir_opt_store_btype_size_bytes(d.btype);
+        int width = irop_btype_bytes(d.btype);
         if (!scsf_loc(ctx, d, param_set, &bvr, &off) || width <= 0)
         {
           nw = 0;
@@ -1397,7 +1343,7 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
         continue;
       }
 
-      const int nops = scsf_nops(q->op);
+      const int nops = ir_op_operand_count(q->op);
       if (q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_LOAD_POSTINC)
       {
         int32_t off;
@@ -1421,7 +1367,7 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
         int32_t bvr = -1, off = 0;
         if (scsf_loc(ctx, op, param_set, &bvr, &off))
         {
-          int width = op.is_lval ? ir_opt_store_btype_size_bytes(op.btype) : 0;
+          int width = op.is_lval ? irop_btype_bytes(op.btype) : 0;
           if (width <= 0)
             nw = 0;
           else

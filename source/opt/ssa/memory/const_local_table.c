@@ -161,32 +161,6 @@ static int clt_direct_frame(IROperand op)
 }
 
 /* Operand k of q (0 dest, 1 src1, 2 src2, 3 accum), or 0 when absent. */
-static int clt_operand(TCCIRState *ir, IRQuadCompact *q, int k, IROperand *op)
-{
-  switch (k)
-  {
-  case 0:
-    if (!irop_config[q->op].has_dest)
-      return 0;
-    *op = tcc_ir_op_get_dest(ir, q);
-    return 1;
-  case 1:
-    if (!irop_config[q->op].has_src1)
-      return 0;
-    *op = tcc_ir_op_get_src1(ir, q);
-    return 1;
-  case 2:
-    if (!irop_config[q->op].has_src2)
-      return 0;
-    *op = tcc_ir_op_get_src2(ir, q);
-    return 1;
-  default:
-    if (!tcc_ir_op_is_mac(q->op))
-      return 0;
-    *op = tcc_ir_op_get_accum(ir, q);
-    return 1;
-  }
-}
 
 /* An instruction putting a frame address into a TEMP: `T <- &slot` (LEA or
  * ASSIGN), or `T <- &slot +/- x` with the address folded into the ADD/SUB.
@@ -696,9 +670,9 @@ static int clt_run(TCCIRState *ir, const IRSSAState *ssa, const int *ask)
     }
     for (int k = 0; k < 4; k++)
     {
-      IROperand op;
-      if (!clt_operand(ir, q, k, &op))
+      if (!ir_op_has_operand(q->op, k))
         continue;
+      IROperand op = tcc_ir_op_operand(ir, q, k);
       if (clt_direct_frame(op))
       {
         int off = irop_get_stack_offset(op);

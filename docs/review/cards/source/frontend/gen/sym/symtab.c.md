@@ -320,28 +320,6 @@
 
 **Open.**  nothing
 
-## `tok_head_slot`
-
-- hash: 8311b9b85f
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Open-addressed lookup (and optional insert, with rehash at half load) of a token's head slot.
-
-**Needs.**
-1. tok != 0 (0 marks an empty slot)
-2. table kept at most half full so probing ends
-
-**Checked by.**
-1. callers pass identifier tokens
-2. line 619
-
-**Tried.**  out/b.c exercised all 28 lines (80 tags force rehash), correct output.
-
-**Open.**  nothing
-
 ## `tok_head_set`
 
 - hash: 182b52a6e1

@@ -339,7 +339,7 @@ void tcc_ir_compute_func_write_summary(TCCIRState *ir, Sym *func_sym)
       int pidx = vp[sbit];
       read_params |= 1u << pidx;
       int off = vo[sbit];
-      int size = ir_opt_store_btype_size_bytes(sop.btype);
+      int size = irop_btype_bytes(sop.btype);
       if (size <= 0)
         size = 4;
       if (off < 0 || off + size > FWS_MAX_BYTES || pidx < 0 || pidx >= FWS_MAX_PARAMS)
@@ -372,7 +372,7 @@ void tcc_ir_compute_func_write_summary(TCCIRState *ir, Sym *func_sym)
 
     int pidx = vp[dbit];
     int off = vo[dbit];
-    int size = ir_opt_store_btype_size_bytes(dst.btype);
+    int size = irop_btype_bytes(dst.btype);
     if (size <= 0)
       continue;
     if (off < 0 || off + size > FWS_MAX_BYTES)

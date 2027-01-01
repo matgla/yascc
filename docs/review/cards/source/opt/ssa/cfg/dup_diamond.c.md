@@ -453,24 +453,6 @@ bodies, leaving the fall-through arm as the only path.
 
 **Open.**  nothing
 
-## `dd_annotated`
-
-- hash: 999cf4ed60
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Nonzero when a side table (barrel shift, shift64 dead half, zero-half64, bfi) annotates q, so q must not be matched or copied.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  not applicable (trivial)
-
-**Tried.**  none (trivial)
-
-**Open.**  nothing
-
 ## `dd_arm_reaches`
 
 - hash: 7d8e960ef4
@@ -609,42 +591,6 @@ bodies, leaving the fall-through arm as the only path.
 **Tried.**  p1.c: store *q between the diamonds with arms that load *p; was not merged (the store is refused by dd_middle_ok because the dest is a PARAM lval). p3.c: address-taken VAR written in arms and between; not merged, same output on all levels.
 
 **Open.**  Volatile loads: the operand has no volatile test here and DD_HZ_READS allows MEM_READ, so a volatile load in both arms may be merged; I could not make the count of reads observable, so it is not shown. Condition 5 lives in other functions.
-
-## `dd_slot_count`
-
-- hash: 75f84e5ac0
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Number of operand slots (dest excluded) to compare: 4 for ops with a slot 3, else 3.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  not applicable (trivial)
-
-**Tried.**  none (trivial)
-
-**Open.**  nothing
-
-## `dd_slot`
-
-- hash: 659329fd67
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Operand in src slot s of q (1,2,3), IROP_NONE when the op lacks it.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  not applicable (trivial)
-
-**Tried.**  none (trivial)
-
-**Open.**  nothing
 
 ## `dd_var_slot`
 

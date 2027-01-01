@@ -234,28 +234,6 @@
 
 **Open.**  none
 
-## `tcc_ir_quad_operand_words`
-
-- hash: 07b6c19f62
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Number of pool words of q that hold operands (dest, src1, src2, plus the accumulator), clipped to the pool.
-
-**Needs.**
-1. Every op with an accumulator word counts 4: MLA, FMA, FMS, FNMS, SMLA* and UMAAL.
-2. Clipping to the pool end.
-
-**Checked by.**
-1. NOTHING for UMAAL: line 1797 omits it although tcc_ir_op_is_mac (line 293) and config.c:25 say its accumulator is at pool[+3]; n is 3 for UMAAL. Not reachable: UMAAL is made by ra:umaal (regalloc_entry.c:3423), after licm.c and branch.c, the only three callers, ran.
-2. lines 1800-1801.
-
-**Tried.**  Read the three callers and the pass order; no program: a program cannot reach UMAAL in licm/branch because they run before ra:umaal.
-
-**Open.**  Whether a later caller runs after ra:umaal; fix is to use tcc_ir_op_is_mac(q->op) at line 1797.
-
 ## `tcc_ir_vreg_is_real`
 
 - hash: 6dd43027fb

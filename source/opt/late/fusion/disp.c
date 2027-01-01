@@ -45,14 +45,8 @@ static int disp_quad_mentions_vreg(TCCIRState *ir, const IRQuadCompact *q, int32
   if (rc->has_src2 && irop_has_vreg(tcc_ir_op_get_src2(ir, q)) &&
       tcc_ir_op_src2_vreg(ir, q) == vr)
     return 1;
-  if (tcc_ir_op_is_mac(q->op) || q->op == TCCIR_OP_SELECT ||
-      q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_STORE_INDEXED ||
-      q->op == TCCIR_OP_LOAD_POSTINC || q->op == TCCIR_OP_STORE_POSTINC) {
-    IROperand extra = ir->iroperand_pool[q->operand_base + (rc->has_dest + rc->has_src1 + rc->has_src2)];
-    if (irop_has_vreg(extra) && irop_get_vreg(extra) == vr)
-      return 1;
-  }
-  return 0;
+  IROperand extra = tcc_ir_op_operand(ir, q, 3);
+  return irop_has_vreg(extra) && irop_get_vreg(extra) == vr;
 }
 
 static int disp_extract_target(TCCIRState *ir, IRQuadCompact *q, int32_t addr_vr,
@@ -242,14 +236,7 @@ OPT_GEN_FLAT(disp, TCCIR_OP_LOAD)
   if (unwrap_idx >= 0)
     ir->compact_instructions[unwrap_idx].op = TCCIR_OP_NOP;
 
-  tcc_ir_pool_ensure(ir, 4);
-  int new_base_idx = ir->iroperand_pool_count;
-  if (new_base_idx + 4 > ir->iroperand_pool_capacity)
-    return 0;
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
+  int new_base_idx = tcc_ir_pool_reserve(ir, 4);
 
   IROperand index_imm = irop_make_imm32(0, imm, IROP_BTYPE_INT32);
   IROperand scale_imm = irop_make_imm32(0, 0, IROP_BTYPE_INT32);

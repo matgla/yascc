@@ -1117,7 +1117,7 @@ UT_TEST(test_before_ret_peephole_skips_multi_def_temp)
   setup_tcc_state_two_pass();
   TCCIRState *ir = tcc_ir_alloc();
   int end_vr = tcc_ir_vreg_alloc_param(ir);
-  tcc_ir_get_live_interval(ir, end_vr)->incoming_reg0 = 0; /* P0 in R0 */
+  tcc_ir_vreg_live_interval(ir, end_vr)->incoming_reg0 = 0; /* P0 in R0 */
   int idx_vr = tcc_ir_vreg_alloc_temp(ir);
   int acc_vr = tcc_ir_vreg_alloc_temp(ir);
   int carrier_vr = tcc_ir_vreg_alloc_temp(ir);
@@ -1152,24 +1152,24 @@ UT_TEST(test_before_ret_peephole_skips_multi_def_temp)
    * owns R0 across [0, 11]. */
   tcc_ls_clear_live_intervals(&ir->ls);
   tcc_ir_stack_reg_assign(ir, end_vr, 0, 0, -1);
-  tcc_ir_get_live_interval(ir, end_vr)->start = 0;
-  tcc_ir_get_live_interval(ir, end_vr)->end = 11;
+  tcc_ir_vreg_live_interval(ir, end_vr)->start = 0;
+  tcc_ir_vreg_live_interval(ir, end_vr)->end = 11;
   tcc_ir_stack_reg_assign(ir, acc_vr, 0, 1, -1);
-  tcc_ir_get_live_interval(ir, acc_vr)->start = 1;
-  tcc_ir_get_live_interval(ir, acc_vr)->end = 9;
+  tcc_ir_vreg_live_interval(ir, acc_vr)->start = 1;
+  tcc_ir_vreg_live_interval(ir, acc_vr)->end = 9;
   tcc_ir_stack_reg_assign(ir, idx_vr, 0, 2, -1);
-  tcc_ir_get_live_interval(ir, idx_vr)->start = 0;
-  tcc_ir_get_live_interval(ir, idx_vr)->end = 10;
+  tcc_ir_vreg_live_interval(ir, idx_vr)->start = 0;
+  tcc_ir_vreg_live_interval(ir, idx_vr)->end = 10;
   tcc_ir_stack_reg_assign(ir, carrier_vr, 0, 3, -1);
-  tcc_ir_get_live_interval(ir, carrier_vr)->start = 6;
-  tcc_ir_get_live_interval(ir, carrier_vr)->end = 9;
+  tcc_ir_vreg_live_interval(ir, carrier_vr)->start = 6;
+  tcc_ir_vreg_live_interval(ir, carrier_vr)->end = 9;
   ir->leaffunc = 1;
   tcc_ir_codegen_generate(ir);
 
   /* Codegen's before-return peephole at instruction 6 must NOT rewrite
    * carrier's global allocation to R0 while carrier is also defined/read at
    * instructions 8..9 inside the loop where P0 occupies R0. */
-  UT_ASSERT_EQ(tcc_ir_get_live_interval(ir, carrier_vr)->allocation.r0, 3);
+  UT_ASSERT_EQ(tcc_ir_vreg_live_interval(ir, carrier_vr)->allocation.r0, 3);
 
   tcc_ir_free(ir);
   return 0;

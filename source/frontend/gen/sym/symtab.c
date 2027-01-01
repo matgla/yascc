@@ -23,6 +23,7 @@
  * Split out of tccgen.c; see docs/plan_tccgen_split.md. */
 
 #include "gen_priv.h"
+#include "memory/tok_map.h"
 
 /* SymAttr stays one word: every Sym carries it */
 _Static_assert(sizeof(struct SymAttr) == 4, "SymAttr must stay 32 bits");
@@ -592,65 +593,18 @@ typedef struct TokHead
   Sym *head;
 } TokHead;
 
-typedef struct TokHeadMap
+static TccTokMap tag_heads = TCC_TOK_MAP(TokHead), label_heads = TCC_TOK_MAP(TokHead);
+
+static void tok_head_set(TccTokMap *m, int tok, Sym *s)
 {
-  TokHead *e;
-  int nb, mask;
-} TokHeadMap;
-
-static TokHeadMap tag_heads, label_heads;
-
-static TokHead *tok_head_slot(TokHeadMap *m, int tok, int create)
-{
-  unsigned h;
-  TokHead *e;
-
-  if (!m->e)
-  {
-    if (!create)
-      return NULL;
-    m->mask = 15;
-    m->e = tcc_mallocz((m->mask + 1) * sizeof *m->e);
-  }
-  for (h = (unsigned)tok * 2654435761u;; h++)
-  {
-    e = &m->e[h & m->mask];
-    if (e->tok == tok)
-      return e;
-    if (!e->tok)
-      break;
-  }
-  if (!create)
-    return NULL;
-  if (2 * (m->nb + 1) > m->mask + 1)
-  {
-    /* keep it at most half full: rehash into twice the slots */
-    TokHead *old = m->e;
-    int i, n = m->mask + 1;
-    m->mask = 2 * n - 1;
-    m->e = tcc_mallocz(2 * n * sizeof *m->e);
-    m->nb = 0;
-    for (i = 0; i < n; i++)
-      if (old[i].tok)
-        tok_head_slot(m, old[i].tok, 1)->head = old[i].head;
-    tcc_free(old);
-    return tok_head_slot(m, tok, 1);
-  }
-  m->nb++;
-  e->tok = tok;
-  return e;
-}
-
-static void tok_head_set(TokHeadMap *m, int tok, Sym *s)
-{
-  TokHead *e = tok_head_slot(m, tok, s != NULL);
+  TokHead *e = s ? tcc_tok_map_add(m, tok) : tcc_tok_map_find(m, tok);
   if (e)
     e->head = s;
 }
 
 ST_FUNC Sym *sym_tag_head(int v)
 {
-  TokHead *e = tok_head_slot(&tag_heads, v, 0);
+  TokHead *e = tcc_tok_map_find(&tag_heads, v);
   return e ? e->head : NULL;
 }
 
@@ -661,7 +615,7 @@ ST_FUNC void sym_set_tag_head(int v, Sym *s)
 
 ST_FUNC Sym *sym_label_head(int v)
 {
-  TokHead *e = tok_head_slot(&label_heads, v, 0);
+  TokHead *e = tcc_tok_map_find(&label_heads, v);
   return e ? e->head : NULL;
 }
 
@@ -1148,10 +1102,8 @@ ST_FUNC void sym_parked_free_all(void)
 /* End of TU: the Syms the heads point to are about to go. */
 ST_FUNC void sym_heads_free(void)
 {
-  tcc_free(tag_heads.e);
-  tcc_free(label_heads.e);
-  memset(&tag_heads, 0, sizeof tag_heads);
-  memset(&label_heads, 0, sizeof label_heads);
+  tcc_tok_map_clear(&tag_heads);
+  tcc_tok_map_clear(&label_heads);
 }
 
 /* structure lookup */
@@ -1522,7 +1474,7 @@ ST_FUNC Sym *sym_push(int v, CType *type, int r, tcc_size_t c)
        symbol's name is a builtin token referenced by fixed id) */
     ts = tok_ensure(v & ~SYM_STRUCT);
     if (v & SYM_STRUCT)
-      ps = &tok_head_slot(&tag_heads, v & ~SYM_STRUCT, 1)->head;
+      ps = &((TokHead *)tcc_tok_map_add(&tag_heads, v & ~SYM_STRUCT))->head;
     else
     {
       /* A builtin prototype of this name goes underneath, as if declared
@@ -1664,7 +1616,7 @@ ST_FUNC Sym *label_push(Sym **ptop, int v, int flags)
   s->jnext = -1; /* Initialize to -1 so we know if there's an actual forward goto */
   if (flags == LABEL_FORWARD && file)
     s->vreg = file->line_num;
-  ps = &tok_head_slot(&label_heads, v, 1)->head;
+  ps = &((TokHead *)tcc_tok_map_add(&label_heads, v))->head;
   if (ptop == &global_label_stack)
   {
     /* modify the top most local identifier, so that
@@ -1684,7 +1636,7 @@ ST_FUNC void label_discard(Sym **ptop, Sym *slast)
   Sym *s, *prev;
   for (s = *ptop; s != slast; s = prev)
   {
-    TokHead *th = tok_head_slot(&label_heads, s->v, 0);
+    TokHead *th = tcc_tok_map_find(&label_heads, s->v);
     prev = s->prev;
     if (th)
     {

@@ -43,20 +43,6 @@
 #define IR_TEMP_INTERVAL_INIT_SIZE IR_TEMP_INTERVAL_CHUNK /* 32 */
 #define IR_PARAM_INTERVAL_INIT_SIZE 8
 #define QUADRUPLE_INIT_SIZE 64
-/* Initialize all interval start fields to INTERVAL_NOT_STARTED and incoming_reg
- * to -1 */
-static void tcc_ir_init_interval_starts(IRLiveInterval *intervals, int count)
-{
-  for (int i = 0; i < count; ++i)
-  {
-    intervals[i].start = INTERVAL_NOT_STARTED;
-    intervals[i].incoming_reg0 = -1;
-    intervals[i].incoming_reg1 = -1;
-    intervals[i].allocation.r0 = PREG_NONE;
-    intervals[i].allocation.r1 = PREG_NONE;
-    intervals[i].allocation.offset = 0;
-  }
-}
 
 static void tcc_ir_clear_live_intervals(TCCIRState *ir)
 {
@@ -66,7 +52,7 @@ static void tcc_ir_clear_live_intervals(TCCIRState *ir)
     tcc_free(ir->variables_live_intervals);
   }
   ir->variables_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * IR_VAR_INTERVAL_INIT_SIZE);
-  tcc_ir_init_interval_starts(ir->variables_live_intervals, IR_VAR_INTERVAL_INIT_SIZE);
+  tcc_ir_vreg_intervals_init(ir->variables_live_intervals, IR_VAR_INTERVAL_INIT_SIZE);
   ir->next_local_variable = 0;
 
   tcc_ir_temp_intervals_resize(ir, 0);
@@ -86,7 +72,7 @@ static void tcc_ir_clear_live_intervals(TCCIRState *ir)
   }
 
   ir->parameters_live_intervals = (IRLiveInterval *)tcc_mallocz(sizeof(IRLiveInterval) * IR_PARAM_INTERVAL_INIT_SIZE);
-  tcc_ir_init_interval_starts(ir->parameters_live_intervals, IR_PARAM_INTERVAL_INIT_SIZE);
+  tcc_ir_vreg_intervals_init(ir->parameters_live_intervals, IR_PARAM_INTERVAL_INIT_SIZE);
   ir->next_parameter = 0;
 }
 

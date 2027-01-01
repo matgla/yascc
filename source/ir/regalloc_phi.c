@@ -2505,62 +2505,6 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
   tcc_ir_cfg_free(cfg);
 }
 
-static int ssa_dc_instr_reads_vreg(TCCIRState *ir, IRQuadCompact *q, int32_t vr)
-{
-  if (irop_config[q->op].has_src1 && tcc_ir_op_src1_vreg(ir, q) == vr)
-    return 1;
-  if (irop_config[q->op].has_src2 && tcc_ir_op_src2_vreg(ir, q) == vr)
-    return 1;
-  if (tcc_ir_op_is_mac(q->op) && tcc_ir_op_accum_vreg(ir, q) == vr)
-    return 1;
-  return irop_config[q->op].has_dest && tcc_ir_op_dest_vreg(ir, q) == vr &&
-         (q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED || q->op == TCCIR_OP_STORE_POSTINC ||
-          !irop_dest_defines_vreg(tcc_ir_op_get_dest(ir, q)));
-}
-
-static int ssa_dc_value_read_from(TCCIRState *ir, int from, int32_t vr)
-{
-  const int n = ir->next_instruction_index;
-  uint8_t *seen = tcc_mallocz(n);
-  int *work = tcc_malloc(sizeof(int) * n);
-  int nwork = 0, found = 0;
-
-  if (from >= 0 && from < n)
-    seen[from] = 1, work[nwork++] = from;
-  while (nwork && !found) {
-    const int k = work[--nwork];
-    IRQuadCompact *q = &ir->compact_instructions[k];
-    int next[2], nnext = 0;
-    if (q->op == TCCIR_OP_JUMP)
-      next[nnext++] = (int)tcc_ir_op_dest_imm32(ir, q);
-    else if (q->op == TCCIR_OP_JUMPIF) {
-      next[nnext++] = (int)tcc_ir_op_dest_imm32(ir, q);
-      next[nnext++] = k + 1;
-    } else {
-      if (q->op != TCCIR_OP_NOP && ssa_dc_instr_reads_vreg(ir, q, vr)) {
-        found = 1;
-        break;
-      }
-      if (q->op == TCCIR_OP_RETURNVALUE || q->op == TCCIR_OP_RETURNVOID || q->op == TCCIR_OP_TRAP)
-        continue;
-      if (q->op == TCCIR_OP_SWITCH_LOAD || ir_op_has(q->op, IROP_ENDS_BLOCK)) {
-        found = 1;
-        break;
-      }
-      if (q->op != TCCIR_OP_NOP && irop_config[q->op].has_dest &&
-          irop_dest_defines_vreg(tcc_ir_op_get_dest(ir, q)) && tcc_ir_op_dest_vreg(ir, q) == vr)
-        continue;
-      next[nnext++] = k + 1;
-    }
-    for (int s = 0; s < nnext; s++)
-      if (next[s] >= 0 && next[s] < n && !seen[next[s]])
-        seen[next[s]] = 1, work[nwork++] = next[s];
-  }
-  tcc_free(work);
-  tcc_free(seen);
-  return found;
-}
-
 /* Hoist back-edge phi-copy ASSIGNs above `CMP; JUMPIF exit` and fold
  * `JUMPIF exit + JUMP body` into `JUMPIF !cond -> body` before copy coalescing
  * runs, so `T_next = V + 1; V = T_next; CMP V, #N; JUMPIF < body` coalesces
@@ -2655,7 +2599,7 @@ void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
         safe = 0;
         break;
       }
-      if (exit_target < n && ssa_dc_value_read_from(ir, exit_target, dvr)) {
+      if (exit_target < n && ir_opt_vreg_read_from(ir, exit_target, dvr)) {
         int can_save_exit = 0;
         if (num_assigns == 1 && exit_assign < n && ir->compact_instructions[exit_assign].op == TCCIR_OP_ASSIGN) {
           IRQuadCompact *eq0 = &ir->compact_instructions[exit_assign];
@@ -2667,8 +2611,8 @@ void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
               irop_is_vreg_value(es0) && irop_get_vreg(es0) == dvr &&
               evr != dvr && evr != svr && evr != cmp_vr1 && evr != cmp_vr2 &&
               !tcc_ir_vreg_flag_addrtaken_get(ir, evr) && !(eli && eli->is_volatile) &&
-              !ssa_dc_value_read_from(ir, exit_assign + 1, dvr) &&
-              !ssa_dc_value_read_from(ir, body_target, evr)) {
+              !ir_opt_vreg_read_from(ir, exit_assign + 1, dvr) &&
+              !ir_opt_vreg_read_from(ir, body_target, evr)) {
             int other_exit_pred = 0;
             for (int k = 0; k < n && !other_exit_pred; k++) {
               if (k == i)
@@ -2710,7 +2654,7 @@ void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
       if (num_assigns >= 2 && exit_target < n) {
         for (int j = 0; j < num_assigns && !has_shift_exit_conflict; j++) {
           int32_t sv = srcs[j];
-          if (sv < 0 || !ssa_dc_value_read_from(ir, exit_target, sv))
+          if (sv < 0 || !ir_opt_vreg_read_from(ir, exit_target, sv))
             continue;
           for (int k = 0; k < num_assigns; k++) {
             if (k != j && dsts[k] == sv)
@@ -2836,8 +2780,7 @@ void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
     }
 
     int new_jif_idx = i + hoist_exit_save + num_assigns;
-    if (ir->iroperand_pool_count + 2 > ir->iroperand_pool_capacity)
-      tcc_ir_pool_ensure(ir, 2);
+    tcc_ir_pool_ensure(ir, 2);
     int base = ir->iroperand_pool_count;
     tcc_ir_pool_add(ir, irop_make_imm32(-1, body_target, IROP_BTYPE_INT32));
     tcc_ir_pool_add(ir, irop_make_imm32(-1, inv_cond, IROP_BTYPE_INT32));

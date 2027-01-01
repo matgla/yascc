@@ -805,7 +805,7 @@ UT_TEST(test_aapcs_alignment_scalar)
 }
 
 /* Struct operand: irop_aapcs_alignment routes through the pool's CType and
- * the member-walk (compute_aapcs_member_alignment), not
+ * the member-walk (ctype_aapcs_alignment), not
  * irop_type_size_align's storage alignment -- proven here by giving the
  * struct a bogus storage alignment (root->r = 1) that must NOT be what
  * irop_aapcs_alignment returns.
@@ -872,7 +872,7 @@ UT_TEST(test_ctype_aapcs_alignment_null_ctype)
  * struct's own storage alignment (root->r), and NOT influenced by nested
  * struct/union recursion when the innermost member is wider.
  *
- * NOTE: compute_aapcs_member_alignment asks tccgen.c's type_size() for each
+ * NOTE: ctype_aapcs_alignment asks tccgen.c's type_size() for each
  * non-struct/non-bitfield member's natural alignment, and this unit-test
  * binary stubs type_size() to unconditionally return align=4 regardless of
  * the CType (see tests/unit/arm/armv8m/stubs.c:205 and the longer NOTE on
@@ -957,7 +957,7 @@ UT_TEST(test_ctype_aapcs_alignment_packed_struct_is_1)
 }
 
 /* Nested struct member: alignment recurses into the nested struct's own
- * member walk (compute_aapcs_member_alignment(&f->type) for a VT_STRUCT
+ * member walk (ctype_aapcs_alignment(&f->type) for a VT_STRUCT
  * member) rather than using the nested struct's storage alignment.
  *
  * NOTE: the recursion bottoms out at the same tccgen.c type_size() call for
@@ -1001,7 +1001,7 @@ UT_TEST(test_ctype_aapcs_alignment_nested_struct_recurses)
 }
 
 /* A bitfield member uses the alignment of its underlying (non-bitfield) base
- * type, per the VT_BITFIELD branch in compute_aapcs_member_alignment. */
+ * type, per the VT_BITFIELD branch in ctype_aapcs_alignment. */
 UT_TEST(test_ctype_aapcs_alignment_bitfield_uses_base_type)
 {
   Sym root;
@@ -1023,7 +1023,7 @@ UT_TEST(test_ctype_aapcs_alignment_bitfield_uses_base_type)
 }
 
 /* An implausible (unaligned / obviously-garbage) Sym* pointer as ct->ref must
- * not be dereferenced -- compute_aapcs_member_alignment defensively falls
+ * not be dereferenced -- ctype_aapcs_alignment defensively falls
  * back to the default alignment of 4. Simulated with a misaligned pointer
  * derived from a real Sym's address (odd byte offset breaks the
  * sizeof(void*)-alignment check). */

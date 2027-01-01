@@ -61,32 +61,6 @@ static void dl_dump(IRSSAOptCtx *ctx, IRLoops *loops)
   }
 }
 
-static int resolve_const_through_copies(IRSSAOptCtx *ctx, int32_t vr, int64_t *out_const)
-{
-  TCCIRState *ir = ctx->ir;
-  for (int hop = 0; hop < 8 && vr >= 0; hop++) {
-    if (TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-      return 0;
-    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-    if (!vi || vi->def_instr < 0 || vi->def_count > 1)
-      return 0;
-    IRQuadCompact *q = &ir->compact_instructions[vi->def_instr];
-    if (q->op != TCCIR_OP_ASSIGN)
-      return 0;
-    IROperand src = tcc_ir_op_get_src1(ir, q);
-    if (src.is_lval)
-      return 0;
-    if (irop_is_immediate(src)) {
-      *out_const = irop_get_imm64_ex(ir, src);
-      return 1;
-    }
-    if (src.tag != IROP_TAG_VREG)
-      return 0;
-    vr = irop_get_vreg(src);
-  }
-  return 0;
-}
-
 /* end_idx only reaches the back-edge; forward-jumped body tails live in body_instrs. */
 static int loop_max_idx(IRLoop *loop)
 {
@@ -364,7 +338,7 @@ static int analyze_loop_entry(IRSSAOptCtx *ctx, IRLoop *loop, LoopEntryInfo *out
     if (iv_phi->operands[oi].pred_block == out->latch_block)
       continue;
     int64_t v;
-    if (resolve_const_through_copies(ctx, iv_phi->operands[oi].vreg, &v)) {
+    if (ssa_opt_resolve_vreg_const(ctx, iv_phi->operands[oi].vreg, NULL, &v)) {
       out->init_val = v;
       out->init_is_const = 1;
     }
@@ -558,7 +532,7 @@ static int rewrite_loop_exit_phis(IRSSAOptCtx *ctx, IRLoop *loop)
       continue;
 
     int64_t latch_const;
-    if (!resolve_const_through_copies(ctx, phi->operands[latch_slot].vreg, &latch_const))
+    if (!ssa_opt_resolve_vreg_const(ctx, phi->operands[latch_slot].vreg, NULL, &latch_const))
       continue;
 
     /* In-loop use means the first iteration still needs the preheader value. */
@@ -757,9 +731,9 @@ static int rewrite_loop_exit_phis_guarded(IRSSAOptCtx *ctx, IRLoop *loop, LoopEn
     if (pre_slot < 0 || latch_slot < 0) continue;
 
     int64_t c_pre, c_latch;
-    if (!resolve_const_through_copies(ctx, phi->operands[pre_slot].vreg, &c_pre))
+    if (!ssa_opt_resolve_vreg_const(ctx, phi->operands[pre_slot].vreg, NULL, &c_pre))
       continue;
-    if (!resolve_const_through_copies(ctx, phi->operands[latch_slot].vreg, &c_latch))
+    if (!ssa_opt_resolve_vreg_const(ctx, phi->operands[latch_slot].vreg, NULL, &c_latch))
       continue;
 
     /* Phi must have no in-loop INSTR use and no phi-use outside the header. */
@@ -1200,7 +1174,7 @@ static int dl_collect_varying_defs(IRSSAOptCtx *ctx, const DLBlockSet *body,
 
       int64_t cv;
       IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-      if (vi && ssa_opt_def_total(vi) == 1 && resolve_const_through_copies(ctx, vr, &cv))
+      if (vi && ssa_opt_def_total(vi) == 1 && ssa_opt_resolve_vreg_const(ctx, vr, NULL, &cv))
         continue;
       if (*num_cands >= DL_MAX_ESCAPE_CANDS)
         return 0;

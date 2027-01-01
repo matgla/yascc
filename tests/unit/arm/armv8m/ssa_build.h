@@ -231,7 +231,7 @@ static inline IRSSAVregInfo *ssa_vinfo(ssa_ctx *c, int32_t vreg)
 /* Allocate the VAR live-interval array the DCE sub-passes consult
  * (dce_var_liveness, dce_temp_worklist volatile guard). Real compilation
  * always sizes variables_live_intervals to next_local_variable; hand-built
- * fixtures must mirror that or tcc_ir_get_live_interval() aborts. */
+ * fixtures must mirror that or tcc_ir_vreg_live_interval() aborts. */
 static inline void ssa_ctx_alloc_var_intervals(ssa_ctx *c, int num_vars)
 {
   c->ir->next_local_variable = num_vars;

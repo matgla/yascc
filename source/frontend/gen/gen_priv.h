@@ -980,7 +980,6 @@ void gen_opif(int op);
 int chk_get_conservative_sprintf_bytes(int tok, int fmt_idx, SValue *all_args, int total_args, unsigned long long *out_bytes);
 double get_const_double(SValue *sv);
 float get_const_float(SValue *sv);
-void inline_subst_const_arg(SValue *sv);
 int is_const_for_folding(SValue *sv);
 void objsize_vreg_fact_record(TCCIRState *ir, int vreg, int max_valid, unsigned long long max_value, int strlen_valid, unsigned long long strlen_value);
 int svalue_get_conservative_max_u64(SValue *sv, unsigned long long *out_max);
@@ -1367,7 +1366,6 @@ void type_incompatibility_error(CType *st, CType *dt, const char *fmt);
 void type_to_str(char *buf, int buf_size, CType *type, const char *varstr);
 
 /* --- type/size.c --- */
-int compute_aapcs_natural_alignment(const CType *type);
 CType *pointed_type(CType *type);
 
 /* --- value/load.c --- */

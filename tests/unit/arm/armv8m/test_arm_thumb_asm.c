@@ -192,7 +192,7 @@ __attribute__((weak)) void tcc_gen_mach_store_from_reg(int src_reg, const Machin
   (void)op;
 }
 
-/* arm-thumb-scratch.c (not linked here) owns the scratch-register exclusion mask
+/* arm-thumb-gen.c (not linked here) owns the scratch-register exclusion mask
  * asm_gen_code() reads while it stores outputs back. */
 __attribute__((weak)) uint32_t scratch_global_exclude;
 

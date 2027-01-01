@@ -169,42 +169,6 @@ inside it plus a word load would be a miscompile; condition 4 for by-value struc
 Not attacked: the env knobs (`TCC_SRA_PARTIAL_ONLY`, gate 0/1), objects past 64 bytes, `pair` copies between two promoted objects with partial fields, the
 packed-64 rewrite of a split doubleword with an inner partial store. No known bug from docs/bugs was met.
 
-## `sra_op_has_slot3`
-
-- hash: 537de06b29
-- status: draft
-- report: none
-- by: Kimi K3.1 Pro, 2026-12-05
-- kind: fact
-
-**Says.** Whether an opcode has a fourth operand, excluding legacy UMAAL layout.
-
-**Needs.** none beyond the types.
-
-**Checked by.** none beyond the types (`sra.c:792`).
-
-**Tried.** No program; a negative answer only omits an optional operand.
-
-**Open.** nothing.
-
-## `sra_operand`
-
-- hash: 912870572b
-- status: draft
-- report: none
-- by: Kimi K3.1 Pro, 2026-12-05
-- kind: fact
-
-**Says.** Returns operand slot 0–3 when present, otherwise `IROP_NONE`.
-
-**Needs.** none beyond the types.
-
-**Checked by.** none beyond the types; opcode flags and the pool bound are at `sra.c:798-805`.
-
-**Tried.** No dedicated program; all judged SRA programs exercised the getter.
-
-**Open.** nothing.
-
 ## `sra_function_eligible`
 
 - hash: e6b0ad81f8
@@ -1069,28 +1033,6 @@ The callers still demand a single definition (defs[t]==1) and check the src oper
 1. Only called for `TCC_SRA_DBG` diagnostic logging (`sra.c:2630`).
 
 **Tried.**  `probe.c` (`review_pipeline.py eval` same): 9 of 11 lines of sra_ref_kind ran; not: 237-239.
-
-**Open.**  None.
-
-## `sra_concrete`
-
-- hash: ebbf3c4df6
-- status: draft
-- report: none
-- by: Antigravity, 2026-12-15
-- kind: fact
-
-**Says.**  Returns `1` and writes `*off = irop_get_stack_offset(op)` if `op` directly names a non-parameter frame slot (`IROP_TAG_STACKOFF` or local/llocal `IROP_TAG_VREG` with `vreg < 0`), and `0` otherwise.
-
-**Needs.**
-1. `off` is non-null.
-2. `irop_get_stack_offset(op)` returns the frame offset for both scalar and `IROP_BTYPE_STRUCT` operands.
-
-**Checked by.**
-1. Callers pass `&off` / `&aoff` (`sra.c:844,2020,2104,2134,2211,2288,2473,2517,2539,3170`).
-2. `irop_get_stack_offset` (`tccir_operand.c:2105-2110`) reads `u.s.aux_data` for `IROP_BTYPE_STRUCT` and `u.imm32` otherwise.
-
-**Tried.**  `probe.c` (`review_pipeline.py eval` same): 8 of 8 lines of sra_concrete ran.
 
 **Open.**  None.
 

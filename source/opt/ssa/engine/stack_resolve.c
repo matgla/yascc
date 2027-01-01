@@ -28,89 +28,82 @@ int ssa_opt_resolve_lea_stackloc(IRSSAOptCtx *ctx, int32_t vr)
   return ssa_opt_resolve_lea_stackloc_ex(ctx, vr, NULL);
 }
 
+#define ADDR_ROOT_HOPS 64
+
+int ssa_opt_addr_root(IRSSAOptCtx *ctx, int32_t vr, IROperand *root, int64_t *off)
+{
+  TCCIRState *ir = ctx->ir;
+  *off = 0;
+  for (int hop = 0; hop < ADDR_ROOT_HOPS; hop++) {
+    if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
+      return 0;
+    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
+    if (!vi || ssa_opt_def_total(vi) != 1)
+      return 0;
+    *root = irop_make_vreg(vr, IROP_BTYPE_INT32);
+    if (vi->def_instr < 0)
+      return 1;
+    const IRQuadCompact *q = &ir->compact_instructions[vi->def_instr];
+    int arith = q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB;
+    if (!arith && q->op != TCCIR_OP_ASSIGN && q->op != TCCIR_OP_LEA && q->op != TCCIR_OP_STORE)
+      return 1;
+    IROperand d = tcc_ir_op_get_dest(ir, q), src = tcc_ir_op_get_src1(ir, q);
+    if (!irop_dest_defines_vreg(d) || irop_is_llocal(src) || tcc_ir_barrel_shift_at(ir, q))
+      return 1;
+    int64_t delta = 0;
+    if (arith) {
+      IROperand k = tcc_ir_op_get_src2(ir, q);
+      if (!irop_is_immediate(k))
+        return 1;
+      delta = irop_is_64bit(d) ? irop_get_imm64_ex(ir, k) : (int32_t)irop_get_imm64_ex(ir, k);
+      if (q->op == TCCIR_OP_SUB)
+        delta = -delta;
+    }
+    int is_slot = irop_get_tag(src) == IROP_TAG_STACKOFF;
+    if (q->op == TCCIR_OP_LEA && (is_slot || irop_is_local(src)))
+      src.is_lval = 0;
+    else if (src.is_lval || (!is_slot && irop_is_local(src)) || (q->op == TCCIR_OP_LEA && !irop_is_sym(src)))
+      return 1;
+    int32_t sv = irop_get_vreg(src);
+    int is_reg = irop_get_tag(src) == IROP_TAG_VREG && sv >= 0;
+    if (!is_slot && !irop_is_sym(src) && !is_reg)
+      return 1;
+    *off += delta;
+    *root = src;
+    if (!is_reg || irop_is_local(src) || TCCIR_DECODE_VREG_TYPE(sv) != TCCIR_VREG_TYPE_TEMP)
+      return 1;
+    vr = sv;
+  }
+  return 0;
+}
+
+int ssa_opt_frame_root_offset(IROperand root, int64_t off, int *out)
+{
+  if (irop_get_tag(root) != IROP_TAG_STACKOFF || irop_get_vreg(root) >= 0 || root.is_param)
+    return 0;
+  off += irop_get_stack_offset(root);
+  if (off != (int)off)
+    return 0;
+  *out = (int)off;
+  return 1;
+}
+
 /* out_base_var: -1 for a direct stack slot, else the VAR/PARAM vreg of `&VAR`. */
 int ssa_opt_resolve_lea_stackloc_ex(IRSSAOptCtx *ctx, int32_t vr, int32_t *out_base_var)
 {
-  TCCIRState *ir = ctx->ir;
-  int acc = 0;
+  IROperand root;
+  int64_t off;
   if (out_base_var)
     *out_base_var = -1;
-  /* Hop cap: pathological chains must bail to INT_MIN, not run unbounded. */
-  for (int hop = 0; hop < 64; hop++) {
-    if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-      return INT_MIN;
-    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-    if (!vi || vi->def_instr < 0 || vi->def_count > 1)
-      return INT_MIN;
-    IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-
-    if (dq->op == TCCIR_OP_LEA) {
-      IROperand src = tcc_ir_op_get_src1(ir, dq);
-      if (src.tag == IROP_TAG_STACKOFF || irop_is_local(src)) {
-        if (out_base_var)
-          *out_base_var = irop_get_vreg(src);
-        return irop_get_stack_offset(src) + acc;
-      }
-      return INT_MIN;
-    }
-
-    if (dq->op == TCCIR_OP_ASSIGN) {
-      IROperand src = tcc_ir_op_get_src1(ir, dq);
-      if (src.tag == IROP_TAG_STACKOFF && !src.is_lval) {
-        if (out_base_var)
-          *out_base_var = irop_get_vreg(src);
-        return irop_get_stack_offset(src) + acc;
-      }
-      int32_t sv = irop_get_vreg(src);
-      if (sv >= 0 && !src.is_lval) {
-        vr = sv;
-        continue;
-      }
-      return INT_MIN;
-    }
-
-    /* STORE with a non-lval dest materialises an address, same as LEA. */
-    if (dq->op == TCCIR_OP_STORE) {
-      if (!tcc_ir_op_dest_is_lval(ir, dq)) {
-        IROperand src = tcc_ir_op_get_src1(ir, dq);
-        if (src.tag == IROP_TAG_STACKOFF && !src.is_lval) {
-          if (out_base_var)
-            *out_base_var = irop_get_vreg(src);
-          return irop_get_stack_offset(src) + acc;
-        }
-        int32_t sv = irop_get_vreg(src);
-        if (sv >= 0 && !src.is_lval) {
-          vr = sv;
-          continue;
-        }
-      }
-      return INT_MIN;
-    }
-
-    if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB) {
-      IROperand src1 = tcc_ir_op_get_src1(ir, dq);
-      if (!src1.is_lval && tcc_ir_op_src2_is_imm(ir, dq)) {
-        int delta = tcc_ir_op_src2_imm32(ir, dq);
-        /* wraparound add/subtract (delta may be INT_MIN): unsigned, no UB */
-        int next_acc = (int)((unsigned)acc + ((dq->op == TCCIR_OP_ADD) ? (unsigned)delta : 0u - (unsigned)delta));
-        if (src1.tag == IROP_TAG_STACKOFF && !irop_is_llocal(src1)) {
-          if (out_base_var)
-            *out_base_var = irop_get_vreg(src1);
-          return irop_get_stack_offset(src1) + next_acc;
-        }
-        int32_t s1vr = irop_get_vreg(src1);
-        if (s1vr >= 0) {
-          acc = next_acc;
-          vr = s1vr;
-          continue;
-        }
-      }
-      return INT_MIN;
-    }
-
+  if (!ssa_opt_addr_root(ctx, vr, &root, &off) ||
+      (irop_get_tag(root) != IROP_TAG_STACKOFF && !irop_is_local(root)))
     return INT_MIN;
-  }
-  return INT_MIN;
+  off += irop_get_stack_offset(root);
+  if (off <= INT_MIN || off > INT_MAX)
+    return INT_MIN;
+  if (out_base_var)
+    *out_base_var = irop_get_vreg(root);
+  return (int)off;
 }
 
 /* Resolve `vr` backward to canonical (base_vr, offset); contract in ssa_opt.h. */
@@ -257,50 +250,12 @@ int ssa_opt_indirect_stack_offset_ex(IRSSAOptCtx *ctx, const IRQuadCompact *q, i
  * included: the rewrite replaces the use outright. */
 int ssa_opt_resolve_frame_addr(IRSSAOptCtx *ctx, int32_t vr, int *out_off, int32_t *out_slot_vr)
 {
-  TCCIRState *ir = ctx->ir;
-  int acc = 0;
-  for (int hop = 0; hop < 16; hop++) {
-    if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-      return 0;
-    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-    if (!vi || vi->def_instr < 0 || ssa_opt_def_total(vi) != 1)
-      return 0;
-    IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-    IROperand src = tcc_ir_op_get_src1(ir, dq);
-    int direct = irop_get_tag(src) == IROP_TAG_STACKOFF && irop_get_vreg(src) < 0 &&
-                 !src.is_lval && !irop_is_llocal(src) && !src.is_param;
-    int copy = irop_get_tag(src) == IROP_TAG_VREG && !src.is_lval && !irop_is_local(src) && !irop_is_llocal(src);
-    if (dq->op == TCCIR_OP_ASSIGN || dq->op == TCCIR_OP_LEA) {
-      if (direct) {
-        *out_off = irop_get_stack_offset(src) + acc;
-        *out_slot_vr = irop_get_vreg(src);
-        return 1;
-      }
-      if (dq->op == TCCIR_OP_ASSIGN && copy) {
-        vr = irop_get_vreg(src);
-        continue;
-      }
-      return 0;
-    }
-    if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB) {
-      if (tcc_ir_op_src2_tag(ir, dq) != IROP_TAG_IMM32 || tcc_ir_op_src2_is_lval(ir, dq))
-        return 0;
-      int d = tcc_ir_op_src2_imm32(ir, dq);
-      acc += dq->op == TCCIR_OP_ADD ? d : -d;
-      if (direct) {
-        *out_off = irop_get_stack_offset(src) + acc;
-        *out_slot_vr = irop_get_vreg(src);
-        return 1;
-      }
-      if (copy) {
-        vr = irop_get_vreg(src);
-        continue;
-      }
-      return 0;
-    }
+  IROperand root;
+  int64_t off;
+  if (!ssa_opt_addr_root(ctx, vr, &root, &off) || !ssa_opt_frame_root_offset(root, off, out_off))
     return 0;
-  }
-  return 0;
+  *out_slot_vr = irop_get_vreg(root);
+  return 1;
 }
 
 int ssa_opt_stack_deref_fold(IRSSAOptCtx *ctx)

@@ -358,32 +358,6 @@ static int nrvo_obj_of(const NrvoObj *o, int no, int off)
 }
 
 /* Operand k of q (0 dest, 1 src1, 2 src2, 3 accum). */
-static int nrvo_operand(TCCIRState *ir, IRQuadCompact *q, int k, IROperand *op)
-{
-  switch (k)
-  {
-  case 0:
-    if (!irop_config[q->op].has_dest)
-      return 0;
-    *op = tcc_ir_op_get_dest(ir, q);
-    return 1;
-  case 1:
-    if (!irop_config[q->op].has_src1)
-      return 0;
-    *op = tcc_ir_op_get_src1(ir, q);
-    return 1;
-  case 2:
-    if (!irop_config[q->op].has_src2)
-      return 0;
-    *op = tcc_ir_op_get_src2(ir, q);
-    return 1;
-  default:
-    if (!tcc_ir_op_is_mac(q->op))
-      return 0;
-    *op = tcc_ir_op_get_accum(ir, q);
-    return 1;
-  }
-}
 
 static void nrvo_set_operand(TCCIRState *ir, IRQuadCompact *q, int k, IROperand op)
 {
@@ -555,7 +529,7 @@ static int nrvo_lower_fills(TCCIRState *ir, const NrvoObj *obj, int nobj, int32_
           IROperand d = tcc_ir_op_get_dest(ir, jq), v = tcc_ir_op_get_src1(ir, jq);
           if (!nrvo_frame_slot(d) || v.is_lval)
             break;
-          int w = irop_is_64bit(d) ? 8 : ir_opt_store_btype_size_bytes(irop_get_btype(d));
+          int w = irop_is_64bit(d) ? 8 : irop_btype_bytes(irop_get_btype(d));
           int so = irop_get_stack_offset(d);
           if ((w == 1 || w == 2) && so >= off && so + w <= off + n &&
               ((so - off) >> 2) == ((so + w - 1 - off) >> 2) &&
@@ -771,12 +745,14 @@ static void nrvo_uses(TCCIRState *ir, const NrvoRange *r, int nr, NrvoUses *u)
       if (q->op == TCCIR_OP_NOP)
         continue;
       for (int k = 0; k < 4; k++) {
-        IROperand o;
-        if (!nrvo_operand(ir, q, k, &o) || irop_get_tag(o) != IROP_TAG_STACKOFF || irop_get_vreg(o) >= 0)
+        if (!ir_op_has_operand(q->op, k))
+          continue;
+        IROperand o = tcc_ir_op_operand(ir, q, k);
+        if (irop_get_tag(o) != IROP_TAG_STACKOFF || irop_get_vreg(o) >= 0)
           continue;
         int off = irop_get_stack_offset(o);
         int addr = !o.is_lval && !irop_is_llocal(o);
-        int size = ir_opt_store_btype_size_bytes(o.btype);
+        int size = irop_btype_bytes(o.btype);
         if (o.is_complex)
           size *= 2;
         for (size_t w = 0; w < words.size; w++) {
@@ -868,9 +844,9 @@ static void nrvo_uses(TCCIRState *ir, const NrvoRange *r, int nr, NrvoUses *u)
       uint64_t eh = 0; /* escapes here */
       for (int k = 0; k < 4; k++)
       {
-        IROperand o;
-        if (!nrvo_operand(ir, q, k, &o))
+        if (!ir_op_has_operand(q->op, k))
           continue;
+        IROperand o = tcc_ir_op_operand(ir, q, k);
         const int tag = irop_get_tag(o);
         const int32_t v = irop_get_vreg(o);
         if (tag == IROP_TAG_STACKOFF)
@@ -881,7 +857,7 @@ static void nrvo_uses(TCCIRState *ir, const NrvoRange *r, int nr, NrvoUses *u)
           {
             if (mem_cfg && (o.is_lval || irop_is_llocal(o))) {
               int off = irop_get_stack_offset(o);
-              int size = ir_opt_store_btype_size_bytes(o.btype);
+              int size = irop_btype_bytes(o.btype);
               if (o.is_complex)
                 size *= 2;
               int lo, hi;
@@ -1602,9 +1578,9 @@ static int nrvo_p0_only_copies(TCCIRState *ir, const int *sites, int nsites, int
       is_site_param |= site_param[s] == i;
     for (int k = 0; k < 4 && ok; k++)
     {
-      IROperand o;
-      if (!nrvo_operand(ir, q, k, &o))
+      if (!ir_op_has_operand(q->op, k))
         continue;
+      IROperand o = tcc_ir_op_operand(ir, q, k);
       const int32_t v = irop_get_vreg(o);
       const int x = nrvo_cx(&cc, o);
       const int home = irop_get_tag(o) == IROP_TAG_STACKOFF && v < 0 && irop_get_stack_offset(o) == (int)func_vc;
@@ -1704,7 +1680,7 @@ static int nrvo_access_width(IROperand o)
 {
   if (irop_get_btype(o) == IROP_BTYPE_STRUCT || o.is_complex)
     return 0;
-  return irop_is_64bit(o) ? 8 : ir_opt_store_btype_size_bytes(irop_get_btype(o));
+  return irop_is_64bit(o) ? 8 : irop_btype_bytes(irop_get_btype(o));
 }
 
 /* The *P0 bytes [B, E) a merge is checked over, in granules of g bytes --
@@ -1922,9 +1898,9 @@ static void nrvo_access(TCCIRState *ir, const NrvoObj *obj, int nobj, const Nrvo
   const int postinc = op == TCCIR_OP_LOAD_POSTINC || op == TCCIR_OP_STORE_POSTINC;
   for (int k = 0; k < 4; k++)
   {
-    IROperand o;
-    if (!nrvo_operand(ir, q, k, &o))
+    if (!ir_op_has_operand(q->op, k))
       continue;
+    IROperand o = tcc_ir_op_operand(ir, q, k);
     const int tag = irop_get_tag(o);
     const int32_t v = irop_get_vreg(o);
     /* a store's destination is written, everything else read */
@@ -2435,10 +2411,12 @@ int tcc_ir_opt_sret_nrvo(TCCIRState *ir)
       continue;
     for (int k = 0; k < 4; k++)
     {
-      IROperand o;
       /* (a vreg-backed slot's offset is only the front end's watermark: it
        * names the vreg, not frame bytes) */
-      if (!nrvo_operand(ir, q, k, &o) || irop_get_tag(o) != IROP_TAG_STACKOFF || irop_get_vreg(o) >= 0)
+      if (!ir_op_has_operand(q->op, k))
+        continue;
+      IROperand o = tcc_ir_op_operand(ir, q, k);
+      if (irop_get_tag(o) != IROP_TAG_STACKOFF || irop_get_vreg(o) >= 0)
         continue;
       int ob = nrvo_obj_of(obj, nobj, irop_get_stack_offset(o));
       if (ob < 0)
@@ -2535,9 +2513,11 @@ int tcc_ir_opt_sret_nrvo(TCCIRState *ir)
       continue;
     for (int k = 0; k < 4; k++)
     {
-      IROperand o;
       q = &ir->compact_instructions[j];
-      if (!nrvo_operand(ir, q, k, &o) || irop_get_tag(o) != IROP_TAG_STACKOFF || !irop_is_local(o) || irop_is_llocal(o) ||
+      if (!ir_op_has_operand(q->op, k))
+        continue;
+      IROperand o = tcc_ir_op_operand(ir, q, k);
+      if (irop_get_tag(o) != IROP_TAG_STACKOFF || !irop_is_local(o) || irop_is_llocal(o) ||
           irop_get_vreg(o) >= 0)
         continue;
       int off = irop_get_stack_offset(o);

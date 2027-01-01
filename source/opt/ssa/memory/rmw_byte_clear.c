@@ -419,8 +419,6 @@ int tcc_ir_opt_rmw_byte_clear(TCCIRState *ir)
     if (can_fold_add) {
       tcc_ir_pool_ensure(ir, 4);
       int new_base = ir->iroperand_pool_count;
-      if (new_base + 4 > ir->iroperand_pool_capacity)
-        continue;
 
       IROperand base_op = add_base_op;
       base_op.is_lval = 0;

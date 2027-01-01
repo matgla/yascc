@@ -15,12 +15,12 @@
 
 UT_TEST(test_type_is_float)
 {
-  UT_ASSERT(tcc_ir_type_is_float(VT_FLOAT));
-  UT_ASSERT(tcc_ir_type_is_float(VT_DOUBLE));
-  UT_ASSERT(tcc_ir_type_is_float(VT_LDOUBLE));
-  UT_ASSERT(!tcc_ir_type_is_float(VT_INT));
-  UT_ASSERT(!tcc_ir_type_is_float(VT_LLONG));
-  UT_ASSERT(!tcc_ir_type_is_float(VT_PTR));
+  UT_ASSERT(tcc_ir_type_is_fp(VT_FLOAT));
+  UT_ASSERT(tcc_ir_type_is_fp(VT_DOUBLE));
+  UT_ASSERT(tcc_ir_type_is_fp(VT_LDOUBLE));
+  UT_ASSERT(!tcc_ir_type_is_fp(VT_INT));
+  UT_ASSERT(!tcc_ir_type_is_fp(VT_LLONG));
+  UT_ASSERT(!tcc_ir_type_is_fp(VT_PTR));
   return 0;
 }
 

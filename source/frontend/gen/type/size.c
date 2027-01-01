@@ -19,81 +19,10 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-/* size.c -- Type sizes, AAPCS natural alignment and pointer-target access.
+/* size.c -- Type sizes and pointer-target access.
  * Split out of tccgen.c; see docs/plan_tccgen_split.md. */
 
 #include "gen_priv.h"
-
-#ifdef TCC_TARGET_ARM
-/* Compute AAPCS "natural alignment" for parameter passing.
- * For composites, this is the max alignment of fundamental data type
- * members.  Crucially, __attribute__((aligned)) on the struct does NOT
- * increase this, and __attribute__((packed)) DOES reduce member alignment
- * to 1.  This alignment determines whether register double-word alignment
- * (even-register rule) applies for function calls and va_arg. */
-int compute_aapcs_natural_alignment(const CType *type)
-{
-  int bt = type->t & VT_BTYPE;
-  if (IS_BITINT_WIDE(type->t))
-  {
-    int align;
-    type_size(type, &align);
-    return align > 0 ? align : 1;
-  }
-  if (bt != VT_STRUCT)
-  {
-    int align;
-    type_size(type, &align);
-    return align > 0 ? align : 1;
-  }
-  Sym *s = type->ref;
-  if (!s)
-    return 4;
-  int max_align = 1;
-  for (Sym *f = sym_first(s); f; f = f->next)
-  {
-    int member_align;
-    if ((f->type.t & VT_BTYPE) == VT_STRUCT)
-    {
-      member_align = compute_aapcs_natural_alignment(&f->type);
-      /* The nested struct's own alignment counts too: an aligned(N) on the
-       * member's type (a typedef's, or on the struct definition) is in its
-       * storage alignment, not in f->a.aligned, and the recursion above
-       * ignores the top-level struct's attribute by design.  The packed
-       * override below still reduces it to 1. */
-      if (f->type.ref && !(f->type.t & VT_ARRAY))
-      {
-        int type_align;
-        type_size(&f->type, &type_align);
-        if (type_align > member_align)
-          member_align = type_align;
-      }
-    }
-    else if (f->type.t & VT_BITFIELD)
-    {
-      CType base_type = f->type;
-      base_type.t &= ~VT_BITFIELD;
-      if (sym_flag(f, SYMF_LLONG_BF))
-        base_type.t = (base_type.t & ~VT_BTYPE) | VT_LLONG;
-      type_size(&base_type, &member_align);
-    }
-    else
-      type_size(&f->type, &member_align);
-    if (f->a.packed || s->a.packed)
-      member_align = 1;
-    /* An alignment given on the member itself (_Alignas, aligned) counts,
-     * packed or not: gcc's doubleword test reads each field's DECL_ALIGN,
-     * which includes it.  Zig's C backend emits exactly that shape --
-     * `zig_align(8) zig_packed(union {...}) payload` -- and gcc passed such
-     * a struct from an even register while tcc used the next free one. */
-    if (f->a.aligned && (1 << (f->a.aligned - 1)) > member_align)
-      member_align = 1 << (f->a.aligned - 1);
-    if (member_align > max_align)
-      max_align = member_align;
-  }
-  return max_align;
-}
-#endif
 
 /* return type size as known at compile time. Put alignment at 'a' */
 ST_FUNC tcc_size_t type_size(const CType *type, int *a)

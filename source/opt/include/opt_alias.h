@@ -25,7 +25,28 @@
 struct TCCIRState;
 struct IROperand;
 
-int ir_opt_store_btype_size_bytes(int btype);
+/* The same for a slot whose overlap matters: a type of unknown size counts as 8 bytes, never 0. */
+int ir_opt_slot_btype_bytes(int btype);
+
+/* dest, src1, src2 and the fourth pool operand of an instruction, those it has; returns how many. */
+int ir_opt_quad_operands(const struct TCCIRState *ir, int idx, IROperand *out);
+
+/* Does a PHI read `vr`?  NULL outside SSA. */
+typedef int (*IRPhiReadsFn)(void *opaque, int32_t vr);
+
+/* Verdicts of one loop, by slot; start with writes_frame = -1 and n = 0. */
+typedef struct IRSlotInvariance
+{
+  int writes_frame;
+  int n;
+  int32_t key_off[8];
+  signed char key_bt[8];
+  signed char verdict[8];
+} IRSlotInvariance;
+
+/* 1 if nothing in the loop can write the frame slot `slot` names. */
+int ir_opt_slot_read_is_invariant(struct TCCIRState *ir, const struct IRCFG *cfg, const uint8_t *in_loop, IROperand slot,
+                                  IRSlotInvariance *ctx, IRPhiReadsFn phi_reads, void *opaque);
 
 int ir_opt_stack_slot_range_for_offset(const struct TCCIRState *ir,
                                        int64_t frame_offset,
@@ -59,6 +80,7 @@ enum
   IR_AW_ANY_VREG = 1 << 2,   /* step through any non-lvalue operand with a vreg, not only a TAG_VREG one */
   IR_AW_LATEST_DEF = 1 << 3, /* the reaching def is the latest before the use (tcc_ir_find_defining_instruction),
                                 the walk moving its "before" to each def it passes */
+  IR_AW_SINGLE_DEF = 1 << 5, /* tcc_ir_vreg_has_single_def vouches for each step: no def_at / def_count */
   IR_AW_TEMP_SLOT = 1 << 4,  /* a StackLoc carrying a frontend temporary's negative vreg (`&?NNN`, an
                                 anonymous aggregate) is a frame slot too; without it only a vreg-less one is */
 };

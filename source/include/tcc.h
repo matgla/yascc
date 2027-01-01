@@ -4915,6 +4915,8 @@ ST_FUNC void vset(CType *type, int r, int v);
 ST_FUNC void vset_VT_CMP(int op);
 ST_FUNC void vpushi(int v);
 ST_FUNC void vpushv(SValue *v);
+/* a parameter of the body being inlined whose argument is a constant: that constant */
+ST_FUNC void inline_subst_const_arg(SValue *sv);
 ST_FUNC void vpushsym(CType *type, Sym *sym);
 ST_FUNC void vswap(void);
 ST_FUNC void vrott(int n);
@@ -5370,7 +5372,18 @@ ST_FUNC void asm_opcode(TCCState *s1, int opcode);
 ST_FUNC int asm_parse_regvar(int t);
 ST_FUNC void asm_compute_constraints(ASMOperand *operands, int nb_operands, int nb_outputs, const uint8_t *clobber_regs,
                                      const uint8_t *reserved_regs, int *pout_reg);
+ST_FUNC int asm_constraint_letter_priority(int c);
+/* ------------ asm_constraint.c ------------ */
+ST_FUNC int asm_constraint_priority(const char *str);
 ST_FUNC void asm_check_constraints(ASMOperand *operands, int nb_operands, int nb_outputs);
+/* Past =, + (read and written), & (written before the inputs are all read) and
+   % (commutes with the next operand). */
+static inline const char *asm_skip_constraint_modifiers(const char *p)
+{
+  while (*p == '=' || *p == '&' || *p == '+' || *p == '%')
+    p++;
+  return p;
+}
 ST_FUNC void subst_asm_operand(CString *add_str, SValue *sv, int modifier);
 ST_FUNC void asm_gen_code(ASMOperand *operands, int nb_operands, int nb_outputs, int is_output, uint8_t *clobber_regs,
                           int out_reg);

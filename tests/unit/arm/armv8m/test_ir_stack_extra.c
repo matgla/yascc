@@ -49,7 +49,7 @@ UT_TEST(test_double_spill_marks_r1_spilled)
    * a live register. */
   TCCIRState *ir = tcc_ir_alloc();
   int v0 = tcc_ir_vreg_alloc_var(ir);
-  IRLiveInterval *li = tcc_ir_get_live_interval(ir, v0);
+  IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, v0);
   UT_ASSERT(li != NULL);
   li->is_double = 1;
 
@@ -68,7 +68,7 @@ UT_TEST(test_llong_spill_marks_r1_spilled)
 {
   TCCIRState *ir = tcc_ir_alloc();
   int v0 = tcc_ir_vreg_alloc_var(ir);
-  IRLiveInterval *li = tcc_ir_get_live_interval(ir, v0);
+  IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, v0);
   li->is_llong = 1;
 
   tcc_ir_stack_reg_assign(ir, v0, -32, 1, 2);
@@ -107,7 +107,7 @@ UT_TEST(test_stack_reg_offset_recorded)
   int v0 = tcc_ir_vreg_alloc_var(ir);
 
   tcc_ir_stack_reg_assign(ir, v0, -20, 4, PREG_NONE);
-  IRLiveInterval *li = tcc_ir_get_live_interval(ir, v0);
+  IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, v0);
   UT_ASSERT_EQ(li->allocation.offset, -20);
 
   tcc_ir_free(ir);

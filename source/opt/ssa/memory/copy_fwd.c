@@ -208,40 +208,15 @@ static int cfw_direct_frame(IROperand op, int *off)
  * from, which arithmetic may step out of (one past the end). */
 static int cfw_temp_frame_addr_root(Cfw *c, int32_t vr, int *off, int *root)
 {
-  TCCIRState *ir = c->ir;
-  int acc = 0;
-  for (int hop = 0; hop < 16; hop++)
-  {
-    if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
-      return 0;
-    IRSSAVregInfo *vi = ssa_opt_vinfo(c->ctx, vr);
-    if (!vi || vi->def_instr < 0 || ssa_opt_def_total(vi) != 1)
-      return 0;
-    IRQuadCompact *dq = &ir->compact_instructions[vi->def_instr];
-    IROperand src = tcc_ir_op_get_src1(ir, dq);
-    int base;
-    const int direct = !src.is_lval && !irop_is_llocal(src) && cfw_direct_frame(src, &base);
-    const int copy = irop_get_tag(src) == IROP_TAG_VREG && !src.is_lval && !irop_is_local(src) && !irop_is_llocal(src);
-    if (dq->op == TCCIR_OP_ADD || dq->op == TCCIR_OP_SUB)
-    {
-      if (tcc_ir_op_src2_tag(ir, dq) != IROP_TAG_IMM32 || tcc_ir_op_src2_is_lval(ir, dq) || tcc_ir_op_src2_is_sym(ir, dq))
-        return 0;
-      acc += dq->op == TCCIR_OP_ADD ? tcc_ir_op_src2_imm32(ir, dq) : -tcc_ir_op_src2_imm32(ir, dq);
-    }
-    else if (dq->op != TCCIR_OP_ASSIGN && dq->op != TCCIR_OP_LEA)
-      return 0;
-    if (direct)
-    {
-      *off = base + acc;
-      if (root)
-        *root = base;
-      return 1;
-    }
-    if (!copy || dq->op == TCCIR_OP_LEA)
-      return 0;
-    vr = irop_get_vreg(src);
-  }
-  return 0;
+  IROperand r;
+  int64_t delta;
+  int base;
+  if (!ssa_opt_addr_root(c->ctx, vr, &r, &delta) || !cfw_direct_frame(r, &base) ||
+      !ssa_opt_frame_root_offset(r, delta, off))
+    return 0;
+  if (root)
+    *root = base;
+  return 1;
 }
 
 static int cfw_temp_frame_addr(Cfw *c, int32_t vr, int *off)
@@ -292,7 +267,7 @@ static int cfw_width(IROperand op)
     int align;
     return t ? type_size(t, &align) : -1;
   }
-  return ir_opt_store_btype_size_bytes(irop_get_btype(op));
+  return irop_btype_bytes(irop_get_btype(op));
 }
 
 static void cfw_escape(Cfw *c, int off, int at)
@@ -333,7 +308,7 @@ static int cfw_indexed_frame(Cfw *c, int i, int *base, int *lo, int *hi)
       irop_get_tag(sc) != IROP_TAG_IMM32)
     return 0;
   const int scale = irop_get_imm32(sc);
-  const int w = ir_opt_store_btype_size_bytes(irop_get_btype(tcc_ir_op_get_dest_or_src1(ir, q, !load)));
+  const int w = irop_btype_bytes(irop_get_btype(tcc_ir_op_get_dest_or_src1(ir, q, !load)));
   if (scale < 0 || scale > 3 || w <= 0)
     return 0;
   *lo = *base + (irop_get_imm32(idx) << scale);
@@ -384,11 +359,8 @@ static void cfw_scan(Cfw *c, int i)
     ops[nops++] = tcc_ir_op_get_src1(ir, q);
   if (irop_config[op].has_src2)
     ops[nops++] = tcc_ir_op_get_src2(ir, q);
-  if (tcc_ir_op_is_mac(op) || op == TCCIR_OP_LOAD_INDEXED || op == TCCIR_OP_STORE_INDEXED || op == TCCIR_OP_SELECT)
-  {
-    ops[nops] = ir->iroperand_pool[q->operand_base + nops];
-    nops++;
-  }
+  if (ir_op_has_slot3(op))
+    ops[nops++] = tcc_ir_op_operand(ir, q, 3);
 
   /* A copy helper's result is its destination's address, out in a register
    * from the call on (the copy's own write and source are its PARAMs). */
@@ -559,7 +531,7 @@ static int cfw_dest_clobbers(Cfw *c, int j, int dlo, int dhi, const CfwSrc *src,
       return 1;
     if (!ptr_like || TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP)
       return 0;
-    IRLiveInterval *li = tcc_ir_get_live_interval(ir, vr);
+    IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, vr);
     return !li || li->addrtaken;
   }
   int off;
@@ -1573,7 +1545,7 @@ static int cfw_incoming_ptr(Cfw *c, IROperand op)
           c->param_redef[TCCIR_DECODE_VREG_POSITION(dv[k])] = 1;
     }
   }
-  IRLiveInterval *li = tcc_ir_get_live_interval(c->ir, vr);
+  IRLiveInterval *li = tcc_ir_vreg_live_interval(c->ir, vr);
   return pos < c->nparam && !c->param_redef[pos] && li && !li->addrtaken;
 }
 

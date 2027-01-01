@@ -456,28 +456,6 @@ A switch-table or `&&label` entry not recorded in is_jump_target is not seen (op
 
 **Open.**  Entries that is_jump_target does not record (known report).
 
-## `setif_window_op_ok`
-
-- hash: 86903cd88c
-- status: draft
-- report: setif-window-fuse-eq64-sbcs.md
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-10
-- kind: fact
-
-**Says.**  Whether an instruction may sit between SETIF and its zero test: not a jump target, not BLOCK_COPY/SWITCH_LOAD, no 64-bit ADD/SUB, no flag/branch/call/asm/... hazard.
-
-**Needs.**  1. the window instruction does not change flags in the final code
-2. no entry into the window
-3. the 64-bit EQ/NE consumer is still found by the backend
-
-**Checked by.**  1. hazard bits at 875-881, 64-bit ADD/SUB at 868-874; the rest by the backend's flags_safe()
-2. line 857 only (a jump to a NOP is the open join-nop-target report)
-3. NOTHING (open report setif-window-fuse-eq64-sbcs.md)
-
-**Tried.**  w4.c: 64-bit shifts, mul, neg, or, 32-bit div/rem/abs/min/ctz/mul/not as window STORE values, judged same. w5.c: soft-float/64-bit div ops in the window; the walk never completed (setif_window_count did not run), so the window does not form with those ops.
-
-**Open.**  Ops that lower to helper calls inside a window were not shown to form a window at all.
-
 ## `setif_window_count`
 
 - hash: d7fdb6d277
@@ -519,28 +497,6 @@ A switch-table or `&&label` entry not recorded in is_jump_target is not seen (op
 **Tried.**  no program
 
 **Open.**  nothing
-
-## `setif_window_condition`
-
-- hash: d3496c7396
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-10
-- kind: fact
-
-**Says.**  Condition token a SETIF, or a SELECT of #1/#0 (or #0/#1, inverted), would put in a flag; -1 otherwise.
-
-**Needs.**  1. a SELECT is accepted only for plain 1/0 or 0/1 immediates
-2. invert_cond_token is right for the token
-3. the SELECT's flags come from the CMP the caller found
-
-**Checked by.**  1. lines 964-971
-2. invert_cond_token (cond_util.c), run by s1.c with all 10 integer tokens
-3. caller setif_window_fuse line 983-995 (CMP then NOP*, no jump target)
-
-**Tried.**  s1.c: eq/ne/lt/ge/le/gt and unsigned, plain, negated and ?: forms, judged same.
-
-**Open.**  FP tokens after FCMP never reach (start is a CMP).
 
 ## `tcc_ir_opt_setif_branch_fuse`
 

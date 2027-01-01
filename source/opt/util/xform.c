@@ -78,3 +78,18 @@ int ir_xform_indexed_operands_hold(TCCIRState *ir, int from_idx, int to_idx,
   }
   return 1;
 }
+
+int ir_xform_range_writes_addrtaken(TCCIRState *ir, int lo, int hi)
+{
+  for (int j = lo + 1; j < hi; j++) {
+    IRQuadCompact *q = &ir->compact_instructions[j];
+    if (!irop_config[q->op].has_dest)
+      continue;
+    IROperand d = tcc_ir_op_get_dest(ir, q);
+    if (d.is_lval || !irop_has_vreg(d))
+      continue;
+    if (tcc_ir_vreg_flag_addrtaken_get(ir, irop_get_vreg(d)))
+      return 1;
+  }
+  return 0;
+}

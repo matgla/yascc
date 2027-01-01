@@ -102,42 +102,6 @@
 
 **Open.**  Line 76 not run; refusing is safe.
 
-## `sc_has_slot3`
-
-- hash: c593f73ba8
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  True when the op carries a fourth operand slot.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  n/a (trivial)
-
-**Tried.**  nothing needed
-
-**Open.**  nothing
-
-## `sc_slot`
-
-- hash: cfa1446e11
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Operand number s (0 dest, 1 src1, 2 src2, 3 extra) of a quad, or IROP_NONE when the op lacks it.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  n/a (trivial)
-
-**Tried.**  nothing needed
-
-**Open.**  Used only for TEMP occurrence counting; slot 3 is read without a pool-bounds check (src slots are checked by the getters). Not probed.
-
 ## `sc_clobbers`
 
 - hash: cf16c5ec2e

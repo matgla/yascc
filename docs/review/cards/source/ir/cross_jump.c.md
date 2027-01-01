@@ -330,24 +330,6 @@ Weak review: the judge never ran the rewrite (lines 1784-1799).
 
 **Open.**  nothing.
 
-## `cj_has_slot3`
-
-- hash: 484fceb77d
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  True when op uses operand slot 3.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  trivial lookup.
-
-**Tried.**  none
-
-**Open.**  nothing.
-
 ## `cj_struct_same`
 
 - hash: db696201d0
@@ -474,24 +456,6 @@ Weak review: the judge never ran the rewrite (lines 1784-1799).
 
 **Open.**  nothing.
 
-## `cj_slot`
-
-- hash: 6309d6a73c
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Operand of slot s of q, or IROP_NONE.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  trivial.
-
-**Tried.**  none
-
-**Open.**  nothing.
-
 ## `cj_defines`
 
 - hash: 0355de94e4
@@ -527,24 +491,6 @@ Weak review: the judge never ran the rewrite (lines 1784-1799).
 **Tried.**  1/2: t1.c hit at O1/O2/Os (wrong output for c == 2 reads p's entry value). See cross-jump-param-pair-reads-entry-value.md
 
 **Open.**  VAR first-def with a self-read (x = x + 1 on an uninitialised VAR) is the same shape, not tried.
-
-## `cj_prev`
-
-- hash: 0e300de98f
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Index of the previous non-NOP instruction before i, or -1.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  trivial.
-
-**Tried.**  none
-
-**Open.**  nothing.
 
 ## `rm_map_home`
 

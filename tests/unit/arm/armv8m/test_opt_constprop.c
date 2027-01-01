@@ -30,7 +30,7 @@
  *    - const_prop POSITIVE: X + 0 -> X algebraic simplify (ADD becomes ASSIGN).
  *    - const_prop NEGATIVE: an ADD of two non-constant TEMPs is not folded.
  *
- *  Both passes call tcc_ir_get_live_interval() for every VAR destination, which
+ *  Both passes call tcc_ir_vreg_live_interval() for every VAR destination, which
  *  exit(1)s when ir->variables_live_intervals is NULL/zero-sized (utb_new()
  *  leaves it so).  Tests that emit VAR destinations therefore allocate a zeroed
  *  interval table first; that table is also where the addrtaken guard reads.
@@ -62,7 +62,7 @@ int tcc_ir_opt_const_prop_tmp(TCCIRState *ir);
 
 /* Both passes dereference ir->variables_live_intervals[pos] for every VAR
  * destination they see.  utb_new() zeroes that pointer/size, which would make
- * tcc_ir_get_live_interval() report "out of bounds" and exit(1).  Allocate a
+ * tcc_ir_vreg_live_interval() report "out of bounds" and exit(1).  Allocate a
  * zeroed interval table large enough for all VAR positions a test uses. */
 static void utb_alloc_var_intervals(TCCIRState *ir, int count)
 {
