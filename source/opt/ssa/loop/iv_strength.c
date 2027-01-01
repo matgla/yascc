@@ -228,9 +228,11 @@ static int ivsr_runs_before_exit(IRSSAOptCtx *ctx, const SsaLoop *lp, int blk, i
     if (!lp->in_loop[b] || (but_header && b == lp->header))
       continue;
     const IRBasicBlock *bb = &cfg->blocks[b];
+    int leaves = tcc_ir_cfg_block_returns(ctx->ir, cfg, b);
     for (int k = 0; k < bb->num_succs; k++)
-      if (!lp->in_loop[bb->succs[k]] && !tcc_ir_cfg_dominates(cfg, blk, b))
-        return 0;
+      leaves |= !lp->in_loop[bb->succs[k]];
+    if (leaves && !tcc_ir_cfg_dominates(cfg, blk, b))
+      return 0;
   }
   return tcc_ir_cfg_dominates(cfg, blk, lp->latch);
 }

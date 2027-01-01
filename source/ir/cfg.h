@@ -76,6 +76,10 @@ IRCFG *tcc_ir_cfg_build(struct TCCIRState *ir);
 IRCFG *tcc_ir_cfg_build_keep(struct TCCIRState *ir, const int *keep_starts, int keep_count);
 /* 1 for a TRAP or a call to a noreturn callee: ends its block, no fall-through. */
 int tcc_ir_cfg_instr_ends_flow(struct TCCIRState *ir, struct IRQuadCompact *q);
+/* Whether control can leave the function from block `b`.  A return at the end
+ * of a void function is a jump to one past the last instruction, which is no
+ * block and so no edge: a JUMPIF there leaves `b` with one successor. */
+int tcc_ir_cfg_block_returns(struct TCCIRState *ir, const IRCFG *cfg, int b);
 void tcc_ir_cfg_free(IRCFG *cfg);
 /* An instruction was inserted at `pos` (insert_instr_at) into the block of
  * instruction pos - 1: shift the later blocks' ranges and instr_to_block so

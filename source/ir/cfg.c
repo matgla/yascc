@@ -68,6 +68,33 @@ int tcc_ir_cfg_instr_ends_flow(TCCIRState *ir, IRQuadCompact *q)
   return tcc_ir_callee_is_noreturn(tcc_ir_op_src1_sym(ir, q));
 }
 
+int tcc_ir_cfg_block_returns(TCCIRState *ir, const IRCFG *cfg, int b)
+{
+  const IRBasicBlock *bb = &cfg->blocks[b];
+  if (bb->num_succs == 0)
+    return 1;
+  if (bb->end_idx <= bb->start_idx)
+    return 0;
+  const int n = cfg->num_instrs;
+  IRQuadCompact *q = &ir->compact_instructions[bb->end_idx - 1];
+  if (q->op == TCCIR_OP_JUMPIF)
+    return (int)tcc_ir_op_dest_imm(ir, q) >= n || bb->end_idx >= n;
+  if (q->op == TCCIR_OP_INLINE_ASM) {
+    for (int k = 0, target; (target = tcc_ir_asm_goto_target(ir, q, k)) >= 0; k++)
+      if (target >= n)
+        return 1;
+    return bb->end_idx >= n;
+  }
+  if (q->op == TCCIR_OP_SWITCH_TABLE) {
+    const int id = (int)tcc_ir_op_src2_imm(ir, q);
+    if (id >= 0 && id < ir->num_switch_tables)
+      for (int k = 0; k < ir->switch_tables[id].num_entries; k++)
+        if (ir->switch_tables[id].targets[k] >= n)
+          return 1;
+  }
+  return 0;
+}
+
 /* lbl[0..nlbl): the blocks of the function's labels, the successors of an
  * IJUMP (a computed goto reaches any label whose address was taken). */
 static void cfg_build_edges(TCCIRState *ir, IRCFG *cfg, int fill, const int *lbl, int nlbl)

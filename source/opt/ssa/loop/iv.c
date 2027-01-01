@@ -166,7 +166,7 @@ int ssa_iv_collect_loops(IRSSAOptCtx *ctx, SsaLoop **out_loops)
       if (!in_loop[b])
         continue;
       const IRBasicBlock *bb = &cfg->blocks[b];
-      if (bb->num_succs == 0) {
+      if (tcc_ir_cfg_block_returns(ir, cfg, b)) {
         has_early_exit = 1;
         break;
       }

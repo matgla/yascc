@@ -1607,9 +1607,8 @@ static int sds_transfer_instr_body(SdsState *s, int i, uint32_t *live, int do_de
   int nops = dce_collect_src_ops(ir, q, src_ops);
   for (int oi = 0; oi < nops; oi++) {
     IROperand op = src_ops[oi];
-    if ((q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_LOAD_POSTINC) && oi == 0 && !op.is_lval)
-      continue; /* base pointer handled above */
-
+    /* The memory an indexed load reads through its base was marked above; a
+     * VAR/PARAM that holds the base is itself read, by the plain read below. */
     if (op.is_lval) {
       int width_bt = (q->op == TCCIR_OP_LOAD && oi == 0)
                          ? tcc_ir_op_dest_btype(ir, q)
@@ -2362,7 +2361,7 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
     goto cleanup;
   }
 
-  /* Backward BFS from exit blocks (num_succs == 0) so dead-end infinite loops
+  /* Backward BFS from blocks that return so dead-end infinite loops
    * preserve global/pointer stores at -O1 unless overwritten before the loop. */
   cfg = tcc_ir_cfg_build(ir);
   if (!cfg || cfg->num_blocks == 0)
@@ -2370,12 +2369,13 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
   s.cfg = cfg;
   int nb = cfg->num_blocks;
   uint8_t *can_exit = tcc_mallocz((size_t)nb);
+  uint8_t *returns = tcc_mallocz((size_t)nb); /* some path ends here, with or without successors */
   {
     int *q_bfs = tcc_malloc((size_t)nb * sizeof(int));
     int qh = 0, qt = 0;
     for (int b = 0; b < nb; b++) {
-      if (cfg->blocks[b].num_succs == 0) {
-        can_exit[b] = 1;
+      if (tcc_ir_cfg_block_returns(ir, cfg, b)) {
+        returns[b] = can_exit[b] = 1;
         q_bfs[qt++] = b;
       }
     }
@@ -2420,7 +2420,7 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
           int succ = cfg->blocks[b].succs[k];
           sds_or_bits(live, live_in + (size_t)succ * s.nwords, s.nwords);
         }
-        if (!can_exit[b])
+        if (returns[b] || !can_exit[b])
           sds_or_bits(live, s.mask_exit, s.nwords);
       }
       const uint32_t *ub = b_use + (size_t)b * s.nwords;
@@ -2446,7 +2446,7 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
           int succ = cfg->blocks[b].succs[k];
           sds_or_bits(live, live_in + (size_t)succ * s.nwords, s.nwords);
         }
-        if (!can_exit[b])
+        if (returns[b] || !can_exit[b])
           sds_or_bits(live, s.mask_exit, s.nwords);
       }
       for (int i = cfg->blocks[b].end_idx - 1; i >= cfg->blocks[b].start_idx; i--)
@@ -2455,6 +2455,7 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
   }
 
   tcc_free(can_exit);
+  tcc_free(returns);
   tcc_free(b_use);
   tcc_free(b_pass);
   tcc_free(live_in);
