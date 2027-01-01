@@ -4,6 +4,12 @@ typedef void *vp_t;
 struct S { int x; };
 union U { int i; float f; };
 
+/* An integer as wide as a label's address. */
+#if __SIZEOF_POINTER__ == 8
+#define LABEL_INT _BitInt(64)
+#else
+#define LABEL_INT _BitInt(32)
+#endif
 static int ret_long(int x) { void *p = x ? (void *)(long)&&a : (void *)(long)&&b; goto *p; a: return 11; b: return 22; }
 static int ret_ptr(int x) { void *p = x ? (void *)&&a : (void *)&&b; goto *p; a: return 33; b: return 44; }
 static int ret_typedef(int x) { vp_t p = x ? (vp_t)&&a : (vp_t)&&b; goto *p; a: return 55; b: return 66; }
@@ -17,7 +23,7 @@ static int ret_array_ptr(int x) { void *p = x ? (int (*)[1])&&a : (int (*)[1])&&
 static int ret_func_ptr(int x) { void *p = x ? (void (*)(void))&&a : (void (*)(void))&&b; goto *p; a: return 255; b: return 266; }
 static int ret_const_ptr(int x) { const void *p = x ? (const void *)&&a : (const void *)&&b; goto *p; a: return 277; b: return 288; }
 static int ret_atomic(int x) { void *p = x ? (_Atomic(void *))&&a : (_Atomic(void *))&&b; goto *p; a: return 299; b: return 311; }
-static int ret_bitint_inner(int x) { void *p = x ? (void *)(_BitInt(32))&&a : (void *)(_BitInt(32))&&b; goto *p; a: return 322; b: return 333; }
+static int ret_bitint_inner(int x) { void *p = x ? (void *)(LABEL_INT)&&a : (void *)(LABEL_INT)&&b; goto *p; a: return 322; b: return 333; }
 static int ret_attr(int x) { void *p = x ? (void * __attribute__((aligned(4))))&&a : (void * __attribute__((aligned(4))))&&b; goto *p; a: return 344; b: return 355; }
 static int ret_ull_inner(int x) { void *p = x ? (void *)(unsigned long long)&&a : (void *)(unsigned long long)&&b; goto *p; a: return 388; b: return 399; }
 static int ret_restrict(int x) { void *p = x ? (void * restrict)&&a : (void * restrict)&&b; goto *p; a: return 411; b: return 422; }

@@ -1,4 +1,5 @@
 import functools
+import signal
 import subprocess
 import pytest
 import re
@@ -3308,6 +3309,13 @@ TEST_FILE_CFLAGS = {
     "bug_c23_va_start_one_arg.c": "-std=c23",
 }
 
+# Programs that end in a trap: QEMU exits with 1 after the fault, a native process is killed by `ud2`.
+TRAP_TEST_FILES = {
+    "bug_yasc_const_enum_slice_reports.c",
+    "bug_yasc_enum_cast_traps.c",
+    "bug_yasc_sentinel_rhs.c",
+}
+
 # Tests of plain char's values, whose expected output is ARM's unsigned char
 UNSIGNED_CHAR_TEST_FILES = {
     "1084_mode_qi_signedness.c",
@@ -3882,6 +3890,8 @@ def test_qemu_execution(test_file, expected_exit_code, timeout, opt_level, tmp_p
         opt_level = f"{opt_level} {TEST_FILE_CFLAGS[primary]}"
     if TEST_TARGET == "x86_64" and primary in UNSIGNED_CHAR_TEST_FILES:
         opt_level = f"{opt_level} -funsigned-char"
+    if TEST_TARGET == "x86_64" and primary in TRAP_TEST_FILES:
+        expected_exit_code = -signal.SIGILL
     _run_qemu_test(test_file, expected_exit_code, defines=defines, opt_level=opt_level, output_dir=tmp_path, timeout=timeout)
 
 

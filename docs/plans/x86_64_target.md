@@ -22,7 +22,8 @@ emulation. The ARM cross and the device `tcc` must not change.
 The target works: IR programs, the GCC torture suite, SysV interop with gcc and linking against glibc. How it was built, step by step
 with the bugs on the way, is in this file's history: `git show e4dedc88:docs/plans/x86_64_target.md`.
 
-Open, each with a task: [the 200 accepted failures of the gate](../tasks/x86-gate-failures.md), [the yasc tests on this
+Open, each with a task: [yasc slices](../tasks/x86-yasc-slices.md), [wide `_BitInt`](../tasks/x86-bitint-runtime.md), [C23's
+`va_start`](../tasks/x86-c23-va-start.md), [the yasc tests on this
 target](../tasks/x86-yasc-pytests.md), [globals past 2 GB](../tasks/x86-objects-past-2gb.md), [`-run`](../tasks/x86-run-option.md), and the two under "Code quality". `__int128` is
 [step 6 of the arm64 plan](arm64/06_int128.md).
 
@@ -36,8 +37,12 @@ Done 2026-11-24. The compiler was built with stubs for the backend, and counting
 
 ### 2. Test gate: every IR test and the GCC torture suite on x86_64
 
-Done: `make test-x86_64` (`scripts/x86_64_gate.py`) with a baseline that may only grow and an exclusion list that may only shrink. A worktree needs
+Done: `make test-x86_64` (`scripts/x86_64_gate.py`) with a baseline that may only grow. A worktree needs
 the mibench and newlib submodules.
+
+Tests about ARM code are listed in `tests/ir_tests/x86_64_exclusions.txt` and are not collected. A test that fails because of our compiler
+is in `x86_64_known_failures.txt` with its report. Any other failure stops the gate, so a new ARM test has to be sorted when it is added.
+Until 2027-01-01 the gate accepted such failures without a word: 403 had gathered over all levels, and seven compiler bugs were among them.
 
 ### 3. IR width
 

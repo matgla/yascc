@@ -25,6 +25,22 @@ Alarms not explained yet: [../plans/queue_gcc_dg.md](../plans/queue_gcc_dg.md).
 - [qemu-tests-ignore-compiler-option.md](qemu-tests-ignore-compiler-option.md): `--compiler` is accepted and ignored by
   `test_qemu.py` and four more files; `--compiler /bin/false` passes.
 
+## Open reports — x86_64 (2027-01-01)
+
+Found by sorting the failures the x86_64 gate used to accept. Each is a line in `tests/ir_tests/x86_64_known_failures.txt`. ARM is not
+affected.
+
+- [x86-icf-ignores-the-addend.md](x86-icf-ignores-the-addend.md): plain C from `-O1` on: functions that access different
+  members of one object are merged.
+- [x86-bswap-of-a-comparison.md](x86-bswap-of-a-comparison.md): `__builtin_bswap32(a < b)` swaps `a`.
+- [x86-inlined-float-pun-reads-xmm.md](x86-inlined-float-pun-reads-xmm.md): an inlined `memcpy` from an
+  integer parameter to a `float` reads a register nobody set.
+- [x86-vector-literal-misaligned.md](x86-vector-literal-misaligned.md): `&(V4){...}` is aligned to 8.
+- [x86-org-counts-from-crt1.md](x86-org-counts-from-crt1.md): `.org` in a one-step compile and link.
+- [x86-ulabs-is-long-long.md](x86-ulabs-is-long-long.md): wrong type of `__builtin_ulabs(x)`.
+- [x86-complex-long-becomes-long-long.md](x86-complex-long-becomes-long-long.md): wrong type of
+  `_Complex long` arithmetic.
+
 ## Not here: performance
 
 Slow but correct code is not a bug report: it goes to [../plans/perf/](../plans/perf/README.md).
