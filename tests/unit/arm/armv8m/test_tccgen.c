@@ -2302,22 +2302,22 @@ UT_TEST(test_fold_builtin_str_and_mem)
 {
   int off = -99;
 
-  UT_ASSERT_EQ(fold_builtin_strcmp_result("abc", "abc"), 0);
-  UT_ASSERT(fold_builtin_strcmp_result("abc", "abd") < 0);
-  UT_ASSERT(fold_builtin_strcmp_result("abd", "abc") > 0);
+  UT_ASSERT_EQ(ir_opt_fold_strcmp_result("abc", "abc"), 0);
+  UT_ASSERT(ir_opt_fold_strcmp_result("abc", "abd") < 0);
+  UT_ASSERT(ir_opt_fold_strcmp_result("abd", "abc") > 0);
 
-  UT_ASSERT_EQ(fold_builtin_strncmp_result("abcX", "abcY", 3), 0);
-  UT_ASSERT(fold_builtin_strncmp_result("abcX", "abcY", 4) < 0);
-  UT_ASSERT_EQ(fold_builtin_strncmp_result("a", "b", 0), 0);
+  UT_ASSERT_EQ(ir_opt_fold_strncmp_result("abcX", "abcY", 3), 0);
+  UT_ASSERT(ir_opt_fold_strncmp_result("abcX", "abcY", 4) < 0);
+  UT_ASSERT_EQ(ir_opt_fold_strncmp_result("a", "b", 0), 0);
 
-  UT_ASSERT_EQ(fold_builtin_memcmp_result("abc", "abc", 3), 0);
-  UT_ASSERT(fold_builtin_memcmp_result("abc", "abd", 3) < 0);
+  UT_ASSERT_EQ(ir_opt_fold_memcmp_result("abc", "abc", 3), 0);
+  UT_ASSERT(ir_opt_fold_memcmp_result("abc", "abd", 3) < 0);
 
-  UT_ASSERT(fold_builtin_memchr_offset("hello", 'l', 5, &off));
+  UT_ASSERT(ir_opt_fold_memchr_offset("hello", 'l', 5, &off));
   UT_ASSERT_EQ(off, 2);
-  UT_ASSERT(fold_builtin_memchr_offset("hello", 'z', 5, &off));
+  UT_ASSERT(ir_opt_fold_memchr_offset("hello", 'z', 5, &off));
   UT_ASSERT_EQ(off, -1);
-  UT_ASSERT(!fold_builtin_memchr_offset("hello", 'l', 5, NULL));
+  UT_ASSERT(!ir_opt_fold_memchr_offset("hello", 'l', 5, NULL));
   return 0;
 }
 

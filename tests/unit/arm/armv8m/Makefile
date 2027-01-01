@@ -840,10 +840,12 @@ $(COV_STAMP3):
 # multi-definition vregs through tcc_ir_vreg_has_single_def, an out-of-line IR
 # query that lives in the opt module (the cross build gets it from libopt.a).
 # vector.c: inline/analysis.c's free-name scan of a replayed callee body.
+# const_string_eval.c: the constant strcmp/memcmp/memchr results.
 UT3_MODULE_SRCS := \
 	$(TOP)/source/ir/tccir_operand.c \
 	$(TOP)/source/memory/sort.c \
 	$(TOP)/source/memory/vector.c \
+	$(TOP)/source/opt/util/const_string_eval.c \
 	$(TOP)/source/opt/util/vreg_query.c
 UT3_MODULE_OBJS := $(patsubst $(TOP)/%.c,$(BUILD_DIR3)/%.o,$(UT3_MODULE_SRCS))
 

@@ -120,70 +120,6 @@ static int try_get_constant_uchar(SValue *sv, unsigned char *out)
   return 1;
 }
 
-static int fold_builtin_strcmp_result(const char *s1, const char *s2)
-{
-  while ((unsigned char)*s1 == (unsigned char)*s2)
-  {
-    if (*s1 == '\0')
-      return 0;
-    ++s1;
-    ++s2;
-  }
-
-  return (int)(unsigned char)*s1 - (int)(unsigned char)*s2;
-}
-
-static int fold_builtin_strncmp_result(const char *s1, const char *s2, size_t n)
-{
-  if (n == 0)
-    return 0;
-
-  while (n-- > 0)
-  {
-    unsigned char c1 = (unsigned char)*s1++;
-    unsigned char c2 = (unsigned char)*s2++;
-    if (c1 != c2 || c1 == '\0')
-      return (int)c1 - (int)c2;
-  }
-
-  return 0;
-}
-
-static int fold_builtin_memcmp_result(const char *s1, const char *s2, size_t n)
-{
-  size_t i;
-
-  for (i = 0; i < n; ++i)
-  {
-    unsigned char c1 = (unsigned char)s1[i];
-    unsigned char c2 = (unsigned char)s2[i];
-    if (c1 != c2)
-      return (int)c1 - (int)c2;
-  }
-
-  return 0;
-}
-
-static int fold_builtin_memchr_offset(const char *s, unsigned char c, size_t n, int *out_offset)
-{
-  size_t i;
-
-  if (!out_offset)
-    return 0;
-
-  for (i = 0; i < n; ++i)
-  {
-    if ((unsigned char)s[i] == c)
-    {
-      *out_offset = (int)i;
-      return 1;
-    }
-  }
-
-  *out_offset = -1;
-  return 1;
-}
-
 int get_builtin_abs_info(const char *func_name, int *is_unsigned)
 {
   *is_unsigned = 0;
@@ -527,7 +463,7 @@ int __attribute__((noinline)) unary_funcall_opt_string_builtins(int func_tok, co
     rhs_str = try_get_constant_string(&saved_args[1], &rhs_len);
     if (lhs_str && rhs_str)
     {
-      folded_result = fold_builtin_strcmp_result(lhs_str, rhs_str);
+      folded_result = ir_opt_fold_strcmp_result(lhs_str, rhs_str);
       can_fold_result = 1;
     }
   }
@@ -538,7 +474,7 @@ int __attribute__((noinline)) unary_funcall_opt_string_builtins(int func_tok, co
     rhs_str = try_get_constant_string(&saved_args[1], &rhs_len);
     if (lhs_str && rhs_str && try_get_constant_size_t(&saved_args[2], &n_const))
     {
-      folded_result = fold_builtin_strncmp_result(lhs_str, rhs_str, n_const);
+      folded_result = ir_opt_fold_strncmp_result(lhs_str, rhs_str, n_const);
       can_fold_result = 1;
     }
   }
@@ -550,7 +486,7 @@ int __attribute__((noinline)) unary_funcall_opt_string_builtins(int func_tok, co
     if (lhs_str && rhs_str && try_get_constant_size_t(&saved_args[2], &n_const) && n_const <= (size_t)lhs_len + 1 &&
         n_const <= (size_t)rhs_len + 1)
     {
-      folded_result = fold_builtin_memcmp_result(lhs_str, rhs_str, n_const);
+      folded_result = ir_opt_fold_memcmp_result(lhs_str, rhs_str, n_const);
       can_fold_result = 1;
     }
   }
@@ -570,7 +506,7 @@ int __attribute__((noinline)) unary_funcall_opt_string_builtins(int func_tok, co
         rhs_str = try_get_constant_string(&saved_args[1], &rhs_len);
         if (lhs_str && rhs_str && n_const <= (size_t)lhs_len + 1 && n_const <= (size_t)rhs_len + 1)
         {
-          folded_result = fold_builtin_memcmp_result(lhs_str, rhs_str, n_const) != 0;
+          folded_result = ir_opt_fold_memcmp_result(lhs_str, rhs_str, n_const) != 0;
           can_fold_result = 1;
         }
       }
@@ -608,7 +544,7 @@ int __attribute__((noinline)) unary_funcall_opt_string_builtins(int func_tok, co
     lhs_str = try_get_constant_string(&saved_args[0], &lhs_len);
     if (lhs_str && try_get_constant_uchar(&saved_args[1], &needle) &&
         try_get_constant_size_t(&saved_args[2], &n_const) && n_const <= (size_t)lhs_len + 1 &&
-        fold_builtin_memchr_offset(lhs_str, needle, n_const, &match_offset))
+        ir_opt_fold_memchr_offset(lhs_str, needle, n_const, &match_offset))
     {
       nop_or_rollback_call_params(call_id, ir_idx_before_first_param, ir_idx_before_args);
 
