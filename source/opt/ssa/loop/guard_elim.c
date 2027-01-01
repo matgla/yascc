@@ -666,6 +666,8 @@ int ssa_opt_loop_guard_elim(IRSSAOptCtx *ctx)
     return 0;
 
   int total = 0;
+  /* lge_vreg_is_immutable asks over and over whether a PARAM is ever written. */
+  int vidx = tcc_ir_vreg_index_open(ctx->ir);
   for (int round = 0; round < LGE_MAX_ROUNDS; round++) {
     if (!ctx->cfg->dom_tin)
       tcc_ir_cfg_compute_dominators(ctx->cfg);
@@ -689,6 +691,7 @@ int ssa_opt_loop_guard_elim(IRSSAOptCtx *ctx)
       int taken = -1;
       if (lge_decide_guard(ctx, facts, nfacts, g_blk, &gp, &taken)) {
         lge_fold_guard(ctx, g_blk, &gp, taken);
+        tcc_ir_vreg_index_dirty(ctx->ir);
         folded = 1;
         total++;
         break;
@@ -698,5 +701,6 @@ int ssa_opt_loop_guard_elim(IRSSAOptCtx *ctx)
     if (!folded)
       break;
   }
+  tcc_ir_vreg_index_close(ctx->ir, vidx);
   return total;
 }

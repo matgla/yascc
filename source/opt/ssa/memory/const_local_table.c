@@ -470,6 +470,10 @@ static int clt_run(TCCIRState *ir, const IRSSAState *ssa, const int *ask)
     return 0;
   }
 
+  /* clt_resolve_store_src looks up the def of every stored TEMP, several times
+   * over.  Nothing changes the IR until an object is turned into an image. */
+  const int vidx = tcc_ir_vreg_index_open(ir);
+
   /* The address TEMPs, to a fixpoint: a derivation may precede, in
    * instruction order, the def of the TEMP it derives from. */
   /* Only objects with a constant store can be tables. */
@@ -492,6 +496,7 @@ static int clt_run(TCCIRState *ir, const IRSSAState *ssa, const int *ask)
     }
     if (!any)
     {
+      tcc_ir_vreg_index_close(ir, vidx);
       tcc_free(objs);
       return 0;
     }
@@ -629,6 +634,7 @@ static int clt_run(TCCIRState *ir, const IRSSAState *ssa, const int *ask)
   if (changed)
   {
     /* Not converged: an unchecked derived TEMP could still write. */
+    tcc_ir_vreg_index_close(ir, vidx);
     tcc_free(temps.obj);
     tcc_free(objs);
     tcc_free(zmark);
@@ -813,6 +819,7 @@ static int clt_run(TCCIRState *ir, const IRSSAState *ssa, const int *ask)
         changes++;
       }
       ir->compact_instructions[o->bci_call].op = TCCIR_OP_NOP;
+      tcc_ir_vreg_index_dirty(ir);
       continue;
     }
     /* Can every load of the object's own bytes take the value of the store
@@ -833,6 +840,7 @@ static int clt_run(TCCIRState *ir, const IRSSAState *ssa, const int *ask)
         ir_opt_nop_call_params(ir, o->zcall);
         ir->compact_instructions[o->zcall].op = TCCIR_OP_NOP;
       }
+      tcc_ir_vreg_index_dirty(ir);
       changes++;
       continue;
     }
@@ -965,7 +973,9 @@ static int clt_run(TCCIRState *ir, const IRSSAState *ssa, const int *ask)
         ir->compact_instructions[o->zcall].op = TCCIR_OP_NOP;
       }
     }
+    tcc_ir_vreg_index_dirty(ir);
   }
+  tcc_ir_vreg_index_close(ir, vidx);
   tcc_free(image);
   tcc_free(written);
   tcc_free(relocated);

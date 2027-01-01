@@ -633,18 +633,27 @@ int ssa_opt_load_combine(IRSSAOptCtx *ctx)
   if (ctx->cfg && ctx->cfg->dom_tin && ctx->cfg->num_instrs == n && ctx->cfg->num_blocks > 0)
   {
     int nb = ctx->cfg->num_blocks;
-    int *blk_ord = tcc_malloc(sizeof(int) * (size_t)nb);
+    /* By falling dom_tin, which no two reachable blocks share; then the
+     * unreachable ones (-1) as they stand. */
+    const int *tin = ctx->cfg->dom_tin;
+    int top = -1, nord = 0;
     for (int b = 0; b < nb; b++)
-    {
-      int j = b;
-      int dt = ctx->cfg->dom_tin[b];
-      while (j > 0 && ctx->cfg->dom_tin[blk_ord[j - 1]] < dt)
-      {
-        blk_ord[j] = blk_ord[j - 1];
-        j--;
-      }
-      blk_ord[j] = b;
-    }
+      if (tin[b] > top)
+        top = tin[b];
+    int *blk_ord = tcc_malloc(sizeof(int) * (size_t)nb);
+    int *at_tin = tcc_malloc(sizeof(int) * (size_t)(top + 2));
+    for (int t = 0; t <= top; t++)
+      at_tin[t] = -1;
+    for (int b = 0; b < nb; b++)
+      if (tin[b] >= 0)
+        at_tin[tin[b]] = b;
+    for (int t = top; t >= 0; t--)
+      if (at_tin[t] >= 0)
+        blk_ord[nord++] = at_tin[t];
+    for (int b = 0; b < nb; b++)
+      if (tin[b] < 0)
+        blk_ord[nord++] = b;
+    tcc_free(at_tin);
     for (int bi = 0; bi < nb; bi++)
     {
       int b = blk_ord[bi];

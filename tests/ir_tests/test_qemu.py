@@ -266,6 +266,10 @@ TEST_FILES = [
     ("bug_frame_relayout_end_and_interior_ptr.c", 0),  # frame preserves array named only by end or interior pointer
     ("bug_first_iter_exit_keeps_pre_exit_body.c", 0),
     ("bug_ivsr_counter_elim_negative_offset.c", 0),
+    ("bug_ivsr_base_addr_defined_in_loop.c", 0),
+    ("bug_dse_indexed_load_base_var.c", 0),
+    ("bug_dse_conditional_return_exit.c", 0),
+    ("bug_add_deref_fold_loop_entry.c", 0),
     ("bug_ivsr_use_after_iv_update.c", 0),
     ("bug_ivsr_continue_latch_before_body.c", 0),
     ("bug_loop_unroll_do_while_eq_continue.c", 0),

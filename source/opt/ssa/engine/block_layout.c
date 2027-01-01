@@ -35,6 +35,34 @@
 
 TCC_DBG_ENV_INT(shuffle_blocks_seed, "TCC_SHUFFLE_BLOCKS", 0)
 
+/* `count` NOPs behind the last instruction, each with operand slots of its own.
+ * insert_instr_at walks every branch of the function per call; here that is not
+ * needed: a branch to the end (target == old count) is left as it is, and both
+ * callers send it to the new end through map[n]. */
+static void append_nops(TCCIRState *ir, int count)
+{
+  const IROperand none = irop_make_none();
+  int size = ir->compact_instructions_size;
+  while (size <= ir->next_instruction_index + count)
+    size <<= 1;
+  if (size != ir->compact_instructions_size) {
+    ir->compact_instructions = (IRQuadCompact *)tcc_hot_realloc(ir->compact_instructions, size * sizeof(IRQuadCompact));
+    ir->compact_instructions_size = size;
+  }
+  for (int k = 0; k < count; k++) {
+    const int pos = ir->next_instruction_index++;
+    tcc_ir_frame_scope_insert(ir, pos);
+    IRQuadCompact *q = &ir->compact_instructions[pos];
+    memset(q, 0, sizeof(*q));
+    q->op = TCCIR_OP_NOP;
+    q->orig_index = tcc_ir_fresh_orig_index(ir);
+    tcc_ir_pool_ensure(ir, 3);
+    q->operand_base = tcc_ir_pool_add(ir, none);
+    tcc_ir_pool_add(ir, none);
+    tcc_ir_pool_add(ir, none);
+  }
+}
+
 /* Rewrite the function with its blocks in `order` (indices into cfg, which is
  * stale afterwards): a path that fell through gets a JUMP, every target follows
  * its block.  Not for a function with a computed goto or an asm goto. */
@@ -42,8 +70,7 @@ void ssa_opt_lay_out_blocks(TCCIRState *ir, IRCFG *cfg, const int *order)
 {
   const int n = ir->next_instruction_index, nb = cfg->num_blocks;
   int *map = tcc_mallocz(sizeof(int) * (n + 1)), w = 0, ns = 0;
-  while (ir->next_instruction_index < n + nb + 1)
-    insert_instr_at(ir, ir->next_instruction_index, TCCIR_OP_NOP, irop_make_none(), irop_make_none(), irop_make_none());
+  append_nops(ir, nb + 1);
   IRQuadCompact *spare = tcc_malloc(sizeof *spare * (nb + 1)), *out = tcc_malloc(sizeof *out * (n + nb + 1));
   memcpy(spare, &ir->compact_instructions[n], sizeof *spare * (nb + 1));
   for (int k = 0; k < nb; k++) {
@@ -322,8 +349,7 @@ static void lay_out_order_keep_ssa(TCCIRState *ir, IRCFG **cfgp, IRSSAState *ssa
   int *keep = tcc_malloc(sizeof(int) * total_nb);
   int *end_keep = tcc_malloc(sizeof(int) * total_nb);
   int *map = tcc_mallocz(sizeof(int) * (n + 1)), w = 0, ns = 0, cur_b = 0;
-  while (ir->next_instruction_index < n + nb + 1)
-    insert_instr_at(ir, ir->next_instruction_index, TCCIR_OP_NOP, irop_make_none(), irop_make_none(), irop_make_none());
+  append_nops(ir, nb + 1);
   IRQuadCompact *spare = tcc_malloc(sizeof *spare * (nb + 1)), *out = tcc_malloc(sizeof *out * (n + nb + 1));
   memcpy(spare, &ir->compact_instructions[n], sizeof *spare * (nb + 1));
   for (int idx = 0; idx < nb; idx++) {

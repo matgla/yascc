@@ -371,10 +371,8 @@ static int rot_edge_redirectable(TCCIRState *ir, const IRCFG *cfg, int from, int
   return 0;
 }
 
-/* Fill in_loop[0..nb-1] for the natural loop of back-edge latch -> header.
- * Returns total non-NOP instruction count in the loop body (excluding header). */
-static int rot_collect_loop(TCCIRState *ir, const IRCFG *cfg, int header, int latch,
-                            uint8_t *in_loop)
+/* Fill in_loop[0..nb-1] for the natural loop of back-edge latch -> header. */
+static void rot_collect_loop(const IRCFG *cfg, int header, int latch, uint8_t *in_loop)
 {
   const int nb = cfg->num_blocks;
   memset(in_loop, 0, nb);
@@ -396,7 +394,12 @@ static int rot_collect_loop(TCCIRState *ir, const IRCFG *cfg, int header, int la
     }
   }
   tcc_free(wl);
+}
 
+/* The non-NOP instructions of the loop in in_loop, its header's left out. */
+static int rot_count_body(TCCIRState *ir, const IRCFG *cfg, int header, const uint8_t *in_loop)
+{
+  const int nb = cfg->num_blocks;
   int body_ins = 0;
   for (int b = 0; b < nb; b++) {
     if (!in_loop[b] || b == header)
@@ -1014,14 +1017,18 @@ static int rot_try_one(IRSSAOptCtx *ctx, int header, int latch, uint8_t *in_loop
   /* Repair uses of values defined in H that are now also defined in H2.
    * Iterate in reverse so prepending new phis preserves H's original phi order
    * (avoiding artificial parallel-copy staging temps in shift-register loops). */
+  int repaired = 0;
   for (int k = h_ndefs - 1; k >= 0; k--) {
     int32_t old_vr = h_defs[k];
     int pos = TCCIR_DECODE_VREG_POSITION(old_vr);
     if (pos >= 0 && pos < map_n && map[pos] >= 0 && map[pos] != old_vr) {
       int32_t pair[2] = { old_vr, map[pos] };
-      ssa_edit_repair(ctx, pair, 2);
+      ssa_edit_repair_no_rebuild(ctx, pair, 2);
+      repaired = 1;
     }
   }
+  if (repaired)
+    tcc_ir_ssa_opt_rebuild(ctx);
 
   /* Unwrap the temporary back-edge phi placeholders at the top of H2 back to
    * their direct latch values now that ssa_edit_repair has placed the body
@@ -1277,7 +1284,7 @@ static void rot_expose_readonly_header_cmp_loads(IRSSAOptCtx *ctx)
         IRQuadCompact *cq = &ir->compact_instructions[ci];
         int n_sides = (cq->op == TCCIR_OP_CMP) ? 2 : 1;
         int pick_side = -1;
-        rot_collect_loop(ir, cfg, h, b, in_loop);
+        rot_collect_loop(cfg, h, b, in_loop);
         if (rot_loop_writes_mem(ir, cfg, in_loop))
           continue;
         for (int side = 0; side < n_sides; side++) {
@@ -1383,7 +1390,8 @@ int ssa_opt_rotate(IRSSAOptCtx *ctx)
           continue;
         if (!tcc_ir_cfg_dominates(cfg, h, b))
           continue;
-        int bins = rot_collect_loop(ir, cfg, h, b, in_loop);
+        rot_collect_loop(cfg, h, b, in_loop);
+        int bins = rot_count_body(ir, cfg, h, in_loop);
         if (bins <= SSA_ROTATE_MAX_BODY_INS) {
           if (ncands >= cand_cap) {
             cand_cap *= 2;
@@ -1402,7 +1410,7 @@ int ssa_opt_rotate(IRSSAOptCtx *ctx)
     if (ncands > 0) {
       if (ncands > 1) {
         for (int j = 0; j < ncands; j++) {
-          rot_collect_loop(ir, cfg, cands[j].header, cands[j].latch, in_loop);
+          rot_collect_loop(cfg, cands[j].header, cands[j].latch, in_loop);
           for (int i = 0; i < ncands; i++) {
             if (i != j && cands[i].header != cands[j].header && in_loop[cands[i].header])
               cands[i].depth++;
@@ -1411,7 +1419,7 @@ int ssa_opt_rotate(IRSSAOptCtx *ctx)
         tcc_qsort(cands, ncands, sizeof(RotCand), rot_cand_cmp);
       }
       for (int i = 0; i < ncands; i++) {
-        rot_collect_loop(ir, ctx->cfg, cands[i].header, cands[i].latch, in_loop);
+        rot_collect_loop(ctx->cfg, cands[i].header, cands[i].latch, in_loop);
         if (rot_try_one(ctx, cands[i].header, cands[i].latch, in_loop)) {
           done_hdr[cands[i].header] = 1;
           rotated = 1;
@@ -1458,7 +1466,7 @@ int ssa_opt_rotate(IRSSAOptCtx *ctx)
     }
     if (ncands > 1) {
       for (int j = 0; j < ncands; j++) {
-        rot_collect_loop(ir, cfg, cands[j].header, cands[j].latch, in_loop);
+        rot_collect_loop(cfg, cands[j].header, cands[j].latch, in_loop);
         for (int i = 0; i < ncands; i++) {
           if (i != j && cands[i].header != cands[j].header && in_loop[cands[i].header])
             cands[i].depth++;
@@ -1469,7 +1477,7 @@ int ssa_opt_rotate(IRSSAOptCtx *ctx)
     for (int i = 0; i < ncands; i++) {
       if (done_hdr[cands[i].header])
         continue;
-      rot_collect_loop(ir, cfg, cands[i].header, cands[i].latch, in_loop);
+      rot_collect_loop(cfg, cands[i].header, cands[i].latch, in_loop);
       if (rot_relayout_one(ctx, cands[i].header, cands[i].latch, in_loop)) {
         done_hdr[cands[i].header] = 1;
         total_rel++;

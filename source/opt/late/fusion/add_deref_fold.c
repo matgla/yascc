@@ -26,6 +26,7 @@
 #include "opt_loop_utils.h"
 #include "opt_alias.h"
 #include "opt_utils.h"
+#include "opt_range.h"
 
 extern int gsym_cse_insert_before(TCCIRState *ir, int before_idx, IRQuadCompact *new_q);
 
@@ -120,7 +121,7 @@ int tcc_ir_opt_add_deref_fold(TCCIRState *ir)
           param_redefined = irop_get_vreg(rd) == cs1_vr && irop_dest_defines_vreg(rd);
         }
       }
-      if (param_redefined)
+      if (param_redefined || !ir_range_safe(ir, copy_idx, i, IR_HZ_JOIN | IR_HZ_JOIN_END))
         continue;
       /* Use the PARAM source as base; leave the copy for DCE. Extra readers
        * of the TEMP base are fine since the copy stays put. */
@@ -196,6 +197,11 @@ int tcc_ir_opt_add_deref_fold(TCCIRState *ir)
       if (has_side_effect)
         continue;
     }
+
+    /* Nor a jump to between them: a loop that comes back below the ADD reads
+     * the memory again each time. */
+    if (!ir_range_safe(ir, i, use_idx, IR_HZ_JOIN | IR_HZ_JOIN_END))
+      continue;
 
     /* The DEREF use's btype sets the load width; the ADD dest's pointer
      * btype may differ from the loaded value type. */

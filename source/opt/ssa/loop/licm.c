@@ -1271,12 +1271,17 @@ static void slicm_compute_exec_levels(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
     }
   }
 
+  int *must = tcc_malloc(sizeof(int) * (size_t)(nmust + 1));
+  nmust = 0;
+  for (int m = 0; m < nb; m++)
+    if (must_pass[m])
+      must[nmust++] = m;
+
   for (int lb = 0; nmust > 0 && lb < lp->nblocks; lb++) {
     int cb = lp->blocks[lb];
     int all = 1, but_header = !(inner_cycle && cb != lp->header && cb != test_blk);
-    for (int m = 0; m < nb && (all || but_header); m++) {
-      if (!must_pass[m])
-        continue;
+    for (int k = 0; k < nmust && (all || but_header); k++) {
+      const int m = must[k];
       if (!tcc_ir_cfg_dominates(cfg, cb, m)) {
         all = 0;
         if (m != lp->header && m != test_blk)
@@ -1287,6 +1292,7 @@ static void slicm_compute_exec_levels(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
     runs_after_hdr[cb] = (uint8_t)(!all && but_header);
   }
 
+  tcc_free(must);
   tcc_free(must_pass);
 }
 

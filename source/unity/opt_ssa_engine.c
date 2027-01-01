@@ -16,5 +16,5 @@
 #undef ADDR_ROOT_HOPS
 #undef USING_GLOBALS
 #include "../opt/ssa/engine/use_def.c"
-#undef SSA_USE_FIRST_CAP
+#undef SSA_USE_FIRST_CAP_LOG2
 #undef USING_GLOBALS
