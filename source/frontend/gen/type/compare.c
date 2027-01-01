@@ -53,7 +53,7 @@ void type_to_str(char *buf, int buf_size, CType *type, const char *varstr)
   buf[0] = '\0';
 
   /* yasc: `[]T`, `[:0]T` */
-  if (MAYBE_ERRUNION(type) && yasc_slice_to_str(buf, buf_size, type, varstr))
+  if (MAYBE_SLICE(type) && yasc_slice_to_str(buf, buf_size, type, varstr))
     return;
   /* yasc: `!T`, `error NAME`, `error` */
   if (MAYBE_ERRUNION(type) && type_is_errunion(type))
@@ -573,7 +573,7 @@ int compare_types(CType *type1, CType *type2, int unqualified)
     return type1->ref == type2->ref;
   }
   /* yasc slices: the same element type and sentinel (interned too) */
-  if ((MAYBE_ERRUNION(type1) || MAYBE_ERRUNION(type2)) && (type_is_slice(type1) || type_is_slice(type2)))
+  if ((MAYBE_SLICE(type1) || MAYBE_SLICE(type2)) && (type_is_slice(type1) || type_is_slice(type2)))
   {
     if (!unqualified && ((type1->t ^ type2->t) & (VT_CONSTANT | VT_VOLATILE)))
       return 0;

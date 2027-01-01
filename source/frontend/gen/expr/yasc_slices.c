@@ -23,7 +23,9 @@
  * argument and as a result, so a slice costs a function no memory and no
  * copy, at -O0 too.  type.ref is an interned node (ymod YASC_SLICE_NODE)
  * whose type is T and whose c says the sentinel (1: zero).  Regular C sees
- * an `unsigned long long`.
+ * an `unsigned long long`.  Where a pointer alone takes 64 bits (LP64) a
+ * slice is a struct { T *ptr; unsigned long len; } instead, its node the
+ * struct's Sym (Sym.yasc YASC_SLICE_STRUCT): SysV passes it in two registers.
  *
  * A slice is used by indexing, slicing, `.ptr`, `.len`, assignment and
  * initialization from a slice or an array (to a slice of the same element
@@ -42,6 +44,54 @@ void yasc_slices_reset(void)
   slice_nodes = NULL;
 }
 
+#if PTR_SIZE == 8
+ST_FUNC int type_is_slice(CType *type)
+{
+  return (type->t & VT_BTYPE) == VT_STRUCT && type->ref && (type->ref->yasc & YASC_SLICE_STRUCT);
+}
+
+static CType *slice_elem(CType *type)
+{
+  return pointed_type(&type->ref->next->type);
+}
+
+static int slice_sentinel(CType *type)
+{
+  return type->ref->yasc & YASC_SLICE_SENTINEL;
+}
+
+static Sym *slice_field(const char *name, CType *type, int offset)
+{
+  Sym *f = sym_push2(&slice_nodes, tok_alloc_const(name) | SYM_FIELD, type->t, offset);
+  f->type.ref = type->ref;
+  return f;
+}
+
+/* the slice type of ELEM (SENTINEL: [:0]) into *TYPE, storage kept */
+static void slice_type(CType *type, const CType *elem, int sentinel)
+{
+  const int mark = YASC_SLICE_STRUCT | (sentinel ? YASC_SLICE_SENTINEL : 0);
+  CType et = *elem;
+  Sym *n;
+  et.t &= ~VT_STORAGE;
+  for (n = slice_nodes; n; n = n->prev)
+    if (n->yasc == mark && n->next->type.ref->type.t == et.t && n->next->type.ref->type.ref == et.ref)
+      break;
+  if (!n)
+  {
+    CType pt = et, lt = {VT_LLONG | VT_LONG | VT_UNSIGNED, NULL};
+    mk_pointer_yasc(&pt, YASC_VIEW);
+    Sym *ptr = slice_field("ptr", &pt, 0), *len = slice_field("len", &lt, PTR_SIZE);
+    n = sym_push2(&slice_nodes, anon_sym++ | SYM_STRUCT, VT_STRUCT, 2 * PTR_SIZE);
+    n->r = PTR_SIZE; /* alignment */
+    n->yasc = mark;
+    n->next = ptr;
+    ptr->next = len;
+  }
+  type->t = VT_STRUCT | (type->t & VT_STORAGE);
+  type->ref = n;
+}
+#else
 ST_FUNC int type_is_slice(CType *type)
 {
   return (type->t & VT_BTYPE) == VT_LLONG && type->ref && (type->ref->ymod & YASC_SLICE_NODE);
@@ -75,6 +125,7 @@ static void slice_type(CType *type, const CType *elem, int sentinel)
   type->t = VT_LLONG | VT_UNSIGNED | (type->t & VT_STORAGE);
   type->ref = n;
 }
+#endif
 
 /* `[]` (or `[:0]`) before the declaration's type: wrap what the declarator
  * built before its first function or array derivation, as `!T` (type_decl).
@@ -120,11 +171,13 @@ ST_FUNC void yasc_slice_misuse(void)
 /* ------------------------------------------------------------------------- */
 /* the representation */
 
+#if PTR_SIZE != 8
 static void as_u64(void)
 {
   vtop->type.t = VT_LLONG | VT_UNSIGNED | (vtop->type.t & VT_VOLATILE);
   vtop->type.ref = NULL;
 }
+#endif
 
 /* vtop: a slice -> a value both halves can be read from twice: a variable
  * stays (each read loads the same value), anything else goes to an
@@ -139,8 +192,13 @@ static void slice_fix(void)
   if ((vtop->r & (VT_VALMASK | VT_LVAL)) == (VT_LOCAL | VT_LVAL) && vtop->sym && !vtop->sym->a.addrtaken &&
       !(vtop->type.t & VT_VOLATILE))
     return;
+#if PTR_SIZE == 8
+  int vr = -1;
+  loc = tcc_ir_frame_alloc(loc, 2 * PTR_SIZE, -PTR_SIZE);
+#else
   int vr = ir ? tcc_ir_get_vreg_var(ir) : -1;
   loc = tcc_ir_frame_alloc(loc, 8, -8);
+#endif
   if (vr >= 0)
   {
     tcc_ir_assign_physical_register(ir, vr, loc, -1, -1);
@@ -155,31 +213,67 @@ static void slice_fix(void)
   lv.c.i = loc;
   vpushv(&lv);
   vswap();
+#if PTR_SIZE == 8
+  vtop[-1].type.t &= ~VT_CONSTANT;
+#else
   as_u64();
   vtop[-1].type.t = VT_LLONG | VT_UNSIGNED;
   vtop[-1].type.ref = NULL;
+#endif
   fe_conv_quiet++;
   vstore();
   fe_conv_quiet--;
   vtop->type = t;
 }
 
+#if PTR_SIZE == 8
+/* push SV's member F as a value; a static initializer's SV is make_slice's constant */
+static void push_part(const SValue *sv, Sym *f)
+{
+  vpushv((SValue *)sv);
+  if (!(vtop->r & VT_LVAL))
+  {
+    vtop->type = f->type;
+    if (f->c)
+      vtop->r &= ~VT_SYM, vtop->sym = NULL, vtop->c.i >>= 32;
+    else
+      vtop->c.i = (uint32_t)vtop->c.i;
+    return;
+  }
+  gaddrof();
+  vtop->type = char_pointer_type;
+  vpushi(f->c);
+  gen_op('+');
+  vtop->type = f->type;
+  vtop->r |= VT_LVAL;
+  gv(RC_INT);
+}
+#endif
+
 /* push SV's len (unsigned int) / ptr (a view of T) */
 static void push_len(const SValue *sv)
 {
+#if PTR_SIZE == 8
+  push_part(sv, sv->type.ref->next->next);
+#else
   vpushv((SValue *)sv);
   as_u64();
   vpushi(32);
   gen_op(TOK_SHR);
+#endif
   gen_cast_s(VT_INT | VT_UNSIGNED);
 }
 
 static void push_ptr(const SValue *sv, CType *elem)
 {
   CType pt = *elem;
+#if PTR_SIZE == 8
+  push_part(sv, sv->type.ref->next);
+#else
   vpushv((SValue *)sv);
   as_u64();
   gen_cast_s(VT_INT | VT_UNSIGNED);
+#endif
   mk_pointer_yasc(&pt, YASC_VIEW);
   gen_cast(&pt);
 }
@@ -196,6 +290,46 @@ static void array_decay(CType *elem)
 }
 
 /* stack: ptr (a pointer), len (unsigned) -> a slice of type T */
+#if PTR_SIZE == 8
+static void store_part(SValue *slice, Sym *f)
+{
+  SValue part = *slice;
+  part.type = f->type;
+  part.c.i += f->c;
+  vpushv(&part);
+  vswap();
+  vstore();
+  vpop();
+}
+
+static void make_slice(CType *t)
+{
+  /* a static initializer's: the symbol with its addend, the length above it; init_putv writes them */
+  if ((nocode_wanted & DATA_ONLY_WANTED) && (vtop->r & (VT_VALMASK | VT_LVAL | VT_SYM)) == VT_CONST &&
+      (vtop[-1].r & (VT_VALMASK | VT_LVAL)) == VT_CONST && (uint64_t)vtop[-1].c.i >> 32 == 0)
+  {
+    const uint32_t len = (uint32_t)vtop->c.i;
+    vpop();
+    vtop->c.i = (uint32_t)vtop->c.i | (uint64_t)len << 32;
+    vtop->type = *t;
+    return;
+  }
+  SValue dst;
+  svalue_init(&dst);
+  loc = tcc_ir_frame_alloc(loc, 2 * PTR_SIZE, -PTR_SIZE);
+  dst.type = *t;
+  dst.r = VT_LOCAL | VT_LVAL;
+  dst.vr = -1;
+  dst.c.i = loc;
+  fe_conv_quiet++;
+  vswap();
+  store_part(&dst, t->ref->next);
+  gen_cast_s(VT_LLONG | VT_UNSIGNED);
+  store_part(&dst, t->ref->next->next);
+  fe_conv_quiet--;
+  vpushv(&dst);
+}
+#else
 static void make_slice(CType *t)
 {
   /* a static initializer's: no code to build it, the address is a symbol's.
@@ -219,6 +353,7 @@ static void make_slice(CType *t)
   gen_op('|');
   vtop->type = *t;
 }
+#endif
 
 /* an integer index: vtop -> unsigned int, in a register */
 static void index_operand(const char *what)

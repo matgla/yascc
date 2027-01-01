@@ -945,6 +945,9 @@ static inline int sym_may_same_object(const struct Sym *x, const struct Sym *y)
    importers know it as MODULE.tag (tag Syms only: -Wunused-* never marks one) */
 #define YASC_MODULE_TAG 0x08
 #define YASC_SLICE_NODE 0x80  /* a slice type's node (expr/yasc_slices.c): its type the element */
+/* LP64: a slice's node is a struct Sym, marked in Sym.yasc (ymod's bit is a tag's EXPORT_PUBLIC) */
+#define YASC_SLICE_STRUCT 0x80
+#define YASC_SLICE_SENTINEL 0x01
 /* an export of the module's `export public { ... }` (file-scope identifier and
    tag Syms, never slice nodes): its C header is the installed one */
 #define YASC_EXPORT_PUBLIC 0x80
@@ -1012,6 +1015,12 @@ ST_FUNC void yasc_errunion_misuse(void);
 /* cheap pre-test for the checks on hot paths: an error union is an unsigned
  * long long with a type.ref */
 #define MAYBE_ERRUNION(type) (((type)->t & VT_BTYPE) == VT_LLONG && (type)->ref)
+/* the same for a slice: a 64-bit value, or a 16-byte struct where a pointer alone takes 64 bits */
+#if PTR_SIZE == 8
+#define MAYBE_SLICE(type) (((type)->t & VT_BTYPE) == VT_STRUCT && (type)->ref)
+#else
+#define MAYBE_SLICE(type) MAYBE_ERRUNION(type)
+#endif
 /* a macro: the VT_* flags are defined further down */
 /* yasc `int owned(close) maybe fd`: an int handle -- the int type's ref is a
  * handle node (v == SYM_HANDLE, interned by sym_handle_node) with the

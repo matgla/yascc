@@ -2223,7 +2223,7 @@ tok_next:
           !(s->type.t & VT_COMPLEX) &&
           (s->type.t & VT_BTYPE) != VT_FUNC && (s->type.t & VT_BTYPE) != VT_STRUCT &&
           (s->type.t & VT_BTYPE) != VT_PTR && s->c > 0 && !s->a.tentative &&
-          !(MAYBE_ERRUNION(&s->type) && type_is_slice(&s->type))) /* (its pointer is a relocation) */
+          !(MAYBE_SLICE(&s->type) && type_is_slice(&s->type))) /* (its pointer is a relocation) */
       {
         ElfSym *esym = elfsym(s);
         if (esym && esym->st_shndx != SHN_UNDEF && esym->st_shndx != SHN_COMMON &&

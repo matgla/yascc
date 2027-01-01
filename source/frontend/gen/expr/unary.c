@@ -1642,7 +1642,7 @@ postfix:
       uv_last = UV_INCDEC;
       next();
     }
-    else if (tok == '.' && MAYBE_ERRUNION(&vtop->type) && type_is_slice(&vtop->type))
+    else if (tok == '.' && MAYBE_SLICE(&vtop->type) && type_is_slice(&vtop->type))
     {
       next();
       yasc_slice_member(); /* s.ptr, s.len */

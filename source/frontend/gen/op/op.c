@@ -959,8 +959,8 @@ ST_FUNC HOT void gen_op(int op)
   if ((MAYBE_ERRUNION(&vtop->type) && type_is_errunion(&vtop->type)) ||
       (MAYBE_ERRUNION(&vtop[-1].type) && type_is_errunion(&vtop[-1].type)))
     yasc_errunion_misuse();
-  if ((MAYBE_ERRUNION(&vtop->type) && type_is_slice(&vtop->type)) ||
-      (MAYBE_ERRUNION(&vtop[-1].type) && type_is_slice(&vtop[-1].type)))
+  if ((MAYBE_SLICE(&vtop->type) && type_is_slice(&vtop->type)) ||
+      (MAYBE_SLICE(&vtop[-1].type) && type_is_slice(&vtop[-1].type)))
     yasc_slice_misuse();
   /* A byte-reversed member operand (big-endian scalar_storage_order) is
    * loaded and swapped first, never handed to the IR as a memory operand.

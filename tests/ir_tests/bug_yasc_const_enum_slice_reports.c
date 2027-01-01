@@ -44,6 +44,7 @@ int main(void)
   @discard(printf("%u\n", str_len()));
   static int a[4] = { 1, 2, 3, 4 };
   @discard(printf("%d\n", at(a, 3)));
+  @discard(fflush(stdout));
   @discard(printf("%d\n", at(a, 4294967298LL)));
   return 0;
 }

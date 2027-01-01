@@ -1098,6 +1098,11 @@ static __attribute__((noinline)) void vstore_value_1(void)
     sso_store_reversed();
     return;
   }
+#if PTR_SIZE == 8
+  /* an array stored into a slice becomes a struct: before its kind is looked at */
+  if (MAYBE_SLICE(&vtop[-1].type) && type_is_slice(&vtop[-1].type))
+    yasc_slice_assign(&vtop[-1].type);
+#endif
   SValue orig_src = *vtop;
   SValue orig_dst = vtop[-1];
   /* Either side reached through a packed member (or a misaligned offset) may

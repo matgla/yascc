@@ -398,7 +398,8 @@ void decl_initializer(init_params *p, CType *type, unsigned long c, int flags, i
 
     decl_initializer(p, &arr_type, c, flags, vreg);
   }
-  else if ((type->t & VT_BTYPE) == VT_STRUCT && !IS_BITINT_WIDE(type->t))
+  else if ((type->t & VT_BTYPE) == VT_STRUCT && !IS_BITINT_WIDE(type->t) &&
+           !(MAYBE_SLICE(type) && type_is_slice(type)))
   {
     no_oblock = 1;
     if ((flags & DIF_FIRST) || tok == '{')
@@ -516,7 +517,7 @@ static int type_contains_pointer(CType *type)
     return 1;
   }
   /* a yasc slice: its low word is a pointer */
-  if (MAYBE_ERRUNION(tp) && type_is_slice(tp))
+  if (MAYBE_SLICE(tp) && type_is_slice(tp))
   {
     return 1;
   }
