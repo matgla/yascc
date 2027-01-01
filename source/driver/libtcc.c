@@ -3626,6 +3626,7 @@ enum
   TCC_OPTION_mfp_lib,
   TCC_OPTION_march,
   TCC_OPTION_mcpu,
+  TCC_OPTION_mcmodel,
   TCC_OPTION_m,
   TCC_OPTION_f,
   TCC_OPTION_isystem,
@@ -3749,6 +3750,9 @@ static const TCCOption tcc_options[] = {
     {"no-share-rodata", TCC_OPTION_no_share_rodata, 0},
     {"msb-relative-got", TCC_OPTION_sb_relative_got, 0},
     {"mno-sb-relative-got", TCC_OPTION_no_sb_relative_got, 0},
+#endif
+#ifdef TCC_TARGET_X86_64
+    {"mcmodel=", TCC_OPTION_mcmodel, TCC_OPTION_HAS_ARG | TCC_OPTION_NOSEP},
 #endif
     {"m", TCC_OPTION_m, TCC_OPTION_HAS_ARG | TCC_OPTION_NOSEP},
     {"f", TCC_OPTION_f, TCC_OPTION_HAS_ARG | TCC_OPTION_NOSEP},
@@ -5292,6 +5296,13 @@ PUB_FUNC int tcc_parse_args(TCCState *s, int *pargc, char ***pargv, int optind)
       break;
     case TCC_OPTION_no_share_rodata:
       s->share_rodata = 0;
+      break;
+#endif
+#ifdef TCC_TARGET_X86_64
+    case TCC_OPTION_mcmodel:
+      if (strcmp(optarg, "small") && strcmp(optarg, "medium"))
+        return tcc_error_noabort("unsupported -mcmodel value '%s' (small, medium)", optarg);
+      s->mcmodel_medium = optarg[0] == 'm';
       break;
 #endif
     case TCC_OPTION_m:

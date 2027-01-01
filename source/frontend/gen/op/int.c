@@ -426,8 +426,9 @@ void gen_opic(int op)
         l2 = -l2;
       l2 += vtop[-1].c.i;
       /* The backends can't always deal with addends to symbols
-         larger than +-1<<31.  Don't construct such.  */
-      if ((int)l2 != l2)
+         larger than +-1<<31.  Don't construct such.  (A 64-bit static
+         initializer can: R_X86_64_64's addend.)  */
+      if ((int)l2 != l2 && !(PTR_SIZE == 8 && CONST_WANTED && r == (VT_CONST | VT_SYM)))
         goto general_case;
       vtop--;
       print_vstack("gen_opic(3)");

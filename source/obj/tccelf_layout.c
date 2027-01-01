@@ -619,6 +619,10 @@ static int sort_sections(TCCState *s1, int *sec_order, struct dyn_inf *d)
     else if (s->sh_type == SHT_NOBITS)
     {
       k = 0x70; /* bss */
+#ifdef TCC_TARGET_X86_64
+      if (s->sh_flags & SHF_X86_64_LARGE)
+        k = 0x71; // after everything that is addressed with 32 bits
+#endif
     }
     else if (s == d->interp)
     {

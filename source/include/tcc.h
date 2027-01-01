@@ -2222,6 +2222,9 @@ struct TCCState
   unsigned char nostdlib;          /* if true, no standard libraries are added */
   unsigned char nodefaultlibs;     /* if true, no default libraries at all (incl. compiler-rt) */
   unsigned char nocommon;          /* if true, do not use common symbols for .bss data */
+#ifdef TCC_TARGET_X86_64
+  unsigned char mcmodel_medium;    // -mcmodel=medium: large zero-filled objects may lie past 2 GB
+#endif
   unsigned char no_strict_aliasing; /* -fno-strict-aliasing: no C11 6.5p7 alias-class marks */
   unsigned char default_visibility; /* -fvisibility=: STV_* for definitions with no
                                       visibility attribute or #pragma */
@@ -5067,6 +5070,7 @@ ST_FUNC size_t section_add(Section *sec, addr_t size, int align);
 ST_FUNC void *section_ptr_add(Section *sec, addr_t size);
 ST_FUNC void section_prealloc(Section *sec, unsigned long size);
 ST_FUNC Section *find_section(TCCState *s1, const char *name);
+Section *have_section(TCCState *s1, const char *name); // NULL: none
 ST_FUNC void free_section(Section *s);
 ST_FUNC Section *new_symtab(TCCState *s1, const char *symtab_name, int sh_type, int sh_flags, const char *strtab_name,
                             const char *hash_name, int hash_sh_flags);
@@ -5346,6 +5350,8 @@ ST_FUNC void gen_cvt_csti(int t);
 
 #ifdef TCC_TARGET_X86_64
 ST_FUNC void x86_64_init(struct TCCState *s); /* x86_64.c: the allocator's registers */
+ST_FUNC int x86_large_object(TCCState *s1, const CType *type); // addressed through the GOT
+#define SHF_X86_64_LARGE 0x10000000
 #endif
 /* ------------ arm-gen.c ------------ */
 #if defined(TCC_TARGET_ARM) || defined(TCC_TARGET_ARM_THUMB)

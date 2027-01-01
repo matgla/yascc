@@ -22,8 +22,12 @@ emulation. The ARM cross and the device `tcc` must not change.
 The target works: IR programs, the GCC torture suite, SysV interop with gcc and linking against glibc. How it was built, step by step
 with the bugs on the way, is in this file's history: `git show e4dedc88:docs/plans/x86_64_target.md`.
 
-Open, each with a task: [globals past 2 GB](../tasks/x86-objects-past-2gb.md), and the two under "Code quality". `__int128` is
+Open, each with a task: the two under "Code quality". `__int128` is
 [step 6 of the arm64 plan](arm64/06_int128.md).
+
+`-mcmodel=medium` puts zero-filled objects over 64 KB into `.lbss`, which the linker places last, and the code takes their address from the
+GOT. gcc uses `movabs`; the GOT needs no relocation in the code, and our programs are position-independent. Initialised objects stay in
+`.data`. The default is the small model.
 
 There is no `-run`: the option and `tcc_run`/`tcc_relocate` were removed on 2027-01-01, as nothing had implemented them since the fork.
 

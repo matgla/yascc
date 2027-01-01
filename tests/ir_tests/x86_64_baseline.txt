@@ -1,6 +1,6 @@
 # Tests passing on x86_64 (scripts/x86_64_gate.py --update).  Generated;
 # the gate fails when one of them stops passing.
-# passing: 30867
+# passing: 30885
 test_address_of_packed_member.py::test_aligned_place_in_a_packed_struct_is_fine
 test_address_of_packed_member.py::test_code_unchanged[-O0]
 test_address_of_packed_member.py::test_code_unchanged[-O1]
@@ -23499,6 +23499,24 @@ test_x86_64_lp64.py::test_parameter_bound_has_64_bits[-O0]
 test_x86_64_lp64.py::test_parameter_bound_has_64_bits[-O2]
 test_x86_64_lp64.py::test_pointer_checks_read_the_whole_pointer[alignment]
 test_x86_64_lp64.py::test_pointer_checks_read_the_whole_pointer[null]
+test_x86_64_mcmodel.py::test_another_model_is_an_error
+test_x86_64_mcmodel.py::test_objects_past_2_gb[gcc-gcc--O0]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[gcc-gcc--O1]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[gcc-gcc--O2]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[gcc-gcc--Os]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[gcc-yasc--O0]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[gcc-yasc--O1]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[gcc-yasc--O2]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[gcc-yasc--Os]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[yasc-gcc--O0]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[yasc-gcc--O1]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[yasc-gcc--O2]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[yasc-gcc--Os]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[yasc-yasc--O0]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[yasc-yasc--O1]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[yasc-yasc--O2]
+test_x86_64_mcmodel.py::test_objects_past_2_gb[yasc-yasc--Os]
+test_x86_64_mcmodel.py::test_the_small_model_is_the_default
 test_yasc_alias.py::test_a_local_hides_the_alias
 test_yasc_alias.py::test_alias_follows_the_namespace
 test_yasc_alias.py::test_alias_is_a_name_elsewhere

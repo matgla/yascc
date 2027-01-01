@@ -148,7 +148,6 @@ ST_FUNC void *section_ptr_add(Section *sec, addr_t size);
 #ifndef ELF_OBJ_ONLY
 void section_reserve(Section *sec, unsigned long size);
 #endif
-Section *have_section(TCCState *s1, const char *name);
 ST_FUNC Section *find_section(TCCState *s1, const char *name);
 ST_FUNC int put_elf_str(Section *s, const char *sym);
 ElfW(Word) elf_hash(const unsigned char *name);

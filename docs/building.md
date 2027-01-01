@@ -54,6 +54,8 @@ with a compiler that is not installed, point `-B` at the repository:
 
 Compiling with `-c` needs no `-B`.
 
+A program with more than 2 GB of zero-filled data needs `x86_64-yasc -mcmodel=medium`.
+
 ## Container
 
 A Dockerfile provides a reproducible build environment, published as

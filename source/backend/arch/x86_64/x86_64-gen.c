@@ -267,9 +267,12 @@ static void emit_store_mem(int reg, int base, int32_t disp, int size)
  * reached through its GOT entry: the executables are PIE, and this linker
  * gives library objects no copy relocation (upstream tinycc did the same).
  * Static data, data already defined in this file and functions (PLT) keep
- * the direct rip-relative form. */
+ * the direct rip-relative form, but for what -mcmodel=medium lets lie past
+ * 2 GB: a GOT entry has 64 bits, and the code stays position-independent. */
 static int x86_needs_got(Sym *sym)
 {
+  if (sym && x86_large_object(tcc_state, &sym->type))
+    return 1;
   if (!sym || (sym->type.t & VT_STATIC))
     return 0;
   ElfSym *es = elfsym(sym);
