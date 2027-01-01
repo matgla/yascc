@@ -183,12 +183,32 @@ def pytest_collection_finish(session):
         pass
 
 
+ASAN_STACK = 64 << 20  # what CI's `ulimit -s 65536` gives
+
+
+def _raise_stack_for_asan():
+    """ASan's frames are several times bigger: the 10000-level nesting test
+    (bug_struct_nesting_deep.c) needs more than the usual 8 MiB of stack.  The
+    compiles inherit this limit.  Any other compiler keeps the caller's: fitting
+    in 8 MiB is what that test checks."""
+    import resource
+
+    from qemu_run import ASAN_ENABLED
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    if not ASAN_ENABLED or soft == resource.RLIM_INFINITY or soft >= ASAN_STACK:
+        return
+    want = ASAN_STACK if hard == resource.RLIM_INFINITY else min(ASAN_STACK, hard)
+    resource.setrlimit(resource.RLIMIT_STACK, (want, hard))
+
+
 def pytest_configure(config):
     """Register custom markers."""
     # Before the test modules import qemu_run / tcc_target, which read it.
     target = config.getoption("--target", default=None)
     if target:
         os.environ["TCC_TEST_TARGET"] = target
+    _raise_stack_for_asan()
     config.addinivalue_line("markers", "gcc_torture: GCC torture tests")
     config.addinivalue_line("markers", "gcc_compile: GCC compile-only tests")
     config.addinivalue_line("markers", "gcc_execute: GCC execute tests")

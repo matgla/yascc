@@ -574,12 +574,15 @@ $(X)source/frontend/tccpp.o : $(TCCDEFS_H) $(GEN_DIR)/tccdefs_table_.h $(GEN_DIR
 # below.  The cross and native stages share this directory but not their -D
 # flags, so it is regenerated on every build and replaced only when it changed
 # (tccpp.c's _Static_assert catches a stale table, it cannot repair one).
+# The tool and its output are named after the shell's pid: a second make in this
+# tree (scripts/gen_unity.py runs one) otherwise overwrites the tool while this
+# one starts it ("Text file busy").
 $(GEN_DIR)/tcckw_index_.h : gen_kw_index.c FORCE
 	@mkdir -p $(dir $@)
-	$S$(HOSTCC) -o gen_kw_index-$T$(EXESUF) gen_kw_index.c \
+	$S$(HOSTCC) -o gen_kw_index-$T.$$$$$(EXESUF) gen_kw_index.c \
 	  $(DEFINES) $(filter -D%,$(CFLAGS)) \
-	  && ./gen_kw_index-$T$(EXESUF) $@.tmp && rm -f gen_kw_index-$T$(EXESUF) \
-	  && if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
+	  && ./gen_kw_index-$T.$$$$$(EXESUF) $@.$$$$.tmp && rm -f gen_kw_index-$T.$$$$$(EXESUF) \
+	  && if cmp -s $@.$$$$.tmp $@; then rm -f $@.$$$$.tmp; else mv -f $@.$$$$.tmp $@; fi
 
 # Stage B of the predefine pipeline: tccdefs_.h -> tccdefs_table_.h.
 #
@@ -614,10 +617,10 @@ $(GEN_DIR)/tcckw_index_.h : gen_kw_index.c FORCE
 # one on config.mak, cannot see every flags change.
 $(GEN_DIR)/tccdefs_table_.h : tccdefs_.h gen_predef_table.c FORCE
 	@mkdir -p $(dir $@)
-	$S$(HOSTCC) -o gen_predef_table-$T$(EXESUF) gen_predef_table.c \
+	$S$(HOSTCC) -o gen_predef_table-$T.$$$$$(EXESUF) gen_predef_table.c \
 	  $(addsuffix ,$(DEFINES) $(filter -D%,$(CFLAGS))) \
-	  && ./gen_predef_table-$T$(EXESUF) $@.tmp && rm -f gen_predef_table-$T$(EXESUF) \
-	  && if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
+	  && ./gen_predef_table-$T.$$$$$(EXESUF) $@.$$$$.tmp && rm -f gen_predef_table-$T.$$$$$(EXESUF) \
+	  && if cmp -s $@.$$$$.tmp $@; then rm -f $@.$$$$.tmp; else mv -f $@.$$$$.tmp $@; fi
 
 # Feature-test macros for every TU, not just those that include tcc.h before
 # their first system header (tcc.h defines them too, for other builds).
