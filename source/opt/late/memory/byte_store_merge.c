@@ -529,7 +529,7 @@ static int cmd_store_addr(TCCIRState *ir, IRQuadCompact *q, const Sym **sym,
     IROperand d = tcc_ir_op_get_dest(ir, q);
     if (!cmd_op_lval(ir, d, sym, off))
       return 0;
-    int w = ir_opt_store_btype_size_bytes(irop_get_btype(d));
+    int w = irop_btype_bytes(irop_get_btype(d));
     *width = w > 0 ? w : 4;
     return 1;
   }
@@ -543,7 +543,7 @@ static int cmd_store_addr(TCCIRState *ir, IRQuadCompact *q, const Sym **sym,
     IROperand sc = tcc_ir_op_get_scale(ir, q);
     int64_t scale = irop_is_immediate(sc) ? irop_get_imm64_ex(ir, sc) : 0;
     *off += tcc_ir_op_src2_imm(ir, q) << scale;
-    int w = ir_opt_store_btype_size_bytes(tcc_ir_op_src1_btype(ir, q));
+    int w = irop_btype_bytes(tcc_ir_op_src1_btype(ir, q));
     *width = w > 0 ? w : 4;
     return 1;
   }

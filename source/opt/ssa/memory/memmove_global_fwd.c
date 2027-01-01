@@ -438,7 +438,7 @@ int tcc_ir_opt_memmove_global_load_fwd(TCCIRState *ir)
           dref = d;
         if (q->op == TCCIR_OP_LOAD && which == 1 && s1.is_lval && !in_s2 && !in_d)
         {
-          int wbytes = ir_opt_store_btype_size_bytes(irop_get_btype(dref));
+          int wbytes = irop_btype_bytes(irop_get_btype(dref));
           if (wbytes == 0 || aoff < 0 || aoff + wbytes > N || ld_n >= MGLF_MAX)
           {
             ok = 0;
@@ -462,7 +462,7 @@ int tcc_ir_opt_memmove_global_load_fwd(TCCIRState *ir)
         if (mglf_is_value_read_op(q->op) && which != 0 && dref.is_lval &&
             !in_d && (in_s1 ^ in_s2))
         {
-          int wbytes = ir_opt_store_btype_size_bytes(irop_get_btype(dref));
+          int wbytes = irop_btype_bytes(irop_get_btype(dref));
           if (wbytes == 0 || aoff < 0 || aoff + wbytes > N || ld_n >= MGLF_MAX)
           {
             ok = 0;
@@ -579,7 +579,7 @@ int tcc_ir_opt_memmove_global_load_fwd(TCCIRState *ir)
         if (((q->op == TCCIR_OP_LOAD && posn[p] == 1) ||
              (mglf_is_value_read_op(q->op) && posn[p] != 0)) && o.is_lval)
         {
-          int wbytes = ir_opt_store_btype_size_bytes(irop_get_btype(o));
+          int wbytes = irop_btype_bytes(irop_get_btype(o));
           int32_t delta = off - dbase;
           if (wbytes == 0 || delta < 0 || delta + wbytes > N || ld_n >= MGLF_MAX)
           {

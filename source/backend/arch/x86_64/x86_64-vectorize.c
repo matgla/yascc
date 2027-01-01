@@ -232,7 +232,7 @@ static int32_t vz_varlike(IROperand o)
 
 static int vz_plain_var(TCCIRState *ir, int32_t vr)
 {
-  IRLiveInterval *iv = vr >= 0 ? tcc_ir_get_live_interval(ir, vr) : NULL;
+  IRLiveInterval *iv = vr >= 0 ? tcc_ir_vreg_live_interval(ir, vr) : NULL;
   return iv && !iv->addrtaken && !iv->is_volatile;
 }
 
@@ -241,7 +241,7 @@ static int vz_plain_int_var(TCCIRState *ir, IROperand o)
   const int32_t vr = vz_var_vr(o);
   if (vr < 0 || o.btype != IROP_BTYPE_INT32 || !vz_plain_var(ir, vr))
     return 0;
-  IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+  IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
   return !iv->is_float && !iv->is_llong && !iv->is_complex;
 }
 

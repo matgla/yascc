@@ -370,26 +370,6 @@
 
 **Open.**  nothing
 
-## `ir_vreg_intervals_init`
-
-- hash: 47639ef329
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-10
-- kind: fact
-
-**Says.**  Sets start, incoming regs, allocation regs and offset of count intervals to the not-allocated defaults.
-
-**Needs.**
-1. count >= 0 and the range is in the array.
-2. other fields are zero from the caller's memset.
-
-**Checked by.**  1: all callers pass a count bounded by the array. 2: callers memset first (resize, default, compact).
-
-**Tried.**  v1-v4.c (verifier): `same`, 9 of 9 lines.
-
-**Open.**  nothing
-
 ## `ir_vreg_intervals_fit`
 
 - hash: 897764e1fe
@@ -797,4 +777,3 @@ n/a
 **Tried.**  Not run: no caller anywhere in source/ (declared in vreg.h only): dead code (claude-opus-5-5).
 
 **Open.**  unreachable: no caller in source/ (grep 2026-12-10: definition in vreg.c, prototype in vreg.h only), dead code.
-

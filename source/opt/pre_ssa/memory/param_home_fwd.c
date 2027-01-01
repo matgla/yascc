@@ -165,7 +165,7 @@ int tcc_ir_opt_param_home_fwd(TCCIRState *ir)
           return 0;
         continue;
       }
-      int w = irop_is_64bit(op) ? 8 : ir_opt_store_btype_size_bytes(irop_get_btype(op));
+      int w = irop_is_64bit(op) ? 8 : irop_btype_bytes(irop_get_btype(op));
       /* A complex read observes both components, including the next home. */
       if (op.is_complex)
         w *= irop_complex_mul(op);

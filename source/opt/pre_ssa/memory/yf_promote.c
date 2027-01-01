@@ -186,7 +186,7 @@ int tcc_ir_opt_yf_promote(TCCIRState *ir)
       if (pos >= nvar || slot[pos] == -2)
         continue;
       IROperand d = ops[0];
-      IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+      IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
       t = yf_temp_pos(d, ntemp);
       if (irop_config[q->op].has_src2 || ops[1].is_lval || t < 0 || d.is_lval || !iv || !iv->addrtaken ||
           iv->is_volatile || iv->is_complex || iv->is_struct || (tvar[t] >= 0 && tvar[t] != pos))
@@ -234,7 +234,7 @@ int tcc_ir_opt_yf_promote(TCCIRState *ir)
           slot[TCCIR_DECODE_VREG_POSITION(vr)] >= 0)
       {
         YfpVar *p = &pv[slot[TCCIR_DECODE_VREG_POSITION(vr)]];
-        IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+        IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
         if (q->op == TCCIR_OP_LEA && k == 1)
           continue;
         /* the value (a VREG operand; through it when lval, the value is
@@ -359,7 +359,7 @@ int tcc_ir_opt_yf_promote(TCCIRState *ir)
     if (!((live >> k) & 1))
       continue;
     xv[k] = tcc_ir_vreg_alloc_var(ir);
-    IRLiveInterval *src = tcc_ir_get_live_interval(ir, pv[k].v), *dst = tcc_ir_get_live_interval(ir, xv[k]);
+    IRLiveInterval *src = tcc_ir_vreg_live_interval(ir, pv[k].v), *dst = tcc_ir_vreg_live_interval(ir, xv[k]);
     dst->is_float = src->is_float, dst->is_double = src->is_double, dst->is_llong = src->is_llong;
     dst->use_vfp = src->use_vfp, dst->is_lvalue = src->is_lvalue;
     changes++;
@@ -382,7 +382,7 @@ int tcc_ir_opt_yf_promote(TCCIRState *ir)
       IROperand o = ops[k];
       irop_set_vreg(&o, xv[s]);
       if (irop_get_tag(o) == IROP_TAG_STACKOFF)
-        o.u.imm32 = tcc_ir_get_live_interval(ir, xv[s])->original_offset;
+        o.u.imm32 = tcc_ir_vreg_live_interval(ir, xv[s])->original_offset;
       ir->iroperand_pool[q->operand_base + k] = o;
     }
   }
@@ -395,7 +395,7 @@ int tcc_ir_opt_yf_promote(TCCIRState *ir)
     IROperand mem = p->tmpl, reg = p->tmpl;
     irop_set_vreg(&reg, xv[ins[j].var]);
     if (irop_get_tag(reg) == IROP_TAG_STACKOFF)
-      reg.u.imm32 = tcc_ir_get_live_interval(ir, xv[ins[j].var])->original_offset;
+      reg.u.imm32 = tcc_ir_vreg_live_interval(ir, xv[ins[j].var])->original_offset;
     int line = ir->compact_instructions[ins[j].call].line_num;
     IRQuadCompact a = ins[j].store ? yfp_assign(ir, mem, reg, line) : yfp_assign(ir, reg, mem, line);
     tcc_ir_insert_instruction_before(ir, ins[j].at, &a);

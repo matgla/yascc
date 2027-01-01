@@ -158,7 +158,6 @@ static int cj_insn_same(TCCIRState *ir, IRQuadCompact *a, IRQuadCompact *b)
          tcc_ir_bfi_params_at(ir, a) == tcc_ir_bfi_params_at(ir, b);
 }
 
-static int cj_prev(TCCIRState *ir, int i);
 static int cjl_is_call(int op);
 
 static uint32_t cj_mix(uint32_t h, uint32_t v)
@@ -219,7 +218,7 @@ static uint32_t cj_exit_key(TCCIRState *ir, int j)
   uint32_t h = cj_mix(0x811C9DC5u, q->op);
   if (q->op == TCCIR_OP_JUMP)
     h = cj_mix(h, (uint32_t)tcc_ir_op_dest_imm32(ir, q));
-  int p = cj_prev(ir, j);
+  int p = ir_opt_prev_non_nop(ir, j, 0);
   return p < 0 ? h : cj_mix(h, cj_insn_key(ir, &ir->compact_instructions[p]));
 }
 
@@ -325,13 +324,6 @@ static int cj_verify(TCCIRState *ir, const int *ta, const int *tb, int k, const 
 }
 
 /* The previous non-NOP instruction before `i`, or -1. */
-static int cj_prev(TCCIRState *ir, int i)
-{
-  for (i--; i >= 0; i--)
-    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-      return i;
-  return -1;
-}
 
 int tcc_ir_cross_jump(TCCIRState *ir)
 {
@@ -392,7 +384,7 @@ int tcc_ir_cross_jump(TCCIRState *ir)
       int k = 0;
       for (int ia = ja, ib = jb;;)
       {
-        int na = cj_prev(ir, ia), nb = cj_prev(ir, ib);
+        int na = ir_opt_prev_non_nop(ir, ia, 0), nb = ir_opt_prev_non_nop(ir, ib, 0);
         if (na < 0 || nb < 0 || na == nb || na == jb || nb == ja)
           break;
         int entry = 0;
@@ -498,7 +490,7 @@ static int cjl_same_location(TCCIRState *ir, int32_t va, int32_t vb)
   int ta = TCCIR_DECODE_VREG_TYPE(va), tb = TCCIR_DECODE_VREG_TYPE(vb);
   if (ta != tb || (ta != TCCIR_VREG_TYPE_TEMP && ta != TCCIR_VREG_TYPE_VAR))
     return 0;
-  IRLiveInterval *a = tcc_ir_get_live_interval(ir, va), *b = tcc_ir_get_live_interval(ir, vb);
+  IRLiveInterval *a = tcc_ir_vreg_live_interval(ir, va), *b = tcc_ir_vreg_live_interval(ir, vb);
   if (!a || !b || a->addrtaken || b->addrtaken || a->is_lvalue || b->is_lvalue)
     return 0;
   if (a->is_float != b->is_float || a->is_double != b->is_double || a->is_llong != b->is_llong ||
@@ -808,7 +800,7 @@ int tcc_ir_cross_jump_alloc(TCCIRState *ir)
       int k = 0;
       for (int ia = ja, ib = jb;;)
       {
-        int na = cj_prev(ir, ia), nb = cj_prev(ir, ib);
+        int na = ir_opt_prev_non_nop(ir, ia, 0), nb = ir_opt_prev_non_nop(ir, ib, 0);
         if (na < 0 || nb < 0 || na == nb || na == jb || nb == ja)
           break;
         int entry = 0;

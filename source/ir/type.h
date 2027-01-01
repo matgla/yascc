@@ -24,9 +24,6 @@
  * Type Classification - Implemented in type.c
  * ============================================================================ */
 
-/* Returns true if type is float */
-int tcc_ir_type_is_float(int t);
-
 /* Returns true if type is double */
 int tcc_ir_type_is_double(int t);
 

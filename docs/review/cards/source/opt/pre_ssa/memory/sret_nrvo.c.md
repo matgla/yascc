@@ -1075,24 +1075,6 @@ caller needs E > B (merge guarantees non-empty S)
 
 **Open.**  nothing
 
-## `nrvo_operand`
-
-- hash: 0a070f5fe9
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Reads operand k (dest, src1, src2, accum) of q, returning 0 when the op lacks it.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  Trivial: has_* flags and tcc_ir_op_is_mac.
-
-**Tried.**  nothing needed (no NOTHING).
-
-**Open.**  nothing
-
 ## `nrvo_set_operand`
 
 - hash: da579af50d

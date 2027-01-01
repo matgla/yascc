@@ -68,7 +68,7 @@ static int bn_annotated(const TCCIRState *ir, const IRQuadCompact *q)
 static int k01_var(IRSSAOptCtx *ctx, int32_t vr, int read_bytes, int vars_left)
 {
   TCCIRState *ir = ctx->ir;
-  IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+  IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
   if (!iv || iv->addrtaken)
     return 0;
   int n = ir->next_instruction_index;
@@ -95,7 +95,7 @@ static int k01_var(IRSSAOptCtx *ctx, int32_t vr, int read_bytes, int vars_left)
       return 0;
     if (bn_annotated(ir, q))
       return 0;
-    int wb = ir_opt_store_btype_size_bytes(irop_get_btype(d));
+    int wb = irop_btype_bytes(irop_get_btype(d));
     if (wb <= 0 || wb > 4 || wb < read_bytes)
       return 0;
     if (q->op != TCCIR_OP_SETIF && !k01_operand(ctx, tcc_ir_op_get_src1(ir, q), 0, vars_left))
@@ -163,7 +163,7 @@ static int k01_operand(IRSSAOptCtx *ctx, IROperand op, int depth, int vars_left)
   }
   if (ty == TCCIR_VREG_TYPE_VAR)
   {
-    int rb = ir_opt_store_btype_size_bytes(irop_get_btype(op));
+    int rb = irop_btype_bytes(irop_get_btype(op));
     if (rb <= 0 || rb > 4)
       return 0;
     return vars_left > 0 ? k01_var(ctx, vr, rb, vars_left - 1) : 0;

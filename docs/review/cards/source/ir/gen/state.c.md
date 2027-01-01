@@ -33,28 +33,6 @@
 Condition 3 and the longjmp behaviour of `nrvo_cache` were not attacked. The string-length half of the objsize table
 was not tried. The pointer-field comparison was by grep, so a field with an unusual declaration could be missed.
 
-## `tcc_ir_init_interval_starts`
-
-- hash: a4af9acbab
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-10
-- kind: fact
-
-**Says.**  Sets start, incoming_reg0/1 and allocation r0/r1/offset of the first `count` intervals to the "not started / no register" values.
-
-**Needs.**
-1. `intervals` has at least `count` elements.
-2. All other fields are already in their wanted initial state (zero).
-
-**Checked by.**
-1. The three callers in tcc_ir_clear_live_intervals pass the same constant used in the tcc_mallocz size (state.c:58-59, 74-75, 84-85).
-2. tcc_mallocz always memsets (libtcc.c: tcc_mallocz).
-
-**Tried.**  out/st1.c (verifier, 2026-12-10): same, 9 of 9 lines ran (every compiled function allocates an IR state).
-
-**Open.**  nothing
-
 ## `tcc_ir_clear_live_intervals`
 
 - hash: b26bb6c251

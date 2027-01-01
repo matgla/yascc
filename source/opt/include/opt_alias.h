@@ -25,7 +25,6 @@
 struct TCCIRState;
 struct IROperand;
 
-int ir_opt_store_btype_size_bytes(int btype);
 /* The same for a slot whose overlap matters: a type of unknown size counts as 8 bytes, never 0. */
 int ir_opt_slot_btype_bytes(int btype);
 

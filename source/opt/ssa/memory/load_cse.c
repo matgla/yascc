@@ -2748,7 +2748,7 @@ static int lcse_csf_resolve_ptr(IRSSAOptCtx *ctx, int32_t vr, Sym **sym_out, int
 
 static int lcse_csf_op_bytes(IROperand op)
 {
-  int sz = ir_opt_store_btype_size_bytes(irop_get_btype(op));
+  int sz = irop_btype_bytes(irop_get_btype(op));
   if (sz > 0 && op.is_complex)
     sz *= irop_complex_mul(op);
   return sz;

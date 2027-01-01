@@ -149,7 +149,11 @@ void ir_opt_mark_block_starts(struct TCCIRState *ir, int *block_start_seen,
 
 uint8_t *ir_opt_build_block_starts_bitmap(struct TCCIRState *ir, int n);
 
+/* The first instruction that is not a NOP at or after `start`, or -1. */
 int ir_opt_next_non_nop(struct TCCIRState *ir, int start);
+
+/* The last one in [first, before), or -1. */
+int ir_opt_prev_non_nop(const struct TCCIRState *ir, int before, int first);
 
 int ir_skip_nops_forward(struct TCCIRState *ir, int start, int n);
 
@@ -185,6 +189,9 @@ int ir_opt_get_call_param_index(struct TCCIRState *ir, int call_idx,
 void ir_opt_nop_call_params(struct TCCIRState *ir, int call_idx);
 void ir_opt_nop_call_param(struct TCCIRState *ir, int call_idx, int param_idx);
 void ir_opt_change_call_argc(struct TCCIRState *ir, int call_idx, int argc);
+
+/* Operand slots in the whole function that read `vr`, a store through it included. */
+int ir_opt_vreg_use_count(struct TCCIRState *ir, int32_t vr);
 
 int ir_opt_vreg_address_taken_between(struct TCCIRState *ir, int32_t vreg,
                                       int start_idx, int end_idx);

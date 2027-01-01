@@ -207,34 +207,6 @@ target E, and remaps jumps and switch tables.
 attacked, not proved. Lines the judge listed as not run in any program: 546-548, 551, 556, 575. Debug line tables and the x86_64 target were
 not looked at.
 
-## `tre_prev_real`
-
-- hash: 6c43e1a02a
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Index of the nearest non-NOP instruction before I, or -1. Trivial.
-**Needs.**  none beyond the types.
-**Checked by.**  n/a (callers compare the result with b->head, tre_site_core:285).
-**Tried.**  p1-p9 (judge): same.
-**Open.**  nothing.
-
-## `tre_next_real`
-
-- hash: ee5ffa8518
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Index of the nearest non-NOP instruction after I, or next_instruction_index. Trivial.
-**Needs.**  none beyond the types.
-**Checked by.**  n/a (tre_site_at:370/377 compare with b->end).
-**Tried.**  p3, p5, p6 (expansion path): same.
-**Open.**  nothing.
-
 ## `tre_identity`
 
 - hash: e3b3d6fded
@@ -248,24 +220,6 @@ not looked at.
 **Checked by.**  n/a (the 32-bit width and int return type: tre_site_core:318, tre_function_ok caller acc_ok).
 **Tried.**  p2 (ac2 MUL, ac4 OR, ac1 ADD), p6: same.
 **Open.**  nothing.
-
-## `tre_uses`
-
-- hash: fa2357e488
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Counts the value uses of vreg VR in all non-NOP instructions (non-defining dest, src1, src2, the fourth operand of MAC/SELECT/LOAD/STORE_INDEXED).
-**Needs.**
-1. Every operand slot that can name VR as a value is looked at.
-2. A dest that names VR without defining it is a use, a defining one is not.
-**Checked by.**
-1. Lines 217-228: has_dest/src1/src2 plus the SLOT3 ops; op_props.c lists the SLOT3 ops as MLA, UMAAL, SMLA**, SELECT, FMA/FMS/FNMS, LOAD/STORE_INDEXED, which the test at 225 covers (UMAAL through tcc_ir_op_is_mac).
-2. Line 218 via irop_dest_defines_vreg.
-**Tried.**  p2-p9: counts agreed with the rewrites (no miscompile).
-**Open.**  Any op that carries a fourth vreg operand without IROP_A_SLOT3 (none found in op_props.c).
 
 ## `tre_is_self_call`
 

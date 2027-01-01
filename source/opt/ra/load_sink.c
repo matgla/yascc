@@ -445,30 +445,6 @@ static int tiv_op_ok(int op)
 }
 
 /* reads of VR anywhere, its defining dests aside */
-static int tiv_uses(TCCIRState *ir, int32_t vr)
-{
-  int n = 0;
-  for (int i = 0; i < ir->next_instruction_index; i++)
-  {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op == TCCIR_OP_NOP)
-      continue;
-    const IRRegistersConfig *rc = &irop_config[q->op];
-    if (rc->has_dest)
-    {
-      IROperand d = tcc_ir_op_get_dest(ir, q);
-      if (irop_get_vreg(d) == vr && !irop_dest_defines_vreg(d))
-        n++;
-    }
-    if (rc->has_src1 && tcc_ir_op_src1_vreg(ir, q) == vr)
-      n++;
-    if (rc->has_src2 && tcc_ir_op_src2_vreg(ir, q) == vr)
-      n++;
-    if (irop_get_vreg(tcc_ir_op_operand(ir, q, 3)) == vr)
-      n++;
-  }
-  return n;
-}
 
 int ra_tmp_into_var(TCCIRState *ir)
 {
@@ -504,7 +480,7 @@ int ra_tmp_into_var(TCCIRState *ir)
     IRLiveInterval *li = tcc_ir_try_get_live_interval(ir, v);
     if (!li || li->addrtaken || li->is_volatile || tcc_ir_vreg_flag_addrtaken_get(ir, v))
       continue;
-    if (tiv_uses(ir, t) != 1)
+    if (ir_opt_vreg_use_count(ir, t) != 1)
       continue;
     IROperand nd = irop_make_vreg(v, irop_get_btype(d));
     nd.is_unsigned = d.is_unsigned;
@@ -557,7 +533,7 @@ int ra_and64_test_half(TCCIRState *ir)
     int tok = (int)tcc_ir_op_src1_imm(ir, uq);
     if (tok != TOK_EQ && tok != TOK_NE)
       continue;
-    if (tiv_uses(ir, t) != 1)
+    if (ir_opt_vreg_use_count(ir, t) != 1)
       continue;
     int line = q->line_num;
     int32_t w = tcc_ir_vreg_alloc_temp(ir), r = tcc_ir_vreg_alloc_temp(ir), h = -1;
@@ -572,7 +548,7 @@ int ra_and64_test_half(TCCIRState *ir)
       h = tcc_ir_vreg_alloc_temp(ir);
       if (h < 0)
         continue;
-      IRLiveInterval *hli = tcc_ir_get_live_interval(ir, h);
+      IRLiveInterval *hli = tcc_ir_vreg_live_interval(ir, h);
       if (hli)
         hli->is_llong = 1;
       IROperand hv = irop_make_vreg(h, IROP_BTYPE_INT64);

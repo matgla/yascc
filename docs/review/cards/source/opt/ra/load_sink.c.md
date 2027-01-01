@@ -310,28 +310,6 @@
 
 **Open.**  nothing
 
-## `tiv_uses`
-
-- hash: d8b6702bc2
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Counts the reads of vr over the whole function, ignoring defining dests.
-
-**Needs.**
-1. all operand slots incl. the extra slot of mac/SELECT/indexed ops are counted
-2. a lval dest of vr counts as a read
-
-**Checked by.**
-1. lines 421-428
-2. line 418
-
-**Tried.**  a3.c (added by the verifier): 64-bit `m & (1ULL << 52)` tests (ra_and64_test_half) and a loop accumulator (ra_tmp_into_var) ran 16 of 20 lines (not: 419 lval-dest read, 424, 427-428 extra slot): same at every level.
-
-**Open.**  The lval-dest read (418-419) and the extra-slot count of mac/SELECT/indexed ops (426-428) never ran.
-
 ## `ra_load_sink`
 
 - hash: 422a017d04

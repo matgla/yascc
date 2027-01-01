@@ -3053,7 +3053,7 @@ static void tcc_debug_finish(TCCState *s1, struct _debug_info *cur)
           }
           if (s1->ir && s->vreg >= 0)
           {
-            IRLiveInterval *interval = tcc_ir_get_live_interval(s1->ir, s->vreg);
+            IRLiveInterval *interval = tcc_ir_vreg_live_interval(s1->ir, s->vreg);
             if (!interval)
               has_location = 0;
             else

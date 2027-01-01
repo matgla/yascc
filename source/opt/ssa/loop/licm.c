@@ -988,7 +988,7 @@ static void slicm_fph_note_write_placed(IRSSAOptCtx *ctx, const SsaNaturalLoop *
         slicm_fph_strip(ctx, lp, addr_taken, irop_get_vreg(w), 4, 0, &wr, &woff)) {
       have_wpos = 1;
       if (!variable_off)
-        wwidth = ir_opt_store_btype_size_bytes(irop_get_btype(w));
+        wwidth = irop_btype_bytes(irop_get_btype(w));
     }
   }
 
@@ -1359,7 +1359,7 @@ static int slicm_find_field_ptr_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
           memset(&locs[found], 0, sizeof(locs[found]));
           locs[found].root = root;
           locs[found].off = byte_off;
-          locs[found].width = ir_opt_store_btype_size_bytes(irop_get_btype(dest));
+          locs[found].width = irop_btype_bytes(irop_get_btype(dest));
           locs[found].alive = 1;
           locs[found].marked = 1;
           locs[found].form_a_idx = -1;
@@ -1409,7 +1409,7 @@ static int slicm_find_field_ptr_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
             memset(&locs[found], 0, sizeof(locs[found]));
             locs[found].root = root;
             locs[found].off = off;
-            locs[found].width = ir_opt_store_btype_size_bytes(irop_get_btype(s));
+            locs[found].width = irop_btype_bytes(irop_get_btype(s));
             locs[found].alive = 1;
             locs[found].marked = 1;
             locs[found].form_a_idx = -1;

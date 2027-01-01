@@ -40,25 +40,7 @@
  * rewrite are restored; a temp that turns up anywhere else stays as it is. */
 static int ra_unhoist_op_ok(TccIrOp op)
 {
-  switch (op) {
-  case TCCIR_OP_ADD: case TCCIR_OP_ADC_USE: case TCCIR_OP_ADC_GEN:
-  case TCCIR_OP_SUB: case TCCIR_OP_SUBC_USE: case TCCIR_OP_SUBC_GEN:
-  case TCCIR_OP_MUL: case TCCIR_OP_MLA: case TCCIR_OP_UMULL: case TCCIR_OP_SMULL:
-  case TCCIR_OP_DIV: case TCCIR_OP_UMOD: case TCCIR_OP_IMOD:
-  case TCCIR_OP_PDIV: case TCCIR_OP_UDIV:
-  case TCCIR_OP_AND: case TCCIR_OP_OR: case TCCIR_OP_XOR:
-  case TCCIR_OP_SHL: case TCCIR_OP_SAR: case TCCIR_OP_SHR: case TCCIR_OP_ROR:
-  case TCCIR_OP_CMP:
-  case TCCIR_OP_LOAD: case TCCIR_OP_STORE:
-  case TCCIR_OP_LOAD_INDEXED: case TCCIR_OP_STORE_INDEXED:
-  case TCCIR_OP_LEA:
-  case TCCIR_OP_FUNCPARAMVAL:
-  case TCCIR_OP_RETURNVALUE:
-  case TCCIR_OP_ASSIGN:
-    return 1;
-  default:
-    return 0;
-  }
+  return op == TCCIR_OP_ASSIGN || ir_op_loads_symref_operand(op);
 }
 
 /* Restore the operands of hoisted entry h and drop its definition.  Returns 1

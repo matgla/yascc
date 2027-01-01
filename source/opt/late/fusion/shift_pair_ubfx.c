@@ -107,7 +107,7 @@ int tcc_ir_opt_shift_pair_to_ubfx(TCCIRState *ir)
     if (t0.is_lval || !irop_has_vreg(t0))
       continue;
     int32_t t0_vr = irop_get_vreg(t0);
-    IRLiveInterval *t0_li = tcc_ir_get_live_interval(ir, t0_vr);
+    IRLiveInterval *t0_li = tcc_ir_vreg_live_interval(ir, t0_vr);
     if (t0_li && (t0_li->addrtaken || t0_li->is_volatile))
       continue;
 

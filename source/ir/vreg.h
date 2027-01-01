@@ -123,8 +123,8 @@ void tcc_ir_vreg_preg_hi_set(struct TCCIRState *ir, int vreg, int preg);
  * Live Interval Access
  * ============================================================================ */
 
-/* Get live interval for vreg */
-struct IRLiveInterval *tcc_ir_vreg_live_interval(struct TCCIRState *ir, int vreg);
+/* Set `count` zeroed intervals to "not started, no incoming register, not allocated" */
+void tcc_ir_vreg_intervals_init(struct IRLiveInterval *intervals, int count);
 
 /* ============================================================================
  * Stack Slot Access

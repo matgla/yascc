@@ -107,6 +107,13 @@ static inline int ir_op_operand_count(int op)
   return irop_config[op].has_dest + irop_config[op].has_src1 + irop_config[op].has_src2 + ir_op_has(op, IROP_A_SLOT3);
 }
 
+/* Ops whose src1/src2/accum symref operand is a plain value the backend
+ * materializes into a register (so replacing the symref with a vreg holding
+ * that address is identical).  A whitelist, not a blacklist: ops that require a
+ * literal symref operand (BLOCK_COPY's memcpy source, a FUNCCALL branch target,
+ * SWITCH data tables) or that don't carry an address value are simply absent. */
+int ir_op_loads_symref_operand(TccIrOp op);
+
 /* Operand s of q -- 0 dest, 1 src1, 2 src2, 3 the fourth -- or IROP_NONE. */
 IROperand tcc_ir_op_operand(const TCCIRState *ir, const IRQuadCompact *q, int s);
 

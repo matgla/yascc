@@ -1,25 +1,5 @@
 # source/opt/analysis/alias.c
 
-## `ir_opt_store_btype_size_bytes`
-
-- hash: d04e69061a
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Byte width of an access of the given IROP btype; 0 for STRUCT/FUNC/unknown.
-
-**Needs.**  Deciding (many passes rely on it).
-1. The width is the real access width: complex FLOAT32/FLOAT64 (is_complex, two halves) is 8/16 bytes, but only the btype is passed, so the result is 4/8.
-2. 0 is treated as "unknown" by every caller.
-
-**Checked by.**  1: NOTHING in this function; dead_lea_store.c: dlea_read_width doubles it for is_complex, other callers (const_sim.c, copy_source_load_fwd.c csf_store_effect, byte_store_merge.c, licm.c) do not. 2: callers default (4, 1, or skip); not uniformly (memloc_of gives size 0).
-
-**Tried.**  1: p1/p3 (struct copy then complex-float store into union, then compare with the global), p2 (const_sim loop, complex store over a known slot, read of the upper half): all "same", the passes did not engage or are guarded elsewhere.
-
-**Open.**  Complex stores in const_sim, csf_store_effect, byte_store_merge, memloc_of were not shown to be wrong; could not make a path reach them.
-
 ## `ir_opt_stack_slot_range_for_offset`
 
 - hash: 7fbfefe943

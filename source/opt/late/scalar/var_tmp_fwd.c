@@ -153,7 +153,7 @@ OPT_GEN_FLAT(var_tmp_fwd, -1)
     return 0;
 
   {
-    IRLiveInterval *interval = tcc_ir_get_live_interval(ir, dest_vr);
+    IRLiveInterval *interval = tcc_ir_vreg_live_interval(ir, dest_vr);
     if (interval && interval->is_volatile)
       return 0;
     if (interval && interval->addrtaken)

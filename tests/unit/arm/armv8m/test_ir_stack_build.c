@@ -395,7 +395,7 @@ UT_TEST(test_slot_by_vreg_no_stack_slot_returns_null)
 {
   /* A valid vreg with a live interval that was never stack-built (no
    * tcc_ir_stack_build call) has no back-link (its tcc_mallocz'd
-   * default via ir_vreg_intervals_init). */
+   * default via tcc_ir_vreg_intervals_init). */
   TCCIRState *ir = tcc_ir_alloc();
   int v0 = tcc_ir_vreg_alloc_var(ir);
   UT_ASSERT(tcc_ir_stack_slot_by_vreg(ir, v0) == NULL);

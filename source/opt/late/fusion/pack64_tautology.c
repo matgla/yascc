@@ -225,7 +225,7 @@ int tcc_ir_opt_pack64_tautology(TCCIRState *ir)
       continue;
 
     /* X must be 64-bit, else `X SHR #32` is 0 and the pack is not the identity. */
-    IRLiveInterval *x_interval = tcc_ir_get_live_interval(ir, x_lo_vr);
+    IRLiveInterval *x_interval = tcc_ir_vreg_live_interval(ir, x_lo_vr);
     if (!x_interval || !(x_interval->is_llong || x_interval->is_double))
       continue;
     /* An address-taken X may be rewritten through its pointer by any store,

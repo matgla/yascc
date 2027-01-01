@@ -382,7 +382,7 @@ static int vl_def_pos(TCCIRState *ir, IRQuadCompact *q, int num_vars)
   if (bt == IROP_BTYPE_STRUCT)
     return -1;
   IRLiveInterval *iv =
-      tcc_ir_get_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, p));
+      tcc_ir_vreg_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, p));
   if (iv && (iv->is_llong || iv->is_double) &&
       bt != IROP_BTYPE_INT64 && bt != IROP_BTYPE_FLOAT64)
     return -1;
@@ -423,7 +423,7 @@ static int vl_removable(TCCIRState *ir, IRQuadCompact *q)
   for (int oi = 0; oi < nops; oi++) {
     int32_t vr = irop_get_vreg(src_ops[oi]);
     if (vr >= 0) {
-      IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+      IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
       if (iv && iv->is_volatile)
         return 0;
     }
@@ -486,7 +486,7 @@ int dce_var_liveness(IRSSAOptCtx *ctx)
   /* sticky iv->addrtaken deliberately NOT consulted: escapes are re-derived below */
   for (int p = 0; p < num_vars; p++) {
     IRLiveInterval *iv =
-        tcc_ir_get_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, p));
+        tcc_ir_vreg_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, p));
     if (!iv || iv->is_volatile)
       VL_SET(excl, p);
   }

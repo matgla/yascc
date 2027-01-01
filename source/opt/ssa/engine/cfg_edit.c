@@ -2719,10 +2719,7 @@ int ssa_opt_is_def_quad(TCCIRState *ir, const IRQuadCompact *q)
 
 int ssa_opt_prev_non_nop(const TCCIRState *ir, const IRBasicBlock *bb, int before)
 {
-  for (int i = before - 1; i >= bb->start_idx; i--)
-    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-      return i;
-  return -1;
+  return ir_opt_prev_non_nop(ir, before, bb->start_idx);
 }
 
 int ssa_opt_last_non_nop(const TCCIRState *ir, const IRBasicBlock *bb)

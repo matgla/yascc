@@ -511,7 +511,7 @@ static int slcs_check_isolated_frame_slot(IRSSAOptCtx *ctx, int off)
             return 0;
           continue;
         } else {
-          int w = ir_opt_store_btype_size_bytes(irop_get_btype(o));
+          int w = irop_btype_bytes(irop_get_btype(o));
           if (w <= 0)
             return 0;
           shi = soff + w;

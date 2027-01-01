@@ -214,3 +214,25 @@ IROperand tcc_ir_op_operand(const TCCIRState *ir, const IRQuadCompact *q, int s)
     return ir->iroperand_pool[q->operand_base + 3];
   return IROP_NONE;
 }
+
+int ir_op_loads_symref_operand(TccIrOp op)
+{
+  switch (op) {
+  case TCCIR_OP_ADD: case TCCIR_OP_ADC_USE: case TCCIR_OP_ADC_GEN:
+  case TCCIR_OP_SUB: case TCCIR_OP_SUBC_USE: case TCCIR_OP_SUBC_GEN:
+  case TCCIR_OP_MUL: case TCCIR_OP_MLA: case TCCIR_OP_UMULL: case TCCIR_OP_SMULL:
+  case TCCIR_OP_DIV: case TCCIR_OP_UMOD: case TCCIR_OP_IMOD:
+  case TCCIR_OP_PDIV: case TCCIR_OP_UDIV:
+  case TCCIR_OP_AND: case TCCIR_OP_OR: case TCCIR_OP_XOR:
+  case TCCIR_OP_SHL: case TCCIR_OP_SAR: case TCCIR_OP_SHR: case TCCIR_OP_ROR:
+  case TCCIR_OP_CMP:
+  case TCCIR_OP_LOAD: case TCCIR_OP_STORE:
+  case TCCIR_OP_LOAD_INDEXED: case TCCIR_OP_STORE_INDEXED:
+  case TCCIR_OP_LEA:
+  case TCCIR_OP_FUNCPARAMVAL:
+  case TCCIR_OP_RETURNVALUE:
+    return 1;
+  default:
+    return 0;
+  }
+}

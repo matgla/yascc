@@ -144,7 +144,7 @@ int tcc_ir_opt_ub_only_body_elide(TCCIRState *ir)
         else if (k == 0)
         {
           /* Direct write: the bytes it covers, not just its first word. */
-          int w = ir_opt_store_btype_size_bytes(irop_get_btype(op));
+          int w = irop_btype_bytes(irop_get_btype(op));
           if (w <= 0)
             stack_blocked_overflow = 1;
           hi = off + w;
@@ -214,7 +214,7 @@ int tcc_ir_opt_ub_only_body_elide(TCCIRState *ir)
         irop_is_local((sop)) && (sop).is_lval && !(sop).is_param && irop_get_vreg(sop) == -1)                                \
     {                                                                                                                  \
       int32_t _off = irop_get_stack_offset(sop);                                                                       \
-      int _w = ir_opt_store_btype_size_bytes(irop_get_btype(sop));                                                     \
+      int _w = irop_btype_bytes(irop_get_btype(sop));                                                     \
       int _blocked = _w <= 0; /* a read of unknown width is never proven uninit */                                     \
       for (int _s = 0; _s < stack_blocked_count && !_blocked; _s++)                                                    \
         if (_off < stack_blocked_hi[_s] && _off + _w > stack_blocked_lo[_s])                                           \

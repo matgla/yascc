@@ -474,7 +474,7 @@ static int mi_try_expand(TCCIRState *ir, IRCFG *cfg, int cb, int ci, int kind, i
     else if (r == 1)
     {
       /* A VAR-vreg store overwrites the whole register; decline partial pieces. */
-      if ((int)nn != ir_opt_store_btype_size_bytes(irop_get_btype(dst_varop)))
+      if ((int)nn != irop_btype_bytes(irop_get_btype(dst_varop)))
         return 0;
       dst_var = 1;
     }
@@ -490,7 +490,7 @@ static int mi_try_expand(TCCIRState *ir, IRCFG *cfg, int cb, int ci, int kind, i
     else if (r == 1)
     {
       /* A VAR-vreg load reads the whole register; decline partial pieces. */
-      if ((int)nn != ir_opt_store_btype_size_bytes(irop_get_btype(src_varop)))
+      if ((int)nn != irop_btype_bytes(irop_get_btype(src_varop)))
         return 0;
       src_var = 1;
     }

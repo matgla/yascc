@@ -267,7 +267,7 @@ static int cfw_width(IROperand op)
     int align;
     return t ? type_size(t, &align) : -1;
   }
-  return ir_opt_store_btype_size_bytes(irop_get_btype(op));
+  return irop_btype_bytes(irop_get_btype(op));
 }
 
 static void cfw_escape(Cfw *c, int off, int at)
@@ -308,7 +308,7 @@ static int cfw_indexed_frame(Cfw *c, int i, int *base, int *lo, int *hi)
       irop_get_tag(sc) != IROP_TAG_IMM32)
     return 0;
   const int scale = irop_get_imm32(sc);
-  const int w = ir_opt_store_btype_size_bytes(irop_get_btype(tcc_ir_op_get_dest_or_src1(ir, q, !load)));
+  const int w = irop_btype_bytes(irop_get_btype(tcc_ir_op_get_dest_or_src1(ir, q, !load)));
   if (scale < 0 || scale > 3 || w <= 0)
     return 0;
   *lo = *base + (irop_get_imm32(idx) << scale);
@@ -531,7 +531,7 @@ static int cfw_dest_clobbers(Cfw *c, int j, int dlo, int dhi, const CfwSrc *src,
       return 1;
     if (!ptr_like || TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_TEMP)
       return 0;
-    IRLiveInterval *li = tcc_ir_get_live_interval(ir, vr);
+    IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, vr);
     return !li || li->addrtaken;
   }
   int off;
@@ -1545,7 +1545,7 @@ static int cfw_incoming_ptr(Cfw *c, IROperand op)
           c->param_redef[TCCIR_DECODE_VREG_POSITION(dv[k])] = 1;
     }
   }
-  IRLiveInterval *li = tcc_ir_get_live_interval(c->ir, vr);
+  IRLiveInterval *li = tcc_ir_vreg_live_interval(c->ir, vr);
   return pos < c->nparam && !c->param_redef[pos] && li && !li->addrtaken;
 }
 

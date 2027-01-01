@@ -73,9 +73,9 @@ int tcc_ir_opt_shift64_dead_half(TCCIRState *ir);
 #define TOK_LT  0x9c
 
 /* VAR-position live-interval table: tcc_ir_opt_pack64_tautology reads
- * tcc_ir_get_live_interval() for X's vreg (VAR or TEMP) to confirm it is a
+ * tcc_ir_vreg_live_interval() for X's vreg (VAR or TEMP) to confirm it is a
  * 64-bit value (is_llong / is_double). utb_new() zeroes the interval
- * pointers/sizes, which makes tcc_ir_get_live_interval() exit(1) on any
+ * pointers/sizes, which makes tcc_ir_vreg_live_interval() exit(1) on any
  * lookup -- allocate a table sized for the positions the test uses. */
 static void utb_alloc_var_intervals(TCCIRState *ir, int count)
 {

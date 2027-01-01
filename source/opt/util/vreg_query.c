@@ -23,6 +23,31 @@
 #include "ir.h"
 #include "opt_utils.h"
 
+int ir_opt_vreg_use_count(TCCIRState *ir, int32_t vr)
+{
+  int n = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op == TCCIR_OP_NOP)
+      continue;
+    const IRRegistersConfig *rc = &irop_config[q->op];
+    if (rc->has_dest)
+    {
+      IROperand d = tcc_ir_op_get_dest(ir, q);
+      if (irop_get_vreg(d) == vr && !irop_dest_defines_vreg(d))
+        n++;
+    }
+    if (rc->has_src1 && tcc_ir_op_src1_vreg(ir, q) == vr)
+      n++;
+    if (rc->has_src2 && tcc_ir_op_src2_vreg(ir, q) == vr)
+      n++;
+    if (irop_get_vreg(tcc_ir_op_operand(ir, q, 3)) == vr)
+      n++;
+  }
+  return n;
+}
+
 int ir_opt_vreg_address_taken_between(TCCIRState *ir, int32_t vreg, int start_idx, int end_idx)
 {
   if (!ir)

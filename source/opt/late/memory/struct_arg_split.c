@@ -136,7 +136,7 @@ static int sas_frame_ref(IROperand op, int *off, int *w)
     *w = (irop_get_btype(op) == IROP_BTYPE_FLOAT64 || irop_get_btype(op) == IROP_BTYPE_INT64) ? 8 * irop_complex_mul(op) : 4 * irop_complex_mul(op);
     return 1;
   }
-  int sz = ir_opt_store_btype_size_bytes(irop_get_btype(op));
+  int sz = irop_btype_bytes(irop_get_btype(op));
   if (sz <= 0)
     return 3;
   *w = sz;

@@ -217,7 +217,7 @@ static int rlicm_x86_var_read(TCCIRState *ir, RlicmVregSet *addr_taken, IRQuadCo
   const IROperand s = tcc_ir_op_get_src1(ir, q);
   if (!rlicm_is_direct_var_read(ir, addr_taken, s))
     return 0;
-  IRLiveInterval *li = tcc_ir_get_live_interval(ir, irop_get_vreg(s));
+  IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, irop_get_vreg(s));
   return li && !li->is_llong && !li->is_float && !li->is_complex;
 #else
   (void)ir, (void)addr_taken, (void)q;

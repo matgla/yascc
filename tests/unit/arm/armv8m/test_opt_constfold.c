@@ -64,7 +64,7 @@ static void utb_reset_ipc_caches(void)
 }
 
 /* Allocate zeroed live-interval arrays so the addrof passes' Phase-3
- * tcc_ir_get_live_interval() (which exit(1)s on an out-of-bounds vreg) is safe.
+ * tcc_ir_vreg_live_interval() (which exit(1)s on an out-of-bounds vreg) is safe.
  * All flags default to 0 (scalar, not addrtaken). */
 static void utb_alloc_param_intervals(TCCIRState *ir, int count)
 {

@@ -328,9 +328,9 @@ static int dsf_load_matches_addr(TCCIRState *ir, IRQuadCompact *q, int use_idx,
   if (!irop_is_immediate(scale) ||
       (int)irop_get_imm64_ex(ir, scale) != addr->shift)
     return 0;
-  int store_size = ir_opt_store_btype_size_bytes(addr->btype);
+  int store_size = irop_btype_bytes(addr->btype);
   if (store_size == 0 ||
-      store_size != ir_opt_store_btype_size_bytes(tcc_ir_op_dest_btype(ir, q)))
+      store_size != irop_btype_bytes(tcc_ir_op_dest_btype(ir, q)))
     return 0;
   IROperand load_base = tcc_ir_op_get_src1(ir, q);
   if (load_base.is_lval)

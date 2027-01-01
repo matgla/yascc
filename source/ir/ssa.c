@@ -478,17 +478,6 @@ static void ssa_scan_dominating_defs(TCCIRState *ir, IRCFG *cfg, SSAVarInfo *inf
  * Any access outside a CFG block or with STRUCT/FUNC btype marks the var
  * global (conservative: phis placed exactly as before). */
 
-static int ssa_btype_read_bytes(int btype)
-{
-  switch (btype) {
-  case IROP_BTYPE_INT8: return 1;
-  case IROP_BTYPE_INT16: return 2;
-  case IROP_BTYPE_INT32: case IROP_BTYPE_FLOAT32: return 4;
-  case IROP_BTYPE_INT64: case IROP_BTYPE_FLOAT64: return 8;
-  default: return 0; /* STRUCT/FUNC: force-global sentinel */
-  }
-}
-
 typedef struct {
   SSABitset *global;
   uint8_t *max_read; /* per-var: widest read in bytes */
@@ -509,7 +498,7 @@ static void ssa_global_read_width(SSAGlobalScan *gs, IROperand op)
   int pos = ssa_global_var_pos(irop_get_vreg(op), gs->num_vars);
   if (pos < 0)
     return;
-  int bytes = ssa_btype_read_bytes(op.btype);
+  int bytes = irop_btype_bytes(op.btype);
   if (bytes == 0) {
     SSABitset_set(gs->global, pos);
     gs->max_read[pos] = 0xFF; /* non-scalar access: sticky (0xFF > any width) */
@@ -555,7 +544,7 @@ static void ssa_scan_var_global(TCCIRState *ir, IRCFG *cfg, SSAVarInfo *info,
       IROperand d = tcc_ir_op_get_dest(ir, q);
       if (q->op != TCCIR_OP_STORE || !irop_is_local(d)) {
         ssa_global_read_width(&gs, d); /* deref/postinc base: reads the var's value */
-      } else if (ssa_btype_read_bytes(d.btype) == 0) {
+      } else if (irop_btype_bytes(d.btype) == 0) {
         int pos = ssa_global_var_pos(irop_get_vreg(d), num_vars);
         if (pos >= 0) {
           SSABitset_set(gs.global, pos); /* STRUCT-width slot store: force-global */
@@ -595,7 +584,7 @@ static void ssa_scan_var_global(TCCIRState *ir, IRCFG *cfg, SSAVarInfo *info,
       }
       /* Var-slot store: kills only if it covers every read of the var
        * (0xFF non-scalar sentinel in max_read blocks this). */
-      int bytes = ssa_btype_read_bytes(d.btype);
+      int bytes = irop_btype_bytes(d.btype);
       if (blk >= 0 && bytes != 0 && bytes >= gs.max_read[pos])
         gs.killed[pos] = blk + 1;
       continue;

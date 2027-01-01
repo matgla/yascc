@@ -57,19 +57,6 @@ int sl_temp_has_live_uses(IRSSAOptCtx *ctx, int32_t vreg)
   return 0;
 }
 
-int sl_store_byte_width(int btype)
-{
-  switch (btype) {
-  case IROP_BTYPE_INT8:   return 1;
-  case IROP_BTYPE_INT16:  return 2;
-  case IROP_BTYPE_INT32:
-  case IROP_BTYPE_FLOAT32: return 4;
-  case IROP_BTYPE_INT64:
-  case IROP_BTYPE_FLOAT64: return 8;
-  default: return 0;
-  }
-}
-
 int dce_has_chain_op(const TCCIRState *ir)
 {
   int n = ir->next_instruction_index;

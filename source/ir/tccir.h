@@ -1783,7 +1783,8 @@ struct IRSSAState;
 void tcc_ir_dump_ssa_after_pass(TCCIRState *ir, struct IRSSAState *ssa, const char *pass_name);
 void tcc_ir_set_addrtaken(TCCIRState *ir, int vreg);
 
-IRLiveInterval *tcc_ir_get_live_interval(TCCIRState *ir, int vreg);
+/* The live interval of a vreg.  One out of range is fatal; NULL only before the arrays exist. */
+IRLiveInterval *tcc_ir_vreg_live_interval(TCCIRState *ir, int vreg);
 IRLiveInterval *tcc_ir_try_get_live_interval(TCCIRState *ir, int vreg);
 void tcc_ir_backpatch(TCCIRState *ir, int t, int target_address);
 void tcc_ir_backpatch_to_here(TCCIRState *ir, int t);

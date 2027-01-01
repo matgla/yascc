@@ -492,24 +492,6 @@ Weak review: the judge never ran the rewrite (lines 1784-1799).
 
 **Open.**  VAR first-def with a self-read (x = x + 1 on an uninitialised VAR) is the same shape, not tried.
 
-## `cj_prev`
-
-- hash: 0e300de98f
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Index of the previous non-NOP instruction before i, or -1.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  trivial.
-
-**Tried.**  none
-
-**Open.**  nothing.
-
 ## `rm_map_home`
 
 - hash: 0e5518b342

@@ -154,22 +154,6 @@ typedef struct
   int32_t pvr[16]; /* the parameters' vregs */
 } TreBody;
 
-static int tre_prev_real(TCCIRState *ir, int i)
-{
-  for (i--; i >= 0; i--)
-    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-      return i;
-  return -1;
-}
-
-static int tre_next_real(TCCIRState *ir, int i)
-{
-  for (i++; i < ir->next_instruction_index; i++)
-    if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
-      return i;
-  return ir->next_instruction_index;
-}
-
 static int tre_identity(int op, int32_t *id)
 {
   switch (op)
@@ -182,30 +166,6 @@ static int tre_identity(int op, int32_t *id)
 }
 
 /* uses of VR as a value (its defining dest not counted) */
-static int tre_uses(TCCIRState *ir, int32_t vr)
-{
-  int n = 0;
-  for (int i = 0; i < ir->next_instruction_index; i++)
-  {
-    IRQuadCompact *q = &ir->compact_instructions[i];
-    if (q->op == TCCIR_OP_NOP)
-      continue;
-    const IRRegistersConfig *rc = &irop_config[q->op];
-    if (rc->has_dest)
-    {
-      IROperand d = tcc_ir_op_get_dest(ir, q);
-      if (irop_get_vreg(d) == vr && !irop_dest_defines_vreg(d))
-        n++;
-    }
-    if (rc->has_src1 && tcc_ir_op_src1_vreg(ir, q) == vr)
-      n++;
-    if (rc->has_src2 && tcc_ir_op_src2_vreg(ir, q) == vr)
-      n++;
-    if (irop_get_vreg(tcc_ir_op_operand(ir, q, 3)) == vr)
-      n++;
-  }
-  return n;
-}
 
 static int tre_is_self_call(TCCIRState *ir, int i, Sym *self)
 {
@@ -258,9 +218,9 @@ static int tre_site_core(TCCIRState *ir, Sym *self, const TreBody *b, int memwri
 {
   if (rvr < 0 || TCCIR_DECODE_VREG_TYPE(rvr) != TCCIR_VREG_TYPE_TEMP)
     return 0;
-  int d = tre_prev_real(ir, a);
+  int d = ir_opt_prev_non_nop(ir, a, 0);
   if (d < b->head || ir->compact_instructions[a].is_jump_target || ir->compact_instructions[d].is_jump_target ||
-      tre_uses(ir, rvr) != 1)
+      ir_opt_vreg_use_count(ir, rvr) != 1)
     return 0;
   IRQuadCompact *dq = &ir->compact_instructions[d];
   int c;
@@ -274,7 +234,7 @@ static int tre_site_core(TCCIRState *ir, Sym *self, const TreBody *b, int memwri
     if (!tre_identity(dq->op, &id) || irop_get_vreg(tcc_ir_op_get_dest(ir, dq)) != rvr ||
         tcc_ir_op_dest_is_lval(ir, dq) || tcc_ir_barrel_shift_at(ir, dq))
       return 0;
-    c = tre_prev_real(ir, d);
+    c = ir_opt_prev_non_nop(ir, d, 0);
     if (c < b->head || !tre_is_self_call(ir, c, self))
       return 0;
     int32_t t = irop_get_vreg(tcc_ir_op_get_dest(ir, &ir->compact_instructions[c]));
@@ -286,7 +246,7 @@ static int tre_site_core(TCCIRState *ir, Sym *self, const TreBody *b, int memwri
       s->a_slot = 2, av = s2;
     else
       return 0;
-    if (t < 0 || tre_uses(ir, t) != 1 || irop_get_vreg(av) == t)
+    if (t < 0 || ir_opt_vreg_use_count(ir, t) != 1 || irop_get_vreg(av) == t)
       return 0;
     /* A: a constant, a register, a variable read in place -- or memory, when
        nothing in the function writes any */
@@ -343,7 +303,7 @@ static int tre_site_at(TCCIRState *ir, Sym *self, const TreBody *b, int memwrite
   IROperand rv = tcc_ir_op_get_src1(ir, q);
   if (irop_get_tag(rv) != IROP_TAG_VREG || rv.is_lval)
     return 0;
-  int nx = tre_next_real(ir, a);
+  int nx = ir_skip_nops_forward(ir, a + 1, ir->next_instruction_index);
   if (nx < b->end)
   {
     IRQuadCompact *jq = &ir->compact_instructions[nx];
@@ -437,7 +397,7 @@ static int tre_arg_def(TCCIRState *ir, IROperand x, int from, int to, const int3
         return -1;
     }
   }
-  return tre_uses(ir, t) == 1 ? def : -1;
+  return ir_opt_vreg_use_count(ir, t) == 1 ? def : -1;
 }
 
 /* insert a NOP at POS (fixing jumps), keeping the bodies' bounds in step */
@@ -523,12 +483,12 @@ static void tre_exit_last(TCCIRState *ir, int head, int end)
     c++;
   if (c >= end || ir->compact_instructions[c].op != TCCIR_OP_CMP)
     return;
-  int j = tre_next_real(ir, c);
+  int j = ir_skip_nops_forward(ir, c + 1, ir->next_instruction_index);
   if (j >= end || ir->compact_instructions[j].op != TCCIR_OP_JUMPIF)
     return;
   int b0 = (int)tcc_ir_op_dest_imm(ir, &ir->compact_instructions[j]);
   int e0 = j + 1, e1 = b0 - 1;
-  int b1 = tre_prev_real(ir, end);
+  int b1 = ir_opt_prev_non_nop(ir, end, 0);
   if (b0 <= e0 || b0 >= end || b1 < b0 || ir->compact_instructions[b1].op != TCCIR_OP_JUMP)
     return;
   /* E: straight line, entered only by falling through, and leaving */

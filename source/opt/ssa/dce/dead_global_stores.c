@@ -122,7 +122,7 @@ static int gs_classify_direct_op(IRSSAOptCtx *ctx, IROperand op, GsRef *r)
     IRPoolSymref *sr = irop_get_symref_ex(ir, op);
     if (!sr || !sr->sym)
       return -1;
-    int w = sl_store_byte_width(irop_get_btype(op));
+    int w = irop_btype_bytes(irop_get_btype(op));
     if (w == 0)
       return -1;
     r->sym = sr->sym;
@@ -141,7 +141,7 @@ static int gs_classify_direct_op(IRSSAOptCtx *ctx, IROperand op, GsRef *r)
       const Sym *gs;
       int64_t go;
       if (gs_resolve_global_base(ctx, vr, &gs, &go)) {
-        int w = sl_store_byte_width(irop_get_btype(op));
+        int w = irop_btype_bytes(irop_get_btype(op));
         if (w == 0)
           return -1;
         r->sym = gs;
@@ -210,7 +210,7 @@ static int gs_classify_store(IRSSAOptCtx *ctx, const IRQuadCompact *q, GsRef *r)
      * it as an unmodelled store so it is neither killed nor kills. */
     if (tcc_ir_access_is_volatile(ir, tcc_ir_op_get_dest(ir, q)))
       return -1;
-    int w = sl_store_byte_width(tcc_ir_op_src1_btype(ir, q));
+    int w = irop_btype_bytes(tcc_ir_op_src1_btype(ir, q));
     return gs_classify_indexed(ctx, q, SSA_OPT_INDIRECT_DEST, w, r);
   }
   IROperand dest = tcc_ir_op_get_dest(ir, q);
@@ -278,7 +278,7 @@ int dce_dead_global_stores(IRSSAOptCtx *ctx)
         }
         if (!flush &&
             (q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_LOAD_POSTINC)) {
-          int w = sl_store_byte_width(tcc_ir_op_dest_btype(ir, q));
+          int w = irop_btype_bytes(tcc_ir_op_dest_btype(ir, q));
           GsRef r;
           int k = gs_classify_indexed(ctx, q, SSA_OPT_INDIRECT_SRC1, w, &r);
           flush = gs_evict_for_read(pending, &npending, k, &r);

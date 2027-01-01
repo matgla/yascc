@@ -44,7 +44,7 @@ static int memref_resolve_ptr(TCCIRState *ir, int32_t vr, int at_idx, struct Sym
 MemLoc memloc_of(TCCIRState *ir, IROperand op, int at_idx)
 {
   MemLoc m = {MEMLOC_NONE, NULL, 0, 0};
-  int sz = ir_opt_store_btype_size_bytes(irop_get_btype(op));
+  int sz = irop_btype_bytes(irop_get_btype(op));
   m.size = sz > 0 ? sz : 0;
 
   /* Direct global symref deref: &sym+addend. */

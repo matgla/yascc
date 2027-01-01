@@ -2252,3 +2252,22 @@ int irop_concrete_frame_offset(IROperand op, int *off)
   *off = irop_get_stack_offset(op);
   return 1;
 }
+
+int irop_btype_bytes(int btype)
+{
+  switch (btype)
+  {
+  case IROP_BTYPE_INT8:
+    return 1;
+  case IROP_BTYPE_INT16:
+    return 2;
+  case IROP_BTYPE_INT32:
+  case IROP_BTYPE_FLOAT32:
+    return 4;
+  case IROP_BTYPE_INT64:
+  case IROP_BTYPE_FLOAT64:
+    return 8;
+  default:
+    return 0;
+  }
+}

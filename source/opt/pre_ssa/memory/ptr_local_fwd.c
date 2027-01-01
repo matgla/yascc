@@ -65,7 +65,7 @@ static int plf_vreg_is_volatile(TCCIRState *ir, int32_t vr)
 {
   if (vr < 0 || !tcc_ir_vreg_is_valid(ir, vr))
     return 1;
-  IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+  IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
   return iv && iv->is_volatile;
 }
 
@@ -734,7 +734,7 @@ int tcc_ir_opt_ptr_local_fwd(TCCIRState *ir)
       int32_t v_vr = TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, pos);
       if (!tcc_ir_vreg_is_valid(ir, v_vr) || plf_vreg_is_volatile(ir, v_vr))
         continue;
-      IRLiveInterval *iv = tcc_ir_get_live_interval(ir, v_vr);
+      IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, v_vr);
       if (!iv)
         continue;
       /* All-32-bit locals keep the INT32 canonical form; an all-64-bit local

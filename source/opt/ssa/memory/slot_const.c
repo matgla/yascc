@@ -317,7 +317,7 @@ static int sc_width(IROperand op)
   int bt = irop_get_btype(op);
   if (op.is_complex || irop_is_ldouble(op) || bt == IROP_BTYPE_STRUCT)
     return 0;
-  return ir_opt_store_btype_size_bytes(bt);
+  return irop_btype_bytes(bt);
 }
 
 static int sc_resolve_addr(ScState *s, int32_t vr, int *out_off)
@@ -1251,7 +1251,7 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
             irop_get_tag(v) == IROP_TAG_IMM32 && !v.is_lval &&
             !tcc_ir_access_is_volatile(ir, d))
         {
-          const int width = ir_opt_store_btype_size_bytes(d.btype);
+          const int width = irop_btype_bytes(d.btype);
           const uint32_t imm = (uint32_t)irop_get_imm32(v);
           if (width == 4 && d.btype == IROP_BTYPE_INT32 && (base_vr >= 0 || !(off & 3)))
           {
@@ -1288,7 +1288,7 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
         IROperand d = tcc_ir_op_get_dest(ir, q), s1 = tcc_ir_op_get_src1(ir, q);
         IROperand idx = tcc_ir_op_get_src2(ir, q), sc = tcc_ir_op_get_scale(ir, q);
         int32_t bvr = -1, boff = 0;
-        int width = ir_opt_store_btype_size_bytes(irop_get_btype(s1));
+        int width = irop_btype_bytes(irop_get_btype(s1));
         if (!d.is_lval && irop_get_tag(d) == IROP_TAG_VREG && !irop_is_local(d) &&
             irop_is_immediate(idx) && irop_is_immediate(sc) && width > 0 &&
             scsf_base_vreg(ctx, irop_get_vreg(d), param_set, &bvr, &boff))
@@ -1333,7 +1333,7 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
       {
         int32_t bvr = -1, off = 0;
         IROperand d = tcc_ir_op_get_dest(ir, q);
-        int width = ir_opt_store_btype_size_bytes(d.btype);
+        int width = irop_btype_bytes(d.btype);
         if (!scsf_loc(ctx, d, param_set, &bvr, &off) || width <= 0)
         {
           nw = 0;
@@ -1367,7 +1367,7 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
         int32_t bvr = -1, off = 0;
         if (scsf_loc(ctx, op, param_set, &bvr, &off))
         {
-          int width = op.is_lval ? ir_opt_store_btype_size_bytes(op.btype) : 0;
+          int width = op.is_lval ? irop_btype_bytes(op.btype) : 0;
           if (width <= 0)
             nw = 0;
           else

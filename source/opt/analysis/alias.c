@@ -24,25 +24,6 @@
 #include "opt_alias.h"
 #include "opt_utils.h"
 
-int ir_opt_store_btype_size_bytes(int btype)
-{
-  switch (btype)
-  {
-  case IROP_BTYPE_INT8:
-    return 1;
-  case IROP_BTYPE_INT16:
-    return 2;
-  case IROP_BTYPE_INT32:
-  case IROP_BTYPE_FLOAT32:
-    return 4;
-  case IROP_BTYPE_INT64:
-  case IROP_BTYPE_FLOAT64:
-    return 8;
-  default:
-    return 0;
-  }
-}
-
 int ir_opt_stack_slot_range_for_offset(const TCCIRState *ir, int64_t frame_offset,
                                        int64_t *base_out, int64_t *end_out)
 {
@@ -208,7 +189,7 @@ int ir_opt_slot_btype_bytes(int btype)
 {
   if (btype == IROP_BTYPE_FUNC)
     return 4;
-  const int size = ir_opt_store_btype_size_bytes(btype);
+  const int size = irop_btype_bytes(btype);
   return size ? size : 8;
 }
 
@@ -281,7 +262,7 @@ static int ir_opt_slot_addr_escapes(TCCIRState *ir, const IRCFG *cfg, const uint
   int ok_param[SLOT_MAX_MEM_PARAMS];
   int n_ok = 0;
   int64_t slot_base = irop_get_stack_offset(slot);
-  int slot_size = ir_opt_store_btype_size_bytes(irop_get_btype(slot));
+  int slot_size = irop_btype_bytes(irop_get_btype(slot));
   int64_t slot_end = slot_base + (slot_size > 0 ? slot_size : 1);
 
   if (ir->captured_count > 0 || ir->has_static_chain || (tcc_state && tcc_state->nb_nested_funcs > 0))

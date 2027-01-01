@@ -109,7 +109,7 @@ static int gah_operand_hoistable_const(TccIrOp irop, uint8_t slot, IROperand op,
 
 /* Value slots where a pool constant may be replaced by a vreg: strictly the
  * sites the backend materializes into a scratch register today.  Narrower
- * than gah_op_hoistable: LOAD/LEA/indexed operands and STORE dest are
+ * than ir_op_loads_symref_operand: LOAD/LEA/indexed operands and STORE dest are
  * addresses whose immediate shapes (offsets, absolute derefs) must survive,
  * and shift amounts never pass the magnitude gate anyway. */
 static int gah_const_slot_ok(TccIrOp op, uint8_t slot)
@@ -240,33 +240,6 @@ typedef struct {
   int32_t tbase; /* assigned hoist vreg, -1 until selected */
 } GahClass;
 
-/* Ops whose src1/src2/accum symref operand is a plain value the backend
- * materializes into a register (so replacing the symref with a vreg holding
- * that address is identical).  A whitelist, not a blacklist: ops that require a
- * literal symref operand (BLOCK_COPY's memcpy source, a FUNCCALL branch target,
- * SWITCH data tables) or that don't carry an address value are simply absent. */
-static int gah_op_hoistable(TccIrOp op)
-{
-  switch (op) {
-  case TCCIR_OP_ADD: case TCCIR_OP_ADC_USE: case TCCIR_OP_ADC_GEN:
-  case TCCIR_OP_SUB: case TCCIR_OP_SUBC_USE: case TCCIR_OP_SUBC_GEN:
-  case TCCIR_OP_MUL: case TCCIR_OP_MLA: case TCCIR_OP_UMULL: case TCCIR_OP_SMULL:
-  case TCCIR_OP_DIV: case TCCIR_OP_UMOD: case TCCIR_OP_IMOD:
-  case TCCIR_OP_PDIV: case TCCIR_OP_UDIV:
-  case TCCIR_OP_AND: case TCCIR_OP_OR: case TCCIR_OP_XOR:
-  case TCCIR_OP_SHL: case TCCIR_OP_SAR: case TCCIR_OP_SHR: case TCCIR_OP_ROR:
-  case TCCIR_OP_CMP:
-  case TCCIR_OP_LOAD: case TCCIR_OP_STORE:
-  case TCCIR_OP_LOAD_INDEXED: case TCCIR_OP_STORE_INDEXED:
-  case TCCIR_OP_LEA:
-  case TCCIR_OP_FUNCPARAMVAL:
-  case TCCIR_OP_RETURNVALUE:
-    return 1;
-  default:
-    return 0;
-  }
-}
-
 /* The loop variant also takes `T <-- G***DEREF***`, how load_cse leaves a read
  * of G: the loop's increment of a global counter (dijkstra's `i++` at the
  * latch) reloaded &i from the pool after every other use in the loop had been
@@ -276,7 +249,7 @@ static int gah_op_hoistable(TccIrOp op)
  * callers fold calls (bug_switch_default_chain's main). */
 static int lah_op_hoistable(TccIrOp op)
 {
-  return op == TCCIR_OP_ASSIGN || gah_op_hoistable(op);
+  return op == TCCIR_OP_ASSIGN || ir_op_loads_symref_operand(op);
 }
 
 /* A hoistable symref operand: a global (non-local) symbol address materialized
@@ -375,7 +348,7 @@ int tcc_ir_ssa_opt_global_addr_hoist(TCCIRState *ir)
    * that materialize the address into a register. */
   for (int i = 0; i < n_instrs; i++) {
     IRQuadCompact *q = &ir->compact_instructions[i];
-    if (!gah_op_hoistable(q->op))
+    if (!ir_op_loads_symref_operand(q->op))
       continue;
     if (irop_config[q->op].has_src1)
       gah_try_slot(ir, &classes, &nclasses, &ccap, q->op, tcc_ir_op_get_src1(ir, q), i, GAH_SLOT_SRC1);
@@ -858,7 +831,7 @@ int tcc_ir_ssa_opt_local_addr_cse(TCCIRState *ir)
       IRQuadCompact *q = &ir->compact_instructions[i];
       uint8_t slots[4];
       int nslots;
-      if (!gah_op_hoistable(q->op))
+      if (!ir_op_loads_symref_operand(q->op))
         continue;
       nslots = lac_slot_count(ir, q, slots);
       for (int s = 0; s < nslots; s++) {
@@ -910,7 +883,7 @@ int tcc_ir_ssa_opt_local_addr_cse(TCCIRState *ir)
       IRQuadCompact *q = &ir->compact_instructions[i];
       uint8_t slots[4];
       int nslots;
-      if (!gah_op_hoistable(q->op))
+      if (!ir_op_loads_symref_operand(q->op))
         continue;
       nslots = lac_slot_count(ir, q, slots);
       for (int s = 0; s < nslots; s++) {

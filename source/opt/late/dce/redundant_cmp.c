@@ -72,7 +72,6 @@ static int rcmp_operand_same(IROperand a, IROperand b)
  * volatile x must still load x twice even though the second load provably
  * cannot make the pair true.  The volatility of `keep` does not matter: it
  * stays, so its access stays with it. */
-static int rcmp_next_real(TCCIRState *ir, int from);
 
 static int rcmp_can_drop(TCCIRState *ir, int keep, int del)
 {
@@ -83,7 +82,7 @@ static int rcmp_can_drop(TCCIRState *ir, int keep, int del)
   /* Codegen resets codegen_flags_live at jump targets and JUMPIF; only a CMP
    * immediately feeding a JUMPIF is safe to drop without risking flag clobber
    * by 16-bit flag-setting instructions before a SELECT/SETIF. */
-  int dn = rcmp_next_real(ir, del + 1);
+  int dn = ir_opt_next_non_nop(ir, del + 1);
   if (dn < 0 || ir->compact_instructions[dn].op != TCCIR_OP_JUMPIF)
     return 0;
   if (tcc_ir_instr_access_is_volatile(ir, qd))
@@ -127,13 +126,6 @@ static int rcmp_may_become_cbz(TCCIRState *ir, int keep, int jmp)
 }
 
 /* First index at or after `from` holding something other than a NOP. */
-static int rcmp_next_real(TCCIRState *ir, int from)
-{
-  int n = ir->next_instruction_index;
-  while (from < n && ir->compact_instructions[from].op == TCCIR_OP_NOP)
-    from++;
-  return from < n ? from : -1;
-}
 
 /* Does control leave for good at `idx`, so the instruction after it is not
  * reachable by fall-through? */
@@ -164,7 +156,7 @@ int tcc_ir_opt_redundant_cmp(TCCIRState *ir)
     if (ir->compact_instructions[i].op != TCCIR_OP_CMP)
       continue;
 
-    int j = rcmp_next_real(ir, i + 1);
+    int j = ir_opt_next_non_nop(ir, i + 1);
     if (j < 0 || ir->compact_instructions[j].op != TCCIR_OP_JUMPIF)
       continue;
     /* Anything that can be branched to between the compare and its branch
@@ -187,7 +179,7 @@ int tcc_ir_opt_redundant_cmp(TCCIRState *ir)
      * set unknowable, so refuse the whole shape then. */
     if (!indirect && L > j && L < n)
     {
-      int m = rcmp_next_real(ir, L);
+      int m = ir_opt_next_non_nop(ir, L);
       /* Exactly one branch targets L: without a computed jump `entry` holds
        * the direct targets only, so this is "targeted, and not twice". */
       int ok = (m >= 0 && rcmp_is_entry(entry, L) && !rcmp_is_entry(multi, L));
@@ -215,7 +207,7 @@ int tcc_ir_opt_redundant_cmp(TCCIRState *ir)
     /* Fall-through edge: the flags survive to the next real instruction as
      * long as nothing in between can be entered from elsewhere. */
     {
-      int m = rcmp_next_real(ir, j + 1);
+      int m = ir_opt_next_non_nop(ir, j + 1);
       int ok = (m >= 0);
       for (int k = j + 1; ok && k <= m; k++)
         if (rcmp_is_entry(entry, k))

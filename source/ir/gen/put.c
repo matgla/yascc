@@ -274,11 +274,11 @@ int tcc_ir_put(TCCIRState *ir, TccIrOp op, SValue *src1, SValue *src2, SValue *d
     {
       if (dest->type.t == 0)
       {
-        if (src1 && tcc_ir_type_is_float(src1->type.t))
+        if (src1 && tcc_ir_type_is_fp(src1->type.t))
         {
           dest->type = src1->type;
         }
-        else if (src2 && tcc_ir_type_is_float(src2->type.t))
+        else if (src2 && tcc_ir_type_is_fp(src2->type.t))
         {
           dest->type = src2->type;
         }
@@ -300,7 +300,7 @@ int tcc_ir_put(TCCIRState *ir, TccIrOp op, SValue *src1, SValue *src2, SValue *d
        * TCC can emit ASSIGN for intentional LLONG-to-INT truncation. */
       if (op == TCCIR_OP_ASSIGN && src1)
       {
-        if (tcc_ir_type_is_float(src1->type.t) && !tcc_ir_type_is_float(dest->type.t))
+        if (tcc_ir_type_is_fp(src1->type.t) && !tcc_ir_type_is_fp(dest->type.t))
           dest->type = src1->type;
       }
 
@@ -318,7 +318,7 @@ int tcc_ir_put(TCCIRState *ir, TccIrOp op, SValue *src1, SValue *src2, SValue *d
                            (op == TCCIR_OP_ASM_OUTPUT && (dest->r & VT_LVAL) &&
                             (dest->r & VT_VALMASK) != VT_LOCAL));
       if (!dest_is_store) {
-        if (tcc_ir_type_is_float(dest->type.t))
+        if (tcc_ir_type_is_fp(dest->type.t))
         {
           tcc_ir_vreg_type_set_fp(ir, dest->vr, 1, tcc_ir_type_is_double(dest->type.t));
         }

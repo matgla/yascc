@@ -665,25 +665,6 @@ static int64_t ab_smear(int64_t v)
 /* ---- pointers ----------------------------------------------------------- */
 
 /* the bytes an access of btype bt reads or writes; 0 not followed */
-static int ab_width(int bt)
-{
-  switch (bt)
-  {
-  case IROP_BTYPE_INT8:
-    return 1;
-  case IROP_BTYPE_INT16:
-    return 2;
-  case IROP_BTYPE_INT32:
-  case IROP_BTYPE_FLOAT32:
-    return 4;
-  case IROP_BTYPE_INT64:
-  case IROP_BTYPE_FLOAT64:
-    return 8;
-  default:
-    return 0;
-  }
-}
-
 
 /* the object ref (kind, idx, sym), 1 + its index; -1 when the table is full */
 static int ab_obj_ref(AbCtx *c, int kind, int idx, Sym *sym, int line)
@@ -790,7 +771,7 @@ static int ab_lea(AbCtx *c, IROperand op, AbIv *v)
   int w;
   if (vr < 0 || irop_get_tag(op) == IROP_TAG_SYMREF)
     return ab_object(c, op, v);
-  if (TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_VAR || op.is_complex || !(w = ab_width(irop_get_btype(op))))
+  if (TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_VAR || op.is_complex || !(w = irop_btype_bytes(irop_get_btype(op))))
     return 0;
   for (int k = 0; k < ir->ab_nb_objs; k++)
     if (ir->ab_objs[k].vreg == vr)
@@ -2038,7 +2019,7 @@ static void ab_collect_derefs(AbCtx *c)
       int32_t v;
       int w, line = q->line_num, dup = 0;
       if (irop_is_none(op) || irop_get_tag(op) != IROP_TAG_VREG || !op.is_lval || op.is_complex ||
-          (v = irop_get_vreg(op)) < 0 || !(w = ab_width(irop_get_btype(op))))
+          (v = irop_get_vreg(op)) < 0 || !(w = irop_btype_bytes(irop_get_btype(op))))
         continue;
       for (int k = 0; k < c->nsites && !dup; k++)
         dup = c->sites[k].line == line;

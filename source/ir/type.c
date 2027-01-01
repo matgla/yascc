@@ -25,13 +25,6 @@
  * Type Classification
  * ============================================================================ */
 
-/* Returns true if type is float */
-int tcc_ir_type_is_float(int t)
-{
-  int bt = t & VT_BTYPE;
-  return bt == VT_FLOAT || bt == VT_DOUBLE || bt == VT_LDOUBLE || bt == VT_QFLOAT;
-}
-
 /* Returns true if type is double */
 int tcc_ir_type_is_double(int t)
 {

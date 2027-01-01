@@ -51,7 +51,7 @@ static void sl_get_offset(TCCIRState *ir, IROperand op,
 
 static int sl_access_width(IROperand op)
 {
-  int w = sl_store_byte_width(irop_get_btype(op));
+  int w = irop_btype_bytes(irop_get_btype(op));
   return w ? w : 4;
 }
 

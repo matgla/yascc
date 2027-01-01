@@ -388,7 +388,7 @@ static int sds_op_byte_width(IROperand op)
   int bt = irop_get_btype(op);
   if (bt == IROP_BTYPE_STRUCT)
     return 0;
-  int w = sl_store_byte_width(bt);
+  int w = irop_btype_bytes(bt);
   if (w <= 0)
     return 0;
   if (op.is_complex)
@@ -584,7 +584,7 @@ static int sds_get_var_root(SdsState *s, int var_pos)
     return -1;
   if (s->var_to_root[var_pos] >= 0)
     return s->var_to_root[var_pos];
-  IRLiveInterval *li = tcc_ir_get_live_interval(
+  IRLiveInterval *li = tcc_ir_vreg_live_interval(
       s->ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, var_pos));
   int sz = (li && (li->is_llong || li->is_double)) ? 8 : 4;
   SdsRoot p;
@@ -887,7 +887,7 @@ static int sds_classify_lval_op(SdsState *s, IROperand op, int width_btype, int 
                                 int *out_root, int64_t *out_lo, int64_t *out_hi)
 {
   TCCIRState *ir = s->ir;
-  int w = (width_btype == IROP_BTYPE_STRUCT) ? 0 : sl_store_byte_width(width_btype);
+  int w = (width_btype == IROP_BTYPE_STRUCT) ? 0 : irop_btype_bytes(width_btype);
   if (w > 0 && is_complex)
     w *= irop_complex_mul(op);
 
@@ -2087,7 +2087,7 @@ static int sds_run_one_round(IRSSAOptCtx *ctx)
               s.roots[r].sym && (s.roots[r].sym->type.t & VT_VOLATILE))
             ok = 0;
           if (s.roots[r].kind == SDS_ROOT_VAR) {
-            IRLiveInterval *li = tcc_ir_get_live_interval(
+            IRLiveInterval *li = tcc_ir_vreg_live_interval(
                 ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, s.roots[r].id));
             if (li && li->is_volatile) ok = 0;
           }

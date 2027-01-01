@@ -132,24 +132,6 @@
 
 **Open.**  nothing
 
-## `clt_operand`
-
-- hash: 707d99dbd4
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Fetches operand k (dest, src1, src2, MAC accum) of q if the op has it.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  none beyond the types
-
-**Tried.**  -
-
-**Open.**  nothing
-
 ## `clt_addr_operand`
 
 - hash: 0431022341

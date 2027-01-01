@@ -864,7 +864,7 @@ static int setif_paired_fuse(TCCIRState *ir)
     /* The test must be this SETIF's own. */
     if (!paired_zero_test(ir, ti, 1, tcc_ir_op_get_src1(ir, test_q), vr) || paired_prev(ir, ti) != si)
       continue;
-    IRLiveInterval *li = tcc_ir_get_live_interval(ir, vr);
+    IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, vr);
     if (!li || li->addrtaken || li->is_volatile)
       continue;
 

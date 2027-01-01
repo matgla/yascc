@@ -1010,7 +1010,7 @@ static void compute_stack_layout(TCCIRState *ir, int func_var)
             continue;
           int vr = irop_get_vreg(*o);
           if (vr >= 0) {
-            IRLiveInterval *li = tcc_ir_get_live_interval(ir, vr);
+            IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, vr);
             if (li) {
               if (li->allocation.r0 != PREG_NONE &&
                   !(li->allocation.r0 & PREG_SPILLED) &&
@@ -1086,7 +1086,7 @@ static void compute_stack_layout(TCCIRState *ir, int func_var)
             continue;
           int vr = irop_get_vreg(*o);
           if (vr >= 0) {
-            IRLiveInterval *li = tcc_ir_get_live_interval(ir, vr);
+            IRLiveInterval *li = tcc_ir_vreg_live_interval(ir, vr);
             if (li) {
               if (li->allocation.r0 != PREG_NONE &&
                   !(li->allocation.r0 & PREG_SPILLED) &&

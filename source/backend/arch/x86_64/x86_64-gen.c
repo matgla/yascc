@@ -626,7 +626,7 @@ static void store_to(int reg, MemRef mr, int size)
 
 static int param_is_struct(int vreg)
 {
-  IRLiveInterval *iv = tcc_state->ir ? tcc_ir_get_live_interval(tcc_state->ir, vreg) : NULL;
+  IRLiveInterval *iv = tcc_state->ir ? tcc_ir_vreg_live_interval(tcc_state->ir, vreg) : NULL;
   return iv && iv->is_struct;
 }
 
@@ -1311,7 +1311,7 @@ ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int s
   {
     for (int vreg = 0; vreg < ir->next_parameter; ++vreg)
     {
-      IRLiveInterval *iv = tcc_ir_get_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_PARAM, vreg));
+      IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_PARAM, vreg));
       if (!iv)
         continue;
       const int in = iv->incoming_reg0;
@@ -1394,7 +1394,7 @@ ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int s
   if (!park)
     for (int vreg = 0; vreg < ir->next_parameter; ++vreg)
     {
-      IRLiveInterval *iv = tcc_ir_get_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_PARAM, vreg));
+      IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_PARAM, vreg));
       if (iv && iv->incoming_reg0 < 0 && iv->allocation.offset == 0 && LS_IS_VFP_REG(iv->allocation.r0))
         load_xmm_mem(LS_VFP_REG_NUM(iv->allocation.r0), TREG_RBP, 16 + iv->original_offset,
                      (iv->is_llong || iv->is_double) ? 8 : 4);
@@ -1965,7 +1965,7 @@ static int x86_ext_pair(TCCIRState *ir, int shl_idx, int *bytes, int *sgn)
   const int vr = irop_get_vreg(d);
   if (vr < 0 || irop_get_vreg(s) != vr)
     return -1;
-  IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+  IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
   if (!iv || (int)iv->end != j)
     return -1;
   *bytes = kept;
@@ -2034,7 +2034,7 @@ static int x86_widen_feeds_pair(TCCIRState *ir, int a_idx)
   const int vr = irop_get_vreg(ad);
   if (vr < 0 || irop_get_vreg(bs) != vr || bs.is_lval)
     return 0;
-  IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+  IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
   return iv && (int)iv->end == b;
 }
 
@@ -2051,7 +2051,7 @@ static int x86_ubfx_feeds_zext(TCCIRState *ir, int u_idx)
   const int vr = irop_get_vreg(ud);
   if (vr < 0 || ud.is_lval || zs.is_lval || irop_get_vreg(zs) != vr)
     return -1;
-  IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+  IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
   if (!iv || (int)iv->end != z || x86_ext_pair_direct(ir, z) < 0)
     return -1;
   /* The before-return peephole may retarget ZEXT's dest to RAX after UBFX. */
@@ -2086,7 +2086,7 @@ static int x86_load_feeds_ubfx(TCCIRState *ir, int l_idx)
   const int size = ls.btype == IROP_BTYPE_INT8 ? 1 : ls.btype == IROP_BTYPE_INT16 ? 2 : 0;
   if ((param & UBFX_HI_HALF) || lsb || !size || width != 8 * size)
     return -1;
-  IRLiveInterval *iv = tcc_ir_get_live_interval(ir, vr);
+  IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, vr);
   return iv && (int)iv->end == u ? u : -1;
 }
 

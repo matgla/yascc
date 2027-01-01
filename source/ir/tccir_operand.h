@@ -433,6 +433,9 @@ int irop_get_tag(const IROperand op);
 /* Extract btype from operand (using bitfield) */
 int irop_get_btype(const IROperand op);
 
+/* Bytes an access of this IROP_BTYPE_* covers; 0 when the type does not say (STRUCT, FUNC) */
+int irop_btype_bytes(int btype);
+
 /* A value SELECT lowers to one ITE block moving a SINGLE core register
  * (tcc_gen_machine_select_mop); 64-bit values live in register pairs and FP
  * values in VFP registers, neither of which that lowering moves, so

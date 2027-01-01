@@ -71,7 +71,7 @@ static IROperand utb_callee_ref(TCCIRState *ir, Sym *sym)
   return irop_make_symref(0, sidx, 0, I32);
 }
 
-/* redundant_init_elim calls tcc_ir_get_live_interval() unconditionally on
+/* redundant_init_elim calls tcc_ir_vreg_live_interval() unconditionally on
  * every candidate VAR init -- with variables_live_intervals_size left at
  * utb_new()'s default of 0, position 0 is "out of bounds" and the real
  * implementation calls exit(1). Every VAR-position-0 test needs a real
