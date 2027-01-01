@@ -3961,7 +3961,7 @@ ST_FUNC void free_defines(Sym *b)
   }
 }
 
-/* fake the nth "#if defined test_..." for tcc -dt -run */
+/* fake the nth "#if defined test_..." for tcc -dt -E */
 static void maybe_run_test(TCCState *s)
 {
   const char *p;

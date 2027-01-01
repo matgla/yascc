@@ -4,6 +4,7 @@
   set_limit_flag dropped the "not an error" bit);
 - `#pragma comment(option, "@listfile ...")` freed the driver's argv copy;
 - __ARM_FEATURE_DSP / SIMD32 follow the core of -mcpu when there is no -march;
+- -run, which never ran anything, is refused and writes nothing;
 - numeric predefines keep their spelling: stringizing __FLT_MAX__ is its text.
 """
 
@@ -24,6 +25,12 @@ def run(tcc, args, source, tmp_path, name="t.c"):
     src = tmp_path / name
     src.write_text(source)
     return subprocess.run([tcc, "-ccompat", *args, str(src)], capture_output=True, text=True, cwd=tmp_path)
+
+
+def test_run_is_refused(tcc, tmp_path):
+    r = run(tcc, ["-run"], "int main(void) { return 7; }\n", tmp_path)
+    assert r.returncode == 1 and "invalid option -- '-run'" in r.stderr, r.stderr
+    assert [p.name for p in tmp_path.iterdir()] == ["t.c"]
 
 
 OOB = "int f(int k) { int a[2] = {1, 2}; int i = k ? 5 : 6; return a[i]; }\nint main(void) { return f(1); }\n"

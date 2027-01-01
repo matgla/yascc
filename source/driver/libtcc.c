@@ -3638,7 +3638,6 @@ enum
   TCC_OPTION_print_search_dirs,
   TCC_OPTION_rdynamic,
   TCC_OPTION_pthread,
-  TCC_OPTION_run,
   TCC_OPTION_w,
   TCC_OPTION_E,
   TCC_OPTION_M,
@@ -3717,7 +3716,6 @@ static const TCCOption tcc_options[] = {
     {"soname", TCC_OPTION_soname, TCC_OPTION_HAS_ARG},
     {"o", TCC_OPTION_o, TCC_OPTION_HAS_ARG},
     {"pthread", TCC_OPTION_pthread, 0},
-    {"run", TCC_OPTION_run, TCC_OPTION_HAS_ARG | TCC_OPTION_NOSEP},
     {"rdynamic", TCC_OPTION_rdynamic, 0},
     {"r", TCC_OPTION_r, 0},
     {"Wl,", TCC_OPTION_Wl, TCC_OPTION_HAS_ARG | TCC_OPTION_NOSEP},
@@ -4794,7 +4792,6 @@ PUB_FUNC int tcc_parse_args(TCCState *s, int *pargc, char ***pargv, int optind)
   TCCState *s1 = s;
   const TCCOption *popt;
   const char *optarg, *r;
-  const char *run = NULL;
   int x;
   int tool = 0, arg_start = 0, noaction = optind;
   char **argv = *pargv;
@@ -4822,20 +4819,8 @@ PUB_FUNC int tcc_parse_args(TCCState *s, int *pargc, char ***pargv, int optind)
     if (r[0] != '-' || r[1] == '\0')
     {
       args_parser_add_file(s, r, s->filetype);
-      if (run)
-      {
-      dorun:
-        if (tcc_set_options(s, run))
-          return -1;
-        arg_start = optind - 1;
-        break;
-      }
       continue;
     }
-
-    /* allow "tcc files... -run -- args ..." */
-    if (r[1] == '-' && r[2] == '\0' && run)
-      goto dorun;
 
     /* find option in table */
     for (popt = tcc_options;; ++popt)

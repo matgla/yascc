@@ -2740,7 +2740,7 @@ struct TCCState
   int output_type;
   /* output format, see TCC_OUTPUT_FORMAT_xxx */
   int output_format;
-  /* nth test to run with -dt -run */
+  /* nth test to run with -dt */
   int run_test;
 
   /* array of all loaded dlls (including those referenced by loaded dlls) */

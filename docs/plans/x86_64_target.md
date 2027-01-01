@@ -22,10 +22,11 @@ emulation. The ARM cross and the device `tcc` must not change.
 The target works: IR programs, the GCC torture suite, SysV interop with gcc and linking against glibc. How it was built, step by step
 with the bugs on the way, is in this file's history: `git show e4dedc88:docs/plans/x86_64_target.md`.
 
-Open, each with a task: [yasc slices](../tasks/x86-yasc-slices.md), [wide `_BitInt`](../tasks/x86-bitint-runtime.md), [C23's
-`va_start`](../tasks/x86-c23-va-start.md), [the yasc tests on this
-target](../tasks/x86-yasc-pytests.md), [globals past 2 GB](../tasks/x86-objects-past-2gb.md), [`-run`](../tasks/x86-run-option.md), and the two under "Code quality". `__int128` is
+Open, each with a task: [yasc slices](../tasks/x86-yasc-slices.md), [the yasc tests on this target](../tasks/x86-yasc-pytests.md),
+[globals past 2 GB](../tasks/x86-objects-past-2gb.md), and the two under "Code quality". `__int128` is
 [step 6 of the arm64 plan](arm64/06_int128.md).
+
+There is no `-run`: the option and `tcc_run`/`tcc_relocate` were removed on 2027-01-01, as nothing had implemented them since the fork.
 
 ## Steps
 

@@ -1124,7 +1124,7 @@ UT_TEST(test_main_missing_end_group_returns_error)
 
 UT_TEST(test_main_run_test_dt_path_returns_zero)
 {
-  char *argv[] = {"tcc", "-dt", "-run", "test.c", NULL};
+  char *argv[] = {"tcc", "-dt", "-E", "test.c", NULL};
   struct captured_stdout cap = {0};
   struct main_args args = {4, argv};
   struct filespec *f = make_filespec("test.c", 0);
@@ -1134,7 +1134,7 @@ UT_TEST(test_main_run_test_dt_path_returns_zero)
   main_stub_allocated_state_nb_files = 1;
   main_stub_allocated_state_filespec = f;
   main_stub_allocated_state_outfile = "a.out";
-  main_stub_allocated_state_output_type = TCC_OUTPUT_MEMORY;
+  main_stub_allocated_state_output_type = TCC_OUTPUT_PREPROCESS;
   main_stub_allocated_state_dflag = 16;
   main_stub_allocated_state_run_test = 1;
 

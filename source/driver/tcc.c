@@ -28,11 +28,9 @@
 
 static const char help[] = "YasCC " TCC_VERSION " - Copyright (C) 2001-2006 Fabrice Bellard\n"
                            "Usage: yasc [options...] [-o outfile] [-c] infile(s)...\n"
-                           "       yasc [options...] -run infile (or --) [arguments...]\n"
                            "General options:\n"
                            "  -c           compile only - generate an object file\n"
                            "  -o outfile   set output filename\n"
-                           "  -run         run compiled source\n"
                            "  -fflag       set or reset (with 'no-' prefix) 'flag' (see yasc -hh)\n"
                            "  -Wwarning    set or reset (with 'no-' prefix) 'warning' (see yasc -hh)\n"
                            "  -w           disable all warnings\n"
@@ -116,7 +114,7 @@ static const char help2[] = "YasCC " TCC_VERSION " - More Options\n"
                             "recommended)\n"
                             "  -dumpversion                  print version\n"
                             "  -print-search-dirs            print search paths\n"
-                            "  -dt                           with -run/-E: auto-define 'test_...' "
+                            "  -dt                           with -E: auto-define 'test_...' "
                             "macros\n"
                             "yasc modules (docs/yasc/modules.md):\n"
                             "  -fmodule-dir=dir              write module interfaces (.ymi) to dir, "
@@ -583,7 +581,7 @@ redo:
   tcc_init_stamp("output type");
   s->ppfp = ppfp;
 
-  if ((s->output_type == TCC_OUTPUT_MEMORY || s->output_type == TCC_OUTPUT_PREPROCESS) && (s->dflag & 16))
+  if (s->output_type == TCC_OUTPUT_PREPROCESS && (s->dflag & 16))
   { /* -dt option */
     if (t)
       s->dflag |= 32;
@@ -722,24 +720,18 @@ redo:
   }
   else if (0 == ret)
   {
-    if (s->output_type == TCC_OUTPUT_MEMORY)
+    if (!s->outfile)
+      s->outfile = default_outputfile(s, first_file);
+    if (!s->just_deps && !s->syntax_only && !s->module_interface)
     {
+      ret = tcc_output_file(s, s->outfile);
+      tcc_init_stamp("write output");
+      /* -fstack-usage / -fcallgraph-info: x.su / x.ci beside x.o */
+      if (!ret && s->output_type == TCC_OUTPUT_OBJ && (s->stack_usage || s->callgraph_info))
+        ret = tcc_stack_usage_write(s, s->outfile);
     }
-    else
-    {
-      if (!s->outfile)
-        s->outfile = default_outputfile(s, first_file);
-      if (!s->just_deps && !s->syntax_only && !s->module_interface)
-      {
-        ret = tcc_output_file(s, s->outfile);
-        tcc_init_stamp("write output");
-        /* -fstack-usage / -fcallgraph-info: x.su / x.ci beside x.o */
-        if (!ret && s->output_type == TCC_OUTPUT_OBJ && (s->stack_usage || s->callgraph_info))
-          ret = tcc_stack_usage_write(s, s->outfile);
-      }
-      if (!ret && s->gen_deps)
-        gen_makedeps(s, s->outfile, s->deps_outfile);
-    }
+    if (!ret && s->gen_deps)
+      gen_makedeps(s, s->outfile, s->deps_outfile);
   }
 
   if (yasc_jobs_next(s, &ret, &n, n_start))
@@ -750,12 +742,11 @@ redo:
 
   done = 1;
   if (t)
-    done = 0; /* run more tests with -dt -run */
+    done = 0; /* run more tests with -dt */
   else if (ret)
   {
     if (s->nb_errors)
       ret = 1;
-    /* else keep the original exit code from tcc_run() */
   }
   else if (n < s->nb_files)
     done = 0; /* compile more files with -c */

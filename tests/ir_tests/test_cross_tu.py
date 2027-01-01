@@ -391,18 +391,6 @@ def test_one_file_compiled_twice(tmp_path):
     ]
 
 
-def test_run_links_in_memory(tmp_path):
-    """-run links in memory (this cross has nothing to run it on): compared as a link"""
-    _setup(tmp_path, DEF_OK.replace("int f(const int x)", "long f(int x)"))
-    (tmp_path / "m.c").write_text("int use(void);\nint main(void) { return use(); }\n")
-    # bare metal as the other links here: a cross configured for another
-    # target has no crt1.o / libc to link with
-    proc = _tcc(tmp_path, "-ccompat", "-Wcross-tu", "-nostdlib", "-run", "m.c", "a.c", "b.c", "st.c")
-    assert proc.returncode == 0 and _warnings(proc) == [
-        "yasc: warning: 'f' declared as 'int (int)' at api.h:1 in a.c, defined as 'long (int)' at b.c:2"
-    ]
-
-
 def test_object_does_not_depend_on_its_name(tmp_path):
     """the signatures name the source, not the output: one compile to x.o
     and to y.o is the same object (reproducible, and -O2 -finline-limit=N
