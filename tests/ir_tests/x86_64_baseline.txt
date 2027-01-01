@@ -1,6 +1,6 @@
 # Tests passing on x86_64 (scripts/x86_64_gate.py --update).  Generated;
 # the gate fails when one of them stops passing.
-# passing: 30885
+# passing: 30898
 test_address_of_packed_member.py::test_aligned_place_in_a_packed_struct_is_fine
 test_address_of_packed_member.py::test_code_unchanged[-O0]
 test_address_of_packed_member.py::test_code_unchanged[-O1]
@@ -23492,6 +23492,19 @@ test_x86_64_abi.py::test_x86_64_abi[O2-tcc-caller-va2]
 test_x86_64_abi.py::test_x86_64_abi[O2-tcc-caller-vla]
 test_x86_64_abi.py::test_x86_64_abi[O2-tcc-caller-vs]
 test_x86_64_abi.py::test_x86_64_abi[O2-tcc-caller-x87asm]
+test_x86_64_frame.py::test_backtrace_unwinds[-O0]
+test_x86_64_frame.py::test_backtrace_unwinds[-O1]
+test_x86_64_frame.py::test_backtrace_unwinds[-O2]
+test_x86_64_frame.py::test_backtrace_unwinds[-Os]
+test_x86_64_frame.py::test_frames_from_rsp[-O0]
+test_x86_64_frame.py::test_frames_from_rsp[-O1]
+test_x86_64_frame.py::test_frames_from_rsp[-O2 -fno-omit-frame-pointer]
+test_x86_64_frame.py::test_frames_from_rsp[-O2 -g]
+test_x86_64_frame.py::test_frames_from_rsp[-O2]
+test_x86_64_frame.py::test_frames_from_rsp[-Os]
+test_x86_64_frame.py::test_gdb_backtrace[-O0]
+test_x86_64_frame.py::test_gdb_backtrace[-O2]
+test_x86_64_frame.py::test_rbp_is_a_register
 test_x86_64_lp64.py::test_bswap_in_a_static_initializer_is_an_error
 test_x86_64_lp64.py::test_builtins_take_and_return_size_t
 test_x86_64_lp64.py::test_implicit_conversion_is_reported_once

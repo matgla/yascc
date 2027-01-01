@@ -4223,6 +4223,9 @@ static const FlagDef options_f[] = {{offsetof(TCCState, char_is_unsigned), 0, "u
                                     {offsetof(TCCState, reverse_funcargs), 0, "reverse-funcargs"},
                                     {offsetof(TCCState, gnu89_inline), 0, "gnu89-inline"},
                                     {offsetof(TCCState, unwind_tables), 0, "asynchronous-unwind-tables"},
+#ifdef TCC_TARGET_X86_64
+                                    {offsetof(TCCState, no_omit_frame_pointer), FD_INVERT, "omit-frame-pointer"},
+#endif
                                     {offsetof(TCCState, function_sections), 0, "function-sections"},
                                     {offsetof(TCCState, data_sections), 0, "data-sections"},
                                     {offsetof(TCCState, internal_spill), 0, "internal-spill"},

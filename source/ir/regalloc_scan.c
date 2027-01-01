@@ -1176,6 +1176,9 @@ void ra_widen_intervals_by_liveness(TCCIRState *ir, const RaVregIdx *vx, uint32_
 
 static int ra_may_need_frame_pointer(const TCCIRState *ir)
 {
+#ifdef TCC_TARGET_X86_64
+  return !x86_64_may_omit_frame_pointer(ir);
+#endif
   if (tcc_state->force_frame_pointer)
     return 1;
   if (func_var)
@@ -1593,8 +1596,12 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
    * prologue hard-fails if they ever disagree.  A low register matters
    * doubly on Thumb: it takes 16-bit encodings that R8/R10/R11 cannot, and
    * every value it holds is one fewer spill. */
-  if (target->frame_pointer_reg >= 0 && !ra_may_need_frame_pointer(ir))
+  const int no_fp = target->frame_pointer_reg >= 0 && !ra_may_need_frame_pointer(ir);
+  if (no_fp)
     int_allowed |= int_avail & (1ull << (uint64_t)target->frame_pointer_reg);
+#ifdef TCC_TARGET_X86_64
+  ir->x86_no_frame_pointer = no_fp; /* the code generator keeps to it */
+#endif
 
   /* Withhold one register in functions that address shared .rodata often.
    * Each such reference otherwise reloads the segment's runtime base from the

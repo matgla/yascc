@@ -47,6 +47,7 @@ Found by running the yasc and diagnostic tests on x86_64:
 - [x86-slice-checks-not-eliminated.md](x86-slice-checks-not-eliminated.md): slice checks a loop proves stay.
 - [x86-syntax-only-reads-arm-interfaces.md](x86-syntax-only-reads-arm-interfaces.md): `-fsyntax-only` stops at
   ARM's `include/*.ymi`.
+- [x86-vectorizer-takes-no-loop.md](x86-vectorizer-takes-no-loop.md): no loop is vectorized at `-O2`.
 - [x86-write-only-static-stays.md](x86-write-only-static-stays.md): a write-only static that receives a struct result stays.
 - [x86-string-check-not-folded.md](x86-string-check-not-folded.md): the `-ffortify` check of a known string stays.
 - [lifetime-struct-over-32-bytes.md](lifetime-struct-over-32-bytes.md): all targets: `owned` members of a local struct

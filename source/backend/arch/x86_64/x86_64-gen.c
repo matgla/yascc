@@ -46,12 +46,23 @@
 #define XS2 13
 #define XS3 12
 
+/* The frame's base, for the base argument of the memory emitters: an offset
+ * from it is an IR frame offset (locals negative, the caller's argument area
+ * from 16), whichever register the frame is addressed from (modrm_sib).  Its
+ * low four bits are clear: no REX bit comes from it. */
+#define X86_FRAME 0x20
+#define X86_NO_FP_LAID_OUT 2 /* ir->x86_no_frame_pointer once the prologue is out */
+
 /* ---- emission ------------------------------------------------------------- */
 
 static int x86_dry;        /* inside a size rehearsal: count bytes only */
 static int x86_push_depth; /* bytes pushed by pending FUNCPARAMVALs */
 static int x86_locals;     /* the prologue's stack_size (IR locals/spills) */
 static uint32_t x86_saved; /* callee-saved registers the prologue stored */
+static int x86_no_fp;      /* the frame is addressed from rsp; rbp holds values */
+static int x86_frame_size; /* with x86_no_fp: the frame base is rsp + this after the prologue */
+static int x86_sp_moved;   /* bytes an instruction sequence has below the prologue's rsp */
+static int x86_outgoing;   /* with x86_no_fp: bytes at [rsp] for the calls' arguments */
 static int x86_fcmp_flags; /* the flags come from ucomis[sd]: conditions read them unordered-aware */
 
 ST_FUNC int tcc_gen_machine_dry_run_is_active(void)
@@ -62,6 +73,14 @@ ST_FUNC int tcc_gen_machine_dry_run_is_active(void)
 ST_FUNC void tcc_gen_machine_dry_run_init(void)
 {
   x86_dry = 0;
+  x86_sp_moved = 0;
+  x86_no_fp = tcc_state->ir && tcc_state->ir->x86_no_frame_pointer;
+  if (x86_no_fp && tcc_state->ir->x86_no_frame_pointer != X86_NO_FP_LAID_OUT)
+  {
+    /* the pass before the prologue: the frame is not known yet */
+    x86_frame_size = 0;
+    x86_outgoing = INT32_MAX;
+  }
 }
 
 ST_FUNC void tcc_gen_machine_dry_run_start(void)
@@ -176,6 +195,12 @@ static void rex(int w, int reg, int index, int base, int byte_regs)
  * fits. */
 static void modrm_sib(int reg, int base, int idx, int scale, int32_t disp)
 {
+  if (base == X86_FRAME)
+  {
+    base = x86_no_fp ? TREG_RSP : TREG_RBP;
+    if (x86_no_fp)
+      disp += x86_frame_size + x86_sp_moved;
+  }
   const int need_sib = idx >= 0 || (base & 7) == 4; /* rsp / r12 need a SIB */
   const int mod = disp == 0 && (base & 7) != 5 ? 0 : disp == (int8_t)disp ? 1 : 2;
   ob((mod << 6) | ((reg & 7) << 3) | (need_sib ? 4 : (base & 7)));
@@ -359,13 +384,13 @@ ST_FUNC void tcc_gen_machine_spill_block_copy(int32_t src_spill_off, int32_t dst
   int k = 0;
   for (; k + 2 <= nwords; k += 2)
   {
-    emit_load_mem(SCR0, TREG_RBP, src_spill_off + 4 * k, 8, 0, 1);
-    emit_store_mem(SCR0, TREG_RBP, dst_spill_off + 4 * k, 8);
+    emit_load_mem(SCR0, X86_FRAME, src_spill_off + 4 * k, 8, 0, 1);
+    emit_store_mem(SCR0, X86_FRAME, dst_spill_off + 4 * k, 8);
   }
   if (k < nwords)
   {
-    emit_load_mem(SCR0, TREG_RBP, src_spill_off + 4 * k, 4, 0, 1);
-    emit_store_mem(SCR0, TREG_RBP, dst_spill_off + 4 * k, 4);
+    emit_load_mem(SCR0, X86_FRAME, src_spill_off + 4 * k, 4, 0, 1);
+    emit_store_mem(SCR0, X86_FRAME, dst_spill_off + 4 * k, 4);
   }
 }
 
@@ -428,12 +453,14 @@ static void emit_push(int r)
 {
   rex(0, 0, 0, r, 0);
   ob(0x50 | (r & 7));
+  x86_sp_moved += 8;
 }
 
 static void emit_pop(int r)
 {
   rex(0, 0, 0, r, 0);
   ob(0x58 | (r & 7));
+  x86_sp_moved -= 8;
 }
 
 /* add/sub rsp, imm32 */
@@ -445,6 +472,7 @@ static void emit_rsp_adjust(int bytes)
   ob(0x81);
   modrm_rr(bytes > 0 ? 0 : 5, TREG_RSP);
   o32((uint32_t)(bytes > 0 ? bytes : -bytes));
+  x86_sp_moved -= bytes;
 }
 
 /* movq xmm, r64 / movq r64, xmm */
@@ -535,7 +563,7 @@ static int is_fp(const MachineOperand *m)
 
 static int x86_reg_ok(int r)
 {
-  return r >= 0 && r < 16 && r != TREG_RSP && r != TREG_RBP;
+  return r >= 0 && r < 16 && r != TREG_RSP && (r != TREG_RBP || x86_no_fp);
 }
 
 static void unsupported(const char *what, const MachineOperand *m)
@@ -561,13 +589,13 @@ typedef struct
  * slot's pointer (LLOCAL; loaded into `tmp`). */
 static MemRef mem_of(const MachineOperand *m, int tmp)
 {
-  MemRef r = {TREG_RBP, 0, NULL};
+  MemRef r = {X86_FRAME, 0, NULL};
   switch (m->kind)
   {
   case MACH_OP_SPILL:
     if (m->needs_deref)
     {
-      emit_load_mem(tmp, TREG_RBP, m->u.spill.offset, 8, 0, 1);
+      emit_load_mem(tmp, X86_FRAME, m->u.spill.offset, 8, 0, 1);
       r.base = tmp;
       return r;
     }
@@ -681,7 +709,7 @@ static void load_value(int reg, const MachineOperand *m)
      * scalar parameter vreg living there is its value. */
     if (!m->needs_deref && (m->vreg < 0 || param_is_struct(m->vreg)))
     {
-      emit_lea_mem(reg, TREG_RBP, 16 + m->u.param.offset);
+      emit_lea_mem(reg, X86_FRAME, 16 + m->u.param.offset);
       return;
     }
     load_from(reg, mem_of(m, reg), size, sgn, 1);
@@ -714,9 +742,9 @@ static void load_value(int reg, const MachineOperand *m)
     return;
   case MACH_OP_FRAME_ADDR:
     if (m->needs_deref)
-      emit_load_mem(reg, TREG_RBP, m->u.frame.offset, size, sgn, 1);
+      emit_load_mem(reg, X86_FRAME, m->u.frame.offset, size, sgn, 1);
     else
-      emit_lea_mem(reg, TREG_RBP, m->u.frame.offset);
+      emit_lea_mem(reg, X86_FRAME, m->u.frame.offset);
     return;
   case MACH_OP_SYMBOL:
     if (m->needs_deref)
@@ -804,7 +832,7 @@ static void store_value(const MachineOperand *d, int reg)
   case MACH_OP_SPILL:
     if (!d->needs_deref)
     {
-      emit_store_mem(reg, TREG_RBP, d->u.spill.offset, size);
+      emit_store_mem(reg, X86_FRAME, d->u.spill.offset, size);
       return;
     }
     store_to(reg, mem_of(d, reg == SCR1 ? SCR0 : SCR1), mop_size(d));
@@ -853,7 +881,7 @@ static void emit_chain_level(int reg, int level)
     emit_mov_rr(reg, TREG_RBP, 1);
     return;
   }
-  emit_load_mem(reg, TREG_RBP, X86_CHAIN_SLOT, 8, 0, 1);
+  emit_load_mem(reg, X86_FRAME, X86_CHAIN_SLOT, 8, 0, 1);
   for (int h = 1; h < level; h++)
     emit_load_mem(reg, reg, X86_CHAIN_SLOT, 8, 0, 1);
 }
@@ -916,16 +944,16 @@ ST_FUNC void tcc_gen_machine_init_trampoline_mop(MachineOperand dest, IROperand 
   Section *gs = find_section(tcc_state, ".note.GNU-stack"); /* a marker: never loaded */
   gs->sh_flags = (gs->sh_flags & ~SHF_ALLOC) | SHF_EXECINSTR;
   emit_mov_ri(SCR0, 0xBA49, 0);
-  emit_store_mem(SCR0, TREG_RBP, off + 0, 2);
+  emit_store_mem(SCR0, X86_FRAME, off + 0, 2);
   emit_chain_level(SCR0, level);
-  emit_store_mem(SCR0, TREG_RBP, off + 2, 8);
+  emit_store_mem(SCR0, X86_FRAME, off + 2, 8);
   emit_mov_ri(SCR0, 0xBB49, 0);
-  emit_store_mem(SCR0, TREG_RBP, off + 10, 2);
+  emit_store_mem(SCR0, X86_FRAME, off + 10, 2);
   emit_lea_rip(SCR0, fn, 0);
-  emit_store_mem(SCR0, TREG_RBP, off + 12, 8);
+  emit_store_mem(SCR0, X86_FRAME, off + 12, 8);
   emit_mov_ri(SCR0, 0x00E3FF41, 0);
-  emit_store_mem(SCR0, TREG_RBP, off + 20, 4);
-  emit_lea_mem(SCR0, TREG_RBP, off);
+  emit_store_mem(SCR0, X86_FRAME, off + 20, 4);
+  emit_lea_mem(SCR0, X86_FRAME, off);
   dest.is_64bit = 1;
   store_value(&dest, SCR0);
 }
@@ -975,7 +1003,7 @@ static void nl_buf_address(int reg, const MachineOperand *buf)
     emit_lea_mem(reg, reg, buf->u.chain.offset);
   }
   else if (buf->kind == MACH_OP_FRAME_ADDR && !buf->needs_deref)
-    emit_lea_mem(reg, TREG_RBP, buf->u.frame.offset);
+    emit_lea_mem(reg, X86_FRAME, buf->u.frame.offset);
   else
     load_value(reg, buf);
 }
@@ -1051,17 +1079,17 @@ ST_FUNC void tcc_gen_machine_prefetch_mop(MachineOperand addr, int rw)
 static void apply_args_save(void)
 {
   const int off = tcc_state->apply_args_offset;
-  emit_lea_mem(SCR0, TREG_RBP, 16);
-  emit_store_mem(SCR0, TREG_RBP, off, 8);
+  emit_lea_mem(SCR0, X86_FRAME, 16);
+  emit_store_mem(SCR0, X86_FRAME, off, 8);
   for (int k = 0; k < 6; k++)
-    emit_store_mem(x86_arg_gpr[k], TREG_RBP, off + 8 + 8 * k, 8);
+    emit_store_mem(x86_arg_gpr[k], X86_FRAME, off + 8 + 8 * k, 8);
   for (int x = 0; x < 8; x++)
-    emit_movq_store(x, TREG_RBP, off + 56 + 8 * x);
+    emit_movq_store(x, X86_FRAME, off + 56 + 8 * x);
 }
 
 ST_FUNC void tcc_gen_machine_builtin_apply_args_mop(MachineOperand dest)
 {
-  emit_lea_mem(SCR0, TREG_RBP, tcc_state->apply_args_offset);
+  emit_lea_mem(SCR0, X86_FRAME, tcc_state->apply_args_offset);
   dest.is_64bit = 1;
   store_value(&dest, SCR0);
 }
@@ -1105,7 +1133,7 @@ ST_FUNC void tcc_gen_machine_setjmp_mop(MachineOperand buf, MachineOperand area,
   else
     load_value(SCR1, &buf);
   if (area.kind == MACH_OP_FRAME_ADDR)
-    emit_lea_mem(SCR0, TREG_RBP, area.u.frame.offset);
+    emit_lea_mem(SCR0, X86_FRAME, area.u.frame.offset);
   else
     load_value(SCR0, &area);
   for (int k = 0; k < 5; k++)
@@ -1184,6 +1212,7 @@ ST_FUNC void tcc_gen_machine_align_branch_target(int align, int widen_from)
 
 static const int x86_arg_gpr[6] = {TREG_RDI, TREG_RSI, TREG_RDX, TREG_RCX, TREG_R8, TREG_R9};
 static const int x86_callee_saved[5] = {TREG_RBX, TREG_R12, TREG_R13, TREG_R14, TREG_R15};
+#define X86_SAVED_RBP 0x20 /* x86_saved: rbp, above the locals (x86_no_fp) */
 
 static int saved_slot(int k)
 {
@@ -1260,6 +1289,52 @@ static void x86_parallel_moves(X86ParamMove *mv, int n, int xmm)
   }
 }
 
+static int call_outgoing_bytes(TCCIRState *ir, int call_idx);
+
+/* The frame addressed from rsp: [sub rsp, n] [mov [rsp+n-8], rbp], and rsp
+ * stays there up to the epilogue -- the calls' stack arguments have their
+ * place at the bottom.  The frame base is where rbp would point, so the
+ * offsets are the same as with it.  The unwind table reads the size from
+ * these two instructions (x86_64_fde, tccdbg.c). */
+static void prolog_without_fp(TCCIRState *ir, uint64_t used_registers)
+{
+  int calls = 0, nsaved = 0;
+  x86_outgoing = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++)
+  {
+    const TccIrOp op = ir->compact_instructions[i].op;
+    if (op != TCCIR_OP_FUNCCALLVAL && op != TCCIR_OP_FUNCCALLVOID)
+      continue;
+    const int n = call_outgoing_bytes(ir, i);
+    calls = 1;
+    if (n > x86_outgoing)
+      x86_outgoing = n;
+  }
+  for (int k = 0; k < 5; k++)
+    if (used_registers & (1ull << x86_callee_saved[k]))
+      nsaved = k + 1; /* saved_slot(k) */
+  const int rbp = (used_registers >> TREG_RBP) & 1;
+  const int size = x86_locals + 8 * nsaved + x86_outgoing;
+  /* -8: rsp is left as the call set it */
+  ir->x86_no_frame_pointer = X86_NO_FP_LAID_OUT;
+  x86_frame_size = size || rbp || calls ? (size + 15) & ~15 : -8;
+  emit_rsp_adjust(-(x86_frame_size + 8));
+  x86_sp_moved = 0;
+  if (rbp)
+  {
+    x86_saved |= X86_SAVED_RBP;
+    emit_store_mem(TREG_RBP, X86_FRAME, 0, 8);
+  }
+}
+
+/* The frame base from rsp, in the body of a function that omits the frame
+ * pointer: 1, or 0 when the base is rbp. */
+ST_FUNC int tcc_gen_machine_frame_from_rsp(int *off)
+{
+  *off = x86_frame_size;
+  return x86_no_fp;
+}
+
 ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int stack_size,
                                     uint32_t extra_prologue_regs)
 {
@@ -1271,17 +1346,26 @@ ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int s
   x86_saved = 0;
   x86_fcmp_flags = 0;
 
+  x86_sp_moved = 0;
+  x86_no_fp = ir && ir->x86_no_frame_pointer;
+
   /* The register save area only for va_start. */
   const int park = ir && ir->is_variadic;
 
   /* locals, five callee-saved slots, the register save area; 16-aligned */
   const int frame = (x86_locals + 8 * 5 + (park ? X86_RSA_SIZE : 0) + 15) & ~15;
 
-  emit_push(TREG_RBP);
-  emit_mov_rr(TREG_RBP, TREG_RSP, 1);
-  emit_rsp_adjust(-frame);
+  if (x86_no_fp)
+    prolog_without_fp(ir, used_registers);
+  else
+  {
+    emit_push(TREG_RBP);
+    emit_mov_rr(TREG_RBP, TREG_RSP, 1);
+    emit_rsp_adjust(-frame);
+    x86_sp_moved = 0;
+  }
   if (ir && ir->has_static_chain)
-    emit_store_mem(TREG_R10, TREG_RBP, X86_CHAIN_SLOT, 8);
+    emit_store_mem(TREG_R10, X86_FRAME, X86_CHAIN_SLOT, 8);
   if (ir && tcc_state->func_save_apply_args)
     apply_args_save();
 
@@ -1289,7 +1373,7 @@ ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int s
     if (used_registers & (1ull << x86_callee_saved[k]))
     {
       x86_saved |= 1u << k;
-      emit_store_mem(x86_callee_saved[k], TREG_RBP, saved_slot(k), 8);
+      emit_store_mem(x86_callee_saved[k], X86_FRAME, saved_slot(k), 8);
     }
 
   if (!ir)
@@ -1299,9 +1383,9 @@ ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int s
   {
     /* Park every incoming argument register; each home loads its copy. */
     for (int k = 0; k < 6; k++)
-      emit_store_mem(x86_arg_gpr[k], TREG_RBP, argsave_slot(x86_arg_gpr[k]), 8);
+      emit_store_mem(x86_arg_gpr[k], X86_FRAME, argsave_slot(x86_arg_gpr[k]), 8);
     for (int x = 0; x < 8; x++)
-      emit_movq_store(x, TREG_RBP, xmmsave_slot(x));
+      emit_movq_store(x, X86_FRAME, xmmsave_slot(x));
   }
 
   /* Without the park, three rounds: frame homes first (every incoming
@@ -1328,11 +1412,11 @@ ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int s
         if (round == 0 && in_frame)
         {
           /* A frame home (a nested function's capture): copy it in. */
-          emit_load_mem(SCR0, TREG_RBP, 16 + iv->original_offset, 8, 0, 1);
-          emit_store_mem(SCR0, TREG_RBP, iv->allocation.offset, size);
+          emit_load_mem(SCR0, X86_FRAME, 16 + iv->original_offset, 8, 0, 1);
+          emit_store_mem(SCR0, X86_FRAME, iv->allocation.offset, size);
         }
         else if (round == 1 && !in_frame && x86_reg_ok(r0))
-          emit_load_mem(r0, TREG_RBP, 16 + iv->original_offset, 8, 0, 1);
+          emit_load_mem(r0, X86_FRAME, 16 + iv->original_offset, 8, 0, 1);
         else if (round == 1 && !in_frame && LS_IS_VFP_REG(r0) && !park)
           continue; /* loaded after the xmm copy below */
         else if (round == 1 && !in_frame)
@@ -1350,16 +1434,16 @@ ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int s
         const int slot = in_xmm ? xmmsave_slot(LS_VFP_REG_NUM(in)) : argsave_slot(in);
         if (in_frame)
         {
-          emit_load_mem(SCR0, TREG_RBP, slot, 8, 0, 1);
-          emit_store_mem(SCR0, TREG_RBP, iv->allocation.offset, size);
+          emit_load_mem(SCR0, X86_FRAME, slot, 8, 0, 1);
+          emit_store_mem(SCR0, X86_FRAME, iv->allocation.offset, size);
         }
         else if (LS_IS_VFP_REG(r0))
         {
-          emit_load_mem(SCR0, TREG_RBP, slot, 8, 0, 1);
+          emit_load_mem(SCR0, X86_FRAME, slot, 8, 0, 1);
           emit_movq_xr(LS_VFP_REG_NUM(r0), SCR0);
         }
         else if (x86_reg_ok(r0))
-          emit_load_mem(r0, TREG_RBP, slot, 8, 0, 1);
+          emit_load_mem(r0, X86_FRAME, slot, 8, 0, 1);
         continue;
       }
       if (round == 0 && in_frame)
@@ -1367,10 +1451,10 @@ ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int s
         if (in_xmm)
         {
           emit_movq_rx(SCR0, LS_VFP_REG_NUM(in));
-          emit_store_mem(SCR0, TREG_RBP, iv->allocation.offset, size);
+          emit_store_mem(SCR0, X86_FRAME, iv->allocation.offset, size);
         }
         else
-          emit_store_mem(in, TREG_RBP, iv->allocation.offset, size);
+          emit_store_mem(in, X86_FRAME, iv->allocation.offset, size);
       }
       else if (round == 0 && !in_frame && !in_xmm && x86_reg_ok(r0) && r0 != in)
       {
@@ -1399,7 +1483,7 @@ ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int s
     {
       IRLiveInterval *iv = tcc_ir_vreg_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_PARAM, vreg));
       if (iv && iv->incoming_reg0 < 0 && iv->allocation.offset == 0 && LS_IS_VFP_REG(iv->allocation.r0))
-        load_xmm_mem(LS_VFP_REG_NUM(iv->allocation.r0), TREG_RBP, 16 + iv->original_offset,
+        load_xmm_mem(LS_VFP_REG_NUM(iv->allocation.r0), X86_FRAME, 16 + iv->original_offset,
                      (iv->is_llong || iv->is_double) ? 8 : 4);
     }
 }
@@ -1409,8 +1493,16 @@ ST_FUNC void tcc_gen_machine_epilog(int leaffunc)
   (void)leaffunc;
   for (int k = 0; k < 5; k++)
     if (x86_saved & (1u << k))
-      emit_load_mem(x86_callee_saved[k], TREG_RBP, saved_slot(k), 8, 0, 1);
-  ob(0xC9); /* leave */
+      emit_load_mem(x86_callee_saved[k], X86_FRAME, saved_slot(k), 8, 0, 1);
+  if (x86_saved & X86_SAVED_RBP)
+    emit_load_mem(TREG_RBP, X86_FRAME, 0, 8, 0, 1);
+  if (x86_no_fp)
+  {
+    emit_rsp_adjust(x86_frame_size + 8);
+    x86_sp_moved = 0;
+  }
+  else
+    ob(0xC9); /* leave */
   ob(0xC3); /* ret */
 }
 
@@ -1730,13 +1822,13 @@ ST_FUNC void tcc_gen_machine_lea_mop(MachineOperand dest, MachineOperand src)
   switch (src.kind)
   {
   case MACH_OP_FRAME_ADDR:
-    emit_lea_mem(SCR0, TREG_RBP, src.u.frame.offset);
+    emit_lea_mem(SCR0, X86_FRAME, src.u.frame.offset);
     break;
   /* A SPILL is a vreg's home: LEA of a vreg is its value (an address a pass
    * put there -- global_addr_hoist replaces LEA's symbol with the vreg that
    * holds it), as on ARM; only FRAME_ADDR names a local's slot. */
   case MACH_OP_PARAM_STACK:
-    emit_lea_mem(SCR0, TREG_RBP, 16 + src.u.param.offset);
+    emit_lea_mem(SCR0, X86_FRAME, 16 + src.u.param.offset);
     break;
   case MACH_OP_SYMBOL:
     emit_lea_rip(SCR0, src.u.sym.sym, src.u.sym.addend);
@@ -1794,8 +1886,7 @@ static void emit_shift_by_reg(int n, int r, int cnt, int w64)
   emit_push(TREG_RCX);
   emit_mov_rr(TREG_RCX, cnt, 1);
   emit_shift_cl(n, r, w64);
-  rex(0, 0, 0, TREG_RCX, 0); /* pop rcx: flags untouched */
-  ob(0x58 | TREG_RCX);
+  emit_pop(TREG_RCX); /* flags untouched */
 }
 
 /* setcc r8 (the low byte of r) + movzx r32, r8 */
@@ -1919,7 +2010,7 @@ static int x86_alu_mem(const MachineOperand *m, int w64, int avoid, int *base, i
   }
   if (m->kind == MACH_OP_SPILL && !m->needs_deref)
   {
-    *base = TREG_RBP, *disp = m->u.spill.offset;
+    *base = X86_FRAME, *disp = m->u.spill.offset;
     return 1;
   }
   return 0;
@@ -2213,14 +2304,14 @@ static void x86_data_processing_mop_impl(MachineOperand src1, MachineOperand src
       int32_t k;
       if (fa && reg_in_place(other, 1))
       {
-        rex(1, d, other->u.reg.r0, TREG_RBP, 0);
+        rex(1, d, other->u.reg.r0, X86_FRAME, 0);
         ob(0x8D); /* lea d, [rbp + other + off] */
-        modrm_sib(d, TREG_RBP, other->u.reg.r0, 0, fa->u.frame.offset);
+        modrm_sib(d, X86_FRAME, other->u.reg.r0, 0, fa->u.frame.offset);
         return;
       }
       if (fa && imm_in_place(other, 1, &k) && (int64_t)fa->u.frame.offset + k == (int32_t)((int64_t)fa->u.frame.offset + k))
       {
-        emit_lea_mem(d, TREG_RBP, fa->u.frame.offset + k);
+        emit_lea_mem(d, X86_FRAME, fa->u.frame.offset + k);
         return;
       }
     }
@@ -2326,11 +2417,11 @@ slow:
     int db = -1, sb = -2;
     int32_t dd = 0, sd = 0, k;
     if (dest.kind == MACH_OP_SPILL && !dest.needs_deref)
-      db = TREG_RBP, dd = dest.u.spill.offset;
+      db = X86_FRAME, dd = dest.u.spill.offset;
     else if (dest.kind == MACH_OP_REG && dest.needs_deref && x86_reg_ok(dest.u.reg.r0))
       db = dest.u.reg.r0;
     if (src1.kind == MACH_OP_SPILL && !src1.needs_deref)
-      sb = TREG_RBP, sd = src1.u.spill.offset;
+      sb = X86_FRAME, sd = src1.u.spill.offset;
     else if (src1.kind == MACH_OP_REG && src1.needs_deref && x86_reg_ok(src1.u.reg.r0))
       sb = src1.u.reg.r0;
     if (db >= 0 && sb == db && sd == dd && mop_size(&src1) == mop_size(&dest))
@@ -2667,10 +2758,8 @@ static void x86_muldiv_mop_impl(MachineOperand src1, MachineOperand src2, Machin
   ob(0xF7);
   modrm_rr(sgn ? 7 : 6, SCR1); /* idiv / div r10 */
   emit_mov_rr(SCR0, rem ? TREG_RDX : TREG_RAX, 1);
-  rex(0, 0, 0, TREG_RDX, 0);
-  ob(0x58 | TREG_RDX);
-  rex(0, 0, 0, TREG_RAX, 0);
-  ob(0x58 | TREG_RAX);
+  emit_pop(TREG_RDX);
+  emit_pop(TREG_RAX);
   store_value(&dest, SCR0);
 }
 
@@ -3225,7 +3314,7 @@ static void load_xmm(int x, const MachineOperand *m)
     }
     if (m->kind == MACH_OP_SPILL && !m->needs_deref)
     {
-      load_xmm_mem(x, TREG_RBP, m->u.spill.offset, size);
+      load_xmm_mem(x, X86_FRAME, m->u.spill.offset, size);
       return;
     }
     if (m->kind == MACH_OP_IMM && !m->needs_deref && (size == 8 ? m->u.imm.val : (uint32_t)m->u.imm.val) == 0)
@@ -3260,7 +3349,7 @@ static void store_xmm(const MachineOperand *d, int x)
     }
     if (d->kind == MACH_OP_SPILL && !d->needs_deref)
     {
-      store_xmm_mem(x, TREG_RBP, d->u.spill.offset, mop_size(d));
+      store_xmm_mem(x, X86_FRAME, d->u.spill.offset, mop_size(d));
       return;
     }
   }
@@ -3583,6 +3672,8 @@ static const int cx_call_gprs[] = {TREG_RAX, TREG_RCX, TREG_RDX, TREG_RSI, TREG_
 
 static void cx_call_save(void)
 {
+  if (x86_no_fp) /* rsp moves by an unknown amount (x86_64_may_omit_frame_pointer) */
+    tcc_error("internal: x86_64 complex call without a frame pointer");
   emit_mov_rr(SCR1, TREG_RSP, 1);
   emit_alu_imm(4, TREG_RSP, -16, 1); /* and rsp, -16 */
   emit_rsp_adjust(-8);
@@ -3975,15 +4066,15 @@ static void load_address(int reg, const MachineOperand *m)
   {
   case MACH_OP_SPILL:
     if (m->needs_deref)
-      emit_load_mem(reg, TREG_RBP, m->u.spill.offset, 8, 0, 1);
+      emit_load_mem(reg, X86_FRAME, m->u.spill.offset, 8, 0, 1);
     else
-      emit_lea_mem(reg, TREG_RBP, m->u.spill.offset);
+      emit_lea_mem(reg, X86_FRAME, m->u.spill.offset);
     return;
   case MACH_OP_FRAME_ADDR:
-    emit_lea_mem(reg, TREG_RBP, m->u.frame.offset);
+    emit_lea_mem(reg, X86_FRAME, m->u.frame.offset);
     return;
   case MACH_OP_PARAM_STACK:
-    emit_lea_mem(reg, TREG_RBP, 16 + m->u.param.offset);
+    emit_lea_mem(reg, X86_FRAME, 16 + m->u.param.offset);
     return;
   case MACH_OP_CHAIN_REL:
     emit_chain_level(reg, chain_depth(m));
@@ -4123,6 +4214,31 @@ static TCCAbiArgDesc arg_desc(IROperand a)
   return d;
 }
 
+/* What the call at call_idx stores at [rsp] with the frame addressed from rsp:
+ * the stack arguments, then a temporary for each register argument read
+ * through a register and one for an indirect callee (func_call_mop). */
+static int call_outgoing_bytes(TCCIRState *ir, int call_idx)
+{
+  const IRQuadCompact *q = &ir->compact_instructions[call_idx];
+  const IROperand src2 = tcc_ir_op_get_src2(ir, q), fn = tcc_ir_op_get_src1(ir, q);
+  const int argc = irop_is_none(src2) ? 0 : TCCIR_DECODE_CALL_ARGC((uint32_t)src2.u.imm32);
+  IROperand args_inline[16], *args = argc <= 16 ? args_inline : tcc_malloc(sizeof(IROperand) * argc);
+  TCCAbiCallLayout layout;
+  int temps = irop_get_tag(fn) != IROP_TAG_SYMREF || fn.is_lval;
+  memset(&layout, 0, sizeof(layout));
+  if (argc && call_args(ir, call_idx, TCCIR_DECODE_CALL_ID((uint32_t)src2.u.imm32), argc, args) != argc)
+    tcc_error("internal: x86_64 call: missing arguments");
+  for (int a = 0; a < argc; a++)
+  {
+    const TCCAbiArgDesc d = arg_desc(args[a]);
+    const TCCAbiArgLoc loc = tcc_abi_classify_argument(&layout, a, &d);
+    temps += loc.kind == TCC_ABI_LOC_REG && args[a].is_lval;
+  }
+  if (args != args_inline)
+    tcc_free(args);
+  return layout.stack_size + 8 * temps;
+}
+
 /* r10 <- the address of struct argument `a`: a frame slot or a symbol straight
  * from the IR operand (its MachineOperand can name the variable vreg's spill
  * slot instead); through a pointer, what its FUNCPARAMVAL pushed, now at
@@ -4131,7 +4247,7 @@ static void struct_arg_address(TCCIRState *ir, IROperand a, int pushed)
 {
   const int tag = irop_get_tag(a);
   if (tag == IROP_TAG_STACKOFF)
-    emit_lea_mem(SCR1, TREG_RBP, (a.is_param ? 16 : 0) + irop_get_stack_offset(a));
+    emit_lea_mem(SCR1, X86_FRAME, (a.is_param ? 16 : 0) + irop_get_stack_offset(a));
   else if (tag == IROP_TAG_SYMREF)
   {
     IRPoolSymref *sr = irop_get_symref_ex(ir, a);
@@ -5005,9 +5121,9 @@ ST_FUNC void tcc_gen_machine_func_call_mop(MachineOperand func_mop, IROperand ca
     emit_store_mem(SCR0, SCR1, 0, 4);
     emit_mov_ri(SCR0, 48 + 16 * ir->named_arg_fp_regs, 0); /* fp_offset */
     emit_store_mem(SCR0, SCR1, 4, 4);
-    emit_lea_mem(SCR0, TREG_RBP, 16 + ir->named_arg_stack_bytes); /* overflow_arg_area */
+    emit_lea_mem(SCR0, X86_FRAME, 16 + ir->named_arg_stack_bytes); /* overflow_arg_area */
     emit_store_mem(SCR0, SCR1, 8, 8);
-    emit_lea_mem(SCR0, TREG_RBP, rsa_base()); /* reg_save_area */
+    emit_lea_mem(SCR0, X86_FRAME, rsa_base()); /* reg_save_area */
     emit_store_mem(SCR0, SCR1, 16, 8);
     if (args != args_inline)
       tcc_free(args);
@@ -5121,9 +5237,18 @@ ST_FUNC void tcc_gen_machine_func_call_mop(MachineOperand func_mop, IROperand ca
   else
   {
     tmp_base = area;
-    const int pad = (16 - ((x86_push_depth + area + 8 * ntmp) & 15)) & 15;
-    below = area + 8 * ntmp + pad;
-    emit_rsp_adjust(-below);
+    if (x86_no_fp)
+    {
+      if (area + 8 * ntmp > x86_outgoing || npushed)
+        tcc_error("internal: x86_64 call: arguments past the outgoing area");
+      below = 0;
+    }
+    else
+    {
+      const int pad = (16 - ((x86_push_depth + area + 8 * ntmp) & 15)) & 15;
+      below = area + 8 * ntmp + pad;
+      emit_rsp_adjust(-below);
+    }
   }
   for (int a = 0; a < argc; a++)
   {
@@ -5356,7 +5481,7 @@ ST_FUNC void tcc_gen_machine_block_copy_mop(TCCIRState *ir, IROperand dest, IROp
   const int32_t off = (dest.is_param ? 16 : 0) + irop_get_stack_offset(dest);
   if (size >= TCCIR_BLOCK_COPY_MEMCPY_MIN_BYTES)
   {
-    emit_lea_mem(TREG_RDI, TREG_RBP, off);
+    emit_lea_mem(TREG_RDI, X86_FRAME, off);
     emit_lea_rip(TREG_RSI, symref->sym, symref->addend);
     emit_mov_ri(TREG_RCX, size, 0);
     ob(0xf3);
@@ -5368,7 +5493,7 @@ ST_FUNC void tcc_gen_machine_block_copy_mop(TCCIRState *ir, IROperand dest, IROp
   {
     const int c = size - k >= 8 ? 8 : size - k >= 4 ? 4 : size - k >= 2 ? 2 : 1;
     emit_load_mem(SCR0, SCR1, k, c, 0, 1);
-    emit_store_mem(SCR0, TREG_RBP, off + k, c);
+    emit_store_mem(SCR0, X86_FRAME, off + k, c);
     k += c;
   }
 }
@@ -5422,13 +5547,17 @@ static int flags_guard_begin(void)
   if (!tcc_state->ir || !tcc_state->ir->codegen_flags_live || !flags_read_ahead(tcc_state->ir))
     return 0;
   ob(0x9C); /* pushfq */
+  x86_sp_moved += 8;
   return 1;
 }
 
 static void flags_guard_end(int g)
 {
   if (g)
+  {
     ob(0x9D); /* popfq */
+    x86_sp_moved -= 8;
+  }
 }
 
 ST_FUNC void tcc_gen_machine_data_processing_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest, TccIrOp op, uint32_t barrel_shift)
@@ -5535,11 +5664,10 @@ ST_FUNC void tcc_gen_machine_fp_mop(MachineOperand src1, MachineOperand src2, Ma
   flags_guard_end(g);
 }
 
-/* __builtin_return_address(0): every function has an rbp frame, so the
- * return address is the word above the saved rbp. */
+/* __builtin_return_address(0): the word below the caller's argument area. */
 ST_FUNC void tcc_gen_machine_return_address_mop(MachineOperand dest)
 {
-  emit_load_mem(SCR0, TREG_RBP, 8, 8, 0, 1);
+  emit_load_mem(SCR0, X86_FRAME, 8, 8, 0, 1);
   dest.is_64bit = 1;
   store_value(&dest, SCR0);
 }

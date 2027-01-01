@@ -861,6 +861,7 @@ typedef struct TCCIRState
   /* SysV: named_arg_reg_bytes is the va_list gp_offset (8 per argument GPR),
    * this the number of xmm registers the named parameters took. */
   int named_arg_fp_regs;
+  uint8_t x86_no_frame_pointer; /* the allocator had rbp: the frame is addressed from rsp (x86_64-gen.c) */
 #endif
 
   uint8_t is_variadic : 1;

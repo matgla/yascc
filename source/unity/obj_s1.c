@@ -49,6 +49,7 @@
 #undef dwarf_info
 #undef dwarf_line
 #undef dwarf_line_relocs
+#undef dwarf_regno
 #undef dwarf_sym
 #undef dwarf_text_sections
 #undef last_line_num

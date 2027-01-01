@@ -3175,6 +3175,9 @@ struct TCCState
   uint8_t float_registers_for_allocator;
   uint64_t float_registers_map_for_allocator;
   uint8_t omit_frame_pointer;
+#ifdef TCC_TARGET_X86_64
+  uint8_t no_omit_frame_pointer; /* -fno-omit-frame-pointer */
+#endif
   uint8_t need_frame_pointer;
   uint8_t force_frame_pointer;  /* required for VLA/dynamic SP even if omit_frame_pointer */
   uint8_t func_dynamic_sp;      /* function contains VLA_ALLOC: SP moves at runtime, so
@@ -5350,6 +5353,8 @@ ST_FUNC void gen_cvt_csti(int t);
 
 #ifdef TCC_TARGET_X86_64
 ST_FUNC void x86_64_init(struct TCCState *s); /* x86_64.c: the allocator's registers */
+ST_FUNC int x86_64_may_omit_frame_pointer(const struct TCCIRState *ir);
+ST_FUNC int tcc_gen_machine_frame_from_rsp(int *off); /* x86_64-gen.c */
 ST_FUNC int x86_large_object(TCCState *s1, const CType *type); // addressed through the GOT
 #define SHF_X86_64_LARGE 0x10000000
 #endif

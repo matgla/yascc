@@ -22,7 +22,7 @@ emulation. The ARM cross and the device `tcc` must not change.
 The target works: IR programs, the GCC torture suite, SysV interop with gcc and linking against glibc. How it was built, step by step
 with the bugs on the way, is in this file's history: `git show e4dedc88:docs/plans/x86_64_target.md`.
 
-Open, each with a task: the two under "Code quality". `__int128` is
+Open, with a task: the register copies under "Code quality". `__int128` is
 [step 6 of the arm64 plan](arm64/06_int128.md).
 
 `-mcmodel=medium` puts zero-filled objects over 64 KB into `.lbss`, which the linker places last, and the code takes their address from the
@@ -98,11 +98,36 @@ yasc -O2 runs in 0.57x of yasc -O0's time.  memcpy and array_sum now beat gcc
 call to an SSE2 helper (psadbw / pmaddwd / paddd), a loop idiom rather than a
 vectorizer -- other loop shapes stay scalar.  The string builtins go to
 libtcc1's __tcc_* (that also keeps a program's own strlen out of them, which
-the gcc builtins tests check): __tcc_strlen is SSE2 on x86_64.  Left: `rbp` is
-always the frame pointer, one callee-saved register fewer
-([task](../tasks/x86-omit-frame-pointer.md)), and ~14% of the instructions are
-`mov reg, reg` ([task](../tasks/x86-register-moves.md)).  Single runs vary by
+the gcc builtins tests check): __tcc_strlen is SSE2 on x86_64.  Left: ~14% of
+the instructions are `mov reg, reg` ([task](../tasks/x86-register-moves.md)).
+Single runs vary by
 ~3% (qsort by 30%), so compare binaries back to back.
+
+#### The frame (2027-01-02)
+
+At -O1 and up a function addresses its frame from rsp and `rbp` is the last
+callee-saved register (`x86_64_may_omit_frame_pointer`, x86_64.c).  It keeps
+the frame pointer when rsp moves during the body or something needs rbp: a VLA
+or alloca, an aggregate, `_Complex` or `long double` argument, x87, setjmp, a
+nested function, inline asm, `va_start`; and with -fno-omit-frame-pointer.
+
+- Frame offsets do not depend on the choice: the emitters take `X86_FRAME` as
+  the base and `modrm_sib` turns it into rbp or rsp, with what the instruction
+  sequence has pushed (`x86_sp_moved`) added.  A new push must go through
+  `emit_push` / `emit_rsp_adjust`.
+- The calls' stack arguments have their place at the bottom of the frame, so
+  rsp is constant from the prologue to the epilogue.  A leaf function without
+  spills has no prologue at all.
+- The unwind table is read from the prologue's bytes (`x86_64_fde`), because
+  bodies move after they are emitted; it has the callee-saved registers too.
+
+`tests/benchmarks` back to back with the frame-pointer code: 0.976x over 29
+benchmarks (dijkstra 0.74x, array_sum 0.89x, qsort 0.96x; stringsearch 0.99x,
+which partial unrolling had already brought level with gcc).
+
+The table above no longer holds: no loop is vectorized
+([bug](../bugs/x86-vectorizer-takes-no-loop.md)), and the mean against gcc
+is 1.16.
 
 #### Vectorizer (2026-11-26)
 
