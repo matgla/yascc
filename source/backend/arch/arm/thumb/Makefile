@@ -27,6 +27,8 @@ CORE_HDRS = $(wildcard $(TOP)/*.h) \
 	$(wildcard $(TOP)/source/obj/*.h) \
 	$(wildcard $(TOP)/source/support/*.h) \
 	$(wildcard $(TOP)/source/opt/include/*.h) \
+	$(wildcard $(TOP)/source/opt/ssa/*/*.h) \
+	$(wildcard $(TOP)/source/opt/ssa/include/opt/ssa/*.h) \
 	$(wildcard $(TOP)/source/memory/include/memory/*.h) \
 	$(wildcard $(TOP)/source/backend/arch/arm/*.h) \
 	$(wildcard $(TOP)/source/backend/arch/arm/thumb/*.h)

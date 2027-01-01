@@ -51,8 +51,9 @@ typedef struct IRSSAUse {
 typedef struct IRSSAVregInfo {
   int def_instr;      /* instruction index, -1 if phi/entry */
   int def_phi_block;  /* block ID if phi, -1 otherwise */
-  int def_count;      /* number of INSTRUCTION definitions; see ssa_opt_def_total */
-  IRSSAUse *uses;     /* room for ssa_opt_use_room(use_count): not stored */
+  int def_count : 26; /* number of INSTRUCTION definitions; see ssa_opt_def_total */
+  unsigned use_cap_log2 : 6; /* `uses` has room for 1 << this, when not NULL */
+  IRSSAUse *uses;     /* kept by a rebuild, which only resets use_count */
   int use_count;
 } IRSSAVregInfo;
 
@@ -213,6 +214,10 @@ int  ssa_edit_reroll_run(IRSSAOptCtx *ctx, int blk, int run_first,
                          int iter0_end, int run_end, int count);
 void ssa_edit_commit(IRSSAOptCtx *ctx);
 void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n);
+/* The same without the rebuild of the use-def chains at the end: for a run of
+ * repairs whose `defs` have no vreg in common, followed by one
+ * tcc_ir_ssa_opt_rebuild.  A repair touches only the uses of its own defs[0]. */
+void ssa_edit_repair_no_rebuild(IRSSAOptCtx *ctx, const int32_t *defs, int n);
 int  ssa_edit_check(IRSSAOptCtx *ctx);
 void ssa_edit_abort(IRSSAOptCtx *ctx);
 /* Gives jumps past the last instruction a block of their own to land in. */

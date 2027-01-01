@@ -2221,7 +2221,7 @@ static int32_t repair_read_pred(RepairState *rs, int b)
   return repair_try_remove_trivial(rs, b);
 }
 
-void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n)
+void ssa_edit_repair_no_rebuild(IRSSAOptCtx *ctx, const int32_t *defs, int n)
 {
   if (!ctx || !defs || n < 2)
     return;
@@ -2358,6 +2358,13 @@ void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n)
   tcc_free(rs.has_local);
   tcc_free(rs.visiting);
   tcc_free(rs.new_phi);
+}
+
+void ssa_edit_repair(IRSSAOptCtx *ctx, const int32_t *defs, int n)
+{
+  if (!ctx || !defs || n < 2 || !ctx->cfg || ctx->cfg->num_blocks == 0)
+    return;
+  ssa_edit_repair_no_rebuild(ctx, defs, n);
   tcc_ir_ssa_opt_rebuild(ctx);
 }
 
@@ -2751,16 +2758,23 @@ int ssa_opt_collect_loop(TCCIRState *ir, IRCFG *cfg, int h, uint8_t *member,
                            int *work, SsaLoopInfo *out)
 {
   const int nb = cfg->num_blocks;
-  memset(member, 0, (size_t)nb);
+  const IRBasicBlock *hb = &cfg->blocks[h];
   memset(out, 0, sizeof(*out));
   out->header = h;
   out->latch = -1;
   out->single_outside = -1;
 
-  if (cfg->dom_tin[h] < 0)
+  /* Callers try every block.  Most head no loop: say so before clearing
+   * `member`, which means nothing when this returns 0. */
+  int is_header = 0;
+  for (int i = 0; i < hb->num_preds && !is_header && cfg->dom_tin[h] >= 0; i++) {
+    int p = hb->preds[i];
+    is_header = p >= 0 && p < nb && cfg->dom_tin[p] >= 0 && tcc_ir_cfg_dominates(cfg, h, p);
+  }
+  if (!is_header)
     return 0;
+  memset(member, 0, (size_t)nb);
 
-  const IRBasicBlock *hb = &cfg->blocks[h];
   int wp = 0;
   member[h] = 1;
   for (int i = 0; i < hb->num_preds; i++) {

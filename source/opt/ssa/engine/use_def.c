@@ -38,18 +38,16 @@ IRSSAVregInfo *ssa_opt_vinfo(IRSSAOptCtx *ctx, int32_t vreg)
 /* Use lists start at 2: most TEMPs have one or two uses, and with a list per
  * vreg a first block of 4 left half of the use storage of an -O2 function
  * empty. */
-#define SSA_USE_FIRST_CAP 2
+#define SSA_USE_FIRST_CAP_LOG2 1
 
-/* Room for one more use.  The capacity is not stored (a word per vreg): a
- * list only ever grows to the power of two at or above its count, at least
- * SSA_USE_FIRST_CAP, and a removal leaves the buffer as it is, so it always
- * has that much -- full exactly when the count is such a power of two. */
+/* Room for one more use.  The capacity shares a word with def_count, so that a
+ * rebuild can empty a list and fill it again without going to the allocator. */
 static void ssa_opt_use_room(IRSSAVregInfo *vi)
 {
-  const int n = vi->use_count;
-  if (vi->uses && (n < SSA_USE_FIRST_CAP || (n & (n - 1))))
+  if (vi->uses && vi->use_count < 1 << vi->use_cap_log2)
     return;
-  vi->uses = tcc_realloc(vi->uses, (n < SSA_USE_FIRST_CAP ? SSA_USE_FIRST_CAP : 2 * n) * sizeof(IRSSAUse));
+  vi->use_cap_log2 = vi->uses ? vi->use_cap_log2 + 1 : SSA_USE_FIRST_CAP_LOG2;
+  vi->uses = tcc_realloc(vi->uses, sizeof(IRSSAUse) << vi->use_cap_log2);
 }
 
 void ssa_opt_add_use_instr(IRSSAVregInfo *vi, int instr_idx)
@@ -241,12 +239,6 @@ void ssa_opt_vinfo_grow(IRSSAOptCtx *ctx, int new_cap)
 
 void tcc_ir_ssa_opt_rebuild(IRSSAOptCtx *ctx)
 {
-  for (int i = 0; i < ctx->vinfo_cap; i++) {
-    tcc_free(ctx->vinfo[i].uses);
-    ctx->vinfo[i].uses = NULL;
-    ctx->vinfo[i].use_count = 0;
-  }
-
   ssa_opt_vinfo_grow(ctx, ssa_opt_needed_vinfo_cap(ctx->ir, ctx->ssa));
 
   ssa_opt_build_chains(ctx);
@@ -268,6 +260,8 @@ void tcc_ir_ssa_opt_free(IRSSAOptCtx *ctx)
 static int ssa_vreg_ever_written(TCCIRState *ir, int32_t vr)
 {
   const int n = ir->next_instruction_index;
+  if (tcc_ir_vreg_index_defs(ir, vr) == 0)
+    return 0;
   for (int i = 0; i < n; i++)
   {
     const IRQuadCompact *q = &ir->compact_instructions[i];
