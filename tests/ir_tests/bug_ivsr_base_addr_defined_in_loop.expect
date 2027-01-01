@@ -1,0 +1,6 @@
+count=322
+on=765
+off=0
+param on=765 off=0
+zero_trip 765 0
+early_exit 65 0

@@ -571,66 +571,66 @@ int ssa_iv_same_base(IRSSAOptCtx *ctx, IROperand a, IROperand b)
   return 0;
 }
 
+/* No instruction of the loop defines `vr`, so a use of it placed in front of the
+ * loop reads the value every iteration reads. */
+static int iv_vreg_invariant(IRSSAOptCtx *ctx, const SsaLoop *lp, int32_t vr)
+{
+  TCCIRState *ir = ctx->ir;
+  IRCFG *cfg = ctx->cfg;
+  int vty = TCCIR_DECODE_VREG_TYPE(vr);
+  if (vty == TCCIR_VREG_TYPE_TEMP) {
+    IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
+    if (!vi || ssa_opt_def_total(vi) != 1)
+      return 0;
+    int dblk = (vi->def_phi_block >= 0) ? vi->def_phi_block
+                                        : (vi->def_instr >= 0 ? cfg->instr_to_block[vi->def_instr] : -1);
+    return dblk >= 0 && dblk < cfg->num_blocks && !lp->in_loop[dblk];
+  }
+  if (vty != TCCIR_VREG_TYPE_PARAM && vty != TCCIR_VREG_TYPE_VAR)
+    return 0;
+  if (tcc_ir_vreg_flag_addrtaken_get(ir, vr) && lp->writes_mem)
+    return 0;
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    if (!lp->in_loop[b])
+      continue;
+    for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (q->op != TCCIR_OP_NOP && ssa_opt_is_def_quad(ir, q) && tcc_ir_op_dest_vreg(ir, q) == vr)
+        return 0;
+    }
+  }
+  return 1;
+}
+
 int ssa_iv_base_invariant(IRSSAOptCtx *ctx, const SsaLoop *lp, IROperand base)
 {
   if (!ctx || !lp || irop_is_none(base))
     return 0;
   TCCIRState *ir = ctx->ir;
-  IRCFG *cfg = ctx->cfg;
   int tag = irop_get_tag(base);
   int32_t vr = irop_get_vreg(base);
   int vty = vr >= 0 ? TCCIR_DECODE_VREG_TYPE(vr) : -1;
+  int reads_mem = base.is_lval || irop_is_llocal(base);
 
-  if (!base.is_lval && !irop_is_llocal(base)) {
-    /* A frame slot address (`&local`) or global symbol address (`&sym`) does
-     * not read memory and is loop-invariant even if the target object is volatile. */
-    if (tag == IROP_TAG_STACKOFF || tag == IROP_TAG_SYMREF || vr < 0)
-      return 1;
-    if (tcc_ir_access_is_volatile(ir, base) || tcc_ir_operand_names_volatile_var(ir, base))
-      return 0;
-    if (vty == TCCIR_VREG_TYPE_TEMP) {
-      IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, vr);
-      if (!vi || ssa_opt_def_total(vi) != 1)
-        return 0;
-      int dblk = (vi->def_phi_block >= 0) ? vi->def_phi_block
-                                          : (vi->def_instr >= 0 ? cfg->instr_to_block[vi->def_instr] : -1);
-      return dblk >= 0 && dblk < cfg->num_blocks && !lp->in_loop[dblk];
-    }
-    if (vty == TCCIR_VREG_TYPE_PARAM || vty == TCCIR_VREG_TYPE_VAR) {
-      if (tcc_ir_vreg_flag_addrtaken_get(ir, vr))
-        return !lp->writes_mem;
-      for (int b = 0; b < cfg->num_blocks; b++) {
-        if (!lp->in_loop[b])
-          continue;
-        for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
-          IRQuadCompact *q = &ir->compact_instructions[i];
-          if (q->op != TCCIR_OP_NOP && ssa_opt_is_def_quad(ir, q) && tcc_ir_op_dest_vreg(ir, q) == vr)
-            return 0;
-        }
-      }
-      return 1;
-    }
-  }
-
+  /* A frame slot address (`&local`) or global symbol address (`&sym`) does
+   * not read memory and is loop-invariant even if the target object is volatile. */
+  if (!reads_mem && (tag == IROP_TAG_STACKOFF || tag == IROP_TAG_SYMREF || vr < 0))
+    return 1;
   if (tcc_ir_access_is_volatile(ir, base) || tcc_ir_operand_names_volatile_var(ir, base))
     return 0;
+  /* The value itself, or the address a memory base is read through. */
+  if (vr >= 0 && !iv_vreg_invariant(ctx, lp, vr))
+    return 0;
+  if (!reads_mem)
+    return 1;
 
-  /* Own scalar slot (`V` / `P` with is_local && !is_llocal). */
+  /* Own scalar slot (`V` / `P` with is_local && !is_llocal): only its own
+   * definitions change it. */
   if (vr >= 0 && (vty == TCCIR_VREG_TYPE_VAR || vty == TCCIR_VREG_TYPE_PARAM) &&
       irop_is_local(base) && !irop_is_llocal(base)) {
     IRLiveInterval *li = tcc_ir_vreg_is_valid(ir, vr) ? tcc_ir_vreg_live_interval(ir, vr) : NULL;
-    if (li && !li->addrtaken && !li->is_volatile && !tcc_ir_vreg_flag_addrtaken_get(ir, vr)) {
-      for (int b = 0; b < cfg->num_blocks; b++) {
-        if (!lp->in_loop[b])
-          continue;
-        for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++) {
-          IRQuadCompact *q = &ir->compact_instructions[i];
-          if (q->op != TCCIR_OP_NOP && ssa_opt_is_def_quad(ir, q) && tcc_ir_op_dest_vreg(ir, q) == vr)
-            return 0;
-        }
-      }
+    if (li && !li->addrtaken && !li->is_volatile && !tcc_ir_vreg_flag_addrtaken_get(ir, vr))
       return 1;
-    }
   }
 
   /* Memory-reading base: invariant only when the loop writes no memory/calls. */

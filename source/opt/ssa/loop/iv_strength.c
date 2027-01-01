@@ -211,6 +211,30 @@ static void ivsr_find_alu_deref_split(IRSSAOptCtx *ctx, int use_idx,
   *out_side = s2_hit;
 }
 
+/* Whether evaluating `base` loads through a pointer, which may be valid only
+ * where the program does it: a slot or a global can be read anywhere. */
+static int ivsr_base_derefs_pointer(IROperand base)
+{
+  return irop_is_llocal(base) || (base.is_lval && irop_get_vreg(base) >= 0 && !irop_is_local(base));
+}
+
+/* Whether no iteration leaves the loop without passing `blk`.  With
+ * `but_header`, an exit taken in the header does not count: the caller puts the
+ * zero-trip test in front of the loop. */
+static int ivsr_runs_before_exit(IRSSAOptCtx *ctx, const SsaLoop *lp, int blk, int but_header)
+{
+  IRCFG *cfg = ctx->cfg;
+  for (int b = 0; b < cfg->num_blocks; b++) {
+    if (!lp->in_loop[b] || (but_header && b == lp->header))
+      continue;
+    const IRBasicBlock *bb = &cfg->blocks[b];
+    for (int k = 0; k < bb->num_succs; k++)
+      if (!lp->in_loop[bb->succs[k]] && !tcc_ir_cfg_dominates(cfg, blk, b))
+        return 0;
+  }
+  return tcc_ir_cfg_dominates(cfg, blk, lp->latch);
+}
+
 static IROperand ivsr_emit_op_to_reg(IRSSAOptCtx *ctx, IROperand op)
 {
   if (irop_get_tag(op) == IROP_TAG_VREG && !op.is_lval && irop_get_vreg(op) >= 0)
@@ -276,6 +300,10 @@ static int ivsr_transform_loop(IRSSAOptCtx *ctx, const SsaLoop *lp)
     }
     int rel = divs[di].offset - divs[di].origin;
     if (rel < 0 || rel > 4095)
+      continue;
+
+    if (ivsr_base_derefs_pointer(divs[di].base_op) &&
+        !ivsr_runs_before_exit(ctx, lp, cfg->instr_to_block[divs[di].use_idx], 1))
       continue;
 
     dplan[di].active = 1;
@@ -438,6 +466,15 @@ static int ivsr_transform_loop(IRSSAOptCtx *ctx, const SsaLoop *lp)
     eplan[ik].guard_cond = guard_cond;
     eplan[ik].exit_blk = exit_blk;
     eplan[ik].lim_shift = best_shift;
+  }
+
+  /* A base read through a pointer goes in front of the loop, so a top-tested
+   * loop needs its zero-trip guard there. */
+  for (int di = 0; di < ndivs; di++) {
+    if (dplan[di].active && divs[di].share_with < 0 && ivsr_base_derefs_pointer(divs[di].base_op) &&
+        !eplan[divs[di].iv_idx].need_pre_guard &&
+        !ivsr_runs_before_exit(ctx, lp, cfg->instr_to_block[divs[di].use_idx], 0))
+      return 0;
   }
 
   /* Collect every tracked instruction index so open_preheader / open_before_term
