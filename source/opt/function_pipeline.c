@@ -378,7 +378,7 @@ static void run_opt_pipeline(TCCIRState *ir)
 /* ================================================================== */
 static void run_post_pipeline_passes(TCCIRState *ir)
 {
-  /* -O0 gating (docs/plans/o0_compile_perf.md §8).  Everything below marked
+  /* -O0 gating.  Everything below marked
    * `optimize >= 1` is a pure optimization that also does nothing measurable
    * at -O0: the whole -O0 test suite stays green without them (1804
    * gcc-torture execute + 2628 compile/other tests) AND -O0 .text over the

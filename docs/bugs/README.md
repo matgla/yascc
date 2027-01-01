@@ -4,22 +4,10 @@ One file per known, unfixed tinycc bug: `docs/bugs/<short-slug>.md`. A bug
 found but not fixed in the session that found it goes here; a session that
 comes across a report here fixes it.
 
-## Open reports — review tooling gaps, top priority (2026-12-06)
-
-Found when the local review pipeline's stage-3 reports could not name or prove a root cause; the gaps were named by
-the model that wrote the reports and checked against the tree. They come before the miscompile queues: every report
-written without them is weaker.
-barrel shifts print the same),
-cannot run, e.g. with a computed goto).
-
 ## Open reports — local review pipeline (2026-12-06)
 
 Found by local models (scripts/bugdesk_review.py, setup next35); each confirmed by hand before it was filed.
-
-
-
-
-
+`scripts/bugdesk_verify.py` adds its lines here.
 
 ## Open reports — found by the formal checks (2026-12-02)
 
@@ -27,20 +15,15 @@ Wrong code in correct C unless it says otherwise; see [../ir_checks.md](../ir_ch
 [../plans/formal_checks.md](../plans/formal_checks.md).
 Alarms not explained yet: [../plans/queue_gcc_dg.md](../plans/queue_gcc_dg.md).
 
-
-## Open reports — code-size corpus gaps (2026-12-04)
-
-Found while recovering the bench code-size corpus (`optdiff.py`). The four type features are a USER DECISION
-(2026-12-04: add them); `__bf16` needs `_Float16` first, wide `_BitInt` needs the up-to-64 one first.
-
-
-## Open reports — fresh-clone `make test` (2026-12-03)
-
-
 ## Open reports — object files (2026-12-28)
 
 - [object-with-more-than-65279-sections-is-corrupt.md](object-with-more-than-65279-sections-is-corrupt.md): the
   section count overflows `e_shnum` silently; linking the object crashes.
+
+## Open reports — test suite (2027-01-01)
+
+- [qemu-tests-ignore-compiler-option.md](qemu-tests-ignore-compiler-option.md): `--compiler` is accepted and ignored by
+  `test_qemu.py` and four more files; `--compiler /bin/false` passes.
 
 ## Not here: performance
 

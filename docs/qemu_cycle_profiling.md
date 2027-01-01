@@ -124,7 +124,7 @@ wedge your terminal, `stty sane` or `reset` restores it.
 
 The shim reads MMIO through file-scope `volatile T *const` pointers. At `-O1`
 and above const-propagation folds the constant address into the dereference,
-which hits the constant-address deref miscompile (see `docs/bugs.md`) and makes
+which once hit a constant-address deref miscompile (fixed since) and made
 every read return the same constant — `##CYCLES 0`. Compiling the shim as its
 own translation unit at `-O0` avoids this; its own code quality is irrelevant
 to the measurement, and its overhead is constant and cancels in a diff.

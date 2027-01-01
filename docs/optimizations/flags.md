@@ -1,153 +1,48 @@
-# Optimization Flags Reference
+# Optimization flags
 
-All optimization flags are `unsigned char` fields in `TCCState`
-(`tcc.h` lines ~1027-1052). They gate individual passes and are checked
-at runtime via the `FLAG()` macro in `opt_pipeline.c`.
+The flags are `unsigned char` fields of `TCCState` (`source/include/tcc.h`). A pass reads its flag in the pass tables
+(`source/opt/engine/pipeline_table.c`, `source/opt/ssa/engine/driver.c`) or in its own code.
 
-## Command-Line Flags
+## Command line
 
-| Flag | CLI | Default | Phase | Description |
-|------|-----|---------|-------|-------------|
-| `opt_dce` | `-fdce` / `-fno-dce` | O1+ | Legacy + SSA | Dead code elimination |
-| `opt_const_prop` | `-fconst-prop` / `-fno-const-prop` | O1+ | Legacy + SSA | Constant propagation |
-| `opt_copy_prop` | `-fcopy-prop` / `-fno-copy-prop` | O1+ | Legacy | Copy propagation |
-| `opt_cse` | `-fcse` / `-fno-cse` | O1+ | Legacy | Common subexpression elimination |
-| `opt_bool_idempotent` | `-fbool-idempotent` / `-fno-bool-idempotent` | O1+ | Legacy | Boolean idempotent simplification |
-| `opt_bool_simplify` | `-fbool-simplify` / `-fno-bool-simplify` | O1+ | Legacy | Boolean expression simplification |
-| `opt_store_load_fwd` | `-fstore-load-fwd` / `-fno-store-load-fwd` | O1+ | Legacy | Store-load forwarding |
-| `opt_redundant_store` | `-fredundant-store-elim` / `-fno-redundant-store-elim` | O1+ | Legacy + SSA | Redundant store elimination |
-| `opt_dead_store` | `-fdead-store-elim` / `-fno-dead-store-elim` | O1+ | Legacy | Dead store elimination |
-| `opt_fp_offset_cache` | `-ffp-offset-cache` / `-fno-fp-offset-cache` | O1+ | Legacy | Frame pointer offset caching |
-| `opt_indexed_memory` | `-findexed-memory` / `-fno-indexed-memory` | O1+ | Legacy | Indexed load/store fusion |
-| `opt_disp_fusion` | `-fdisp-fusion` / `-fno-disp-fusion` | O1+ | Legacy | ADD+LOAD/STORE → displacement addressing |
-| `opt_lea_fold` | `-flea-fold` / `-fno-lea-fold` | O1+ | Legacy | LEA Addr[StackLoc]+deref → direct stack slot |
-| `opt_mla_fusion` | `-fmla-fusion` / `-fno-mla-fusion` | O1+ | Legacy | Multiply-accumulate fusion |
-| `fp_contract` | `-ffp-contract=off\|on\|fast` (default `on`), `#pragma STDC FP_CONTRACT` | O1+ | RA (`ra:fma`) | Float product + add/sub -> `vfma`/`vfms`/`vfnms.f32`, one rounding; `on`: within one expression only; FPv4/FPv5 FPU, not `-mfloat-abi=soft`; defines `__ARM_FEATURE_FMA` |
-| `opt_stack_addr_cse` | `-fstack-addr-cse` / `-fno-stack-addr-cse` | O1+ | Legacy | Stack address CSE |
-| `opt_licm` | `-flicm` / `-fno-licm` | O2 | Legacy + Flat-IR | Loop-invariant code motion |
-| `opt_strength_red` | `-fstrength-reduce` / `-fno-strength-reduce` | O1+ | Legacy | Strength reduction for multiply |
-| `opt_iv_strength_red` | `-fiv-strength-red` / `-fno-iv-strength-red` | O1+ | Flat-IR | IV strength reduction for array access |
-| `opt_loop_unroll` | `-floop-unroll` / `-fno-loop-unroll` | O2 | Flat-IR | Full unroll small constant-trip loops (innermost nested loops too, up to 8 trips, not at -Os) |
-| `opt_reroll` | `-freroll-blocks` / `-fno-reroll-blocks` | O2 | Flat-IR | Re-roll identical consecutive blocks |
-| `opt_unroll_loops` | `-funroll-loops` / `-fno-unroll-loops` | O2 (x86_64) | Flat-IR | Partial unroll of small runtime-trip loops ([loop_unroll_partial.md](loop_unroll_partial.md)); needs `opt_loop_unroll` |
-| `opt_vrp` | `-fvrp` / `-fno-vrp` | O1+ | Legacy + SSA | Value range propagation |
-| `opt_wrapv` | `-fwrapv` / `-fno-strict-overflow` | off | SSA | Signed overflow wraps: ssa:vrp assumes nothing about it ([value_range_analysis.md](value_range_analysis.md)) |
-| `opt_float_narrow` | `-ffloat-narrow` / `-fno-float-narrow` | O1+ | Legacy | Narrow double→float when safe |
-| `opt_jump_threading` | `-fjump-threading` / `-fno-jump-threading` | O1+ | Legacy + Flat-IR | Jump threading optimization |
-| `opt_inline_functions` | `-finline-functions` / `-fno-inline-functions` | O2 | Frontend | Auto-inline small functions |
-| `opt_inline_small` | `-finline-small-functions` / `-fno-inline-small-functions` | O1+ | Frontend | Auto-inline tiny functions |
-| `opt_ipc` | `-fipc` / `-fno-ipc` | O2 | Frontend | Interprocedural constant propagation |
+| Flag | Option | Default | Description |
+|---|---|---|---|
+| `opt_dce` | `-fdce` / `-fno-dce` | O1+ | Dead code elimination |
+| `opt_const_prop` | `-fconst-prop` / `-fno-const-prop` | O1+ | Constant propagation |
+| `opt_copy_prop` | `-fcopy-prop` / `-fno-copy-prop` | O1+ | Copy propagation |
+| `opt_cse` | `-fcse` / `-fno-cse` | O1+ | Common subexpression elimination (accepted; no pass reads it) |
+| `opt_bool_idempotent` | `-fbool-idempotent` / `-fno-bool-idempotent` | O1+ | Boolean idempotent simplification |
+| `opt_bool_simplify` | `-fbool-simplify` / `-fno-bool-simplify` | O1+ | Boolean expression simplification (accepted; no pass reads it) |
+| `opt_store_load_fwd` | `-fstore-load-fwd` / `-fno-store-load-fwd` | O1+ | Store-load forwarding |
+| `opt_redundant_store` | `-fredundant-store-elim` / `-fno-redundant-store-elim` | O1+ | Redundant store elimination |
+| `opt_dead_store` | `-fdead-store-elim` / `-fno-dead-store-elim` | O1+ | Dead store elimination |
+| `opt_fp_offset_cache` | `-ffp-offset-cache` / `-fno-fp-offset-cache` | O1+ | Frame pointer offset caching (accepted; no pass reads it) |
+| `opt_indexed_memory` | `-findexed-memory` / `-fno-indexed-memory` | O1+ | Indexed load/store fusion |
+| `opt_disp_fusion` | `-fdisp-fusion` / `-fno-disp-fusion` | O1+ | ADD+LOAD/STORE → displacement addressing |
+| `opt_lea_fold` | `-flea-fold` / `-fno-lea-fold` | O1+ | LEA Addr[StackLoc]+deref → direct stack slot |
+| `opt_mla_fusion` | `-fmla-fusion` / `-fno-mla-fusion` | O1+ | Multiply-accumulate fusion |
+| `fp_contract` | `-ffp-contract=off\|on\|fast` (default `on`), `#pragma STDC FP_CONTRACT` | O1+ | Float product + add/sub -> `vfma`/`vfms`/`vfnms.f32`, one rounding; `on`: within one expression only; FPv4/FPv5 FPU, not `-mfloat-abi=soft`; defines `__ARM_FEATURE_FMA` |
+| `opt_stack_addr_cse` | `-fstack-addr-cse` / `-fno-stack-addr-cse` | O1+ | Stack address CSE |
+| `opt_licm` | `-flicm` / `-fno-licm` | O2 | Loop-invariant code motion |
+| `opt_strength_red` | `-fstrength-reduce` / `-fno-strength-reduce` | O1+ | Strength reduction for multiply (accepted; no pass reads it) |
+| `opt_iv_strength_red` | `-fiv-strength-red` / `-fno-iv-strength-red` | O1+ | IV strength reduction for array access |
+| `opt_loop_unroll` | `-floop-unroll` / `-fno-loop-unroll` | O2 | Full unroll small constant-trip loops (innermost nested loops too, up to 8 trips, not at -Os) |
+| `opt_reroll` | `-freroll-blocks` / `-fno-reroll-blocks` | O2 | Re-roll identical consecutive blocks |
+| `opt_unroll_loops` | `-funroll-loops` / `-fno-unroll-loops` | O2 (x86_64) | Partial unroll of small runtime-trip loops ([loop_unroll_partial.md](loop_unroll_partial.md)); needs `opt_loop_unroll` |
+| `opt_vrp` | `-fvrp` / `-fno-vrp` | O1+ | Value range propagation |
+| `opt_wrapv` | `-fwrapv` / `-fno-strict-overflow` | off | Signed overflow wraps: ssa:vrp assumes nothing about it ([value_range_analysis.md](value_range_analysis.md)) |
+| `opt_float_narrow` | `-ffloat-narrow` / `-fno-float-narrow` | O1+ | Narrow double→float when safe (accepted; no pass reads it) |
+| `opt_jump_threading` | `-fjump-threading` / `-fno-jump-threading` | O1+ | Jump threading optimization |
+| `opt_inline_functions` | `-finline-functions` / `-fno-inline-functions` | O2 | Auto-inline small functions |
+| `opt_inline_small` | `-finline-small-functions` / `-fno-inline-small-functions` | O1+ | Auto-inline tiny functions |
+| `opt_ipc` | `-fipc` / `-fno-ipc` | O2 | Interprocedural constant propagation |
 
-## Environment Variable Disable
+## Turning one pass off
 
-Any pass can be disabled at runtime via:
 ```bash
-TCC_DISABLE_PASS=<pass_name> tcc ...
+TCC_DISABLE_PASS=ssa:branch armv8m-yasc -O2 -c x.c
 ```
 
-Examples:
-```bash
-TCC_DISABLE_PASS=ssa:branch     # Disable SSA branch folding
-TCC_DISABLE_PASS=known_bits     # Disable known-bits analysis
-TCC_DISABLE_PASS=kb_cascade     # Disable kb_cascade fixpoint
-TCC_DISABLE_PASS=entry_store    # Disable entry-store cleanup
-```
-
-Pass names match the `"name"` field in the IROptPass / SSA_RUN macros.
-
-## Optimization Level Presets
-
-### O0
-```
-cleanup: dce
-```
-Only DCE for correctness. No propagation, no fusion.
-
-### O1
-```
-propagation: ~30 passes (const_prop, known_bits, vrp, etc.)
-late_cleanup: ~20 passes (dead_store, branch_cleanup, etc.)
-```
-
-### Os
-```
-propagation: same as O1
-late_cleanup: same as O1
-(fusion skipped — keeps code size smaller)
-```
-
-### O2
-```
-propagation: same as O1
-fusion: MLA, indexed memory, disp fusion, bool simplify
-late_cleanup: same as O1
-```
-
-## Gating Logic
-
-### flag_offset Mechanism
-Each `IROptPass` has a `flag_offset` field set via `FLAG(opt_xxx)`:
-```c
-#define FLAG(f) (uint16_t)offsetof(TCCState, f)
-```
-The pipeline checks:
-```c
-if (pass->flag_offset && !*((unsigned char *)tcc_state + pass->flag_offset))
-    continue;
-```
-
-### Trigger-Based Groups
-Groups with `trigger_idx >= 0` use the trigger pass as a go/no-go gate:
-- If trigger returns 0 changes, the group exits immediately
-- The trigger runs first, before other passes in the group
-- No group has a trigger since `sl_forward` was retired (2026-12-20)
-
-### Fixpoint Termination
-- Groups without triggers: terminate when a round produces 0 changes
-- Groups with triggers: terminate when trigger returns 0 OR max_iterations hit
-
-## Pass Dependency Graph
-
-```
-                    ┌─────────────┐
-                    │  DCE        │◄────────────────────────────────────┐
-                    └──────┬──────┘                                     │
-                           │ requires DU                                │
-                    ┌──────▼──────┐                                     │
-                    │ const_prop  │◄────────────────────────────────────┤
-                    └──────┬──────┘                                     │
-                           │ requires DU                                │
-                    ┌──────▼──────┐                                     │
-                    │ known_bits  │                                     │
-                    └──────┬──────┘                                     │
-                           │ invalidates DU                             │
-                    ┌──────▼──────┐                                     │
-                    │  vrp        │                                     │
-                    └──────┬──────┘                                     │
-                           │ invalidates ALL                            │
-                    ┌──────▼──────┐                                     │
-                    │ fusion      │                                     │
-                    └─────────────┘                                     │
-                                                                        │
-                 ┌──────────────────────────────────────────────────────┘
-                 │
-    ┌────────────▼────────────┐
-    │    late_cleanup         │
-    │  branch_cleanup (x2)    │
-    │  dead_store passes      │
-    │  redundant_store passes │
-    └─────────────────────────┘
-```
-
-## Legacy vs SSA Pass Flag Mapping
-
-| Legacy Flag | SSA Equivalent | Notes |
-|-------------|---------------|-------|
-| `opt_const_prop` | `ssa:cprop`, `ssa:sccp` | SSA cprop runs unconditionally at -O1+ |
-| `opt_dce` | `ssa:dce` | SSA DCE runs at all -O levels |
-| `opt_store_load_fwd` | `ssa:load_cse` | SSA load_cse uses use-def chains, not flat IR |
-| `opt_jump_threading` | `ssa:branch` | SSA branch folding replaces flat jump threading |
-| `opt_vrp` | `ssa:cmp_eq_prop` | SSA cmp_eq_prop is the SSA equivalent |
-| `opt_indexed_memory` | ARM gen: `arm_fuse_shl_add_to_load_indexed` | Target-specific |
-| `opt_disp_fusion` | Legacy fusion group | Not ported to SSA (backend handles) |
-| `opt_mla_fusion` | ARM gen: `arm_fuse_mul_add_to_mla` | Target-specific |
+The name is the string in the pass tables or in the call of `tcc_ir_opt_pass_disabled`: `ssa:...`, `ra:...`, `codegen:...`, or a plain name
+such as `known_bits` (the known bits inside `ssa:vrp`). Which passes run, and in what order: [ssa_passes.md](ssa_passes.md) and
+[architecture.md](architecture.md).

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Normalized-window clone detector for the optimizer tree.
 
-Used to size the duplication census in docs/plans/opt_pass_dedup_and_perf.md and
-to check that a dedup phase actually removed what it claimed.
+Used to size the duplication in the optimizer and to check that a dedup phase
+actually removed what it claimed.
 
 Normalization (per line, in order): drop preprocessor lines, comments, and lines
 that are only braces/blank; canonicalize string literals to "S", character

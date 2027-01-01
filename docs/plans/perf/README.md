@@ -22,7 +22,8 @@ that closes it. Moved here from `docs/bugs` on 2026-12-24.
 
 ## yasvi, tcc against gcc -O2 (2026-12-02)
 
-- [`uxtb` after `ldrb` for an inlined `char` parameter](perf-uxtb-after-ldrb-inlined-char-param.md)
+Each has a task with tests in [docs/tasks](../../tasks/README.md).
+
 - [yasc slice member copies](perf-yasc-slice-member-copies.md)
 - [A range test is two compares](perf-range-test-two-compares.md)
 - [The bool of an inlined predicate is not threaded](perf-inlined-bool-not-threaded.md)

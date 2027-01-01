@@ -7,9 +7,10 @@ same form: a rule that is right under a condition nobody tests.
 | where | what |
 |---|---|
 | [functions/](functions/README.md) | all functions to review, by family; generated, do not edit |
-| `cards/<source path>.md` | the analysis: what each function relies on and who guarantees it, one `## \`function\`` section each |
+| `cards/<source path>.md` | the analysis: what each function relies on and who guarantees it, one `## \`function\`` section each. There are none since 2027-01-01; the first new one creates the directory |
+| [history.md](history.md) | what the runs of December 2026 found, in one page |
 | [../bugs/](../bugs/README.md) | the work list: bugs. A card names its report and never describes the bug |
-| [../plans/queue_gcc_dg.md](../plans/queue_gcc_dg.md) | alarms of the IR checks on gcc.dg that nobody has explained |
+| [../plans/queue_gcc_dg.md](../plans/queue_gcc_dg.md) | alarms of the IR checks on gcc.dg that are open |
 | [PROMPT.md](PROMPT.md) | how to start the review: the instructions are the skill `.opencode/skills/tinycc-review` |
 | [../ir_checks.md](../ir_checks.md) | the IR verifier and interpreter, which test what the cards claim |
 | [../plans/formal_checks.md](../plans/formal_checks.md) | the theory: refinement, soundness, Z3 |

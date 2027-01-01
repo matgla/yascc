@@ -2,7 +2,7 @@
 
 Declarative, generative macro layer on top of the existing IR generator model.
 
-**Full spec:** [docs/optimizations/opt_dsl_framework.md](../../docs/optimizations/opt_dsl_framework.md)
+**Full spec:** [docs/optimizations/opt_dsl_framework.md](../../../docs/optimizations/opt_dsl_framework.md)
 
 ## Quick Start
 
@@ -47,7 +47,3 @@ make opt-dsl-expand               # expand the example with gcc -E
 | `opt_dsl_entry.h` | Table entry macros |
 | `opt_dsl_ssa.h` | SSA-only def-use peephole support — `PAIR` / `PBIND` / `RETIRE_PAIR` |
 | `example_strength.c` | Smoke test |
-
-## Dependencies
-
-See [docs/optimization_dsl_proposal.md](../../docs/optimization_dsl_proposal.md) §13.

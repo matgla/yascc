@@ -1,7 +1,6 @@
 # Optimization DSL Framework
 
 > Source: `source/opt/framework/`
-> Design spec: [docs/optimization_dsl_proposal.md](../optimization_dsl_proposal.md)
 
 ## Architecture
 
@@ -192,17 +191,3 @@ The DSL depends on the predicate framework (L1/L2/L4/L5) for:
 - `ssa_single_use()` — single-use check
 - Guard DSL composition (`when`/`and`/`and_not`)
 - Mutation funnel (L5) for Expand-mode inserts
-
-See [docs/optimization_dsl_proposal.md](../optimization_dsl_proposal.md) §13 for the full dependency gate.
-
-## Migration Path
-
-See [docs/optimization_dsl_proposal.md](../optimization_dsl_proposal.md) §8 for the staged migration plan:
-
-1. Land framework L1/L2/L4/L5 (separate effort)
-2. Add DSL headers (this directory)
-3. Convert 1–2 trivial generators
-4. Measure: `gcc -E` output, `make test`, `TCC_PASS_TIMING`
-5. Convert 5–10 medium generators
-6. Convert ARM fusion generators
-7. Remaining generators opt-in

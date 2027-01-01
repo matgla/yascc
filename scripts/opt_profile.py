@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Profile the optimizer over a corpus of translation units.
 
-Reproduces the measurements in docs/plans/opt_pass_dedup_and_perf.md:
+Measures:
 
   * per-O-level wall clock, so the optimizer's share of compile time is visible
   * the aggregated TCC_PASS_TIMING table (self µs, inclusive µs, calls,

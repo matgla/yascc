@@ -39,9 +39,9 @@ cache maintenance) fully resets `imm_cache` at every FUNCCALL, including the
 sound inside the inline atomics' LDREX/STREX retry loops (a constant reused from before
 the loop must not live in a register the loop body writes).
 
-Related, seen while reducing (not in the kernel body): `p->depth = p->depth - 1;
-return p->depth;` keeps `str r2,[r0,#4]; ldr r0,[r0,#4]`: SSA `load_cse` does not
-forward a STORE_INDEXED value to a following LOAD_INDEXED of the same base/offset.
+Seen on 2027-01-01, with the `zig.h` of zig 0.15.2 in place of the kernel's: the second zero is gone, but the value goes through the stack
+(`str r2,[sp,#4]; ldr r2,[sp,#4]; stl r2,[r0]`) and the function has a frame of 8 bytes for it. That header passes the address of the value
+to `__atomic_store`, so it may not happen in the kernel; look at it in the next kernel run before doing anything here.
 
 ## LLM reporting name
 

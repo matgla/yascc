@@ -71,48 +71,25 @@ per-symbol ranking:
 
 ## Current state (after the 2026-10-14 fixes)
 
-**2026-10-14 round 4** (`merge/lc-2026-10-14-7`: const_local_table var-dest
-aliasing, indexed struct-arg derefs, dead volatile trails, branch threading
-beside `asm goto`, CAS leftovers, component iterator; base
-`fix-base-2026-10-14` measured 24,118,198 in the same session): kernel-only
-**24,273,837 TCC versus 20,435,550 LLVM (1.188×)**, all 15 outputs and return
-codes matching. The +155k against the base is inside the battery's load noise
-(the movers are `reserve_pages` and `memset`, whose code is unchanged); kernel
-`.text` grew 392 bytes. Runs: `.cache/kc4_base4`, `.cache/kc4_merge7_ci`.
-
-**2026-10-13 round 3** (`merge/lc-2026-10-13c`: inline CAS loop exits,
-bitmap helpers inlined, free-run probe, path iterator; base
-`fix-base-2026-10-13c` measured 24,363,401 in the same session): kernel-only
-**24,100,190 TCC versus 20,435,550 LLVM (1.179×)**, all 15 outputs and return
-codes matching; QEMU self-host stage-3 fixpoint passes. Runs: `.cache/kc3_base`,
-`.cache/kc3_merge`.
-
-`local-combined-2026-10-06` @684a68ca, same battery protocol and kernel C:
-kernel-only **24,594,683 TCC versus 20,435,550 LLVM (1.204×)** after the second round (2026-10-13 evening, `merge/lc-2026-10-13b`; the first round gave 24,840,075 / 1.216×), all 15
-outputs and return codes matching; QEMU self-host stage-3 fixpoint passes.
-Baseline runs for further comparisons (enclosing checkout): `.cache/kc_fixbase_20261012`
-(before, 26,924,347) and `.cache/kc_merge_20261013` (after). What the fixed
-reports were is in git history (`git log -- docs/bugs`).
+Kernel-only, same battery and kernel C: **24,273,837 TCC versus 20,435,550 LLVM (1.188x)**, all 15 outputs and return codes matching. The
+run is `.cache/kc4_merge7_ci`, its baseline `.cache/kc4_base4` (24,118,198); the difference between the two is the battery's noise. Not
+measured since; the task is [kernel-battery-rerun](../../tasks/kernel-battery-rerun.md). What the fixed reports were is in git history.
 
 ## Reports (2026-10-12, open after 2026-10-13)
 
-Correctness first, then performance by the original projected saving
-(estimates from the 10-12 run; the 2026-10-13 fixes took part of several).
+By the original projected saving (estimates from the 10-12 run; the
+2026-10-13 fixes took part of several).  Closed rows are deleted.
 
 | Report | Evidence (TCC vs LLVM incl, 10-12) | State |
 |---|---|---|
-| `ptr_local_fwd` ignores `asm goto` edges | **miscompile** with `asm goto`, pre-existing | fixed 2026-10-14 (asm goto labels are CFG edges; report deleted) |
 | [uaccess access_ok out of line + bool tail](kernel-uaccess-access-ok-outlined-bool-tail.md) | 33.7 vs 20.6 /call, +309k callee, ≈+94k callers | partly fixed (write variant inlines) |
 | [mem.eql one outlined generic body](kernel-mem-eql-outlined-generic-equality.md) | 31.0 vs ~9.3 /call over 26,837 calls, ≤+582k | partly fixed (body; call boundary open) |
-| [ROMFS FileHeader return copies + deinit](kernel-romfs-fileheader-return-copies.md) | lookup side 1.21M vs 766k; 8.7 header copies per lookup | partly fixed (`return try f()`) |
+| [ROMFS FileHeader return copies](kernel-romfs-fileheader-return-copies.md) | lookup side 1.21M vs 766k; 8.7 header copies per lookup | partly fixed (`return try f()`) |
 | [ROMFS load name scan + reader tail](kernel-romfs-load-name-scan-and-reader-tail.md) | 137.3 vs 88.9 /call, +545k | partly fixed (scan) |
-| free-run by-value field load not hoisted | `reserve_pages` +156k; 13 vs 10 /probe | fixed (masks hoist, bit-test shift, branch to epilogue, orphaned jump) |
-| [bitmap helpers: `setRangeValue` double RMW, `?T` returns](kernel-bitmap-helpers-out-of-line-overhead.md) | TmpMemoryPool family +226k; mremap `isSet` +153k | partly fixed (`isSet`, `next_bit`, `setRangeValue` inline) |
 | [path iterator: `get_file_header` `cbnz`, `last`, `FileHeader.deinit`](kernel-componentiterator-marshalling-blocks-inlining.md) | 308k vs 198k, +110k | partly fixed (sizing; `next` scans) |
 | [u64 zero-high shift](kernel-u64-zero-high-shift.md) | u16 map `getIndex` 123.8 vs 78.6 /call | partly fixed |
 | [validate reused copy-local round-trip](kernel-validate-reused-copy-local-roundtrip.md) | relocation loop 30 vs 19 /iter, +137k | open (fix held) |
 | [noreturn call keeps fall-through edge](kernel-noreturn-call-cfg-fallthrough.md) | `kheap_unlock` 13.5 vs 9.0 /call | partly fixed (LR save open) |
-| inline CAS re-test of a kept value | `clrex` 15,126 vs 34; `dmb` 14,381 vs 17 | fixed (5.0 insns per CAS, LLVM's; kept value decided per edge, store status `cbz`); left: [dead `expected` initial move](cas-expected-dead-initial-move.md) |
 | [template replay](kernel-template-replay-invariant-spill-reload.md) | ≈52k over LLVM after the split fix | open (rewritten) |
 
 Still open from earlier: [Wyhash pair repacking](kernel-wyhash-pair-repacking-spills.md)

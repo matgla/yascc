@@ -1,7 +1,7 @@
-"""The way to one SSA form per function (docs/plans/opt_single_ssa.md), measured: numbers here only go down.
+"""The way to one SSA form per function, measured: numbers here only go down.
 
 A step that gets better than a limit fails too, and says so: lower the limit in the same commit, so that no later one
-gives it back.  A step that needs a limit raised has to say why in the plan."""
+gives it back.  A step that needs a limit raised has to say why in its commit message."""
 import re
 import subprocess
 

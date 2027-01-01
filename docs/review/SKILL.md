@@ -125,7 +125,7 @@ IR lines, the function and line, one sentence "Missing condition: ...", the dire
 line to `docs/bugs/README.md`, "found by the formal checks".
 
 **The card**: `scripts/review_list.py --card FILE:FUNC` prints an empty one. Append it to `docs/review/cards/FILE.md`; keep the hash line.
-The model is `docs/review/cards/source/opt/flat/loop/licm.c.md`.
+The model is `git show e4dedc88:docs/review/cards/source/opt/ssa/loop/dead_loop.c.md`.
 
 - `- status:` always `draft`. Never `ok` or `proved`, never a `- reviewed:` line.
 - `- report:` file names in `docs/bugs/`, or `none`. `- by:` your model's exact name and version, and the date.
