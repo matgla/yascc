@@ -54,6 +54,22 @@ IR_TESTS_DIR = TCC_DIR / "tests" / "ir_tests"
 
 PRINT_LOCK = threading.Lock()
 
+# Exit status when tcc itself misbehaved (a sanitizer report, a crash), as
+# opposed to 1: some tests could not be compared.
+EXIT_TCC_FAULT = 3
+
+
+def tcc_fault(result):
+    """What is wrong with the compiler in RESULT, None for a clean run.  A
+    sanitizer exits with 1, the status of a plain compile error, so the report
+    itself is what tells them apart."""
+    m = re.search(r"ERROR: (\w+Sanitizer: [^\n(]*)|: (runtime error: [^\n]*)", result.stderr or "")
+    if m:
+        return (m.group(1) or m.group(2)).strip()
+    if result.returncode < 0:
+        return f"killed by signal {-result.returncode}"
+    return None
+
 
 def collect_tests(suite_filter: str):
     import importlib.util
@@ -191,6 +207,13 @@ def process_one(idx: int, total: int, suite: str, src: str, tmpdir: Path, dump_d
         return {"type": "skip", "key": key, "reason": "tcc compile timed out"}
     if trace:
         eprint(f"  TRACE {key}: tcc done (rc={tcc_result.returncode})")
+    fault = tcc_fault(tcc_result)
+    if fault:
+        with PRINT_LOCK:
+            eprint(f"[{idx}/{total}] {key} ... FAIL (tcc {tcc_opt}: {fault})")
+            for line in (tcc_result.stderr or "").strip().splitlines():
+                eprint(f"    {line}")
+        return {"type": "fault", "key": key, "reason": f"tcc {tcc_opt}: {fault}"}
     if tcc_result.returncode != 0:
         with PRINT_LOCK:
             eprint(f"[{idx}/{total}] {key} ... SKIP (tcc compile failed)")
@@ -317,6 +340,7 @@ def collect_data(results):
     func_gcc = {}
     all_entries = []
     skipped = []
+    faults = []
     total_tcc = 0
     total_gcc = 0
     seen_tests = set()
@@ -324,6 +348,8 @@ def collect_data(results):
     for res in results:
         if res["type"] == "skip":
             skipped.append(f"{res['key']} # {res['reason']}")
+        elif res["type"] == "fault":
+            faults.append(f"{res['key']} # {res['reason']}")
         else:
             key = res["key"]
             seen_tests.add(key)
@@ -340,6 +366,7 @@ def collect_data(results):
         "func_gcc": func_gcc,
         "all_entries": all_entries,
         "skipped": skipped,
+        "faults": faults,
         "total_tcc": total_tcc,
         "total_gcc": total_gcc,
         "test_count": len(seen_tests),
@@ -683,6 +710,12 @@ def run_csv_mode(gcc_opt, dump_dir, suite, jobs, tcc_override=None, tcc_opt="-O2
     #       individual tests were skipped/failed/timed out (child exit 1 via its
     #       FAILED-test gate). This is expected on the slow CI and must NOT abort
     #       the whole codesize collection over a few tests out of thousands.
+    #   (c) EXIT_TCC_FAULT: tcc crashed or its sanitizer reported an error.
+    #       That is a compiler bug whatever the numbers say: always fatal.
+    if proc.returncode == EXIT_TCC_FAULT:
+        raise RuntimeError(
+            f"regression_disasm.py --csv (suite={suite}, tcc {tcc_opt}): tcc crashed or a sanitizer "
+            f"reported an error; see COMPILER FAULTS above")
     # Discriminate on whether any actual data rows (non-header) were produced.
     data_rows = [line for line in lines if not line.startswith("suite,")]
     if not data_rows:
@@ -860,4 +893,10 @@ if __name__ == "__main__":
         eprint(f"\nFAILED: {len(failed)} test(s):")
         for f in failed:
             eprint(f"  {f}")
+    if data["faults"]:
+        eprint(f"\nCOMPILER FAULTS: tcc crashed or a sanitizer reported an error in {len(data['faults'])} test(s):")
+        for f in data["faults"]:
+            eprint(f"  {f}")
+        sys.exit(EXIT_TCC_FAULT)
+    if failed:
         sys.exit(1)

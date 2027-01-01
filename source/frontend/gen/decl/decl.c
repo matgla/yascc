@@ -2088,7 +2088,7 @@ static int defer_static_data(CType *type, AttributeDef *ad, int r, int v)
     size_array_from_saved_init(type, init);
     if (type_size(type, &align) < 0)
       tcc_error("unknown type size");
-    saved_block_take();
+    saved_block_release(init);
   }
   /* A replay starts in the dialect of that file's name (tccpp_setfile_replay),
      which a `#pragma tcc c_begin` section of a yasc file is not in, though it

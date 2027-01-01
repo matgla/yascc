@@ -205,6 +205,9 @@ static void chk_call(const struct chk_desc *desc, Sym *implicit)
    * shift sequence and loses the per-Sym conservative-max / string facts
    * the decision below reads. */
   SValue *pre_args = tcc_malloc(all_args_cap * sizeof(SValue));
+  /* an error in an argument frees them */
+  stk_push(&all_args);
+  stk_push(&pre_args);
   int total_args = 0;
 
   /* Parse prefix args */
@@ -294,6 +297,8 @@ static void chk_call(const struct chk_desc *desc, Sym *implicit)
   if (NOEVAL_WANTED)
   {
     /* In sizeof/typeof/nocode context, just push a dummy result */
+    stk_pop();
+    stk_pop();
     tcc_free(all_args);
     tcc_free(pre_args);
     vpushi(0);
@@ -532,6 +537,8 @@ static void chk_call(const struct chk_desc *desc, Sym *implicit)
   vtop->type = ret_type;
   vtop->vr = dest.vr;
   vtop->r = REG_IRET;
+  stk_pop();
+  stk_pop();
   tcc_free(all_args);
   tcc_free(pre_args);
   pending_call_temp_slots = saved_pending;

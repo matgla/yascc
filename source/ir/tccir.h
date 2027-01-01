@@ -1381,6 +1381,11 @@ typedef struct TCCIRState
    * span holds only such ops is dropped by the real pass
    * (tcc_ir_codegen_jump_elidable).  NULL when no rehearsal ran. */
   uint8_t *codegen_rehearsal_empty;
+  /* More of tcc_ir_codegen_generate's own buffers, here for tcc_ir_free: an
+   * error in an asm statement's text leaves it half way. */
+  int *codegen_rehearsal_prealign, *codegen_widen_plan, *codegen_jump_retarget;
+  int *codegen_used_elsewhere_refs; /* see ir_codegen_vreg_used_elsewhere */
+  uint8_t *codegen_rehearsal_fixed_tail, *codegen_widen_done;
   /* Running literal-pool entry total per IR instruction, recorded by the
    * rehearsal pass; bounds the pool pressure over a forward branch's range so
    * can_narrow_forward_branch can prove no flush lands inside it. */

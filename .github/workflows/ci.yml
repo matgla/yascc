@@ -229,6 +229,9 @@ jobs:
         shell: bash
         run: |
           source .venv/bin/activate
+          # as in build-and-test: ASan's frames need more than 8 MiB, and a
+          # sanitizer report here fails the job
+          ulimit -s 65536
           # No --perf-host (perf runs on the Pi) and no --keep (throwaway db).
           # --codesize-detail fills the per-function table in the scratch DB.
           # The Pi stores those rows in a separate detail DB for the standalone

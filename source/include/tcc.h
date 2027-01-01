@@ -2701,6 +2701,7 @@ struct TCCState
   int nb_interned_files;
   const char *diag_replay_file;   /* the file of the body an inline expansion (or a cleanup) replays:
                                      its diagnostics name it, and its system-header state is that file's */
+  int fe_spec_nb_stk_data; /* stk_data's depth when the speculation began */
   unsigned char fe_speculative;   /* const_eval.c's speculative parse: no frontend warnings */
   unsigned char diag_spec_dropped; /* the speculative parse met a warning it could not say */
   unsigned char diag_spec_recheck; /* ... and its call folded: the check-only parse runs */

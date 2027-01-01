@@ -330,6 +330,7 @@ int yasc_method_member(Sym *tag)
   int r, name_now, name_at = -1, body_at = -1, closed = 0;
 
   memset(&m, 0, sizeof m);
+  saved_block_hold(str); /* until the replay or ym_pending has it */
   pp_pragma_capture = str;
   for (;;)
   {
@@ -370,6 +371,7 @@ int yasc_method_member(Sym *tag)
     if (closed)
       tok_str_add2(str, tok, &tokc);
     tok_str_add(str, 0);
+    saved_block_release(str);
     begin_macro(str, 1);
     next();
     return 0;
@@ -403,6 +405,7 @@ int yasc_method_member(Sym *tag)
     pm->fn = fn;
     pm->str = str;
     pm->body_at = body_at;
+    saved_block_release(str);
   }
   tag->ymod |= YASC_HAS_METHODS;
   ym_any = 1;

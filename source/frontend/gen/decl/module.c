@@ -4111,6 +4111,7 @@ static void yasc_export_capture(void)
   TokenString *str = tok_str_alloc();
   int level = 0, prev = 0, tag_waits = 0, is_inline = 0, end = YASC_END_DECL, len, seen_eq = 0;
 
+  saved_block_hold(str); /* until yasc_pending has it */
   if (*s1->pack_stack_ptr)
     tcc_error("'export' under #pragma pack is not supported yet: use __attribute__((packed))");
   yasc_pending_body_at = -1;
@@ -4206,6 +4207,7 @@ static void yasc_export_capture(void)
   tok_str_add(str, 0);
   begin_macro(tok_str_borrow(str, str->len), 2);
   str->len = len;
+  saved_block_release(str);
   yasc_pending = str;
   yasc_pending_end = end;
   next();
@@ -8231,6 +8233,7 @@ static char *yasc_cycle_text(const char *name, const char *via)
                               : (via && !via[0] ? yasc_pragma_note(close_note, sizeof close_note) : "");
     p += snprintf(p, total - (p - buf), "%s'%s' imports '%s'%s", i == first ? "" : ", ", from, to, nt);
   }
+  yasc_hold(buf, tcc_free); /* its callers' tcc_error does not return */
   return buf;
 }
 
@@ -8317,6 +8320,7 @@ static __attribute__((noinline)) void yasc_own_header_read(YascLoaded *m)
 typedef struct YascImportFrame
 {
   char *path, *src, *dep;
+  char *str; /* a string of the header being checked */
   unsigned char *buf;
   CString text;
   char **includes, **imports;
@@ -8339,6 +8343,7 @@ static void yasc_import_frame_drop(void *p)
   tcc_free(fr->path);
   tcc_free(fr->src);
   tcc_free(fr->dep);
+  tcc_free(fr->str);
   tcc_free(fr->buf);
   cstr_free(&fr->text);
   dynarray_reset(&fr->includes, &fr->nb_includes);
@@ -8349,7 +8354,7 @@ static void yasc_import_frame_drop(void *p)
 
 static YascLoaded *yasc_import(TCCState *s1, const char *name, const char *via)
 {
-  char id[128], *mod, *got_id, note[512];
+  char id[128], note[512];
   YascImportFrame *fr;
   int reexp_edge = yasc_import_reexp_edge;
   char **c_includes = NULL, *c_header, *c_text, *c_text_priv;
@@ -8472,15 +8477,17 @@ static YascLoaded *yasc_import(TCCState *s1, const char *name, const char *via)
   if (yr_u32(&r) != YASC_YMI_VERSION)
     tcc_error("'%s' has another interface format version: rebuild module '%s'", fr->path, name);
   yasc_ymi_compiler_id(id, sizeof id);
-  got_id = yr_strdup(&r);
-  if (strcmp(got_id, id))
+  fr->str = yr_strdup(&r);
+  if (strcmp(fr->str, id))
     tcc_error("'%s' was built by another compiler or for another ABI (%s, here %s): rebuild module '%s'", fr->path,
-              got_id, id, name);
-  tcc_free(got_id);
-  mod = yr_strdup(&r);
-  if (strcmp(mod, name))
-    tcc_error("'%s' is the interface of module '%s', not '%s'", fr->path, mod, name);
-  tcc_free(mod);
+              fr->str, id, name);
+  tcc_free(fr->str);
+  fr->str = NULL;
+  fr->str = yr_strdup(&r);
+  if (strcmp(fr->str, name))
+    tcc_error("'%s' is the interface of module '%s', not '%s'", fr->path, fr->str, name);
+  tcc_free(fr->str);
+  fr->str = NULL;
   fr->src = yr_strdup(&r);
   for (i = 0; i < YASC_STAMP_WORDS + 1; i++) /* the source stamp, has-C-text */
     yr_u32(&r);

@@ -339,6 +339,18 @@ void tcc_ir_free(TCCIRState *ir)
   ir->codegen_rehearsal_end_pool_entries = 0;
   tcc_free(ir->codegen_rehearsal_empty);
   ir->codegen_rehearsal_empty = NULL;
+  tcc_free(ir->codegen_rehearsal_prealign);
+  ir->codegen_rehearsal_prealign = NULL;
+  tcc_free(ir->codegen_rehearsal_fixed_tail);
+  ir->codegen_rehearsal_fixed_tail = NULL;
+  tcc_free(ir->codegen_widen_plan);
+  ir->codegen_widen_plan = NULL;
+  tcc_free(ir->codegen_widen_done);
+  ir->codegen_widen_done = NULL;
+  tcc_free(ir->codegen_jump_retarget);
+  ir->codegen_jump_retarget = NULL;
+  tcc_free(ir->codegen_used_elsewhere_refs);
+  ir->codegen_used_elsewhere_refs = NULL;
   tcc_free(ir->codegen_dry_pool_entries);
   ir->codegen_dry_pool_entries = NULL;
   tcc_free(ir->codegen_branch_target_reset);
