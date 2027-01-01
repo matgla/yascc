@@ -2074,7 +2074,8 @@ static void gvn_hoist_symaddrs(IRSSAOptCtx *ctx, GVNState *st)
                                        cands[k].sym, cands[k].addend);
     }
     int new_n = ir->next_instruction_index;
-    cfg->instr_to_block = tcc_realloc(cfg->instr_to_block, sizeof(int) * (size_t)(new_n > 0 ? new_n : 1));
+    cfg->instr_to_block = tcc_hot_realloc(cfg->instr_to_block,
+                                          sizeof(*cfg->instr_to_block) * (size_t)(new_n > 0 ? new_n : 1));
     cfg->num_instrs = new_n;
     for (int b = 0; b < cfg->num_blocks; b++)
       for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx; i++)
