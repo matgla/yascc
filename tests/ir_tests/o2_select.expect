@@ -1,0 +1,47 @@
+u8: 2e738e81 28
+u8 other order: 2e738e81 28
+u8 cond: 2e738e81 28
+u1: 21afbe96 2
+s8: 1be27381 28
+s16: 085b402b 42
+u16: 445670b8 34
+s1: 889b80cd 2
+near u8: f5f59364 27
+near low: 379b4200 27
+near s8: d5b042bd 27
+near s8 up: 2244892e 29
+strict: 2e738e81 28
+unsigned: 590b2bd1 28
+crossed: 11720e7f 1
+replaced: 31ac9dd1 28
+keeps: dd64ec33 7
+select: 749732d3 9 3 2
+arms: 9 10 5 18 calls 2
+loads: 42 -1 9 0
+lower: 0b52d217 1
+not lower: c473f381 1
+lower rev: 0b52d217 1
+open: aca717b8 1
+empty: a657db5d 1
+across 0: 144faf70 1
+to max: 700fd6c1 1
+from min: dd497125 1
+whole: 296eea3b 1
+unsigned r: e6ec6432 1
+mixed sign: 5b925150 1
+alpha: 6b3c4301 1
+two values: 3b297be3 1
+ll: 0b52d217 1
+ll high: a657db5d 1
+schar: b9fdee1a 1
+branch: 85395a60 1
+twice: 2
+scan 0: 7 8 0 12 170
+scan 3: 4 5 0 9 110
+scan 6: 1 2 0 6 50
+scan 9: 1 2 0 5 10
+scan 12: 2 2 0 4 0
+scan 15: 0 0 3 2 0
+scan 18: 2 2 0 2 0
+scan none: 0 0 2
+bool: 53 203 53

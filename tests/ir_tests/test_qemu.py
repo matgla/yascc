@@ -61,6 +61,12 @@ CURRENT_DIR = Path(__file__).parent
 
 # Add test files here - each must have a corresponding .expect file
 TEST_FILES = [
+    # guards of the open -O2 tasks (docs/tasks/o2-*.md); their mutants: test_o2_mutants.py
+    ("o2_switch_cases.c", 0),
+    ("o2_int64_ops.c", 0),
+    ("o2_div_const.c", 0),
+    ("o2_select.c", 0),
+    ("o2_loops_frames.c", 0),
     # docs/bugs batch of 100 (fix/bugfix-100b)
     ("bug_word_copy_call_write.c", 0),
     ("bug_noreturn_collapse_switch.c", 0),

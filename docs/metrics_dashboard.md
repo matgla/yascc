@@ -256,9 +256,7 @@ Opens on `http://<pi>:3000`. The SQLite datasource and the
 divergence, code-size ratio vs GCC, compile-time trend, RP2350 TCC/GCC
 cycle ratio by opt level, suite-level code-size summary, and a "regressed since
 parent" table — the last
-one is the accept/reject signal for each migration commit (see
-[docs/plan_opt_predicate_framework.md](plan_opt_predicate_framework.md) and
-the optimizer migration plan for how it's used).
+one is the accept/reject signal for each optimizer commit.
 
 ## Code-size detail viewer
 

@@ -30,7 +30,7 @@ struct TCCIRState;
  * Runs late, AFTER phi resolution (out of SSA form): it prepends instructions,
  * which would desync the CFG from ssa->block_phis during phi resolution, but
  * block_phis is emptied by then so the caller can safely rebuild the CFG.
- * -O2 only.  See docs/plans/gap_a_ssa_var_index_addr_prop.md (gap ②). */
+ * -O2 only. */
 int tcc_ir_ssa_opt_global_addr_hoist(struct TCCIRState *ir);
 
 /* Same idea, local scope: within one straight-line call-free region, a global

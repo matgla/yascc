@@ -24,10 +24,11 @@ A lower case letter there costs 23 instructions in tcc and 8 in gcc (this includ
 
 ## Root cause
 
-Not looked into. The passes meant for it are `source/opt/late/cfg/jump_thread.c`, `bool_diamond_branch.c` and `source/opt/ssa/cfg/or_bool_diamond.c`; which check turns this shape away is to be found.
+Partly known (2027-01-01). The pass for it is `source/opt/ra/branch_thread.c`. With `TCC_BT_DEBUG=1 TCC_BT_STATS=1` it finds the join and the value
+on both edges, one the result of a compare and one the constant 1, but decides one of four edges and threads none. Which rule stops it is open.
 
 ## Likely fix
 
 Thread a predecessor that puts a constant in the tested value to the branch's target.
 
-**Fix complexity:** M (estimate by GLM-5.4 from the report and the code it names: cause not isolated: the change goes into jump_thread.c / bool_diamond_branch.c / opt/ssa/cfg/or_bool_diamond.c (threading a constant-bool predecessor to the branch target), but which check rejects the shape must be found first.)
+**Fix complexity:** M. Task: [o2-thread-inlined-bool](../../tasks/o2-thread-inlined-bool.md), with its tests.

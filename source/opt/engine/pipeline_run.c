@@ -75,7 +75,7 @@ static void pipeline_time_requirements(IROptCtx *ctx, uint32_t requires)
  * invalidation mask would make the per-pass dirty tracking below depend on
  * every table entry having an accurate mask: an entry that reports changes
  * while declaring none would leave ctx->generation stale and let the driver
- * skip passes with real work (docs/plans/opt_pass_dedup_and_perf.md, RC2). */
+ * skip passes with real work. */
 static void pipeline_apply_invalidations(IROptCtx *ctx)
 {
   tcc_ir_opt_ctx_invalidate(ctx);
@@ -151,7 +151,7 @@ void dbg_scan_imm_dest(TCCIRState *ir, const char *pass)
 
 #endif /* CONFIG_TCC_DEBUG_ENV */
 
-/* Per-pass dirty tracking (docs/plans/opt_pass_dedup_and_perf.md, 1.2).
+/* Per-pass dirty tracking.
  *
  * A pass that reported no changes cannot find any on a later round unless
  * something has touched the IR since.  ctx->generation is the token:

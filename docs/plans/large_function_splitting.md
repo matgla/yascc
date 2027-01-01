@@ -1,23 +1,22 @@
 # Plan: Splitting `tcc_ir_codegen_generate` and the Largest Monolithic Functions
 
-**Goal:** Split the five largest functions in `armv8m-yasc` (totaling **191,884 B** of `.text`, ~**4.4%** of the entire host `.text` and an even larger share of hot code against the 16 KiB XIP instruction cache on RP2350) into small, cohesive phase helpers and extracted heavy-opcode handlers. This directly targets three wins:
+**Goal:** Split the four largest groups of code in `armv8m-yasc` (149,219 B of `.text` together) into small, cohesive phase helpers and extracted heavy-opcode handlers. This directly targets three wins:
 1. **Lower register pressure and fewer spills** (especially during self-hosting with `armv8m-yasc`, where 35–53 KiB monolithic bodies produce deep stack frames and repeated callee-saved / spill reloads in loops).
 2. **Smaller hot-loop I-cache footprint (XIP)** on the device: moving cold/rare paths (64-bit lowering, inline `ASM`, `-Os` outliner hooks, heavy opcode families) out-of-line lets the core instruction loop fit cleanly in cache and trims `.eh_frame` metadata.
 3. **Readability, maintainability, and finer-grained `-fcallgraph-info=su` / `PASS_TIME` attribution.**
 
 ---
 
-## 1. Baseline (Measured on `armv8m-yasc` with `ENABLE_GC_SECTIONS=yes`)
+## 1. Baseline (`nm -S armv8m-yasc`, 2027-01-01)
 
-From `nm --size-sort --reverse-sort armv8m-yasc` and source inspection:
+| Function | `.text` | File | Why it is large |
+|---|---:|---|---|
+| `tcc_ir_codegen_generate` | 54,355 B | `source/ir/codegen.c` | the whole of code generation: scans, frame layout, three passes, a switch over all operations |
+| `sra_objects` | 35,905 B | `source/opt/pre_ssa/memory/sra.c` | finding units, origins of addresses, checks and the rewrite |
+| `lt_instr` | 33,275 B | `source/ir/lifetime.c` | every rule for one instruction |
+| `gload_process_block` | 25,684 B | `source/opt/ssa/memory/load_cse.c` | loads, stores and calls in one loop |
 
-| Function | `.text` Size | File & Line Range | Lines | Root Cause of Size |
-|---|---:|---|---:|---|
-| `tcc_ir_codegen_generate` | `53,637 B` (`0xd185`) | `source/ir/codegen.c:4200–7688` | ~3,489 | Entire codegen pipeline (pre-scan, frame layout, dry-run gate, 3-pass loop, ~2,000-line `switch (cq->op)`, backpatch, cleanup) in one body |
-| `tcc_ir_opt_sl_forward__timed` | `46,805 B` (`0xb6d5`) | `source/opt/flat/memory/sl_forward.c:995–4129` | ~3,135 | CFG/predecessor scan, `addrtaken` / `LEA` alias analysis, massive forward instruction walk, and forwarded-store DSE sharing dozens of locals |
-| `sra_objects` | `35,614 B` (`0x8b1e`) | `source/opt/pre_ssa/memory/sra.c:1932–3293` | ~1,362 | Frame-unit discovery, address-TEMP provenance (`round < 8`), alias/struct-param validation, scalar promotion & IR rewrite |
-| `lt_instr` | `29,550 B` (`0x736e`) | `source/ir/lifetime.c:4164–5270` | ~1,107 | Single-instruction flow-sensitive lifetime transfer function (read-only, inout, borrows, call/return rules) |
-| `ssa_opt_load_cse` | `26,278 B` (`0x66a6`) | `source/opt/ssa/memory/load_cse.c:2486–2522` (+ inlined) | ~1,130 | Wrapper itself is 36 lines, but GCC inlines single-caller `static gload_process_block` (`L1480–2484`) and `lcse_linear_narrow_reloads` (`L1204–1295`) |
+The line numbers below are from before the sources moved; go by the descriptions. `sl_forward`, once the second largest, no longer exists.
 
 > **Compiler observation:** In `ssa_opt_load_cse` (and partially `lt_instr`), the binary symbol bloat comes from `-O2` automatically inlining large single-caller `static` functions (under both host GCC and self-hosted `armv8m-yasc`). When splitting hot/cold phases, use clean phase boundaries (and selective `noinline` only where single-caller fusion would recreate a mega-frame) so the compiler keeps cold/distinct phases in separate stack frames.
 
@@ -109,18 +108,7 @@ typedef struct CGState {
 
 ---
 
-## 3. Split Plan for the Other 4 Monolithic Functions
-
-### 3.1. `tcc_ir_opt_sl_forward__timed` (`source/opt/flat/memory/sl_forward.c:995–4129`, `46,805 B`)
-
-Separates cleanly into four phases over a `SlFwdCtx` state struct (`hash_table[128]`, `entries`, `pred_count`, `fwd_stores`, `VregWriteTracker`):
-1. **`sl_fwd_collect_cfg_info(SlFwdCtx *ctx)`** *(L1048–1160)* — computes `pred_count` and `actual_targets` bitmask (branches, `INLINE_ASM` goto targets, `SWITCH_TABLE`) plus initial `is_jump_target` cleanup.
-2. **`sl_fwd_analyze_addrtaken_and_lea(SlFwdCtx *ctx)`** *(L1160–1605)* — discovers `addrtaken` variables, builds the `LEA`-to-local alias map, and initializes YasOS alias facts (`yf`).
-3. **`sl_fwd_walk_instructions(SlFwdCtx *ctx)`** *(L1608–3990)* — main forward pass, split further by opcode role:
-   - helper for join snapshots / jump-target merges;
-   - helper for `LOAD` matching (full, partial, 64-bit split, post-inc) against `StoreEntry`;
-   - helper for `STORE` insertion & invalidation on `STORE` / `CALL` / `INLINE_ASM`.
-4. **`sl_fwd_dse_forwarded_stores(SlFwdCtx *ctx)`** *(L3995–4129)* — eliminates dead forwarded stores tracked in `fwd_stores[]` and frees snapshots.
+## 3. Split Plan for the Other 3 Monolithic Functions
 
 ### 3.2. `sra_objects` (`source/opt/pre_ssa/memory/sra.c:1932–3293`, `35,614 B`)
 
@@ -155,8 +143,7 @@ Recommended incremental order (one file / PR per step, keeping refactoring stric
 
 1. **Step 1 (`load_cse.c` + `lt_instr`):** lowest semantic risk; immediately measures stack-frame and symbol-size wins.
 2. **Step 2 (`sra.c`):** introduce `SraCtx` and 4 phases; verify with IR suite + fuzz sweep.
-3. **Step 3 (`sl_forward.c`):** introduce `SlFwdCtx` and 4 phases; verify DSE correctness and `-O2` compile speed.
-4. **Step 4 (`codegen.c`):** introduce `CGState` / `CGPassState`, phase helpers, and 6 opcode-family handlers; enforce **bit-for-bit output equivalence** across the `tests/ir_tests` corpus before and after the split.
+3. **Step 3 (`codegen.c`):** introduce `CGState` / `CGPassState`, phase helpers, and 6 opcode-family handlers; enforce **bit-for-bit output equivalence** across the `tests/ir_tests` corpus before and after the split.
 
 **Verification gates after each step:**
 - `python3 scripts/gen_unity.py --check` (`make unity` if new files or conflicting static symbols are introduced)

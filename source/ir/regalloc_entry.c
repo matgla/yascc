@@ -2658,8 +2658,7 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
    * prepending entry materializations can't desync phi resolution; block_phis
    * is emptied, so rebuilding the CFG (which the inserts invalidate) is safe.
    * -O2 only (GCC likewise only parks globals at -O2); the loop variant is
-   * LICM and runs with it from -O1.
-   * docs/plans/gap_a_ssa_var_index_addr_prop.md (gap ②). */
+   * LICM and runs with it from -O1. */
   /* Before the hoists: a compare constant one step from an encodable one is
    * moved there instead of being parked in a register (cmp_imm_swap.c). */
   if (TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:cmp_imm_adjust"))

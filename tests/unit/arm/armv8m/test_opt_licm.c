@@ -42,8 +42,8 @@
  *      IR body (stack-only stores/loads, calls, opaque ops, VLA_ALLOC).
  *  The pure-call hoist (tcc_ir_hoist_pure_calls, docs/bugs.md #7) was removed
  *  2026-11-04: disabled, it changed no object over the test corpora, tinycc's
- *  own units and the kernel C (docs/plans/opt_pass_merge_and_loop_reduction.md,
- *  A4b).  The disabled pattern-based hoist_from_loop()/hoist_const_exprs_from_loop()
+ *  own units and the kernel C.
+ *  The disabled pattern-based hoist_from_loop()/hoist_const_exprs_from_loop()
  *  internals are still dead (unreachable early-return) and not covered.
  */
 

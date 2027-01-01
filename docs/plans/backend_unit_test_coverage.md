@@ -111,9 +111,8 @@ session; do not batch.
 
 ---
 
-## 3. Phase 0 — baseline (done, keep current)
+## 3. Phase 0 — baseline (open part)
 
-- [x] Merged coverage report exists; numbers copied into §1.
 - **B0 (hygiene, any time):** `docs/writing_unit_tests.md` §3 table still says
   "ten binaries" — the tree has 12 (`build_ssaopt`, `build_unique_ptr` landed).
   When UT13 lands (Phase 4), update that table and `tests/unit/README.md`'s

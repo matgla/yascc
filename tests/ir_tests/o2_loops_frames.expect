@@ -1,0 +1,48 @@
+zero 5: 758abe6b 00000000 5a5a5a05
+zero 0: ec034925 5a5a5a00 5a5a5a05
+zero -3: ec034925 5a5a5a00 5a5a5a05
+zero 1: 0f9fd74f 00000000 5a5a5a05
+zero 40: 53942c00 00000000 00000000
+zero u: a57a33dc 00000000 00000000
+zero u0: ec034925 5a5a5a00 5a5a5a05
+m1: bc6bf1c4 ffffffff ffffffff
+one: a5c468ec 00000001 00000001
+var: f77f660c 01234567 01234567
+short: b3a20654 01025a00 5a5a5a05
+bytes: 09dc4974 c35a5a00 5a5a5ac3
+bytes 0: ec034925 5a5a5a00 5a5a5a05
+ll: a57a33dc 00000000 00000000
+stride: 07e6f2e9 00000000 5a5a5a05
+down: 3a53dffa 5a5a5a00 00000000
+from: b5e25b07 5a5a5a00 00000000
+from none: ec034925 5a5a5a00 5a5a5a05
+bound: 4 ca080d45
+sum: 505289743 a57a33dc
+volatile: 0 5
+carried -1: 0 1 2147483647 -2147483648 -1 0 12
+carried 0: 0 1 2147483647 -2147483648 -1 0 12
+carried 1: 5 4 5 5 0 1 21
+carried 2: 2 -7 -3 5 1 1 12
+carried 3: 14 -11 -3 12 1 2 21
+carried 4: 14 -11 -3 12 1 3 12
+carried 5: 21 -14 -3 12 1 5 21
+carried 6: 28 -11 -3 12 1 8 12
+carried 7: 8 25 -20 12 6 13 21
+carried 8: 17 16 -20 12 6 21 12
+any 0: 0 asked 0 811c9dc5
+any 2: 0 asked 2 88f8ea7e
+any 4: 0 asked 4 464886b2
+any 6: 1 asked 5 3b137d05
+bound changes 0: 0 0
+bound changes 4: 2 2
+bound changes 8: 14 4
+find: 2 5 3 -1 -1 calls 7
+len: 1 4 -1 -1
+half: 11223344 ddeeff00 47e17b11 456789ab
+stored: 11223344 0000000000000001
+guards: 6 -1 -2 -3 -4 -5 6
+values: 304 -1 -1 -1
+loop: 14 -1 -1
+sign: 00 13 6c 13 13 6c 6c
+bsearch: -7 -7 -7 3007 -7 -7 6106 -7 -7 9207 -7 -7 12305
+frame: 520dcc4d ffffeb63 91 5 -4 4 6

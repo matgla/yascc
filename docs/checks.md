@@ -8,7 +8,8 @@ and [`examples/yasc/`](../examples/yasc/README.md) the yasc tutorial.
 
 The list of checks, their open items and what is planned next is in
 [`static_analysis_todo.md`](static_analysis_todo.md); the full design notes
-of each finished check are in that file's git history (it says where).
+of each finished check are in that file's git history
+(`git show e4dedc88:docs/static_analysis_todo.md`).
 
 Contents:
 
