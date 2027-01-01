@@ -97,6 +97,24 @@ BAD = {
         5,
         "the address of a local variable is stored through 'pp', which outlives 'f'",
     ),
+    # Block-scope locals: the check looks only at those whose address is taken, from there on.
+    "scope_ended_last_turn": (
+        "int f(int n)\n{\n  int *p = 0, r = 0;\n  for (int i = 0; i < n; i++)\n  {\n    int *q = p;\n    if (q)\n"
+        "      r += *q;\n    {\n      int x = n + i;\n      p = &x;\n    }\n  }\n  return r;\n}\n",
+        8,
+        "'q' points into 'x', whose scope has ended",
+    ),
+    "scope_ended_one_of_many": (
+        "int f(int n)\n{\n  int *p = 0;\n  { int a = n; n += a * 3; }\n  { int b = n; n += b * 5; }\n"
+        "  { int c = n; p = &c; }\n  { int d = n; n += d * 7; }\n  return *p + n;\n}\n",
+        8,
+        "'p' points into 'c', whose scope has ended",
+    ),
+    "scope_ended_through_member": (
+        "struct H { int *m; };\nint f(int n)\n{\n  struct H h;\n  { int c = n; h.m = &c; }\n  return *h.m;\n}\n",
+        6,
+        "a pointer into 'c' is used after its scope has ended",
+    ),
 }
 
 CLEAN = {
@@ -116,6 +134,8 @@ CLEAN = {
     "    g = 0;\n  }\n  return c;\n}\n",
     "compared_away": "struct S *mk(void);\nstruct S *f(void)\n{\n  struct S *p, q;\n  p = mk();\n  if (!p)\n"
     "    p = &q;\n  if (p == &q)\n    p = 0;\n  return p;\n}\n",
+    "scope_still_open": "int f(int n)\n{\n  int r = 0;\n  { int a = n; n += a; }\n"
+    "  { int c = n; int *p = &c; r = use(p); }\n  return r;\n}\n",
     "main": "int main(void)\n{\n  int x = 1;\n  g = &x;\n  return *g;\n}\n",
 }
 

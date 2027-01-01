@@ -371,10 +371,19 @@ static int params_res_find(Sym *ref)
 
 static uint64_t params_hash(const unsigned char *p, size_t n)
 {
-  uint64_t h = 1469598103934665603ull;
+  /* Two 32-bit lanes over whole words: a record is a run of Syms. */
+  uint32_t a = 0x811c9dc5u, b = 0x9e3779b9u, w;
+  for (; n >= sizeof w; n -= sizeof w, p += sizeof w)
+  {
+    memcpy(&w, p, sizeof w);
+    a = (a ^ w) * 0x01000193u;
+    a ^= a >> 15;
+    b = (b + w) * 0x85ebca6bu;
+    b ^= b >> 13;
+  }
   while (n--)
-    h = (h ^ *p++) * 1099511628211ull;
-  return h;
+    a = (a ^ *p) * 0x01000193u, b = (b + *p++) * 0x85ebca6bu;
+  return (uint64_t)a << 32 | b;
 }
 
 /* REF's parameters, taken off global_stack, are its own: tracked for

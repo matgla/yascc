@@ -10659,6 +10659,45 @@ static uint8_t *bs_multiblock_temps(TCCIRState *ir, const IRCFG *cfg, int ntemps
   return mtemp;
 }
 
+/* One place that takes the address of a local: what the targets below start from. */
+typedef struct BsSeed
+{
+  int32_t vreg, off;
+  int at;
+} BsSeed;
+
+static BsSeed *bs_collect_seeds(TCCIRState *ir, int *count)
+{
+  BsSeed *seeds = NULL;
+  int ns = 0;
+  for (int i = 0; i < ir->next_instruction_index; i++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    const IRRegistersConfig *cfg = &irop_config[q->op];
+    for (int s = 0; s < 2; s++)
+    {
+      if (!(s ? cfg->has_src2 : cfg->has_src1))
+        continue;
+      IROperand op = s ? tcc_ir_op_get_src2(ir, q) : tcc_ir_op_get_src1(ir, q);
+      if (irop_is_none(op) || !(lt_is_addr(op) || (!s && lt_lea_of_local(q, op))))
+        continue;
+      seeds = lt_grow(seeds, ns, sizeof(BsSeed));
+      seeds[ns++] = (BsSeed){irop_get_vreg(op), irop_get_stack_offset(op), i};
+    }
+  }
+  *count = ns;
+  return seeds;
+}
+
+/* The first instruction that takes the target's address, or -1. */
+static int bs_first_seed(const BsCtx *c, const BsSeed *seeds, int ns)
+{
+  for (int k = 0; k < ns; k++)
+    if (c->target_vreg >= 0 ? seeds[k].vreg == c->target_vreg : seeds[k].off >= c->lo && seeds[k].off < c->hi)
+      return seeds[k].at;
+  return -1;
+}
+
 static void lt_block_scope_check(TCCIRState *ir, const LtCalls *calls)
 {
   BsCtx c;
@@ -10671,6 +10710,8 @@ static void lt_block_scope_check(TCCIRState *ir, const LtCalls *calls)
   c.calls = calls;
   c.ntemps = ir->next_temporary_variable;
   int ntargets = ir->frame_obj_count + ir->dp_nb_vscopes;
+  int nseeds = 0;
+  BsSeed *seeds = bs_collect_seeds(ir, &nseeds);
   for (int k = 0; k < ntargets; k++)
   {
     if (k < ir->frame_obj_count)
@@ -10699,6 +10740,9 @@ static void lt_block_scope_check(TCCIRState *ir, const LtCalls *calls)
       c.start = vs[2], c.end = vs[3];
       c.oname = vs[1];
     }
+    const int first = bs_first_seed(&c, seeds, nseeds);
+    if (first < 0)
+      continue; /* nobody can hold its address */
     if (!c.cfg)
     {
       c.cfg = tcc_ir_cfg_build(ir);
@@ -10723,7 +10767,7 @@ static void lt_block_scope_check(TCCIRState *ir, const LtCalls *calls)
     {
       memset(c.tflag, 0, c.ntemps + 1);
       memset(c.callv, 0, calls->n + 1);
-      for (int i = 0; i < n; i++)
+      for (int i = pass ? 0 : first; i < n; i++)
       {
         IRQuadCompact *q = &ir->compact_instructions[i];
         const IRRegistersConfig *cfg = &irop_config[q->op];
@@ -10849,6 +10893,7 @@ static void lt_block_scope_check(TCCIRState *ir, const LtCalls *calls)
   tcc_free(c.varp);
   tcc_free(c.vparam);
   tcc_free(c.pdef);
+  tcc_free(seeds);
   tcc_free(c.tflag);
   tcc_free(c.tvar);
   tcc_free(c.tgen);
