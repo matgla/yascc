@@ -1062,15 +1062,6 @@ static int rot_try_one(IRSSAOptCtx *ctx, int header, int latch, uint8_t *in_loop
   tcc_free(stage_vr);
   tcc_free(copy_vr);
 
-  /* H's phis now have only the preheader operand(s); simplify trivial phis
-   * and clean up any dead staging ASSIGNs, then refresh def-use chains so
-   * NOP'd instructions do not retain stale def_instr/def_count records. */
-  ssa_opt_phi_simplify(ctx);
-  ssa_opt_cprop(ctx);
-  ssa_opt_phi_simplify(ctx);
-  ssa_opt_dce_light(ctx);
-  tcc_ir_ssa_opt_rebuild(ctx);
-
   tcc_free(map);
   tcc_free(h_defs);
   return 1;
@@ -1433,6 +1424,17 @@ int ssa_opt_rotate(IRSSAOptCtx *ctx)
     tcc_free(in_loop);
     if (!rotated)
       break;
+  }
+
+  /* The rotated headers' phis have only the preheader operand(s) left: simplify
+   * them and drop the dead staging ASSIGNs, then refresh the def-use chains.
+   * Once for all the loops: each of these walks the whole function. */
+  if (total_rot > 0) {
+    ssa_opt_phi_simplify(ctx);
+    ssa_opt_cprop(ctx);
+    ssa_opt_phi_simplify(ctx);
+    ssa_opt_dce_light(ctx);
+    tcc_ir_ssa_opt_rebuild(ctx);
   }
 
   /* Relayout any remaining top-tested `for` loops that rotation declined. */
