@@ -836,6 +836,31 @@ static int ssa_gen_cprop_copy_var_stackoff(IRSSAOptCtx *ctx, int idx)
   return 1;
 }
 
+/* T holds `&sym`, set at `def`, and is read once, at `use`: as a copy `T2 <- T`
+ * or as the address of an access `*T`.  In the same block a CSE rule
+ * (cprop_symref_cse, ssa_opt_symref_operand_cse) turns either one given `&sym`
+ * back into T.  The two rules would undo each other in every run and report a
+ * change each time, which keeps the driver going to its iteration cap. */
+static int cprop_symref_cse_restores(IRSSAOptCtx *ctx, int def, int use, IROperand opnd)
+{
+  TCCIRState *ir = ctx->ir;
+  const IRCFG *cfg = ctx->cfg;
+  if (!cfg || use <= def || use >= cfg->num_instrs || cfg->instr_to_block[def] != cfg->instr_to_block[use])
+    return 0;
+  if (!opnd.is_lval) {
+    IRQuadCompact *uq = &ir->compact_instructions[use];
+    IROperand d = tcc_ir_op_get_dest(ir, uq);
+    int32_t dvr = irop_get_vreg(d);
+    if (uq->op != TCCIR_OP_ASSIGN || d.is_lval || irop_is_llocal(d) || dvr < 0 ||
+        TCCIR_DECODE_VREG_TYPE(dvr) != TCCIR_VREG_TYPE_TEMP || ssa_opt_def_total(ssa_opt_vinfo(ctx, dvr)) > 1)
+      return 0;
+  }
+  for (int k = def + 1; k < use; k++)
+    if (ssa_op_is_call_barrier(ir->compact_instructions[k].op))
+      return 0;
+  return 1;
+}
+
 /* Single-use `T <- &sym+addend [ASSIGN]`: substitute `&sym+addend` directly
  * into `T`'s lone use (preserving use-site lval/STRUCT/complex/nonvolatile
  * marks) when `T` is not shared across multiple consumers.  Never touch inline
@@ -887,6 +912,8 @@ static int ssa_gen_cprop_symref_single_use(IRSSAOptCtx *ctx, int idx)
     IROperand opnd = tcc_ir_op_get_src1_or_2(ir, uq, slot != 0);
     if (irop_is_sym(opnd) || irop_get_vreg(opnd) != dvr)
       continue;
+    if (cprop_symref_cse_restores(ctx, idx, ui, opnd))
+      return 0;
     const int use_btype = irop_get_btype(opnd);
     if (use_btype == IROP_BTYPE_STRUCT && pool_idx > INT16_MAX)
       return 0;
