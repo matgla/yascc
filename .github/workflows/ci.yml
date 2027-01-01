@@ -29,6 +29,12 @@ env:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    env:
+      # ASan and LSan exit with 1, as an ordinary compile error does, so a test
+      # that expects an error passes on a report.  So the reports go to files
+      # here, and "No sanitizer report" fails the job on any.
+      SANITIZER_REPORTS: /tmp/sanitizer-reports
+      ASAN_OPTIONS: detect_leaks=1:log_path=/tmp/sanitizer-reports/report
     permissions:
       packages: read
     container:
@@ -79,6 +85,7 @@ jobs:
           # ASan's frames are several times bigger: the 10000-level nesting
           # tests (bug_struct_nesting_deep.c) need more than 8 MiB of stack.
           ulimit -s 65536
+          mkdir -p "$SANITIZER_REPORTS"
           make test CI=1 TEST_X86_64=0 -j$(nproc) 2>&1 | tee /tmp/make-test.log
 
       - name: Float ABI matrix (softfp / hard)
@@ -116,6 +123,10 @@ jobs:
           source .venv/bin/activate
           make test-golden-ir
 
+      - name: No sanitizer report
+        if: ${{ !cancelled() }}
+        run: python3 scripts/sanitizer_reports.py "$SANITIZER_REPORTS"
+
       - name: Collect failure artifacts
         if: failure()
         shell: bash
@@ -142,6 +153,12 @@ jobs:
   # the job.  ASan build, as in build-and-test.
   x86_64:
     runs-on: ubuntu-latest
+    env:
+      # ASan and LSan exit with 1, as an ordinary compile error does, so a test
+      # that expects an error passes on a report.  So the reports go to files
+      # here, and "No sanitizer report" fails the job on any.
+      SANITIZER_REPORTS: /tmp/sanitizer-reports
+      ASAN_OPTIONS: detect_leaks=1:log_path=/tmp/sanitizer-reports/report
     permissions:
       packages: read
     container:
@@ -171,7 +188,12 @@ jobs:
           source .venv/bin/activate
           # as in build-and-test: ASan's frames need more than 8 MiB
           ulimit -s 65536
+          mkdir -p "$SANITIZER_REPORTS"
           make test-x86_64 CI=1 -j$(nproc) 2>&1 | tee /tmp/x86_64-gate.log
+
+      - name: No sanitizer report
+        if: ${{ !cancelled() }}
+        run: python3 scripts/sanitizer_reports.py "$SANITIZER_REPORTS"
 
       - name: Upload the gate's log
         if: failure()

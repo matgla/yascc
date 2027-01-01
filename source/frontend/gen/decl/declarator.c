@@ -599,6 +599,7 @@ int post_type(CType *type, AttributeDef *ad, int storage, int td)
           skip_or_save_block(&vla_array_tok);
           unget_tok(0);
           vla_array_str = tok_str_ensure_heap(vla_array_tok);
+          stk_push(&vla_array_str); /* an error in the declarator frees it */
           vla_array_str_on_heap = 1;
           /* `T p[n]`, n a name: n elements, n another parameter (fortify at
              calls); in yasc also one declared after p, which the function's
@@ -637,6 +638,7 @@ int post_type(CType *type, AttributeDef *ad, int storage, int td)
       skip_or_save_block(&vla_array_tok);
       unget_tok(0);
       vla_array_str = tok_str_ensure_heap(vla_array_tok);
+      stk_push(&vla_array_str); /* an error in the declarator frees it */
       vla_array_str_on_heap = 1;
       begin_macro(vla_array_tok, 2);
       next();
@@ -742,6 +744,8 @@ int post_type(CType *type, AttributeDef *ad, int storage, int td)
     if (param_min)
       sym_flag_set(s, SYMF_PARAM_MIN); /* -fsanitize=bounds: no end to check */
 
+    if (vla_array_str_on_heap)
+      stk_pop(); /* its owner's from here on */
     if (vla_array_str)
     {
       /* for function args, the top dimension is converted to pointer */

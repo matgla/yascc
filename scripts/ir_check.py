@@ -3,7 +3,8 @@
 
     scripts/ir_check.py [-O 1,2,s] [-n INPUTS] [-j JOBS] [--shard K/N] [--summary] FILE_OR_DIR...
 
-Exit code 1 when a pass changed what a function does or left malformed IR behind."""
+Exit code 1 when a pass changed what a function does or left malformed IR behind, or a sanitizer
+reported on the compiler."""
 import argparse
 import collections
 import concurrent.futures
@@ -19,6 +20,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 KNOWN = ROOT / "tests/formal/ir_check_known.txt"
 
 
+def limit(tcc, mem):
+    """No address-space limit for an ASan compiler: it reserves terabytes, and dies at start under one."""
+    if b"__asan_init" in pathlib.Path(tcc).read_bytes():
+        return None
+    return lambda: resource.setrlimit(resource.RLIMIT_AS, (mem << 20, mem << 20))
+
+
 def run(job):
     src, opt, args = job
     env = dict(os.environ, TCC_IR_EXEC=str(args.inputs), TCC_IR_VERIFY=str(args.verify), TCC_IR_EXEC_VERBOSE="1")
@@ -28,7 +36,7 @@ def run(job):
         cmd += args.flag
         try:
             p = subprocess.run(cmd, env=env, capture_output=True, timeout=args.timeout, text=True, errors="replace",
-                               preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (args.mem << 20, args.mem << 20)))
+                               preexec_fn=args.limit)
             return src, opt, p.returncode, p.stderr
         except subprocess.TimeoutExpired as e:
             return src, opt, "timeout", (e.stderr or b"").decode(errors="replace")
@@ -50,6 +58,7 @@ def main():
     ap.add_argument("--all", action="store_true", help="also what tests/formal/ir_check_known.txt lists")
     ap.add_argument("--shard", default="0/1", help="K/N: only every N-th compile, starting at the K-th (from 0)")
     args = ap.parse_args()
+    args.limit = limit(args.tcc, args.mem)
     files = []
     for p in args.paths:
         files += sorted(p.rglob("*.c")) if p.is_dir() else [p]
@@ -57,12 +66,15 @@ def main():
     k, n = map(int, args.shard.split("/"))
     jobs = jobs[k::n]
     total, why, by_pass, lines, broken = collections.Counter(), collections.Counter(), collections.Counter(), [], []
-    rejected = equal = 0
+    rejected = equal = faults = 0
     with concurrent.futures.ThreadPoolExecutor(args.j) as ex:
         for src, opt, rc, err in ex.map(run, jobs):
             rejected += rc != 0
             if rc == "timeout" or (isinstance(rc, int) and (rc < 0 or rc > 100)):
                 broken.append("%s -O%s: %s" % (src, opt, "timeout" if rc == "timeout" else "signal/rc %s" % rc))
+            if "Sanitizer" in err:
+                faults += 1
+                broken.append("%s -O%s: sanitizer report\n%s" % (src, opt, err[-3000:]))
             for line in err.splitlines():
                 m = re.search(r"unsupported: (.*)", line)
                 if m:
@@ -105,7 +117,7 @@ def main():
     if equal:
         print("%d differences with equal pointers left out (--alias)" % equal)
     print("%d compiles, %d failed: %s" % (len(jobs), rejected, ", ".join("%d %s" % (v, k) for k, v in total.items())))
-    sys.exit(bool(by_pass))
+    sys.exit(bool(by_pass or faults))
 
 
 if __name__ == "__main__":

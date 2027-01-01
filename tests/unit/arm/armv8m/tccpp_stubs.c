@@ -34,6 +34,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* libtcc.c: what an error frees (stk_push) */
+ST_DATA void **stk_data;
+ST_DATA int nb_stk_data;
+
 /* define_stack is defined in tccgen.c, which we do not link. */
 Sym *define_stack;
 

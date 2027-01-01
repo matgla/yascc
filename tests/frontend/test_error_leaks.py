@@ -78,6 +78,71 @@ import nosuch;
 import nosuch2;
 int f(void) { return 0; }
 """),
+    # the error is read with the token after the body, while the body is saved
+    "pp_if_after_body": ([], """void f(void) {
+}
+#if 1 != 0 (1)
+#endif
+"""),
+    "yasc_const_string": ([], """#pragma yasc
+constexpr char *S = bad;
+constexpr char *T = "a" bad;
+constexpr char U[] = "a" 5;
+"""),
+    "yasc_const_pointer": ([], """#pragma yasc
+constexpr int *P = (int *)bad;
+constexpr int *Q = (int *)(1 + ;
+"""),
+    "yasc_auto": ([], """#pragma yasc
+auto a = bad;
+int f(void) { auto b = bad + 1; auto c = (1 + ; return b; }
+"""),
+    "yasc_struct_members": ([], """#pragma yasc
+struct s { int a : 3; int b : bad; int c : 40; };
+struct t { unsigned x : 3; int y[bad]; int z : 2
+"""),
+    "vla_parameter": ([], """int f(int n, int a[n + bad]) { return a[0]; }
+int g(int n, int a[n][n + ]) { return 0; }
+"""),
+    "vla_parameter_long": ([], """int f(int n, int a[n + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + bad * 9 + n) { return a[0]; }
+"""),
+    "yasc_module_name": ([], """#pragma yasc
+module a.b.;
+int f(void) { return 0; }
+"""),
+    "yasc_import_name": ([], """#pragma yasc
+import a.b.;
+import a as ;
+import { x, } from ;
+"""),
+    "yasc_pragma_import": ([], """#pragma yasc
+#pragma yasc import a.
+int x;
+#pragma yasc import nosuch
+"""),
+    "yasc_alias_call": ([], """#pragma yasc
+constexpr int sq(int x) { return x * x; }
+int f(void) { return sq(1, 2) + sq(1; }
+int g(void) { return sq("""),
+    "yasc_constexpr_function": ([], """#pragma yasc
+constexpr int sq(int x) { return x * ; }
+constexpr int s2(int x) { int y = 1; return bad; }
+constexpr int s3(int x) { return (x"""),
+    "yasc_member_alias": ([], """#pragma yasc
+struct s { int a; alias b = nosuch; alias c = a.; };
+struct t { int a; alias int b = ; };
+"""),
+    "yasc_const_redefined": ([], """#pragma yasc
+#define A 3
+constexpr int A = 4;
+#define B (1 + 2)
+constexpr int B = 1 + 3;
+"""),
+    "yasc_export_import": ([], """#pragma yasc
+module m;
+export import nosuch;
+export { int f(void) { return bad; } }
+"""),
 }
 
 

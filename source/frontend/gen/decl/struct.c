@@ -1414,6 +1414,8 @@ do_decl:
   stk_push(&d->self); /* what frees it when an error ends the body's parse:
                          the address of the variable holding the buffer, as
                          stk_push's users and every cleanup expect */
+  d->sb.fb = NULL;
+  stk_push(&d->sb.fb); /* above it: freed first */
   d->ad = ad;
   d->tag_line = tag_line;
   d->tag_tok = tag_tok;
@@ -1650,7 +1652,7 @@ void struct_decl(CType *type, int u)
     if (nfb)
       yasc_resolve_field_borrows(type->ref, fb, nfb);
     tcc_free(fb);
-    fb = NULL;
+    fb = sb->fb = NULL;
     nfb = 0;
     yasc_methods_struct_done(s);
     if (debug_modes)
@@ -1661,5 +1663,6 @@ void struct_decl(CType *type, int u)
   /* deprecated on the tag: after its body, which may name it */
   attr_apply_decl_facts_at(s, &d->ad, d->tag_line);
   tcc_free(d);
+  stk_pop();
   stk_pop(); /* out of the cleanup list as well: this definition ended normally */
 }
