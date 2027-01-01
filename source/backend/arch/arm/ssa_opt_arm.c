@@ -34,14 +34,14 @@
  * ARM Thumb-2 MLA executes in 1 cycle vs MUL(1) + ADD(1) = 2 cycles.
  * ============================================================================ */
 
-/* Does the instruction at idx write the register vreg `vr`? */
-static int mla_instr_defines(TCCIRState *ir, int idx, int32_t vr)
+/* Does the instruction at idx write the vreg `vr` itself (not through the pointer it holds)? */
+static int arm_instr_defines_vreg(TCCIRState *ir, int idx, int32_t vr)
 {
   IRQuadCompact *q = &ir->compact_instructions[idx];
   if (!irop_config[q->op].has_dest)
     return 0;
   IROperand d = tcc_ir_op_get_dest(ir, q);
-  return !d.is_lval && irop_get_vreg(d) == vr;
+  return irop_get_vreg(d) == vr && irop_dest_defines_vreg(d);
 }
 
 /* May the MUL at mul_idx read the register `src` at the ADD at add_idx instead?  A source with
@@ -85,7 +85,7 @@ static int mla_source_holds(IRSSAOptCtx *ctx, int mul_idx, int add_idx, IROperan
       int reached_mul = 0;                                                    \
       for (int i_ = (from); i_ >= cfg->blocks[b].start_idx; i_--) {           \
         if (i_ == mul_idx) { reached_mul = 1; break; }                        \
-        if (mla_instr_defines(ir, i_, vr)) { ok = 0; break; }                 \
+        if (arm_instr_defines_vreg(ir, i_, vr)) { ok = 0; break; }                 \
       }                                                                       \
       if (ok && !reached_mul) {                                               \
         IRBasicBlock *bb_ = &cfg->blocks[b];                                  \
@@ -288,16 +288,6 @@ static int arm_operand_single_def(IRSSAOptCtx *ctx, IROperand op)
   if (TCCIR_DECODE_VREG_TYPE(vr) == TCCIR_VREG_TYPE_PARAM)
     total++;                 /* the value it enters the function with */
   return total <= 1;
-}
-
-/* Does the instruction at idx write the vreg `vr` (a deref dest writes through it, not to it)? */
-static int arm_instr_defines_vreg(TCCIRState *ir, int idx, int32_t vr)
-{
-  IRQuadCompact *q = &ir->compact_instructions[idx];
-  if (!irop_config[q->op].has_dest)
-    return 0;
-  IROperand d = tcc_ir_op_get_dest(ir, q);
-  return !d.is_lval && irop_get_vreg(d) == vr;
 }
 
 /* A PARAM no instruction writes and no pointer reaches: the value it entered
