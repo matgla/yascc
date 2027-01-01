@@ -108,14 +108,7 @@ static inline int ir_op_operand_count(int op)
 }
 
 /* Operand s of q -- 0 dest, 1 src1, 2 src2, 3 the fourth -- or IROP_NONE. */
-static inline IROperand tcc_ir_op_operand(const TCCIRState *ir, const IRQuadCompact *q, int s)
-{
-  if (s < 3)
-    return tcc_ir_op_get_slot(ir, q, s);
-  if (ir_op_has_slot3(q->op) && q->operand_base + 3 < (uint32_t)ir->iroperand_pool_count)
-    return ir->iroperand_pool[q->operand_base + 3];
-  return IROP_NONE;
-}
+IROperand tcc_ir_op_operand(const TCCIRState *ir, const IRQuadCompact *q, int s);
 
 /* A set of opcodes, for the few places that must name individual ops (a
  * legacy helper's exact op list, see ir_range_safe_except). */

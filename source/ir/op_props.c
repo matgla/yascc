@@ -205,3 +205,12 @@ const char *ir_hazard_name(uint32_t bit)
     return "?";
   }
 }
+
+IROperand tcc_ir_op_operand(const TCCIRState *ir, const IRQuadCompact *q, int s)
+{
+  if (s < 3)
+    return tcc_ir_op_get_slot(ir, q, s);
+  if (ir_op_has_slot3(q->op) && q->operand_base + 3 < (uint32_t)ir->iroperand_pool_count)
+    return ir->iroperand_pool[q->operand_base + 3];
+  return IROP_NONE;
+}
