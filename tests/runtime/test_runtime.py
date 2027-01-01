@@ -120,7 +120,7 @@ def _host_compile_and_run(src, defines=(), cflags=(), link=()):
 def test_host_aeabi_all():
     """Run the existing comprehensive aeabi host test."""
     src = ROOT / "lib" / "fp" / "soft" / "test_aeabi_all.c"
-    rc, stdout, stderr, cmd = _host_compile_and_run(src, defines=["-DHOST_TEST"], link=["-lm"])
+    rc, stdout, stderr, cmd = _host_compile_and_run(src, defines=["-DHOST_TEST"], cflags=[f"-I{ROOT / 'include'}"], link=["-lm"])
     if rc != 0:
         pytest.fail(f"test_aeabi_all failed: {cmd}\nstdout:\n{stdout}\nstderr:\n{stderr}")
     assert "ALL TESTS PASSED" in stdout, f"test_aeabi_all did not report pass:\n{stdout}\n{stderr}"
@@ -131,7 +131,7 @@ def test_host_aeabi_all():
 def test_host_soft_float_division():
     """Run the existing host-side ddiv/fdiv test."""
     src = ROOT / "lib" / "fp" / "soft" / "test_host.c"
-    rc, stdout, stderr, cmd = _host_compile_and_run(src, defines=["-DHOST_TEST"], link=["-lm"])
+    rc, stdout, stderr, cmd = _host_compile_and_run(src, defines=["-DHOST_TEST"], cflags=[f"-I{ROOT / 'include'}"], link=["-lm"])
     if rc != 0:
         pytest.fail(f"test_host failed: {cmd}\nstdout:\n{stdout}\nstderr:\n{stderr}")
     assert "ALL TESTS PASSED" in stdout, f"test_host did not report pass:\n{stdout}\n{stderr}"
@@ -142,7 +142,7 @@ def test_host_soft_float_division():
 def test_host_soft_float_mul():
     """Run the existing host-side dmul test."""
     src = ROOT / "lib" / "fp" / "soft" / "test_dmul_host.c"
-    rc, stdout, stderr, cmd = _host_compile_and_run(src, defines=["-DHOST_TEST"], link=["-lm"])
+    rc, stdout, stderr, cmd = _host_compile_and_run(src, defines=["-DHOST_TEST"], cflags=[f"-I{ROOT / 'include'}"], link=["-lm"])
     if rc != 0:
         pytest.fail(f"test_dmul_host failed: {cmd}\nstdout:\n{stdout}\nstderr:\n{stderr}")
     assert "ALL TESTS PASSED" in stdout, f"test_dmul_host did not report pass:\n{stdout}\n{stderr}"

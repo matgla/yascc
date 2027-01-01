@@ -547,8 +547,7 @@ ARCH_LIB = $($T_ARCH_LIB)
 # YasOS self-host bootstrap relinks this with armv8m-yasc itself.
 #
 # ARCH_LIB stays outside the group: it is a real library, already linked a la
-# carte before this split, and it bundles orphaned members (arm-thumb-scratch.c)
-# that must keep being dropped.
+# carte before this split.
 MODULE_LIBS = $(DRIVER_LIB) $(FRONTEND_LIB) $(OPT_LIB) $(IR_LIB) \
 	$(BACKEND_GENERATORS_LIB) $(MACHINE_LIB) $(OBJ_LIB) $(SUPPORT_LIB) \
 	$(MEMORY_LIB)
@@ -954,13 +953,10 @@ test-aeabi-host:
 	@echo "------------ aeabi host tests ------------"
 	@for t in $(AEABI_HOST_TESTS); do \
 		echo "Building and running $$t..."; \
-		$(CC) -O2 -DHOST_TEST $(AEABI_HOST_TEST_DIR)/$$t.c -o $(AEABI_HOST_TEST_DIR)/$$t -lm && \
+		$(CC) -O2 -DHOST_TEST -I$(TOPSRC)/include $(AEABI_HOST_TEST_DIR)/$$t.c -o $(AEABI_HOST_TEST_DIR)/$$t -lm && \
 		$(AEABI_HOST_TEST_DIR)/$$t || exit 1; \
 	done
 	@# Bit-exact IEEE-754 conformance against host-generated reference vectors.
-	@# Unlike the tests above -- which carry their own copies of the algorithms
-	@# -- this compiles and calls the shipped lib/fp/soft sources directly, so a
-	@# regression in the library cannot hide behind a re-implementation.
 	@echo "Running FP conformance against lib/fp/soft..."
 	@CC="$(CC)" tests/fp/run_host_softfp_test.sh || exit 1
 	@echo "------------ aeabi host tests passed ------------"
