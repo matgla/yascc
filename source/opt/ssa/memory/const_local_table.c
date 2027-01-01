@@ -670,9 +670,9 @@ static int clt_run(TCCIRState *ir, const IRSSAState *ssa, const int *ask)
     }
     for (int k = 0; k < 4; k++)
     {
-      IROperand op = tcc_ir_op_operand(ir, q, k);
-      if (irop_is_none(op))
+      if (!ir_op_has_operand(q->op, k))
         continue;
+      IROperand op = tcc_ir_op_operand(ir, q, k);
       if (clt_direct_frame(op))
       {
         int off = irop_get_stack_offset(op);

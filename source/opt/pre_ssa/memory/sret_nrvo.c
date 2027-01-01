@@ -745,6 +745,8 @@ static void nrvo_uses(TCCIRState *ir, const NrvoRange *r, int nr, NrvoUses *u)
       if (q->op == TCCIR_OP_NOP)
         continue;
       for (int k = 0; k < 4; k++) {
+        if (!ir_op_has_operand(q->op, k))
+          continue;
         IROperand o = tcc_ir_op_operand(ir, q, k);
         if (irop_get_tag(o) != IROP_TAG_STACKOFF || irop_get_vreg(o) >= 0)
           continue;
@@ -842,9 +844,9 @@ static void nrvo_uses(TCCIRState *ir, const NrvoRange *r, int nr, NrvoUses *u)
       uint64_t eh = 0; /* escapes here */
       for (int k = 0; k < 4; k++)
       {
-        IROperand o = tcc_ir_op_operand(ir, q, k);
-        if (irop_is_none(o))
+        if (!ir_op_has_operand(q->op, k))
           continue;
+        IROperand o = tcc_ir_op_operand(ir, q, k);
         const int tag = irop_get_tag(o);
         const int32_t v = irop_get_vreg(o);
         if (tag == IROP_TAG_STACKOFF)
@@ -1576,9 +1578,9 @@ static int nrvo_p0_only_copies(TCCIRState *ir, const int *sites, int nsites, int
       is_site_param |= site_param[s] == i;
     for (int k = 0; k < 4 && ok; k++)
     {
-      IROperand o = tcc_ir_op_operand(ir, q, k);
-      if (irop_is_none(o))
+      if (!ir_op_has_operand(q->op, k))
         continue;
+      IROperand o = tcc_ir_op_operand(ir, q, k);
       const int32_t v = irop_get_vreg(o);
       const int x = nrvo_cx(&cc, o);
       const int home = irop_get_tag(o) == IROP_TAG_STACKOFF && v < 0 && irop_get_stack_offset(o) == (int)func_vc;
@@ -1896,9 +1898,9 @@ static void nrvo_access(TCCIRState *ir, const NrvoObj *obj, int nobj, const Nrvo
   const int postinc = op == TCCIR_OP_LOAD_POSTINC || op == TCCIR_OP_STORE_POSTINC;
   for (int k = 0; k < 4; k++)
   {
-    IROperand o = tcc_ir_op_operand(ir, q, k);
-    if (irop_is_none(o))
+    if (!ir_op_has_operand(q->op, k))
       continue;
+    IROperand o = tcc_ir_op_operand(ir, q, k);
     const int tag = irop_get_tag(o);
     const int32_t v = irop_get_vreg(o);
     /* a store's destination is written, everything else read */
@@ -2411,6 +2413,8 @@ int tcc_ir_opt_sret_nrvo(TCCIRState *ir)
     {
       /* (a vreg-backed slot's offset is only the front end's watermark: it
        * names the vreg, not frame bytes) */
+      if (!ir_op_has_operand(q->op, k))
+        continue;
       IROperand o = tcc_ir_op_operand(ir, q, k);
       if (irop_get_tag(o) != IROP_TAG_STACKOFF || irop_get_vreg(o) >= 0)
         continue;
@@ -2510,6 +2514,8 @@ int tcc_ir_opt_sret_nrvo(TCCIRState *ir)
     for (int k = 0; k < 4; k++)
     {
       q = &ir->compact_instructions[j];
+      if (!ir_op_has_operand(q->op, k))
+        continue;
       IROperand o = tcc_ir_op_operand(ir, q, k);
       if (irop_get_tag(o) != IROP_TAG_STACKOFF || !irop_is_local(o) || irop_is_llocal(o) ||
           irop_get_vreg(o) >= 0)

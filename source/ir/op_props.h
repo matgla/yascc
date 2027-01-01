@@ -101,6 +101,15 @@ static inline int ir_op_has_slot3(int op)
   return ir_op_has(op, IROP_A_SLOT3) || op == TCCIR_OP_LOAD_POSTINC || op == TCCIR_OP_STORE_POSTINC;
 }
 
+/* 1 when `op` has operand s: 0 dest, 1 src1, 2 src2, 3 the fourth. */
+static inline int ir_op_has_operand(int op, int s)
+{
+  return s == 0   ? irop_config[op].has_dest
+         : s == 1 ? irop_config[op].has_src1
+         : s == 2 ? irop_config[op].has_src2
+                  : ir_op_has_slot3(op);
+}
+
 /* How many operands `op` keeps from pool[operand_base] on, without a gap. */
 static inline int ir_op_operand_count(int op)
 {

@@ -129,7 +129,7 @@ static int vreg_read_by(TCCIRState *ir, IRQuadCompact *q, int32_t vr)
     return 1;
   if (irop_config[q->op].has_src2 && tcc_ir_op_src2_vreg(ir, q) == vr)
     return 1;
-  if (irop_get_vreg(tcc_ir_op_operand(ir, q, 3)) == vr)
+  if (ir_op_has_slot3(q->op) && irop_get_vreg(tcc_ir_op_operand(ir, q, 3)) == vr)
     return 1;
   /* a store's address, or a pointer written through: a use, not a def */
   return irop_config[q->op].has_dest && tcc_ir_op_dest_vreg(ir, q) == vr &&
