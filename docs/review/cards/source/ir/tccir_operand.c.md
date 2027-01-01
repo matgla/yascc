@@ -2092,27 +2092,6 @@
 
 **Open.** The scalar path was never exercised. Whether the struct path produces correct AAPCS alignment for all struct shapes on ARM Thumb-2 is not verified.
 
-## `ir_op_slot_count`
-
-- hash: 4a51004b5f
-- status: draft
-- report: none
-- by: qwen3.8-flash-next + qwen4-35b-a3b (local next35), verified by qwen3.8-flash-next, 2026-12-10
-- kind: fact
-
-**Says.** Returns the number of operand slots used by an IR operation by summing its config bits.
-
-**Needs.**
-1. The irop_config table entry for the given op is correctly initialized.
-
-**Checked by.**
-1. NOTHING.
-
-**Tried.**
-1. Both lines (2 of 2) ran in every program that reached this function. Results were consistent with program output.
-
-**Open.** Nothing.
-
 ## `ir_op_dest_ptr`
 
 - hash: b1f88b2122

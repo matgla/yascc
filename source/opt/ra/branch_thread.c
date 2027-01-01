@@ -111,24 +111,6 @@ static int bt_sets_flags(int op)
          op == TCCIR_OP_FUNCCALLVOID;
 }
 
-static int bt_has_slot3(int op)
-{
-  return tcc_ir_op_is_mac(op) || op == TCCIR_OP_LOAD_INDEXED || op == TCCIR_OP_STORE_INDEXED || op == TCCIR_OP_SELECT;
-}
-
-static IROperand bt_slot(TCCIRState *ir, IRQuadCompact *q, int s)
-{
-  if (s == 0 && irop_config[q->op].has_dest)
-    return tcc_ir_op_get_dest(ir, q);
-  if (s == 1 && irop_config[q->op].has_src1)
-    return tcc_ir_op_get_src1(ir, q);
-  if (s == 2 && irop_config[q->op].has_src2)
-    return tcc_ir_op_get_src2(ir, q);
-  if (s == 3 && bt_has_slot3(q->op))
-    return ir->iroperand_pool[q->operand_base + 3];
-  return IROP_NONE;
-}
-
 /* A plain register TEMP of a scalar width up to 32 bits. */
 static int bt_scalar_temp(IROperand o)
 {
@@ -196,7 +178,7 @@ static int bt_copy(TCCIRState *ir, IRQuadCompact *q, int32_t *d, int32_t *s, int
 static int bt_names(TCCIRState *ir, IRQuadCompact *q, int32_t vr)
 {
   for (int s = 0; s < 4; s++)
-    if (irop_get_vreg(bt_slot(ir, q, s)) == vr)
+    if (irop_get_vreg(tcc_ir_op_operand(ir, q, s)) == vr)
       return 1;
   return 0;
 }
@@ -432,7 +414,7 @@ static int bt_same_compare(TCCIRState *ir, int a, int b)
     return 0;
   for (int s = 1; s <= (qa->op == TCCIR_OP_CMP ? 2 : 1); s++)
   {
-    IROperand oa = bt_slot(ir, qa, s), ob = bt_slot(ir, qb, s);
+    IROperand oa = tcc_ir_op_operand(ir, qa, s), ob = tcc_ir_op_operand(ir, qb, s);
     int64_t ka, kb;
     if (irop_get_btype(oa) != irop_get_btype(ob))
       return 0;
@@ -831,7 +813,7 @@ static int bt_live_at(BTState *st, int from, int32_t vr)
       {
         int reads = 0;
         for (int s = 1; s < 4 && !reads; s++)
-          reads = irop_get_vreg(bt_slot(ir, q, s)) == vr;
+          reads = irop_get_vreg(tcc_ir_op_operand(ir, q, s)) == vr;
         if (!reads && irop_config[q->op].has_dest && tcc_ir_op_dest_vreg(ir, q) == vr)
         {
           int whole = !tcc_ir_op_dest_is_lval(ir, q) && (q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_LOAD ||

@@ -93,24 +93,6 @@ static int32_t sc_temp_value(IROperand op)
   return vr;
 }
 
-static int sc_has_slot3(int op)
-{
-  return ir_op_has(op, IROP_A_SLOT3);
-}
-
-static IROperand sc_slot(TCCIRState *ir, IRQuadCompact *q, int s)
-{
-  if (s == 0 && irop_config[q->op].has_dest)
-    return tcc_ir_op_get_dest(ir, q);
-  if (s == 1 && irop_config[q->op].has_src1)
-    return tcc_ir_op_get_src1(ir, q);
-  if (s == 2 && irop_config[q->op].has_src2)
-    return tcc_ir_op_get_src2(ir, q);
-  if (s == 3 && sc_has_slot3(q->op))
-    return ir->iroperand_pool[q->operand_base + 3];
-  return IROP_NONE;
-}
-
 /* Ops that neither transfer control nor write memory other than through
  * their destination operand. */
 static int sc_plain_op(int op)
@@ -226,7 +208,7 @@ int tcc_ir_self_store(TCCIRState *ir)
       continue;
     for (int s = 0; s < 4; s++)
     {
-      int32_t vr = irop_get_vreg(sc_slot(ir, q, s));
+      int32_t vr = irop_get_vreg(tcc_ir_op_operand(ir, q, s));
       if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
         continue;
       int pos = TCCIR_DECODE_VREG_POSITION(vr);

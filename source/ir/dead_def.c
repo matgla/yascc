@@ -54,24 +54,6 @@
 
 #define DD_MAX_VISIT 256
 
-static int dd_has_slot3(int op)
-{
-  return ir_op_has(op, IROP_A_SLOT3);
-}
-
-static IROperand dd_slot(TCCIRState *ir, IRQuadCompact *q, int s)
-{
-  if (s == 0 && irop_config[q->op].has_dest)
-    return tcc_ir_op_get_dest(ir, q);
-  if (s == 1 && irop_config[q->op].has_src1)
-    return tcc_ir_op_get_src1(ir, q);
-  if (s == 2 && irop_config[q->op].has_src2)
-    return tcc_ir_op_get_src2(ir, q);
-  if (s == 3 && dd_has_slot3(q->op))
-    return ir->iroperand_pool[q->operand_base + 3];
-  return IROP_NONE;
-}
-
 /* Ops that compute their destination from their operands and do nothing
  * else: no memory write, no control transfer, no flags another op consumes
  * (the carry-generating halves of a 64-bit add/subtract are left alone). */
@@ -179,7 +161,7 @@ static void dd_count(TCCIRState *ir, IRQuadCompact *q, int *occ, int nt, int del
 {
   for (int s = 0; s < 4; s++)
   {
-    int32_t vr = irop_get_vreg(dd_slot(ir, q, s));
+    int32_t vr = irop_get_vreg(tcc_ir_op_operand(ir, q, s));
     if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_TEMP)
       continue;
     int pos = TCCIR_DECODE_VREG_POSITION(vr);
@@ -221,7 +203,7 @@ static int dd_overwritten(TCCIRState *ir, DDWalk *w, int i, int32_t vr, int widt
       if (++visited > DD_MAX_VISIT)
         return 0;
       for (int s = 1; s < 4; s++)
-        if (irop_get_vreg(dd_slot(ir, q, s)) == vr)
+        if (irop_get_vreg(tcc_ir_op_operand(ir, q, s)) == vr)
           return 0;
       if (irop_config[q->op].has_dest && tcc_ir_op_dest_vreg(ir, q) == vr)
       {
@@ -281,7 +263,7 @@ int tcc_ir_dead_def(TCCIRState *ir)
       int vol = 0;
       for (int s = 1; s < 4 && !vol; s++)
       {
-        IROperand o = dd_slot(ir, q, s);
+        IROperand o = tcc_ir_op_operand(ir, q, s);
         vol = dd_may_read_memory(o) && tcc_ir_access_is_volatile(ir, o);
       }
       if (vol)

@@ -337,7 +337,7 @@ static int ssa_scan_var_defs(TCCIRState *ir, IRCFG *cfg, SSAVarInfo *info)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    int nops = irop_config[q->op].has_dest + irop_config[q->op].has_src1 + irop_config[q->op].has_src2;
+    int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++) {
       uint32_t pi = q->operand_base + k;
       if (pi >= (uint32_t)ir->iroperand_pool_count)
@@ -428,12 +428,7 @@ static void ssa_scan_dominating_defs(TCCIRState *ir, IRCFG *cfg, SSAVarInfo *inf
       ops[nops++] = tcc_ir_op_get_src1(ir, q);
     if (irop_config[q->op].has_src2)
       ops[nops++] = tcc_ir_op_get_src2(ir, q);
-    if (tcc_ir_op_is_mac(q->op) || q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_STORE_INDEXED ||
-        q->op == TCCIR_OP_SELECT)
-    {
-      if (q->operand_base + 3 < (uint32_t)ir->iroperand_pool_count)
-        ops[nops++] = ir->iroperand_pool[q->operand_base + 3];
-    }
+    ops[nops++] = tcc_ir_op_operand(ir, q, 3);
     for (int k = 0; k < nops; k++)
     {
       int v = DD_VAR(ops[k]);

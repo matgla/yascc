@@ -53,14 +53,6 @@ typedef struct PcaCopy
   int ins[3 * PCA_MAX_WORDS + 8]; /* instructions the copy consists of */
 } PcaCopy;
 
-static int pca_nops(int op)
-{
-  int n = irop_config[op].has_dest + irop_config[op].has_src1 + irop_config[op].has_src2;
-  if (ir_op_has(op, IROP_A_SLOT3) && !ir_opset_has(IR_LEGACY_GAP_OPS(TCCIR_OP_UMAAL), op))
-    n++;
-  return n;
-}
-
 /* A concrete frame slot of the function's own frame (no vreg, not a
  * parameter). */
 static int pca_is_local_slot(IROperand op, int32_t *off)
@@ -121,7 +113,7 @@ static void pca_uses_build(TCCIRState *ir, PcaUses *u)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    int nops = pca_nops(q->op);
+    int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
     {
       int32_t vr = irop_get_vreg(ir->iroperand_pool[q->operand_base + k]);
@@ -136,7 +128,7 @@ static void pca_uses_build(TCCIRState *ir, PcaUses *u)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    int nops = pca_nops(q->op);
+    int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
       pca_uses_adjust(u, ir->iroperand_pool[q->operand_base + k], 1);
   }
@@ -155,7 +147,7 @@ static int pca_temp_uses(TCCIRState *ir, PcaUses *u, int32_t vr)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    int nops = pca_nops(q->op);
+    int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
       uses += irop_get_vreg(ir->iroperand_pool[q->operand_base + k]) == vr;
   }
@@ -437,7 +429,7 @@ static int pca_try(TCCIRState *ir, PcaUses *u, PcaCopy *c)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP || pca_is_copy_ins(c, i))
       continue;
-    int nops = pca_nops(q->op);
+    int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
     {
       IROperand op = ir->iroperand_pool[q->operand_base + k];
@@ -494,7 +486,7 @@ static int pca_try(TCCIRState *ir, PcaUses *u, PcaCopy *c)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP || pca_is_copy_ins(c, i))
       continue;
-    int nops = pca_nops(q->op);
+    int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
     {
       IROperand *p = &ir->iroperand_pool[q->operand_base + k];
@@ -536,7 +528,7 @@ static int pca_try(TCCIRState *ir, PcaUses *u, PcaCopy *c)
   for (int k = 0; k < c->nins; k++)
   {
     IRQuadCompact *q = &ir->compact_instructions[c->ins[k]];
-    int nops = pca_nops(q->op);
+    int nops = ir_op_operand_count(q->op);
     for (int j = 0; j < nops; j++)
       pca_uses_adjust(u, ir->iroperand_pool[q->operand_base + j], -1);
     q->op = TCCIR_OP_NOP;

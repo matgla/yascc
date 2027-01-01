@@ -459,7 +459,7 @@ OPT_GEN_FLAT(setif_branch_remat, TCCIR_OP_CMP)
     {
       /* Most instructions mention none of the three. */
       const IROperand *words = ir->iroperand_pool + uq->operand_base;
-      const int nw = tcc_ir_quad_operand_words(ir, uq);
+      const int nw = ir_op_operand_count(uq->op);
       int mentioned = 0;
       for (int w = 0; w < nw; w++)
       {

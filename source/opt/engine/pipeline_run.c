@@ -112,13 +112,13 @@ void dbg_scan_overlap(TCCIRState *ir, const char *pass)
   for (int a = 0; a < n; a++) {
     IRQuadCompact *qa = &ir->compact_instructions[a];
     if (qa->op == TCCIR_OP_NOP) continue;
-    int na = irop_config[qa->op].has_dest + irop_config[qa->op].has_src1 + irop_config[qa->op].has_src2;
+    int na = ir_op_operand_count(qa->op);
     if (na == 0) continue;
     int a0 = qa->operand_base, a1 = qa->operand_base + na - 1;
     for (int b = a + 1; b < n; b++) {
       IRQuadCompact *qb = &ir->compact_instructions[b];
       if (qb->op == TCCIR_OP_NOP) continue;
-      int nb = irop_config[qb->op].has_dest + irop_config[qb->op].has_src1 + irop_config[qb->op].has_src2;
+      int nb = ir_op_operand_count(qb->op);
       if (nb == 0) continue;
       int b0 = qb->operand_base, b1 = qb->operand_base + nb - 1;
       if (a0 <= b1 && b0 <= a1) {

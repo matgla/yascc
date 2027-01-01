@@ -54,9 +54,7 @@ static int ecc_addr_taken_in(TCCIRState *ir, int lo, int hi)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    int nops = irop_config[q->op].has_dest + irop_config[q->op].has_src1 + irop_config[q->op].has_src2;
-    if (ir_op_has(q->op, IROP_A_SLOT3))
-      nops++;
+    int nops = ir_op_operand_count(q->op);
     for (int s = 0; s < nops; s++)
     {
       IROperand op = ir->iroperand_pool[q->operand_base + s];
@@ -81,9 +79,7 @@ static int ecc_vreg_has_other_use(TCCIRState *ir, int32_t vr, int skip_from, int
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    int nops = irop_config[q->op].has_dest + irop_config[q->op].has_src1 + irop_config[q->op].has_src2;
-    if (ir_op_has(q->op, IROP_A_SLOT3))
-      nops++;
+    int nops = ir_op_operand_count(q->op);
     for (int s = 0; s < nops; s++)
     {
       IROperand op = ir->iroperand_pool[q->operand_base + s];

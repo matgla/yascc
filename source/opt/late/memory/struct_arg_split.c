@@ -106,14 +106,6 @@ typedef struct Sas
   int ncand, capcand;
 } Sas;
 
-static int sas_nops(int op)
-{
-  int n = irop_config[op].has_dest + irop_config[op].has_src1 + irop_config[op].has_src2;
-  if (ir_op_has(op, IROP_A_SLOT3) && !ir_opset_has(IR_LEGACY_GAP_OPS(TCCIR_OP_UMAAL), op))
-    n++;
-  return n;
-}
-
 /* A direct frame operand of the function's own frame: 1 = an access of *w
  * bytes at *off, 2 = the address of the frame (escapes), 3 = an access whose
  * extent is unknown, 0 = not a frame reference. */
@@ -177,7 +169,7 @@ static int sas_may_def(TCCIRState *ir, IRQuadCompact *q, int32_t v)
   const int op = q->op;
   if (op == TCCIR_OP_NOP)
     return 0;
-  const int nops = sas_nops(op);
+  const int nops = ir_op_operand_count(op);
   const int exotic = ir_op_has(op, IR_HZ_UPDATES_SRC) || ir_op_has(op, IROP_A_SLOT3) || tcc_ir_op_is_mac(op);
   for (int k = 0; k < nops; k++)
   {
@@ -409,7 +401,7 @@ static int sas_scan(Sas *s)
     const int op = q->op;
     if (op == TCCIR_OP_NOP)
       continue;
-    const int nops = sas_nops(op);
+    const int nops = ir_op_operand_count(op);
     int off, size, words;
     const int cand_param = op == TCCIR_OP_FUNCPARAMVAL && sas_is_cand_param(s, i, &off, &size, &words);
     for (int k = 0; k < nops; k++)

@@ -82,8 +82,7 @@ static int vf_shape(TCCIRState *ir, const char *pass)
     const IRRegistersConfig c = irop_config[q->op];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    int post = q->op == TCCIR_OP_LOAD_POSTINC || q->op == TCCIR_OP_STORE_POSTINC;
-    int ops = (ir_op_props[q->op] & IROP_A_SLOT3) || post ? 4 : c.has_dest + c.has_src1 + c.has_src2;
+    int ops = ir_op_has_slot3(q->op) ? 4 : c.has_dest + c.has_src1 + c.has_src2;
     if (ops && (int)q->operand_base + ops > ir->iroperand_pool_count)
       vf_say(pass, 2, i, "%s: operands %d.. of %d", tcc_ir_get_op_name(q->op), (int)q->operand_base,
              ir->iroperand_pool_count), ok = 0;
@@ -260,7 +259,7 @@ static void vf_block(TCCIRState *ir, IRCFG *cfg, int b, uint32_t *out, const cha
     const IRRegistersConfig c = irop_config[q->op];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    int post = q->op == TCCIR_OP_LOAD_POSTINC || q->op == TCCIR_OP_STORE_POSTINC, t;
+    int t;
     IROperand d = c.has_dest ? tcc_ir_op_get_dest(ir, q) : IROP_NONE;
     int dt = vf_temp(d), defs = dt >= 0 && irop_get_tag(d) == IROP_TAG_VREG && !d.is_lval &&
                                 q->op != TCCIR_OP_STORE_INDEXED && q->op != TCCIR_OP_STORE_POSTINC;
@@ -268,7 +267,7 @@ static void vf_block(TCCIRState *ir, IRCFG *cfg, int b, uint32_t *out, const cha
     {
       IROperand u[4] = {c.has_src1 ? tcc_ir_op_get_src1(ir, q) : IROP_NONE,
                         c.has_src2 ? tcc_ir_op_get_src2(ir, q) : IROP_NONE,
-                        (ir_op_props[q->op] & IROP_A_SLOT3) || post ? ir->iroperand_pool[q->operand_base + 3] : IROP_NONE,
+                        tcc_ir_op_operand(ir, q, 3),
                         defs ? IROP_NONE : d};
       for (int k = 0; k < 4; k++)
         if ((t = vf_temp(u[k])) >= 0 && !VF_HAS(out, t) && vf_first(t)) /* a copy propagated is not one more fault */

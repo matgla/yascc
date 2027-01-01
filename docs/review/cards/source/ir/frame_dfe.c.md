@@ -856,42 +856,6 @@ feeds plain STOREs, and returns the count so that `dfe_undef_stores` drops those
 
 **Open.**  nothing
 
-## `dfe_has_slot3`
-
-- hash: c8c0123919
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  True for ops with a fourth operand slot (MAC, indexed load/store, SELECT).
-
-**Needs.**  none beyond the types
-
-**Checked by.**  NOTHING needed
-
-**Tried.**  trivial; ran in a1.c/a2.c without difference.
-
-**Open.**  nothing
-
-## `dfe_nops`
-
-- hash: 37f281c6c4
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Operand count of an op from irop_config plus the slot-3 flag.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  NOTHING needed
-
-**Tried.**  trivial; ran in a1.c/a2.c without difference.
-
-**Open.**  Other ops with a fourth operand slot (not in dfe_has_slot3) would be undercounted; not tried.
-
 ## `dfe_callee`
 
 - hash: 4cd078411c

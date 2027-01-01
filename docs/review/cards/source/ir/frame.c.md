@@ -651,24 +651,6 @@ Other widths that depend on `is_complex` outside this function (word copies, `fr
 
 **Open.**  nothing.
 
-## `frame_op_has_slot3`
-
-- hash: 90bf4c46b2
-- status: draft
-- report: none
-- by: qwen3.8-flash-next + qwen4-35b-a3b (local next35), verified by qwen3.8-flash-next, 2026-12-09
-- kind: fact
-
-**Says.**  Returns 1 if the given IR op has a fourth operand slot (IROP_A_SLOT3), delegating to ir_op_has.
-
-**Needs.**  1. `op` is a valid TccIrOp enum value (< TCCIR_OP_COUNT).
-
-**Checked by.**  1. NOTHING
-
-**Tried.**  r1_3.c, r1_4.c, r1_5.c, r2_1.c, r2_2.c, r2_3.c, r1_1.c, r1_2.c, r1_6.c ran both lines; verdict same.
-
-**Open.**  nothing.
-
 ## `frame_call_id`
 
 - hash: 5dcef5dd81

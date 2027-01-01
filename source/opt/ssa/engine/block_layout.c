@@ -560,7 +560,7 @@ static void compact_replace_temp_vreg(TCCIRState *ir, IRSSAState *ssa, int nb,
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    int slots = ir_op_slot_count(q->op);
+    int slots = ir_op_operand_count(q->op);
     for (int s = 0; s < slots; s++) {
       uint32_t pi = q->operand_base + (uint32_t)s;
       if (pi >= (uint32_t)ir->iroperand_pool_count)

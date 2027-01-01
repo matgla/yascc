@@ -42,34 +42,6 @@
 **Open.**
 The hand-written programs aimed at 2, 6, 7 never made the pass delete anything, so those are attacked weakly. Only the random programs reached deletion (overwrite path, 32/64-bit integers); no asm output was checked for lost volatile reads beyond the pass reporting no removal. Lines 241 and 268 did not run. Whether every pass before the three call sites leaves TEMPs read by name (5) was not audited. The open report local-only-body-elide-coalesced-phi.md concerns another pass.
 
-## `dd_has_slot3`
-
-- hash: fe317054d2
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Returns whether the op has a fourth operand at pool[base+3].
-**Needs.**  none beyond the types
-**Checked by.**  n/a
-**Tried.**  n/a
-**Open.**  nothing
-
-## `dd_slot`
-
-- hash: 6eed11d17b
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Returns operand slot s (0 dest, 1 src1, 2 src2, 3 extra) of q, or IROP_NONE if the op lacks it.
-**Needs.**  none beyond the types
-**Checked by.**  n/a
-**Tried.**  n/a
-**Open.**  nothing
-
 ## `dd_pure_op`
 
 - hash: 61d7849bd8

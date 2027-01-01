@@ -38,11 +38,7 @@
 
 int ra_fusion_nops(const IRQuadCompact *q)
 {
-  int n = irop_config[q->op].has_dest + irop_config[q->op].has_src1 + irop_config[q->op].has_src2;
-  if (tcc_ir_op_is_mac(q->op) || q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_STORE_INDEXED ||
-      q->op == TCCIR_OP_SELECT)
-    n++;
-  return n;
+  return ir_op_operand_count(q->op);
 }
 
 int ra_fusion_temp_pos(IROperand op)

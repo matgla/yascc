@@ -43,12 +43,8 @@ static int yf_ops(TCCIRState *ir, IRQuadCompact *q, IROperand *ops)
     ops[n++] = tcc_ir_op_get_src1(ir, q);
   if (irop_config[q->op].has_src2)
     ops[n++] = tcc_ir_op_get_src2(ir, q);
-  if (tcc_ir_op_is_mac(q->op) || q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_STORE_INDEXED ||
-      q->op == TCCIR_OP_SELECT)
-  {
-    ops[n] = ir->iroperand_pool[q->operand_base + n];
-    n++;
-  }
+  if (ir_op_has_slot3(q->op))
+    ops[n++] = tcc_ir_op_operand(ir, q, 3);
   return n;
 }
 

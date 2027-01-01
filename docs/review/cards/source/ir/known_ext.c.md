@@ -413,28 +413,6 @@
 
 **Open.** Nothing.
 
-## `ke_slot`
-
-- hash: f398e9f21e
-- status: draft
-- report: none
-- by: qwen3.8-flash-next + qwen4-35b-a3b (local next35), verified by qwen3.8-flash-next, 2026-12-09
-- kind: fact
-
-**Says.** Returns the IROperand at slot s of an instruction (dest, src1, src2, or the fourth operand for MAC/indexed/select ops).
-
-**Needs.**
-1. `irop_config[q->op]` correctly describes the operand layout for the op.
-2. `q->operand_base` is a valid index into `ir->iroperand_pool`.
-
-**Checked by.**
-1. `source/ir/tccir.h:1751-1778` (tcc_ir_op_get_dest/src1/src2 check has_dest/has_src1/has_src2 and bounds).
-2. `source/ir/tccir.h:1751-1778` (bounds-check operand_base against pool_count).
-
-**Tried.** Reached by all programs that ran the pass; all verdicts "same". Line 463 (the fourth-operand path for MAC/indexed/select) was not reached in most programs but was reached in r2_2.c and r2_6.c (second batch).
-
-**Open.** Nothing.
-
 ## `ke_plain_def`
 
 - hash: 75fe6a7177

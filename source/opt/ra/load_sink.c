@@ -120,8 +120,6 @@ static void ra_ls_scan(TCCIRState *ir, RaLsInfo *li)
       ra_ls_count_ref(li, tcc_ir_op_get_src2(ir, q));
     if (ir_op_has(q->op, IROP_A_SLOT3))
       ra_ls_count_ref(li, ir->iroperand_pool[q->operand_base + 3]);
-    if (tcc_ir_op_is_mac(q->op))
-      ra_ls_count_ref(li, tcc_ir_op_get_accum(ir, q));
     int32_t dv[2] = {ra_ls_def(ir, q), -1};
     if (ir_op_has(q->op, IR_HZ_UPDATES_SRC) && irop_config[q->op].has_src1)
       dv[1] = irop_get_vreg(tcc_ir_op_get_src1(ir, q)); /* the advanced pointer */
@@ -243,8 +241,6 @@ static int ra_ls_names(TCCIRState *ir, IRQuadCompact *q, int32_t v)
     o[no++] = tcc_ir_op_get_src2(ir, q);
   if (ir_op_has(q->op, IROP_A_SLOT3))
     o[no++] = ir->iroperand_pool[q->operand_base + 3];
-  if (tcc_ir_op_is_mac(q->op))
-    o[no++] = tcc_ir_op_get_accum(ir, q);
   for (int m = 0; m < no; m++)
     if (!irop_is_immediate(o[m]) && irop_has_vreg(o[m]) && irop_get_vreg(o[m]) == v)
       return 1;
@@ -468,10 +464,8 @@ static int tiv_uses(TCCIRState *ir, int32_t vr)
       n++;
     if (rc->has_src2 && tcc_ir_op_src2_vreg(ir, q) == vr)
       n++;
-    if (tcc_ir_op_is_mac(q->op) || q->op == TCCIR_OP_SELECT || q->op == TCCIR_OP_LOAD_INDEXED ||
-        q->op == TCCIR_OP_STORE_INDEXED)
-      if (irop_get_vreg(ir->iroperand_pool[q->operand_base + (rc->has_dest + rc->has_src1 + rc->has_src2)]) == vr)
-        n++;
+    if (irop_get_vreg(tcc_ir_op_operand(ir, q, 3)) == vr)
+      n++;
   }
   return n;
 }

@@ -169,42 +169,6 @@ inside it plus a word load would be a miscompile; condition 4 for by-value struc
 Not attacked: the env knobs (`TCC_SRA_PARTIAL_ONLY`, gate 0/1), objects past 64 bytes, `pair` copies between two promoted objects with partial fields, the
 packed-64 rewrite of a split doubleword with an inner partial store. No known bug from docs/bugs was met.
 
-## `sra_op_has_slot3`
-
-- hash: 537de06b29
-- status: draft
-- report: none
-- by: Kimi K3.1 Pro, 2026-12-05
-- kind: fact
-
-**Says.** Whether an opcode has a fourth operand, excluding legacy UMAAL layout.
-
-**Needs.** none beyond the types.
-
-**Checked by.** none beyond the types (`sra.c:792`).
-
-**Tried.** No program; a negative answer only omits an optional operand.
-
-**Open.** nothing.
-
-## `sra_operand`
-
-- hash: 912870572b
-- status: draft
-- report: none
-- by: Kimi K3.1 Pro, 2026-12-05
-- kind: fact
-
-**Says.** Returns operand slot 0–3 when present, otherwise `IROP_NONE`.
-
-**Needs.** none beyond the types.
-
-**Checked by.** none beyond the types; opcode flags and the pool bound are at `sra.c:798-805`.
-
-**Tried.** No dedicated program; all judged SRA programs exercised the getter.
-
-**Open.** nothing.
-
 ## `sra_function_eligible`
 
 - hash: e6b0ad81f8

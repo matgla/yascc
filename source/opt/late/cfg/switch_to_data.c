@@ -388,10 +388,7 @@ int tcc_ir_opt_switch_to_data(TCCIRState *ir)
         IRQuadCompact *jq2 = &ir->compact_instructions[j];
         if (jq2->op == TCCIR_OP_NOP)
           continue;
-        int nops = irop_config[jq2->op].has_dest + irop_config[jq2->op].has_src1 +
-                   irop_config[jq2->op].has_src2;
-        if (ir_op_has(jq2->op, IROP_A_SLOT3))
-          nops++;
+        int nops = ir_op_operand_count(jq2->op);
         for (int s2 = 0; s2 < nops; s2++) {
           IROperand op2 = ir->iroperand_pool[jq2->operand_base + s2];
           if (irop_get_vreg(op2) != slot_vr || !irop_has_vreg(op2))

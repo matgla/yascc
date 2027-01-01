@@ -283,11 +283,8 @@ static int mglf_edge_into(TCCIRState *ir, int lo, int hi)
  * Neither scan below rewrites it, so naming D there disqualifies. */
 static int mglf_extra_operand(TCCIRState *ir, IRQuadCompact *q, IROperand *out)
 {
-  const int op = q->op;
-  if (!tcc_ir_op_is_mac(op) && op != TCCIR_OP_LOAD_INDEXED && op != TCCIR_OP_STORE_INDEXED && op != TCCIR_OP_SELECT)
-    return 0;
-  *out = ir->iroperand_pool[q->operand_base + 3];
-  return 1;
+  *out = tcc_ir_op_operand(ir, q, 3);
+  return !irop_is_none(*out);
 }
 
 int tcc_ir_opt_memmove_global_load_fwd(TCCIRState *ir)

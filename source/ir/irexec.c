@@ -2903,8 +2903,7 @@ static uint64_t xv_hash_ir(TCCIRState *ir)
         continue;
       if (s == 2 && !irop_config[q->op].has_src2)
         continue;
-      int post = q->op == TCCIR_OP_LOAD_POSTINC || q->op == TCCIR_OP_STORE_POSTINC;
-      if (s == 3 && !(ir_op_props[q->op] & IROP_A_SLOT3) && !post)
+      if (s == 3 && !ir_op_has_slot3(q->op))
         continue;
       IROperand op = s == 3 ? ir->iroperand_pool[q->operand_base + 3] : tcc_ir_op_get_slot(ir, q, s);
       h = (h ^ (uint32_t)op.vr) * 1099511628211ull;

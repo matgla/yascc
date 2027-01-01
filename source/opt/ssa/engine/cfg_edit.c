@@ -708,7 +708,7 @@ int ssa_edit_copy_block_body(IRSSAOptCtx *ctx, int nb,
         continue;
       if (!is_last_blk && q.op == TCCIR_OP_JUMP)
         continue;
-      const int has_slot3 = ssa_opt_has_slot3(q.op);
+      const int has_slot3 = ir_op_has_slot3(q.op);
       IROperand dest  = irop_config[q.op].has_dest ? tcc_ir_op_get_dest(ir, &q) : IROP_NONE;
       IROperand src1  = irop_config[q.op].has_src1 ? tcc_ir_op_get_src1(ir, &q) : IROP_NONE;
       IROperand src2  = irop_config[q.op].has_src2 ? tcc_ir_op_get_src2(ir, &q) : IROP_NONE;
@@ -1116,7 +1116,7 @@ int ssa_edit_move_instr(IRSSAOptCtx *ctx, int i)
 {
   TCCIRState *ir = ctx->ir;
   IRQuadCompact q = ir->compact_instructions[i];
-  const int has_slot3 = ssa_opt_has_slot3(q.op);
+  const int has_slot3 = ir_op_has_slot3(q.op);
   IROperand dest  = irop_config[q.op].has_dest ? tcc_ir_op_get_dest(ir, &q) : IROP_NONE;
   IROperand src1  = irop_config[q.op].has_src1 ? tcc_ir_op_get_src1(ir, &q) : IROP_NONE;
   IROperand src2  = irop_config[q.op].has_src2 ? tcc_ir_op_get_src2(ir, &q) : IROP_NONE;
@@ -2715,11 +2715,6 @@ int ssa_opt_is_def_quad(TCCIRState *ir, const IRQuadCompact *q)
       return 0;
   }
   return 1;
-}
-
-int ssa_opt_has_slot3(int op)
-{
-  return ir_op_has(op, IROP_A_SLOT3) || op == TCCIR_OP_LOAD_POSTINC || op == TCCIR_OP_STORE_POSTINC;
 }
 
 int ssa_opt_prev_non_nop(const TCCIRState *ir, const IRBasicBlock *bb, int before)

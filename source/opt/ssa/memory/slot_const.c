@@ -1124,14 +1124,6 @@ static int scsf_loc(IRSSAOptCtx *ctx, IROperand op, const uint8_t *param_set,
   return 0;
 }
 
-static int scsf_nops(int op)
-{
-  int n = irop_config[op].has_dest + irop_config[op].has_src1 + irop_config[op].has_src2;
-  if (ir_op_has(op, IROP_A_SLOT3) && !ir_opset_has(IR_LEGACY_GAP_OPS(TCCIR_OP_UMAAL), op))
-    n++;
-  return n;
-}
-
 static void scsf_forget_ptrs(ScsfWord *w, int *nw)
 {
   for (int k = 0; k < *nw;)
@@ -1184,7 +1176,7 @@ static int scsf_addr_taken(TCCIRState *ir, int n)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    const int nops = scsf_nops(q->op);
+    const int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
     {
       int32_t off;
@@ -1351,7 +1343,7 @@ static int sc_fold_partial_const_stores(IRSSAOptCtx *ctx)
         continue;
       }
 
-      const int nops = scsf_nops(q->op);
+      const int nops = ir_op_operand_count(q->op);
       if (q->op == TCCIR_OP_LOAD_INDEXED || q->op == TCCIR_OP_LOAD_POSTINC)
       {
         int32_t off;

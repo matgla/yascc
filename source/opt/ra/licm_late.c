@@ -320,7 +320,7 @@ static void rlicm_note_mentions(TCCIRState *ir, IRCFG *cfg, const int *blocks, i
       if (q->op == TCCIR_OP_NOP)
         continue;
       const IROperand *pool = ir->iroperand_pool + q->operand_base;
-      const int n = tcc_ir_quad_operand_words(ir, q);
+      const int n = ir_op_operand_count(q->op);
       for (int k = 0; k < n; k++) {
         const uint32_t bits = IROP_VREG_BITS(pool[k]);
         int again = 0;

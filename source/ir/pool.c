@@ -72,9 +72,7 @@ void tcc_ir_settle(TCCIRState *ir)
   for (int i = 0; i < n; i++)
   {
     const IRQuadCompact *q = &ir->compact_instructions[i];
-    int k = ir_op_slot_count(q->op);
-    if (ir_op_has(q->op, IROP_A_SLOT3))
-      k = 4;
+    int k = ir_op_operand_count(q->op);
     slots += k;
     if (k)
     {
@@ -89,9 +87,7 @@ void tcc_ir_settle(TCCIRState *ir)
   for (int i = 0; i < n; i++)
   {
     IRQuadCompact *q = &ir->compact_instructions[i];
-    int k = ir_op_slot_count(q->op);
-    if (ir_op_has(q->op, IROP_A_SLOT3))
-      k = 4;
+    int k = ir_op_operand_count(q->op);
     if (in_place)
     {
       if (k && (int)q->operand_base != wp)

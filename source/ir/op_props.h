@@ -92,6 +92,31 @@ static inline int ir_op_has(int op, uint32_t mask)
   return (ir_op_props[op] & mask) != 0;
 }
 
+/* 1 when `op` keeps an operand at pool[operand_base + 3]: a MAC's accumulator,
+ * an indexed access's scale, a SELECT's condition, __builtin_apply's size, a
+ * post-increment's step.  The last has no src2 and so no IROP_A_SLOT3: its
+ * operands are not consecutive (ir_op_operand_count). */
+static inline int ir_op_has_slot3(int op)
+{
+  return ir_op_has(op, IROP_A_SLOT3) || op == TCCIR_OP_LOAD_POSTINC || op == TCCIR_OP_STORE_POSTINC;
+}
+
+/* How many operands `op` keeps from pool[operand_base] on, without a gap. */
+static inline int ir_op_operand_count(int op)
+{
+  return irop_config[op].has_dest + irop_config[op].has_src1 + irop_config[op].has_src2 + ir_op_has(op, IROP_A_SLOT3);
+}
+
+/* Operand s of q -- 0 dest, 1 src1, 2 src2, 3 the fourth -- or IROP_NONE. */
+static inline IROperand tcc_ir_op_operand(const TCCIRState *ir, const IRQuadCompact *q, int s)
+{
+  if (s < 3)
+    return tcc_ir_op_get_slot(ir, q, s);
+  if (ir_op_has_slot3(q->op) && q->operand_base + 3 < (uint32_t)ir->iroperand_pool_count)
+    return ir->iroperand_pool[q->operand_base + 3];
+  return IROP_NONE;
+}
+
 /* A set of opcodes, for the few places that must name individual ops (a
  * legacy helper's exact op list, see ir_range_safe_except). */
 typedef struct IROpSet

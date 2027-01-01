@@ -760,11 +760,10 @@ static void yfa_build(TCCIRState *ir, struct IRSSAState *ssa, YfAlias *a)
                           rc->has_src2 ? tcc_ir_op_get_src2(ir, q) : irop_make_none()};
       if (q->op == TCCIR_OP_NOP)
         continue;
-      if (tcc_ir_op_has_value_slot3(q->op) || q->op == TCCIR_OP_SELECT || q->op == TCCIR_OP_LOAD_INDEXED ||
-          q->op == TCCIR_OP_STORE_INDEXED)
+      if (ir_op_has_slot3(q->op))
       {
         /* the fourth operand (an index, an accumulator, a select arm) */
-        IROperand x = ir->iroperand_pool[q->operand_base + (rc->has_dest + rc->has_src1 + rc->has_src2)];
+        IROperand x = tcc_ir_op_operand(ir, q, 3);
         int xi = yfa_idx(a, irop_get_vreg(x));
         if (xi >= 0 && m[xi] && irop_is_vreg_value(x))
           ok = 0;

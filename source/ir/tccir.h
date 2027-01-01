@@ -1810,7 +1810,6 @@ void tcc_ir_spill_cache_invalidate_offset(SpillCache *cache, int offset);
  * Operand layout in pool: dest (if present), src1 (if present), src2 (if present).
  * Returns NULL if the operand is not used by this operation. */
 
-int ir_op_slot_count(TccIrOp op);
 
 /* ============================================================================
  * IROperand pool accessor functions - compact 8-byte operand access
@@ -1865,18 +1864,6 @@ const IROperand *tcc_ir_op_dest_ref(const TCCIRState *ir, const IRQuadCompact *q
  * operand out: irop_get_vreg(op) == vr, for a real vreg vr, means exactly
  * IROP_VREG_BITS(op) == vr (position in bits 0-16, type in bits 28-31). */
 #define IROP_VREG_BITS(op) ((uint32_t)(op).vr & (((uint32_t)7 << TCCIR_VREG_TYPE_SHIFT) | TCCIR_VREG_POSITION_MASK))
-
-/* How many of q's pool slots hold its dest, src1, src2 and MLA's accumulator. */
-static inline int tcc_ir_quad_operand_words(const TCCIRState *ir, const IRQuadCompact *q)
-{
-  const IRRegistersConfig cfg = irop_config[q->op];
-  int n = (q->op == TCCIR_OP_MLA || tcc_ir_op_is_fma(q->op) || (q->op >= TCCIR_OP_SMLABB && q->op <= TCCIR_OP_SMLATT))
-              ? 4
-              : cfg.has_dest + cfg.has_src1 + cfg.has_src2;
-  if ((int)q->operand_base + n > ir->iroperand_pool_count)
-    n = ir->iroperand_pool_count - (int)q->operand_base;
-  return n;
-}
 
 IROperand tcc_ir_get_dest(const TCCIRState *ir, int index);
 

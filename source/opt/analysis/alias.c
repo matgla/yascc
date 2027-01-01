@@ -222,7 +222,7 @@ int ir_opt_quad_operands(const TCCIRState *ir, int idx, IROperand *out)
     out[n++] = tcc_ir_op_get_src1(ir, q);
   if (irop_config[q->op].has_src2)
     out[n++] = tcc_ir_op_get_src2(ir, q);
-  if (tcc_ir_op_is_mac(q->op) || ir_op_has(q->op, IROP_A_SLOT3))
+  if (ir_op_has_slot3(q->op))
     out[n++] = ir->iroperand_pool[q->operand_base + 3];
   return n;
 }

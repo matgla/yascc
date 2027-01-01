@@ -233,7 +233,6 @@ typedef struct SsaLoopInfo {
 int ssa_opt_collect_loop(struct TCCIRState *ir, IRCFG *cfg, int h, uint8_t *member, int *work, SsaLoopInfo *out);
 int ssa_opt_cfg_has_loop(IRCFG *cfg);
 int ssa_opt_is_def_quad(struct TCCIRState *ir, const IRQuadCompact *q);
-int ssa_opt_has_slot3(int op);
 int ssa_opt_prev_non_nop(const struct TCCIRState *ir, const IRBasicBlock *bb, int before);
 int ssa_opt_last_non_nop(const struct TCCIRState *ir, const IRBasicBlock *bb);
 int ssa_opt_block_reads_flags(const struct TCCIRState *ir, const IRBasicBlock *bb);

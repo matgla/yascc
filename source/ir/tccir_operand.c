@@ -1263,11 +1263,6 @@ int irop_aapcs_alignment(IROperand op)
  * call sites and removes the duplication.
  * ------------------------------------------------------------------- */
 
-int ir_op_slot_count(TccIrOp op)
-{
-  return irop_config[op].has_dest + irop_config[op].has_src1 + irop_config[op].has_src2;
-}
-
 /* inlined in the header for non-tcc builds; see TCC_IROP_INLINE_ACCESSORS */
 #ifndef TCC_IROP_INLINE_ACCESSORS
 /* An operand slot as a pointer: the readers below want one field of it, which

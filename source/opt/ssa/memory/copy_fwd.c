@@ -359,11 +359,8 @@ static void cfw_scan(Cfw *c, int i)
     ops[nops++] = tcc_ir_op_get_src1(ir, q);
   if (irop_config[op].has_src2)
     ops[nops++] = tcc_ir_op_get_src2(ir, q);
-  if (tcc_ir_op_is_mac(op) || op == TCCIR_OP_LOAD_INDEXED || op == TCCIR_OP_STORE_INDEXED || op == TCCIR_OP_SELECT)
-  {
-    ops[nops] = ir->iroperand_pool[q->operand_base + nops];
-    nops++;
-  }
+  if (ir_op_has_slot3(op))
+    ops[nops++] = tcc_ir_op_operand(ir, q, 3);
 
   /* A copy helper's result is its destination's address, out in a register
    * from the call on (the copy's own write and source are its PARAMs). */

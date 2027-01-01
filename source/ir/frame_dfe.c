@@ -285,16 +285,6 @@ static int dfe_temp_index(const Dfe *d, int32_t vr)
   return p < d->ntemp ? p : -1;
 }
 
-static int dfe_has_slot3(int op)
-{
-  return tcc_ir_op_has_value_slot3(op) || op == TCCIR_OP_LOAD_INDEXED || op == TCCIR_OP_STORE_INDEXED || op == TCCIR_OP_SELECT;
-}
-
-static int dfe_nops(int op)
-{
-  return irop_config[op].has_dest + irop_config[op].has_src1 + irop_config[op].has_src2 + dfe_has_slot3(op);
-}
-
 static const char *dfe_callee(TCCIRState *ir, IRQuadCompact *q)
 {
   IROperand c = tcc_ir_op_get_src1(ir, q);
@@ -554,7 +544,7 @@ static int dfe_scan(Dfe *d)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    const int nops = dfe_nops(q->op);
+    const int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
     {
       IROperand op = ir->iroperand_pool[q->operand_base + k];
@@ -575,7 +565,7 @@ static int dfe_scan(Dfe *d)
     if (op == TCCIR_OP_NOP)
       continue;
     d->cur = i;
-    const int nops = dfe_nops(op);
+    const int nops = ir_op_operand_count(op);
     const int has_dest = irop_config[op].has_dest;
     for (int k = 0; k < nops; k++)
     {
@@ -693,7 +683,7 @@ static int dfe_scan(Dfe *d)
     if (op == TCCIR_OP_NOP)
       continue;
     d->cur = i;
-    const int nops = dfe_nops(op);
+    const int nops = ir_op_operand_count(op);
     const int has_dest = irop_config[op].has_dest;
     for (int k = 0; k < nops; k++)
     {
@@ -1325,7 +1315,7 @@ static int dfe_names(Dfe *d, int j, int o)
 {
   TCCIRState *ir = d->ir;
   IRQuadCompact *q = &ir->compact_instructions[j];
-  const int nops = dfe_nops(q->op);
+  const int nops = ir_op_operand_count(q->op);
   for (int k = 0; k < nops; k++)
   {
     IROperand a = ir->iroperand_pool[q->operand_base + k];
@@ -1665,7 +1655,7 @@ static int dfe_undef_stores(TCCIRState *ir)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    const int nops = dfe_nops(q->op);
+    const int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
     {
       IROperand op = ir->iroperand_pool[q->operand_base + k];
@@ -1759,7 +1749,7 @@ static int dfe_undef_loads(Dfe *d)
       IRQuadCompact *q = &ir->compact_instructions[i];
       if (q->op == TCCIR_OP_NOP)
         continue;
-      const int nops = dfe_nops(q->op);
+      const int nops = ir_op_operand_count(q->op);
       for (int k = 0; k < nops; k++)
       {
         IROperand op = ir->iroperand_pool[q->operand_base + k];

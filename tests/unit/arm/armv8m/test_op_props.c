@@ -31,8 +31,12 @@ UT_TEST(test_op_props_every_op_has_a_row)
 
 UT_TEST(test_op_props_rows_carry_only_opcode_bits)
 {
-  for (int op = 0; op < TCCIR_OP_COUNT; op++)
+  for (int op = 0; op < TCCIR_OP_COUNT; op++) {
     UT_ASSERT_EQ(ir_op_props[op] & IR_HZ_FROM_INSTR, 0u);
+    /* ir_op_operand_count: the fourth operand follows three others. */
+    if (ir_op_has(op, IROP_A_SLOT3))
+      UT_ASSERT_EQ(ir_op_operand_count(op), 4);
+  }
   return 0;
 }
 

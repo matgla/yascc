@@ -201,10 +201,8 @@ static int tre_uses(TCCIRState *ir, int32_t vr)
       n++;
     if (rc->has_src2 && tcc_ir_op_src2_vreg(ir, q) == vr)
       n++;
-    if (tcc_ir_op_is_mac(q->op) || q->op == TCCIR_OP_SELECT || q->op == TCCIR_OP_LOAD_INDEXED ||
-        q->op == TCCIR_OP_STORE_INDEXED)
-      if (irop_get_vreg(ir->iroperand_pool[q->operand_base + (rc->has_dest + rc->has_src1 + rc->has_src2)]) == vr)
-        n++;
+    if (irop_get_vreg(tcc_ir_op_operand(ir, q, 3)) == vr)
+      n++;
   }
   return n;
 }

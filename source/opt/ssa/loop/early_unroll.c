@@ -1736,7 +1736,7 @@ static int mx_forward_narrow_var_stores_ssa(IRSSAOptCtx *ctx, const uint8_t *mem
           mentions |= 2;
         if (irop_config[q->op].has_src2 && tcc_ir_op_src2_vreg(ir, q) == dv)
           mentions |= 4;
-        if (ssa_opt_has_slot3(q->op) && irop_get_vreg(ir->iroperand_pool[q->operand_base + 3]) == dv)
+        if (ir_op_has_slot3(q->op) && irop_get_vreg(ir->iroperand_pool[q->operand_base + 3]) == dv)
           mentions |= 8;
         if (!mentions)
           continue;
@@ -1933,7 +1933,7 @@ static int mx_run_trace_ssa(IRSSAOptCtx *ctx, int h, int seed_pred, int phi_entr
         return 0;
 
       exec_insns++;
-      const int has4 = ssa_opt_has_slot3(q.op);
+      const int has4 = ir_op_has_slot3(q.op);
       IROperand d  = irop_config[q.op].has_dest ? tcc_ir_op_get_dest(ir, &q) : IROP_NONE;
       IROperand s1 = irop_config[q.op].has_src1 ? tcc_ir_op_get_src1(ir, &q) : IROP_NONE;
       IROperand s2 = irop_config[q.op].has_src2 ? tcc_ir_op_get_src2(ir, &q) : IROP_NONE;

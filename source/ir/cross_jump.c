@@ -94,15 +94,6 @@ static int cj_sets_flags(int op)
   return ir_op_has(op, IR_HZ_FLAGS_SET) && !ir_opset_has(IROPSET(TCCIR_OP_ADC_GEN, TCCIR_OP_SUBC_GEN), op);
 }
 
-static int cj_has_slot3(int op)
-{
-  /* LOAD_POSTINC / STORE_POSTINC carry their increment in
-   * pool[operand_base + 3] too, but op_props does not flag them (irverify
-   * and irexec special-case them), so name them here: without this the
-   * increment is never compared and +4 and +8 post-increments look alike. */
-  return ir_op_has(op, IROP_A_SLOT3) || op == TCCIR_OP_LOAD_POSTINC || op == TCCIR_OP_STORE_POSTINC;
-}
-
 /* Struct operands name their type by an index into a per-operand pool, so the
  * same type has many indices: compare the types. */
 static int cj_struct_same(IROperand a, IROperand b)
@@ -158,7 +149,7 @@ static int cj_insn_same(TCCIRState *ir, IRQuadCompact *a, IRQuadCompact *b)
       (irop_config[a->op].has_src1 && !cj_operand_same(ir, tcc_ir_op_get_src1(ir, a), tcc_ir_op_get_src1(ir, b))) ||
       (irop_config[a->op].has_src2 && !cj_operand_same(ir, tcc_ir_op_get_src2(ir, a), tcc_ir_op_get_src2(ir, b))))
     return 0;
-  if (cj_has_slot3(a->op) &&
+  if (ir_op_has_slot3(a->op) &&
       !cj_operand_same(ir, ir->iroperand_pool[a->operand_base + 3], ir->iroperand_pool[b->operand_base + 3]))
     return 0;
   return tcc_ir_barrel_shift_at(ir, a) == tcc_ir_barrel_shift_at(ir, b) &&
@@ -167,7 +158,6 @@ static int cj_insn_same(TCCIRState *ir, IRQuadCompact *a, IRQuadCompact *b)
          tcc_ir_bfi_params_at(ir, a) == tcc_ir_bfi_params_at(ir, b);
 }
 
-static IROperand cj_slot(TCCIRState *ir, IRQuadCompact *q, int s);
 static int cj_prev(TCCIRState *ir, int i);
 static int cjl_is_call(int op);
 
@@ -184,7 +174,7 @@ static uint32_t cj_insn_key(TCCIRState *ir, IRQuadCompact *q)
   uint32_t h = cj_mix(0x811C9DC5u, q->op);
   for (int s = 0; s < 4; s++)
   {
-    IROperand o = cj_slot(ir, q, s);
+    IROperand o = tcc_ir_op_operand(ir, q, s);
     if (irop_is_none(o))
     {
       h = cj_mix(h, 0xFFu);
@@ -252,19 +242,6 @@ static int cj_vkey(TCCIRState *ir, int32_t vr)
   }
 }
 
-static IROperand cj_slot(TCCIRState *ir, IRQuadCompact *q, int s)
-{
-  if (s == 0 && irop_config[q->op].has_dest)
-    return tcc_ir_op_get_dest(ir, q);
-  if (s == 1 && irop_config[q->op].has_src1)
-    return tcc_ir_op_get_src1(ir, q);
-  if (s == 2 && irop_config[q->op].has_src2)
-    return tcc_ir_op_get_src2(ir, q);
-  if (s == 3 && cj_has_slot3(q->op))
-    return ir->iroperand_pool[q->operand_base + 3];
-  return IROP_NONE;
-}
-
 /* Does slot s of q define the vreg it names (rather than read it)?  A store's
  * dest through a TEMP is the address it writes through, a use. */
 static int cj_defines(IRQuadCompact *q, int s, IROperand o)
@@ -306,7 +283,7 @@ static int cj_verify(TCCIRState *ir, const int *ta, const int *tb, int k, const 
       IRQuadCompact *qa = &ir->compact_instructions[ta[m]], *qb = &ir->compact_instructions[tb[m]];
       for (int s = 0; s < 4 && fail < 0; s++)
       {
-        IROperand oa = cj_slot(ir, qa, s), ob = cj_slot(ir, qb, s);
+        IROperand oa = tcc_ir_op_operand(ir, qa, s), ob = tcc_ir_op_operand(ir, qb, s);
         int va = cj_vkey(ir, irop_get_vreg(oa)), vb = cj_vkey(ir, irop_get_vreg(ob));
         if (va < 0 && vb < 0)
           continue;
@@ -381,7 +358,7 @@ int tcc_ir_cross_jump(TCCIRState *ir)
       continue;
     for (int s = 0; s < 4; s++)
     {
-      int key = cj_vkey(ir, irop_get_vreg(cj_slot(ir, q, s)));
+      int key = cj_vkey(ir, irop_get_vreg(tcc_ir_op_operand(ir, q, s)));
       if (key >= 0)
         occ[key]++;
     }
@@ -549,7 +526,7 @@ static int cjl_defined_in(TCCIRState *ir, const int *tail, int k, int32_t key)
     IRQuadCompact *q = &ir->compact_instructions[tail[m]];
     for (int s = 0; s < 4; s++)
     {
-      IROperand o = cj_slot(ir, q, s);
+      IROperand o = tcc_ir_op_operand(ir, q, s);
       if (cj_vkey(ir, irop_get_vreg(o)) == key && cj_defines(q, s, o))
         return 1;
     }
@@ -576,7 +553,7 @@ static int cjl_insn_same(TCCIRState *ir, IRQuadCompact *a, IRQuadCompact *b)
     return cj_insn_same(ir, a, b);
   for (int s = 0; s < 4; s++)
   {
-    IROperand oa = cj_slot(ir, a, s), ob = cj_slot(ir, b, s);
+    IROperand oa = tcc_ir_op_operand(ir, a, s), ob = tcc_ir_op_operand(ir, b, s);
     if (s == 2)
     {
       if (oa.tag != ob.tag || (irop_get_imm64_ex(ir, oa) & 0xFFFF) != (irop_get_imm64_ex(ir, ob) & 0xFFFF))
@@ -660,7 +637,7 @@ static int cjl_verify(TCCIRState *ir, int *ta, int *tb, int k, int ra, int rb, c
       IRQuadCompact *qa = &ir->compact_instructions[ta[m]], *qb = &ir->compact_instructions[tb[m]];
       for (int s = 0; s < 4 && fail < 0; s++)
       {
-        IROperand oa = cj_slot(ir, qa, s), ob = cj_slot(ir, qb, s);
+        IROperand oa = tcc_ir_op_operand(ir, qa, s), ob = tcc_ir_op_operand(ir, qb, s);
         int va = cj_vkey(ir, irop_get_vreg(oa)), vb = cj_vkey(ir, irop_get_vreg(ob));
         if (va < 0 && vb < 0)
           continue;
@@ -790,7 +767,7 @@ int tcc_ir_cross_jump_alloc(TCCIRState *ir)
       continue;
     for (int s = 0; s < 4; s++)
     {
-      int key = cj_vkey(ir, irop_get_vreg(cj_slot(ir, q, s)));
+      int key = cj_vkey(ir, irop_get_vreg(tcc_ir_op_operand(ir, q, s)));
       if (key >= 0)
         occ[key]++;
     }
@@ -999,7 +976,7 @@ static int rm_insn_same(TCCIRState *ir, IRQuadCompact *a, IRQuadCompact *b)
   {
     if (s == 0 && rm_is_jump(a->op))
       continue;
-    IROperand oa = cj_slot(ir, a, s), ob = cj_slot(ir, b, s);
+    IROperand oa = tcc_ir_op_operand(ir, a, s), ob = tcc_ir_op_operand(ir, b, s);
     if (s == 2 && rm_is_call_op(a->op))
     {
       if (oa.tag != ob.tag || (irop_get_imm64_ex(ir, oa) & 0xFFFF) != (irop_get_imm64_ex(ir, ob) & 0xFFFF))
@@ -1230,7 +1207,7 @@ static int rm_sel_clobbered(RMState *st, int from, int to, int32_t sel, uint32_t
       continue;
     for (int s = 0; s < 4; s++)
     {
-      IROperand o = cj_slot(ir, q, s);
+      IROperand o = tcc_ir_op_operand(ir, q, s);
       if (irop_is_none(o))
         continue;
       int32_t vr = irop_get_vreg(o);
@@ -1331,9 +1308,9 @@ static int rm_insn_same_case(RMState *st, int a, int b, int ia, IRQuadCompact *q
     return 0;
   if (st->selsw[a] < 0 || st->selsw[a] != st->selsw[b] || irop_is_none(st->swsel[st->selsw[a]]))
     return 0;
-  if (!cj_operand_same(ir, cj_slot(ir, qa, 0), cj_slot(ir, qb, 0)))
+  if (!cj_operand_same(ir, tcc_ir_op_operand(ir, qa, 0), tcc_ir_op_operand(ir, qb, 0)))
     return 0;
-  IROperand oa = cj_slot(ir, qa, 1), ob = cj_slot(ir, qb, 1);
+  IROperand oa = tcc_ir_op_operand(ir, qa, 1), ob = tcc_ir_op_operand(ir, qb, 1);
   if (oa.tag != IROP_TAG_IMM32 || ob.tag != IROP_TAG_IMM32 || oa.btype == IROP_BTYPE_STRUCT ||
       irop_get_vreg(oa) >= 0 || irop_get_vreg(ob) >= 0 || oa.btype != ob.btype || oa.is_lval || ob.is_lval ||
       irop_is_llocal(oa) != irop_is_llocal(ob) || irop_is_local(oa) != irop_is_local(ob) || irop_is_const(oa) != irop_is_const(ob) ||
@@ -1523,7 +1500,7 @@ static int rm_match(RMState *st, int a, int b)
       return 0;
     for (int s = 0; s < 4; s++)
     {
-      IROperand oa = cj_slot(ir, qa, s), ob = cj_slot(ir, qb, s);
+      IROperand oa = tcc_ir_op_operand(ir, qa, s), ob = tcc_ir_op_operand(ir, qb, s);
       int va = cj_vkey(ir, irop_get_vreg(oa)), vb = cj_vkey(ir, irop_get_vreg(ob));
       if (va < 0 && vb < 0)
         continue;
@@ -1550,7 +1527,7 @@ static int rm_match(RMState *st, int a, int b)
     }
     for (int s = 0; s < 4; s++)
     {
-      int va = cj_vkey(ir, irop_get_vreg(cj_slot(ir, qa, s)));
+      int va = cj_vkey(ir, irop_get_vreg(tcc_ir_op_operand(ir, qa, s)));
       RMSlot *e = va < 0 ? NULL : rm_map_find(&st->vm_a, va, st->gen);
       if (!e)
         continue;
@@ -1636,7 +1613,7 @@ int tcc_ir_region_merge(TCCIRState *ir)
     c++;
     for (int s = 0; s < 4; s++)
     {
-      int key = cj_vkey(ir, irop_get_vreg(cj_slot(ir, q, s)));
+      int key = cj_vkey(ir, irop_get_vreg(tcc_ir_op_operand(ir, q, s)));
       if (key >= 0)
         st.occ[key]++;
     }

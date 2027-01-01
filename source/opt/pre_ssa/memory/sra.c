@@ -790,26 +790,6 @@ static int sra_wide_access(TCCIRState *ir, IRQuadCompact *q, int s, IROperand o)
   return (s == 1 || s == 2) && sra_wide_reader(q->op);
 }
 
-/* The ops that keep a fourth operand at operand_base + 3 (frame.c's list). */
-static int sra_op_has_slot3(int op)
-{
-  return ir_op_has(op, IROP_A_SLOT3) && !ir_opset_has(IR_LEGACY_GAP_OPS(TCCIR_OP_UMAAL), op);
-}
-
-/* Operand slot s (0-3) of q, or IROP_NONE. */
-static IROperand sra_operand(TCCIRState *ir, IRQuadCompact *q, int s)
-{
-  if (s == 0 && irop_config[q->op].has_dest)
-    return tcc_ir_op_get_dest(ir, q);
-  if (s == 1 && irop_config[q->op].has_src1)
-    return tcc_ir_op_get_src1(ir, q);
-  if (s == 2 && irop_config[q->op].has_src2)
-    return tcc_ir_op_get_src2(ir, q);
-  if (s == 3 && sra_op_has_slot3(q->op) && q->operand_base + 3 < (uint32_t)ir->iroperand_pool_count)
-    return ir->iroperand_pool[q->operand_base + 3];
-  return IROP_NONE;
-}
-
 static int sra_function_eligible(TCCIRState *ir)
 {
   if (tcc_state->do_debug || tcc_bounds_checking(tcc_state))
@@ -895,7 +875,7 @@ static void sra_ins_add(TCCIRState *ir, SraInsList *l, int anchor, int after, Tc
     tcc_ir_pool_add(ir, src1);
   if (irop_config[op].has_src2)
     tcc_ir_pool_add(ir, src2);
-  if (sra_op_has_slot3(op))
+  if (ir_op_has_slot3(op))
     tcc_ir_pool_add(ir, irop_make_imm32(-1, 0, IROP_BTYPE_INT32)); /* an indexed access's scale */
 }
 
@@ -1335,7 +1315,7 @@ static uint8_t *sra_addr_only_temps(TCCIRState *ir, int ntemp)
       int is_addsub = op == TCCIR_OP_ADD || op == TCCIR_OP_SUB;
       for (int s = 0; s < 3; s++)
       {
-        IROperand o = sra_operand(ir, q, s);
+        IROperand o = tcc_ir_op_operand(ir, q, s);
         int t = sra_temp_pos(o, ntemp);
         if (t < 0 || !aok[t])
           continue;
@@ -1860,7 +1840,7 @@ static int sra_forward_const_vars(TCCIRState *ir, int first_sra_var)
       continue;
     for (int s = 0; s < 4; s++)
     {
-      IROperand o = sra_operand(ir, q, s);
+      IROperand o = tcc_ir_op_operand(ir, q, s);
       int32_t vr = irop_get_vreg(o);
       if (vr < 0 || TCCIR_DECODE_VREG_TYPE(vr) != TCCIR_VREG_TYPE_VAR)
         continue;
@@ -2332,7 +2312,7 @@ static int sra_objects(TCCIRState *ir)
       /* Reads of VARs that may hold an address. */
       for (int s2 = 0; s2 < 4; s2++)
       {
-        IROperand o = sra_operand(ir, q, s2);
+        IROperand o = tcc_ir_op_operand(ir, q, s2);
         int v = sra_var_pos(o, nvar);
         if (v < 0 || (s2 == 0 && ((q->op != TCCIR_OP_STORE && q->op != TCCIR_OP_STORE_INDEXED && !irop_is_llocal(o)) ||
                                   sra_var_def(ir, q, nvar) == v)))
@@ -2434,7 +2414,7 @@ static int sra_objects(TCCIRState *ir)
     int base_slot = q->op == TCCIR_OP_STORE || q->op == TCCIR_OP_STORE_INDEXED ? 0 : 1;
     for (int s = 0; s < 4; s++)
     {
-      IROperand po = sra_operand(ir, q, s);
+      IROperand po = tcc_ir_op_operand(ir, q, s);
       int t = sra_temp_pos(po, ntemp);
       if (t < 0 || toff[t] == SRA_NO_ADDR)
         continue;
@@ -2547,7 +2527,7 @@ static int sra_objects(TCCIRState *ir)
     int dt = ntemp > 0 ? sra_addr_def(ir, q, ntemp) : -1;
     for (int s = 0; s < 4; s++)
     {
-      IROperand o = sra_operand(ir, q, s);
+      IROperand o = tcc_ir_op_operand(ir, q, s);
       int off, k;
       if (!irop_concrete_frame_offset(o, &off) || (k = sra_find_unit(u, nu, off)) < 0)
         continue;
@@ -3088,7 +3068,7 @@ static int sra_objects(TCCIRState *ir)
     {
       for (int s2 = 1; s2 <= 2; s2++)
       {
-        IROperand o2 = sra_operand(ir, q, s2);
+        IROperand o2 = tcc_ir_op_operand(ir, q, s2);
         int t2 = sra_temp_pos(o2, ntemp);
         if (t2 < 0 || !o2.is_lval || irop_is_llocal(o2) || o2.is_complex || sra_btype_bytes(irop_get_btype(o2)) != 4 ||
             toff[t2] == SRA_NO_ADDR || troot[t2] < 0 || tbad[t2] || u[troot[t2]].bad ||
@@ -3178,7 +3158,7 @@ static int sra_objects(TCCIRState *ir)
     }
     for (int s = 0; s < 3; s++)
     {
-      IROperand o = sra_operand(ir, q, s);
+      IROperand o = tcc_ir_op_operand(ir, q, s);
       int off, k;
       if (!irop_concrete_frame_offset(o, &off) || (k = sra_find_unit(u, nu, off)) < 0 || u[k].bad)
         continue;

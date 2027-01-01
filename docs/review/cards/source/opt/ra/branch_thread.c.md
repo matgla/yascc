@@ -191,50 +191,6 @@
 
 **Open.**  nothing
 
-## `bt_has_slot3`
-
-- hash: 00b39d8eaa
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  True for ops with a fourth operand at pool[operand_base+3].
-
-**Needs.**
-1. MAC ops, LOAD_INDEXED, STORE_INDEXED, SELECT are all the ops with a 4th operand
-2. an op with the slot really has it in the pool
-
-**Checked by.**
-1. line 134; config.c comments name MLA/UMAAL (tcc_ir_op_is_mac), SELECT cond; UMULL/SMULL have a 64-bit pair dest, not a 4th operand
-2. pool layout by construction in the IR gens
-
-**Tried.**  p2.c (SELECT/ cond paths) same.
-
-**Open.**  Layout of LOAD_INDEXED/STORE_INDEXED slot 3 taken from the header comments, not re-read.
-
-## `bt_slot`
-
-- hash: 9ab28c526c
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Returns the operand in slot s (0 dest, 1 src1, 2 src2, 3 extra) or IROP_NONE.
-
-**Needs.**
-1. slots 0-2 follow irop_config has_* flags
-2. slot 3 index is inside the pool (operand_base+3 < count)
-
-**Checked by.**
-1. lines 139-144 via tcc_ir_op_get_* (which also check the pool bound)
-2. NOTHING: line 146 reads iroperand_pool[q->operand_base + 3] unchecked, unlike the get_* helpers
-
-**Tried.**  p2.c reached lines 141-145 (SELECT); no program tried an out-of-pool read: the IR gens always push 4 operands for these ops.
-
-**Open.**  Whether any pass can create a slot-3 op with fewer than 4 pool entries.
-
 ## `bt_scalar_temp`
 
 - hash: 6f9a28a9de

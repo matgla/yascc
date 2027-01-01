@@ -1118,12 +1118,6 @@ static int frame_op_keeps_pointers(int op)
   }
 }
 
-/* The fourth operand slot some ops keep at operand_base + 3. */
-static int frame_op_has_slot3(int op)
-{
-  return ir_op_has(op, IROP_A_SLOT3);
-}
-
 static int frame_call_id(TCCIRState *ir, IROperand enc)
 {
   return TCCIR_DECODE_CALL_ID((uint32_t)irop_get_imm64_ex(ir, enc));
@@ -1827,8 +1821,7 @@ static int frame_insn_touches(FrameLive *fl, int j, int d, int call, const int *
   IRQuadCompact *q = &ir->compact_instructions[j];
   if (q->op == TCCIR_OP_NOP || (q->op == TCCIR_OP_FUNCPARAMVAL && param_call[j] == call))
     return 0;
-  int nops = irop_config[q->op].has_dest + irop_config[q->op].has_src1 + irop_config[q->op].has_src2 +
-             frame_op_has_slot3(q->op);
+  int nops = ir_op_operand_count(q->op);
   for (int k = 0; k < nops; k++)
   {
     uint32_t pi = q->operand_base + k;
@@ -2361,7 +2354,7 @@ static void frame_find_word_copies(FrameLive *fl, const int *param_call, const i
     if (q->op == TCCIR_OP_NOP)
       continue;
     const int has_dest = irop_config[q->op].has_dest;
-    const int nops = has_dest + irop_config[q->op].has_src1 + irop_config[q->op].has_src2 + frame_op_has_slot3(q->op);
+    const int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
     {
       IROperand o = ir->iroperand_pool[q->operand_base + k];
@@ -2481,8 +2474,7 @@ static void frame_find_word_copies(FrameLive *fl, const int *param_call, const i
       IRQuadCompact *q = &ir->compact_instructions[x];
       if (q->op == TCCIR_OP_NOP)
         continue;
-      int nops = irop_config[q->op].has_dest + irop_config[q->op].has_src1 + irop_config[q->op].has_src2 +
-                 frame_op_has_slot3(q->op);
+      int nops = ir_op_operand_count(q->op);
       for (int k = 0; k < nops; k++)
       {
         int id, t = TAINT_NONE, kind = frame_classify(fl, ir->iroperand_pool[q->operand_base + k], &id);
@@ -2576,8 +2568,7 @@ static int frame_lifetimes(FrameLive *fl)
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
-    int nops = irop_config[q->op].has_dest + irop_config[q->op].has_src1 + irop_config[q->op].has_src2 +
-               frame_op_has_slot3(q->op);
+    int nops = ir_op_operand_count(q->op);
     for (int k = 0; k < nops; k++)
     {
       int id;
@@ -2710,7 +2701,7 @@ static int frame_lifetimes(FrameLive *fl)
     int op = q->op;
     if (op == TCCIR_OP_NOP)
       continue;
-    int nops = irop_config[op].has_dest + irop_config[op].has_src1 + irop_config[op].has_src2 + frame_op_has_slot3(op);
+    int nops = ir_op_operand_count(op);
     for (int k = 0; k < nops; k++)
     {
       uint32_t pi = q->operand_base + k;
