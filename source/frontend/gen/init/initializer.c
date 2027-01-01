@@ -50,6 +50,17 @@ TokenString *saved_block_take(void)
   return s;
 }
 
+/* S has an owner again.  Not always the newest one held: an error recovered
+   from in between leaves the ones above it here. */
+void saved_block_release(TokenString *s)
+{
+  TokenString **p = &blocks_held;
+  while (*p && *p != s)
+    p = &(*p)->prev;
+  if (*p)
+    *p = s->prev, s->prev = NULL;
+}
+
 void saved_blocks_drop(void)
 {
   while (blocks_held)
@@ -232,7 +243,8 @@ void skip_or_save_block(TokenString **str)
       s->data.str = tcc_realloc(s->data.str, s->len * sizeof(int));
       s->allocated_len = s->len;
     }
-    *str = saved_block_take();
+    *str = s;
+    saved_block_release(s);
   }
 }
 

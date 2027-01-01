@@ -248,6 +248,21 @@ static void recover_save(TCCRecover *r, int body)
   r->ovr_top = init_ovr_top;
 }
 
+/* R's stand-in switch when cur_switch no longer leads to it (the resumed
+   parse is past the switch the error was in): nothing else frees it then. */
+static void recover_drop_dummy_sw(TCCRecover *r)
+{
+  struct switch_t *sw = cur_switch;
+  while (sw && sw != r->dummy_sw)
+    sw = sw->prev;
+  if (r->dummy_sw && !sw)
+  {
+    dynarray_reset(&r->dummy_sw->p, &r->dummy_sw->n);
+    tcc_free(r->dummy_sw);
+  }
+  r->dummy_sw = NULL;
+}
+
 /* What the frames the longjmp left would have put back on their way out. */
 static void recover_restore(TCCRecover *r)
 {
@@ -273,9 +288,9 @@ static void recover_restore(TCCRecover *r)
   s1->diag_parse = r->diag_parse; /* an inline expansion's parse the error left */
   inline_unwind_hidden_labels(r->hidden_labels);
   block_recover_set(r->lt_loop, r->lt_switch, r->compound_depth);
+  recover_drop_dummy_sw(r);
   while (cur_switch && cur_switch != r->cur_switch)
     end_switch(); /* the resumed parse's stand-in too */
-  r->dummy_sw = NULL;
   cur_scope = r->cur_scope;
   loop_scope = r->loop_scope;
   root_scope = r->root_scope;
@@ -382,6 +397,7 @@ ST_FUNC void tcc_recover_release(TCCState *s1)
   for (; r; r = outer)
   {
     outer = r->outer;
+    recover_drop_dummy_sw(r);
     tcc_free(r->lev);
     tcc_free(r->scopes);
     r->lev = NULL;
@@ -398,6 +414,23 @@ static void recover_free_stk(const TCCRecover *r)
 {
   while (nb_stk_data > r->nb_stk_data)
     tcc_free(*(void **)stk_data[--nb_stk_data]);
+}
+
+/* R is the recovery point now: what the ones above it hold */
+static void recover_pop_to(TCCState *s1, TCCRecover *r)
+{
+  for (TCCRecover *q = s1->recover, *outer; q != r; q = outer)
+  {
+    outer = q->outer;
+    recover_drop_dummy_sw(q);
+    tcc_free(q->lev);
+    tcc_free(q->scopes);
+    q->lev = NULL;
+    q->scopes = NULL;
+    if (q->heap)
+      tcc_free(q); /* an inline expansion's or a body's: its frame is gone */
+  }
+  s1->recover = r;
 }
 
 /* error1 is raising an error that may be recovered from: unwind what the
@@ -552,7 +585,7 @@ ST_FUNC void tcc_recover_jump(TCCState *s1)
     r->last_line = line;
     r->recoveries++;
   }
-  s1->recover = r;
+  recover_pop_to(s1, r); /* the struct bodies' points the input ended in */
   recover_free_stk(r);
   longjmp(r->jb, 1);
 }
@@ -570,22 +603,12 @@ ST_FUNC void tcc_recover_stop(TCCState *s1)
     r = r->outer;
   if (!r)
     return;
-  for (TCCRecover *q = s1->recover, *outer; q != r; q = outer)
-  {
-    outer = q->outer;
-    tcc_free(q->lev);
-    tcc_free(q->scopes);
-    q->lev = NULL;
-    q->scopes = NULL;
-    if (q->heap)
-      tcc_free(q); /* an inline expansion's or a body's: its frame is gone */
-  }
+  recover_pop_to(s1, r);
   while (tok_macro_stack() && tok_macro_stack() != r->mstack)
     end_macro();
   pp_expr = 0;
   pp_subst_depth = 0;
   s1->error_fatal = 0;
-  s1->recover = r;
   recover_free_stk(r);
   longjmp(r->jb, 1);
 }

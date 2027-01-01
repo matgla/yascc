@@ -1793,6 +1793,15 @@ static void diag_text_out(TCCState *s1, const char *line)
   }
 }
 
+/* The stk_push'd buffers of the frames a longjmp to error_jmp_buf leaves, while
+   those frames still live: a speculation's own (its caller's stay), else all. */
+static void stk_free_left(TCCState *s1)
+{
+  const int keep = s1->fe_speculative ? s1->fe_spec_nb_stk_data : 0;
+  while (nb_stk_data > keep)
+    tcc_free(*(void **)stk_data[--nb_stk_data]);
+}
+
 /* tag: printed after "error: " -- keeps the internal-compiler-error prefix
  * in one place instead of in every message literal */
 /* An error's way out: to the recovery point (core/recover.c) when it is not
@@ -1805,8 +1814,7 @@ static NORETURN void error_longjmp(TCCState *s1, int fatal)
     tcc_recover_jump(s1); /* returns when this error cannot be recovered from */
   if (!s1->fe_speculative)
     tcc_recover_release(s1);
-  while (nb_stk_data && !s1->fe_speculative)
-    tcc_free(*(void **)stk_data[--nb_stk_data]);
+  stk_free_left(s1);
   s1->diag_noabort = 0;
   longjmp(s1->error_jmp_buf, 1);
 }
@@ -1824,8 +1832,7 @@ ST_FUNC NORETURN void tcc_compile_stop(TCCState *s1, int failed)
   s1->max_errors_defer = s1->max_errors_hit = 0;
   if (!s1->fe_speculative)
     tcc_recover_release(s1);
-  while (nb_stk_data && !s1->fe_speculative)
-    tcc_free(*(void **)stk_data[--nb_stk_data]);
+  stk_free_left(s1);
   s1->diag_noabort = 0;
   longjmp(s1->error_jmp_buf, 1);
 }

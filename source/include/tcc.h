@@ -2701,6 +2701,7 @@ struct TCCState
   int nb_interned_files;
   const char *diag_replay_file;   /* the file of the body an inline expansion (or a cleanup) replays:
                                      its diagnostics name it, and its system-header state is that file's */
+  int fe_spec_nb_stk_data; /* stk_data's depth when the speculation began */
   unsigned char fe_speculative;   /* const_eval.c's speculative parse: no frontend warnings */
   unsigned char diag_spec_dropped; /* the speculative parse met a warning it could not say */
   unsigned char diag_spec_recheck; /* ... and its call folded: the check-only parse runs */
@@ -2828,6 +2829,7 @@ struct TCCState
      error the lexer raises, or the end of the input, cuts the body there and
      the saved part is parsed at once -- the errors come where -O0 says them */
   jmp_buf *save_body_jmp;
+  TokenString *save_body_mstack; /* the macro stack at save_body_jmp */
   OptSnap save_body_opts;      /* option state at a body being saved, taken at its
                                  closing brace (skip_or_save_block) before the
                                  look-ahead token past '}' is read: in-body
@@ -4364,12 +4366,18 @@ ST_DATA int parse_flags;
 ST_DATA unsigned tok_macro_serial; /* begin_macro's count (error recovery) */
 ST_DATA int pp_subst_depth;        /* > 0 while a macro is substituted */
 ST_FUNC TokenString *tok_macro_stack(void);
+ST_FUNC void tok_macro_drop_above(const TokenString *stack);
 ST_FUNC void tok_macro_restore(TokenString *stack, const int *ptr);
 /* warnings in the expansion of a system header's macro are quiet (gcc): the
    last token read came from one -- a live expansion, or a range of a saved
    string being replayed */
 ST_FUNC int tcc_sys_macro_here(void);
 ST_FUNC int tcc_sys_macro_prev(void);
+ST_FUNC void tok_str_disown(TokenString *s); /* free S, its buffer is someone else's now */
+/* Tokens nothing else holds yet: an error leaves them here, freed at the end of
+   the unit (init/initializer.c).  Not for a string on the macro stack. */
+void saved_block_hold(TokenString *s);
+void saved_block_release(TokenString *s);
 ST_FUNC int tok_str_sys_save(TokenString *to, int sys);   /* skip_or_save_block: per token */
 ST_FUNC void tok_str_sys_copy(TokenString *from, TokenString *to);
 ST_DATA int tok_sys_ranges;                               /* saved strings with such ranges */

@@ -5433,7 +5433,6 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
   int temp_uses_n = 0;
   int *temp_uses = TCC_OPT(tcc_state, optimize) > 0 ? ir_codegen_temp_uses(ir, &temp_uses_n) : NULL;
   ir->codegen_temp_uses = temp_uses; /* an error in the passes below: tcc_ir_free's */
-  int *used_elsewhere_refs = NULL; /* see ir_codegen_vreg_used_elsewhere */
   int p0_pool_entries = 0; /* literal-pool entries the discovery pass allocated */
   int outline_capturing = 0;
   int outline_planned = 0; /* windows the real pass calls instead */
@@ -5441,8 +5440,8 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
   {
     if (pass == 1 && cg_skip_rehearsal)
       continue;
-    tcc_free(used_elsewhere_refs);
-    used_elsewhere_refs = NULL;
+    tcc_free(ir->codegen_used_elsewhere_refs);
+    ir->codegen_used_elsewhere_refs = NULL;
     if (pass == 2 && cg_skip_rehearsal)
     {
       if (cbz_dry_mapping)
@@ -5503,14 +5502,17 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
       ir->codegen_rehearsal_empty = rehearsal_empty;
       tcc_free(rehearsal_prealign);
       rehearsal_prealign = tcc_malloc((size_t)ir->next_instruction_index * sizeof(int));
+      ir->codegen_rehearsal_prealign = rehearsal_prealign;
       tcc_free(rehearsal_fixed_tail);
       rehearsal_fixed_tail = tcc_mallocz((size_t)ir->next_instruction_index);
+      ir->codegen_rehearsal_fixed_tail = rehearsal_fixed_tail;
     }
     if (!is_dry_run && rehearsal_fixed_tail && rehearsal_empty && branch_target_reset && cbz_dry_mapping)
     {
       widen_plan = ir_codegen_widen_ahead_plan(ir, rehearsal_fixed_tail, rehearsal_empty, branch_target_reset);
+      ir->codegen_widen_plan = widen_plan;
       if (widen_plan)
-        widen_done = tcc_mallocz((size_t)ir->next_instruction_index);
+        ir->codegen_widen_done = widen_done = tcc_mallocz((size_t)ir->next_instruction_index);
     }
     /* Branch threading and inversion read the rehearsal's layout. */
     if (!is_dry_run && rehearsal_empty && branch_target_reset && cbz_dry_mapping)
@@ -5518,6 +5520,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
       ir_codegen_mark_orphaned_jumps(ir);
       tcc_free(jump_retarget);
       jump_retarget = tcc_malloc((size_t)ir->next_instruction_index * sizeof(int));
+      ir->codegen_jump_retarget = jump_retarget;
       for (int k = 0; k < ir->next_instruction_index; k++)
         jump_retarget[k] = -1;
     }
@@ -5831,7 +5834,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
                * fusion fire when mul_dest is in fact still live. */
               if (add_base && mul_dest_vreg >= 0)
               {
-                if (ir_codegen_vreg_used_elsewhere(ir, mul_dest_vreg, i, next_j, &used_elsewhere_refs))
+                if (ir_codegen_vreg_used_elsewhere(ir, mul_dest_vreg, i, next_j, &ir->codegen_used_elsewhere_refs))
                   add_base = NULL;
               }
 
@@ -7993,12 +7996,17 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
   }
   tcc_ir_codegen_backpatch_jumps(ir, ir_to_code_mapping, rehearsal_empty, jump_retarget);
   tcc_free(jump_retarget);
+  ir->codegen_jump_retarget = NULL;
   tcc_free(rehearsal_empty);
   ir->codegen_rehearsal_empty = NULL;
   tcc_free(rehearsal_prealign);
+  ir->codegen_rehearsal_prealign = NULL;
   tcc_free(rehearsal_fixed_tail);
+  ir->codegen_rehearsal_fixed_tail = NULL;
   tcc_free(widen_plan);
+  ir->codegen_widen_plan = NULL;
   tcc_free(widen_done);
+  ir->codegen_widen_done = NULL;
 
   /* Backpatch return jumps to point to epilogue */
   int epilogue_addr = ir_to_code_mapping[ir->next_instruction_index];
@@ -8017,7 +8025,8 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
   ir->codegen_dry_insn_scratch = NULL;
   tcc_free(temp_uses);
   ir->codegen_temp_uses = NULL;
-  tcc_free(used_elsewhere_refs);
+  tcc_free(ir->codegen_used_elsewhere_refs);
+  ir->codegen_used_elsewhere_refs = NULL;
 }
 
 /* ============================================================================

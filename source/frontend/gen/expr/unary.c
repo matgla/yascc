@@ -489,8 +489,12 @@ __attribute__((noinline)) void unary_generic(void)
     if (learn)
     {
       if (str)
+      {
+        saved_block_release(str);
         tok_str_free(str);
+      }
       skip_or_save_block(&str);
+      saved_block_hold(str); /* an error in the associations after it frees it */
     }
     else if (tcc_state->unused_on)
     {
@@ -513,6 +517,7 @@ __attribute__((noinline)) void unary_generic(void)
     type_to_str(buf, sizeof buf, &controlling_type, NULL);
     tcc_error("type '%s' does not match any association", buf);
   }
+  saved_block_release(str);
   begin_macro(str, 1);
   next();
   expr_eq();

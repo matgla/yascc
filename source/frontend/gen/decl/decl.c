@@ -94,6 +94,15 @@ static void yasc_const_name_free(int v)
     tcc_error("'%s' was already declared: 'constexpr' has no storage to agree with it", get_tok_str(v, NULL));
 }
 
+/* BODY, tokens held for yasc_const_define_body, is empty again */
+static void const_body_reset(TokenString *body)
+{
+  saved_block_release(body);
+  tok_str_free_str(tok_str_ensure_heap(body));
+  tok_str_new(body);
+  saved_block_hold(body);
+}
+
 /* A constexpr string's initializer as the source at LINE spells it, when
    it joins other constexpr strings (`P64 "d"`, `m.A "b"`): TEXT gets the C
    header's text (names and literals as written, `m.A` as `A`: C names are
@@ -110,7 +119,7 @@ __attribute__((noinline)) static int yasc_const_str_spelling(int v, int line, CS
   int names = 0, pieces = 0, ok = 0;
   CValue cv;
 
-  cstr_new(&src);
+  cstr_new_s(&src);
   if (!yasc_source_lines(line, 16, &src))
     goto done;
   cstr_ccat(&src, 0);
@@ -139,7 +148,7 @@ __attribute__((noinline)) static int yasc_const_str_spelling(int v, int line, CS
   }
   if (!start)
     goto done;
-  cstr_new(&path);
+  cstr_new_s(&path);
   for (p = start;;)
   {
     /* blanks, line ends and comments between the pieces */
@@ -229,14 +238,13 @@ __attribute__((noinline)) static int yasc_const_str_spelling(int v, int line, CS
   }
   ok = names > 0;
 fail:
-  cstr_free(&path);
+  cstr_free_s(&path);
 done:
-  cstr_free(&src);
+  cstr_free_s(&src);
   if (!ok)
   {
     cstr_reset(text);
-    tok_str_free_str(tok_str_ensure_heap(body));
-    tok_str_new(body);
+    const_body_reset(body);
   }
   return ok;
 }
@@ -250,7 +258,7 @@ done:
 static void yasc_const_str_decl(CType *type, int v, int exported)
 {
   CString *s, text;
-  TokenString body;
+  TokenString *body;
   CValue cv;
   int line, i, n = type->ref->c;
 
@@ -272,13 +280,14 @@ static void yasc_const_str_decl(CType *type, int v, int exported)
   if (n >= 0 && n < s->size)
     tcc_error("'constexpr' string '%s' is longer than its array (%d bytes, %d with its 0)", get_tok_str(v, NULL), n,
               s->size);
-  cstr_new(&text);
-  tok_str_new(&body);
-  if (yasc_const_str_spelling(v, line, &text, &body))
+  cstr_new_s(&text);
+  body = tok_str_alloc();
+  saved_block_hold(body);
+  if (yasc_const_str_spelling(v, line, &text, body))
   {
     cstr_ccat(&text, 0);
-    yasc_const_define_body(v, &body, text.data, line, exported);
-    cstr_free(&text);
+    yasc_const_define_body(v, body, text.data, line, exported);
+    cstr_free_s(&text);
     return;
   }
   /* as C writes it: the bytes but quotes, backslashes and the unprintable */
@@ -301,9 +310,9 @@ static void yasc_const_str_decl(CType *type, int v, int exported)
   cstr_ccat(&text, 0);
   cv.str.data = s->data;
   cv.str.size = s->size;
-  tok_str_add2(&body, TOK_STR, &cv);
-  yasc_const_define_body(v, &body, text.data, line, exported);
-  cstr_free(&text);
+  tok_str_add2(body, TOK_STR, &cv);
+  yasc_const_define_body(v, body, text.data, line, exported);
+  cstr_free_s(&text);
 }
 
 /* `constexpr T *NAME = <integer constant as a pointer>;` (yasc_const_decl):
@@ -323,6 +332,7 @@ static void yasc_const_ptr_decl(CType *type, int v, int exported)
   next();
   /* the initializer's tokens: kept for the macro, then read as an expression */
   init = tok_str_alloc();
+  saved_block_hold(init);
   while (tok != TOK_EOF && !(level == 0 && (tok == ',' || tok == ';')))
   {
     if (tok == '(' || tok == '[' || tok == '{')
@@ -359,7 +369,7 @@ static void yasc_const_ptr_decl(CType *type, int v, int exported)
       to.t &= ~VT_CONSTANT;
       gen_assign_cast(&to);
       vpop();
-      cstr_new(&ct);
+      cstr_new_s(&ct);
       cstr_ccat(&ct, '(');
       while (p < stop)
       {
@@ -374,8 +384,7 @@ static void yasc_const_ptr_decl(CType *type, int v, int exported)
       cstr_ccat(&ct, ')');
       cstr_ccat(&ct, 0);
       yasc_const_define_body(v, init, ct.data, line, exported);
-      cstr_free(&ct);
-      tcc_free(init);
+      cstr_free_s(&ct);
       return;
     }
     if ((vtop->r & (VT_VALMASK | VT_LVAL | VT_SYM)) != VT_CONST)
@@ -399,7 +408,6 @@ static void yasc_const_ptr_decl(CType *type, int v, int exported)
   }
   snprintf(c_text, sizeof c_text, "((%s)%lld)", ctype, (long long)value);
   yasc_const_define_body(v, init, c_text, line, exported);
-  tcc_free(init);
 }
 
 /* `constexpr float _Complex I = _Complex_I;` (yasc_const_decl): a floating or
@@ -415,7 +423,7 @@ static void yasc_const_float_decl(CType *type, int v, int exported)
   const char *n = get_tok_str(v, NULL), *p, *start = NULL;
   const size_t nl = strlen(n);
   CString src, text, path;
-  TokenString body;
+  TokenString *body;
   CValue cv;
   CType et;
   int line, pieces = 0, paren = 0;
@@ -445,10 +453,11 @@ static void yasc_const_float_decl(CType *type, int v, int exported)
               n, b1, b2);
   }
 
-  cstr_new(&src);
-  cstr_new(&text);
-  cstr_new(&path);
-  tok_str_new(&body);
+  cstr_new_s(&src);
+  cstr_new_s(&text);
+  cstr_new_s(&path);
+  body = tok_str_alloc();
+  saved_block_hold(body);
   if (!yasc_source_lines(line, 16, &src))
     tcc_error("'constexpr' constant '%s': its spelling cannot be read from the source", n);
   cstr_ccat(&src, 0);
@@ -499,7 +508,7 @@ again:
       break;
     if (blank && pieces)
     {
-      tok_str_add(&body, ' ');
+      tok_str_add(body, ' ');
       cstr_ccat(&text, ' ');
     }
     pieces++;
@@ -516,7 +525,7 @@ again:
       cstr_ccat(&num, 0);
       cv.str.size = num.size;
       cv.str.data = num.data;
-      tok_str_add2(&body, TOK_PPNUM, &cv);
+      tok_str_add2(body, TOK_PPNUM, &cv);
       cstr_cat(&text, p, q - p);
       cstr_free(&num);
       p = q;
@@ -553,12 +562,12 @@ again:
       }
       else if (!define_find(x))
         tcc_error("'constexpr' constant '%s': '%s' is not a 'constexpr' constant", n, get_tok_str(x, NULL));
-      tok_str_add(&body, x);
+      tok_str_add(body, x);
       cstr_cat(&text, get_tok_str(x, NULL), -1);
     }
     else if (strchr("+-*/()", *p) && *p)
     {
-      tok_str_add(&body, (unsigned char)*p);
+      tok_str_add(body, (unsigned char)*p);
       cstr_ccat(&text, *p++);
     }
     else
@@ -569,23 +578,22 @@ again:
     /* `1.0 / 3.0`: read again, between parentheses */
     paren = 1;
     pieces = 0;
-    tok_str_free_str(tok_str_ensure_heap(&body));
-    tok_str_new(&body);
-    tok_str_add(&body, '(');
+    const_body_reset(body);
+    tok_str_add(body, '(');
     cstr_reset(&text);
     cstr_ccat(&text, '(');
     goto again;
   }
   if (paren)
   {
-    tok_str_add(&body, ')');
+    tok_str_add(body, ')');
     cstr_ccat(&text, ')');
   }
-  cstr_free(&src);
-  cstr_free(&path);
   cstr_ccat(&text, 0);
-  yasc_const_define_body(v, &body, text.data, line, exported);
-  cstr_free(&text);
+  yasc_const_define_body(v, body, text.data, line, exported);
+  cstr_free_s(&path);
+  cstr_free_s(&text);
+  cstr_free_s(&src);
   return;
 bad:
   tcc_error("'constexpr' constant '%s' wants numbers, '+ - * / ( )' and 'constexpr' names: C reads its spelling", n);
@@ -620,8 +628,8 @@ static void yasc_const_aggr_decl(CType *type, int v, int exported)
     }
     next();
   }
-  cstr_new(&src);
-  cstr_new(&text);
+  cstr_new_s(&src);
+  cstr_new_s(&text);
   if (yasc_source_lines(line, 8, &src))
   {
     cstr_ccat(&src, 0);
@@ -675,8 +683,8 @@ static void yasc_const_aggr_decl(CType *type, int v, int exported)
       *--e = 0;
     yasc_const_define_c(v, "", t, line, exported);
   }
-  cstr_free(&text);
-  cstr_free(&src);
+  cstr_free_s(&text);
+  cstr_free_s(&src);
 }
 
 /* yasc `constexpr T NAME = <constant expression>`: a compile-time constant with
@@ -839,7 +847,7 @@ void yasc_const_decl(CType *type, int v, int l, int exported)
         level--;
       next();
     }
-    cstr_new(&src);
+    cstr_new_s(&src);
     if (yasc_source_line(src_line, &src))
     {
       cstr_ccat(&src, 0);
@@ -866,10 +874,12 @@ void yasc_const_decl(CType *type, int v, int l, int exported)
       end--;
     {
       char *own = yasc_operand_text(eq, end);
+      stk_push(&own);
       yasc_const_define_c(v, own, own, line, exported);
+      stk_pop();
       tcc_free(own);
     }
-    cstr_free(&src);
+    cstr_free_s(&src);
     return;
   }
   /* the value and the type C gives the expression as written */
@@ -927,7 +937,7 @@ void yasc_const_decl(CType *type, int v, int l, int exported)
     /* another target's arm: C gives the spelling its type there */
     const int same = yasc_cif_skip ||
                      (et.t & (VT_BTYPE | VT_UNSIGNED | VT_LONG)) == (type->t & (VT_BTYPE | VT_UNSIGNED | VT_LONG));
-    cstr_new(&src);
+    cstr_new_s(&src);
     /* a char constant has C's type int, as its value's decimal spelling
        does: `constexpr char T = '0'` keeps `'0'` too */
     if ((same || bt == VT_BYTE) && yasc_source_line(src_line, &src))
@@ -967,11 +977,13 @@ void yasc_const_decl(CType *type, int v, int l, int exported)
         }
       }
     }
-    cstr_free(&src);
+    cstr_free_s(&src);
     /* more than a number (the type's minimum): read token by token */
     if (c_text == spelling && spelling[0] == '(')
       c_text = own = tcc_strdup(spelling);
+    stk_push(&own);
     yasc_const_define_c(v, spelling, c_text, line, exported);
+    stk_pop();
     tcc_free(own);
   }
 }
@@ -1019,6 +1031,7 @@ ST_FUNC void save_body_error(TCCState *s1, int line, const char *msg)
   tcc_free(s1->save_body_msg);
   s1->save_body_msg = (char *)msg;
   s1->save_body_line = line;
+  tok_macro_drop_above(s1->save_body_mstack);
   longjmp(*s1->save_body_jmp, 1);
 }
 
@@ -1068,7 +1081,7 @@ static void save_function_body(TokenString **str, int **pack, const OptSnap **sn
   jmp_buf jb, *const saved_jmp = s1->save_body_jmp;
   const int saved_parse_flags = parse_flags, saved_subst = pp_subst_depth, saved_pp_expr = pp_expr;
   const int *const saved_macro_ptr = macro_ptr;
-  TokenString *const saved_macro_stack = tok_macro_stack();
+  TokenString *const saved_macro_stack = tok_macro_stack(), *const saved_mstack = s1->save_body_mstack;
   SValue *const saved_vtop = vtop;
   int stop;
   tcc_diag_queue_begin(s1); /* the body may speak away from its place */
@@ -1088,6 +1101,7 @@ static void save_function_body(TokenString **str, int **pack, const OptSnap **sn
   {
     /* what the lexer was in the middle of is abandoned with the compile */
     s1->save_body_jmp = saved_jmp;
+    s1->save_body_mstack = saved_mstack;
     pp_pragma_capture = NULL;
     parse_flags = saved_parse_flags;
     pp_subst_depth = saved_subst;
@@ -1099,6 +1113,7 @@ static void save_function_body(TokenString **str, int **pack, const OptSnap **sn
     save_body_cut(saved_block_take(), stop, sym);
   }
   s1->save_body_jmp = &jb;
+  s1->save_body_mstack = saved_macro_stack;
   /* a body a regular-C macro defines in yasc code: its expansion's "yasc off"
      came before the '{', and a replay starts in the file's dialect */
   const int dialect = s1->yasc;
@@ -1114,6 +1129,7 @@ static void save_function_body(TokenString **str, int **pack, const OptSnap **sn
     s1->save_body_opts.valid = 0;
   }
   s1->save_body_jmp = saved_jmp;
+  s1->save_body_mstack = saved_mstack;
   /* ... and a replay starts in the dialect of that file's name
      (tccpp_setfile_replay, an inline expansion), which a `#pragma tcc
      c_begin` section of a yasc file is not in, though it cleared file->yasc */
@@ -2088,7 +2104,7 @@ static int defer_static_data(CType *type, AttributeDef *ad, int r, int v)
     size_array_from_saved_init(type, init);
     if (type_size(type, &align) < 0)
       tcc_error("unknown type size");
-    saved_block_take();
+    saved_block_release(init);
   }
   /* A replay starts in the dialect of that file's name (tccpp_setfile_replay),
      which a `#pragma tcc c_begin` section of a yasc file is not in, though it
@@ -2270,6 +2286,7 @@ static void decl_auto_infer(CType *type, CType *btype, AttributeDef *ad, int v, 
   if (tok == '{')
     tcc_error("'%s' takes the type of an expression, not of a braced initializer", kw);
   skip_or_save_block(&init); /* up to the ',' or ';', which is kept for later */
+  saved_block_hold(init);
   unget_tok(0);
 
   view = tok_str_borrow(init, init->len);
@@ -2348,6 +2365,7 @@ static void decl_auto_infer(CType *type, CType *btype, AttributeDef *ad, int v, 
      tokens do (0 instead of TOK_EOF) and the ',' or ';' ungot above follows */
   buf = (int *)tok_str_buf(init);
   buf[init->len - 1] = 0;
+  saved_block_release(init);
   begin_macro(init, 1);
   tok = '=';
 }

@@ -145,6 +145,26 @@ static void lex_error_stuck(const char *fmt, int c)
   tcc_error(fmt, c);
 }
 
+/* Free what the macro stack holds above STACK, an error being about to jump
+   out to where it was read.  Before the jump: the strings with no allocation
+   of their own (alloc 0) live in the frames it leaves. */
+ST_FUNC void tok_macro_drop_above(const TokenString *stack)
+{
+  while (macro_stack && macro_stack != stack)
+  {
+    TokenString *m = macro_stack;
+    TokenString *owner = m->alloc == 3 ? m->owner : NULL;
+    macro_stack = m->prev;
+    if (!m->alloc)
+      continue;
+    if (m->alloc >= 2)
+      m->data.str = NULL; /* borrowed */
+    tok_str_free(m);
+    if (owner)
+      tok_str_free(owner);
+  }
+}
+
 /* Back to a macro stack read before an error left the lexer in the middle
    of something (decl.c save_function_body); what it held above is dropped. */
 ST_FUNC void tok_macro_restore(TokenString *stack, const int *ptr)
@@ -2499,6 +2519,12 @@ ST_FUNC void tok_str_free(TokenString *str)
   if (str->allocated_len > 0)
     tok_str_free_str(str->data.str);
   tal_free(tokstr_alloc, str);
+}
+
+ST_FUNC void tok_str_disown(TokenString *s)
+{
+  s->allocated_len = 0;
+  tok_str_free(s);
 }
 
 /* Ensure the TokenString buffer is heap-allocated.
@@ -5237,7 +5263,7 @@ static void pp_yasc_import(TCCState *s1)
 {
   CString name;
 
-  cstr_new(&name);
+  cstr_new_s(&name);
   for (;;)
   {
     next_nomacro();
@@ -5258,7 +5284,7 @@ static void pp_yasc_import(TCCState *s1)
   /* an #include has read its newline */
   pp_yasc_import_inject(s1, name.data,
                         s1->include_stack_ptr == s1->include_stack + 1 ? s1->include_stack[0]->line_num - 1 : 0);
-  cstr_free(&name);
+  cstr_free_s(&name);
 }
 
 /* <iso646.h>'s words, as tokens (`#pragma tcc iso646`) */
@@ -9562,11 +9588,11 @@ ST_FUNC void yasc_const_define(int v, const char *spelling, int line, int replay
    (the source's own spelling of the same constant: `(1 << 0)`, `0040000`) */
 ST_FUNC void yasc_const_define_c(int v, const char *spelling, const char *c_text, int line, int replay)
 {
-  TokenString str;
+  TokenString *str = tok_str_alloc();
   CValue cval;
   const char *full = spelling; /* the whole text: a '-' is split below, not here */
 
-  tok_str_new(&str);
+  saved_block_hold(str);
   if (c_text != spelling)
   {
     /* the macro is the source's spelling too, token for token: the same
@@ -9590,8 +9616,8 @@ ST_FUNC void yasc_const_define_c(int v, const char *spelling, const char *c_text
            whitespace separates (macro_is_equal compares those too) */
         while (*p == ' ' || *p == '\t')
           p++;
-        if (str.len && *p)
-          tok_str_add(&str, ' ');
+        if (str->len && *p)
+          tok_str_add(str, ' ');
         continue;
       }
       if (*p == '\'')
@@ -9607,7 +9633,7 @@ ST_FUNC void yasc_const_define_c(int v, const char *spelling, const char *c_text
         cstr_ccat(&chr, 0);
         cval.str.size = chr.size;
         cval.str.data = chr.data;
-        tok_str_add2_spc(&str, TOK_PPSTR, &cval);
+        tok_str_add2_spc(str, TOK_PPSTR, &cval);
         cstr_free(&chr);
         p = q;
         continue;
@@ -9624,7 +9650,7 @@ ST_FUNC void yasc_const_define_c(int v, const char *spelling, const char *c_text
         cstr_ccat(&num, 0);
         cval.str.size = num.size;
         cval.str.data = num.data;
-        tok_str_add2_spc(&str, TOK_PPNUM, &cval);
+        tok_str_add2_spc(str, TOK_PPNUM, &cval);
         cstr_free(&num);
         p = q;
         continue;
@@ -9635,7 +9661,7 @@ ST_FUNC void yasc_const_define_c(int v, const char *spelling, const char *c_text
         const char *q = p;
         while (isid(*q) || isnum(*q))
           q++;
-        tok_str_add(&str, tok_alloc(p, q - p)->tok);
+        tok_str_add(str, tok_alloc(p, q - p)->tok);
         p = q;
         continue;
       }
@@ -9644,31 +9670,31 @@ ST_FUNC void yasc_const_define_c(int v, const char *spelling, const char *c_text
           break;
       if (k < sizeof two / sizeof two[0])
       {
-        tok_str_add(&str, two[k].t);
+        tok_str_add(str, two[k].t);
         p += 2;
       }
       else
-        tok_str_add(&str, (unsigned char)*p++);
+        tok_str_add(str, (unsigned char)*p++);
     }
-    yasc_const_define_body(v, &str, c_text, line, replay);
+    yasc_const_define_body(v, str, c_text, line, replay);
     return;
   }
   if (spelling[0] == '-')
   {
     /* '-' and the digits as two tokens: a PPNUM does not start with a sign,
        and the expansion stays valid in every context (`#if X < 0`, case) */
-    tok_str_add(&str, '-');
+    tok_str_add(str, '-');
     spelling++;
   }
   cval.str.size = strlen(spelling) + 1;
   cval.str.data = (char *)spelling;
-  tok_str_add2_spc(&str, TOK_PPNUM, &cval);
-  yasc_const_define_body(v, &str, c_text, line, replay);
+  tok_str_add2_spc(str, TOK_PPNUM, &cval);
+  yasc_const_define_body(v, str, c_text, line, replay);
   (void)full;
 }
 
 /* The macro of any `constexpr` (decl.c yasc_const_decl): BODY its tokens (0
-   not yet added; consumed), C_TEXT the body as a C header writes it.  That
+   not yet added), allocated and held (saved_block_hold): consumed.  C_TEXT the body as a C header writes it.  That
    text is C for every reader: a macro of C header text expands as regular C
    in yasc code too (a pointer constant's C cast is fine there), while the
    module itself keeps BODY, as written.  REPLAY and LINE as for
@@ -9688,6 +9714,8 @@ ST_FUNC void yasc_const_define_body(int v, TokenString *body, const char *c_text
     if (o && !(o->type.t & MACRO_CONSTEXPR) && !macro_is_equal(o->d, str))
       tcc_error("'%s' is already a macro with another body: the 'constexpr' would make another one", name);
   }
+  saved_block_release(body);
+  tok_str_disown(body);
   /* in a file-scope `constexpr if` (decl/module.c): another target's arm
      only writes its text; this target's is hidden from the arms after it,
      so a later arm's declaration of the name does not meet the macro */
@@ -9752,7 +9780,9 @@ ST_FUNC TokenString *yasc_expand_tokens(const int *raw)
 {
   TokenString *out = tok_str_alloc();
   Sym *nested = NULL;
+  saved_block_hold(out);
   macro_subst(out, &nested, raw, NULL);
+  saved_block_release(out);
   return out;
 }
 
@@ -10480,7 +10510,7 @@ ST_FUNC void preprocess_start(TCCState *s1, int filetype)
   if (!(filetype & AFF_TYPE_ASM))
   {
     CString cstr;
-    cstr_new(&cstr);
+    cstr_new_s(&cstr);
     tcc_predefs_base(s1, &cstr, is_asm, 0);
     if (s1->cmdline_defs.size)
       cstr_cat(&cstr, s1->cmdline_defs.data, s1->cmdline_defs.size);
@@ -10491,7 +10521,7 @@ ST_FUNC void preprocess_start(TCCState *s1, int filetype)
     *s1->include_stack_ptr++ = file;
     tcc_open_bf(s1, "<command line>", cstr.size);
     memcpy(file->buffer, cstr.data, cstr.size);
-    cstr_free(&cstr);
+    cstr_free_s(&cstr);
   }
   parse_flags = is_asm ? PARSE_FLAG_ASM_FILE : 0;
 }
