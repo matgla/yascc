@@ -1,12 +1,13 @@
 """Pytest configuration for ir_tests."""
 
-import fnmatch
 import gc
 import os
 import re
 from pathlib import Path
 
 import pytest
+
+from x86_64_lists import EXCLUSIONS, find_rule, load_rules
 
 
 def pytest_addoption(parser):
@@ -46,27 +47,6 @@ def pytest_addoption(parser):
         )
     except ValueError:
         pass
-
-
-EXCLUSIONS_FILE = Path(__file__).parent / "x86_64_exclusions.txt"
-
-
-def load_x86_64_exclusions(path=EXCLUSIONS_FILE):
-    """[(pattern, reason)] from x86_64_exclusions.txt: `PATTERN  # REASON`
-    per line, PATTERN an fnmatch over `FILE::TEST_NAME` (e.g.
-    `test_qemu.py::test_hard_float_execution[*]`) in which `[` and `]` are
-    literal (pytest ids are full of them).  Every entry needs a reason."""
-    out = []
-    for n, line in enumerate(path.read_text().splitlines(), 1):
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        pattern, sep, reason = line.partition("#")
-        if not sep or not reason.strip():
-            raise SystemExit(f"{path}:{n}: exclusion without a reason: {line}")
-        pat = pattern.strip().replace("[", "\0").replace("]", "[]]").replace("\0", "[[]")
-        out.append((pat, reason.strip()))
-    return out
 
 
 def _spread_heavy(config, items):
@@ -150,20 +130,26 @@ def _select_scope(config, items):
         items[:] = kept
 
 
+def _deselect_arm_only(config, items):
+    """On x86_64 the tests about ARM code (x86_64_exclusions.txt) are not part of the suite."""
+    if os.environ.get("TCC_TEST_TARGET") != "x86_64":
+        return
+    rules = load_rules(EXCLUSIONS)
+    kept, dropped = [], []
+    for it in items:
+        arm_only = find_rule(rules, f"{Path(str(it.fspath)).name}::{it.name}")
+        (dropped if arm_only else kept).append(it)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
+
+
 # trylast: after -m/-k deselection, which would shift the heavy tests' slots.
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
+    _deselect_arm_only(config, items)
     _select_scope(config, items)
     _spread_heavy(config, items)
-    if os.environ.get("TCC_TEST_TARGET") != "x86_64":
-        return
-    rules = load_x86_64_exclusions()
-    for item in items:
-        key = f"{Path(str(item.fspath)).name}::{item.name}"
-        for pattern, reason in rules:
-            if fnmatch.fnmatchcase(key, pattern):
-                item.add_marker(pytest.mark.skip(reason=f"x86_64 exclusion: {reason}"))
-                break
 
 
 def pytest_collection_finish(session):

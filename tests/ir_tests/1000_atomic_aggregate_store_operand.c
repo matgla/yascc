@@ -9,9 +9,9 @@
 #include <stdio.h>
 
 struct pair { int a, b; };
-#ifdef __TINYC__
+#if defined __TINYC__ && defined __arm__
 void __atomic_store_8(void *p, unsigned long long v, int m) { (void)m; *(unsigned long long *)p = v; }
-#else
+#elif !defined __TINYC__
 #define __atomic_store(p, v, m) ((void)(*(p) = *(v)))
 #endif
 static union { struct pair s; unsigned long long align; } g;

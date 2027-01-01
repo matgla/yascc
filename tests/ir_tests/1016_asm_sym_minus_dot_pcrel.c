@@ -10,7 +10,13 @@
 const int ro[4] = {1,2,3,4};
 __asm__(".section .dsa,\"aw\"\n.globl sa\nsa: .long (ro - .) + 0\n.section .dsb,\"aw\"\n.globl sb\nsb: .long 0 + (ro - .)\n.section .dsc,\"aw\"\n.globl sc\nsc: .long ro - .\n.text\n");
 extern int sa, sb, sc;
-__asm__(".section .dsd,\"aw\"\n.globl sd\nsd: .long ro - . + 4\n.section .dse,\"aw\"\n.globl se\nse: .long se - .\n.section .dsf,\"aw\"\n.globl sf\nsf: .long ro\n.text\n");
+/* An absolute 32-bit address cannot be in an x86_64 PIE. */
+#if __SIZEOF_POINTER__ == 4
+#define ABS_WORD ".section .dsf,\"aw\"\n.globl sf\nsf: .long ro\n"
+#else
+#define ABS_WORD
+#endif
+__asm__(".section .dsd,\"aw\"\n.globl sd\nsd: .long ro - . + 4\n.section .dse,\"aw\"\n.globl se\nse: .long se - .\n" ABS_WORD ".text\n");
 extern int sd, se, sf;
 __attribute__((noinline)) int dist(const void *p, const void *q){ return (int)((const char*)p - (const char*)q); }
 int main(void){
@@ -19,6 +25,10 @@ int main(void){
  printf("%d\n", sc == dist(ro, &sc));
  printf("%d\n", sd == dist(ro, &sd) + 4);
  printf("%d\n", se == 0);
+#if __SIZEOF_POINTER__ == 4
  printf("%d\n", sf == (int)(unsigned)ro);
+#else
+ printf("1\n");
+#endif
  return 0;
 }

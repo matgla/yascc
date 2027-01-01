@@ -1,0 +1,23 @@
+# Tests that fail on x86_64 because of our compiler.  One per line:
+#
+#     PATTERN  # docs/tasks/<task>.md or docs/bugs/<report>.md
+#
+# The gate (scripts/x86_64_gate.py) fails on a failure that neither this list nor
+# x86_64_exclusions.txt covers.  Who fixes one deletes the report and the line, and
+# runs `make test-x86_64-update`.
+
+test_qemu.py::*[1000_abs_builtin_unsigned_const_type-*         # docs/bugs/x86-ulabs-is-long-long.md
+test_qemu.py::*[bug_complex_long_arith_type-*                  # docs/bugs/x86-complex-long-becomes-long-long.md
+test_qemu.py::*[1010_asm_org_fill_argument-*                   # docs/bugs/x86-org-counts-from-crt1.md
+test_qemu.py::*[1043_builtins_bswap_expect_cimag_nan*          # docs/bugs/x86-bswap-of-a-comparison.md
+test_qemu.py::*[1049_yasc_catch_dead_and_bswap*                # docs/bugs/x86-bswap-of-a-comparison.md
+test_qemu.py::*[1117_sso_be_const_array_element_fold-*         # docs/bugs/x86-icf-ignores-the-addend.md
+test_qemu.py::*[1179_csfwd_alias_call_repro-*                  # docs/bugs/x86-icf-ignores-the-addend.md
+test_qemu.py::*[1016_asm_vcvt_half_fixed*                      # docs/bugs/x86-inlined-float-pun-reads-xmm.md
+test_qemu.py::*[bug_overaligned_compound_literal-*             # docs/bugs/x86-vector-literal-misaligned.md
+test_qemu.py::*[1130_bitint_wide_signed_widening-*             # docs/tasks/x86-bitint-runtime.md
+test_qemu.py::*[bug_bitint_wide-*                              # docs/tasks/x86-bitint-runtime.md
+test_qemu.py::*[bug_bitint_wide_vararg-*                       # docs/tasks/x86-bitint-runtime.md
+test_qemu.py::*[bug_c23_va_start_one_arg-*                     # docs/tasks/x86-c23-va-start.md
+test_qemu.py::*[bug_yasc_const_enum_slice_reports-*            # docs/tasks/x86-yasc-slices.md
+test_qemu.py::*[bug_yasc_sentinel_rhs-*                        # docs/tasks/x86-yasc-slices.md

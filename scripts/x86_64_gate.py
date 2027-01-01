@@ -6,9 +6,12 @@ x86_64-yasc (pytest --target=x86_64) and compares the set of passing tests with
 tests/ir_tests/x86_64_baseline.txt:
 
   * a test in the baseline that no longer passes fails the gate;
-  * new passes are listed -- `--update` records them as the new floor;
-  * the exclusion list (tests/ir_tests/x86_64_exclusions.txt) may only shrink:
-    --update refuses a baseline taken with more exclusions than the last one.
+  * a test that fails and never passed fails the gate too, unless
+    tests/ir_tests/x86_64_known_failures.txt names the open report
+    (docs/tasks, docs/bugs) about it;
+  * tests about ARM code are not run: tests/ir_tests/x86_64_exclusions.txt.  A
+    test of the baseline cannot be put there;
+  * new passes are listed -- `--update` records them as the new floor.
 
   scripts/x86_64_gate.py                 # run, compare, summary per suite/level
   scripts/x86_64_gate.py --update        # ... and keep the new floor
@@ -32,38 +35,22 @@ from pathlib import Path
 TOP = Path(__file__).resolve().parent.parent
 IR = TOP / "tests" / "ir_tests"
 BASELINE = IR / "x86_64_baseline.txt"
-EXCLUSIONS = IR / "x86_64_exclusions.txt"
+sys.path.insert(0, str(IR))
+from x86_64_lists import EXCLUSIONS, find_rule, load_known_failures, load_rules  # noqa: E402
 SUITES = ["test_qemu.py", "test_gcc_torture_ir.py", "test_x86_64_abi.py"]
 LEVEL_RE = re.compile(r"-(O[0-3s])\]$|_(O[0-3s])\]$|(O[0-3s])\]$")
 
 
-def count_exclusions():
-    n = 0
-    for line in EXCLUSIONS.read_text().splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            n += 1
-    return n
-
-
 def read_baseline():
     if not BASELINE.exists():
-        return set(), None
-    passing, excl = set(), None
-    for line in BASELINE.read_text().splitlines():
-        m = re.match(r"# exclusions: (\d+)", line)
-        if m:
-            excl = int(m.group(1))
-        elif line and not line.startswith("#"):
-            passing.add(line)
-    return passing, excl
+        return set()
+    return {line for line in BASELINE.read_text().splitlines() if line and not line.startswith("#")}
 
 
-def write_baseline(passing, excl):
+def write_baseline(passing):
     lines = [
         "# Tests passing on x86_64 (scripts/x86_64_gate.py --update).  Generated;",
         "# the gate fails when one of them stops passing.",
-        f"# exclusions: {excl}",
         f"# passing: {len(passing)}",
     ]
     BASELINE.write_text("\n".join(lines + sorted(passing)) + "\n")
@@ -143,6 +130,12 @@ def main():
     ap.add_argument("pytest_args", nargs="*", help="extra pytest arguments (after --)")
     a = ap.parse_args()
 
+    arm_only, known = load_rules(EXCLUSIONS), load_known_failures()
+    base = read_baseline()
+    hidden = sorted(t for t in base if find_rule(arm_only, t))
+    if hidden:
+        sys.exit(f"{EXCLUSIONS.name} leaves out {len(hidden)} tests that pass on x86_64, e.g. {hidden[0]}")
+
     for need in (TOP / "x86_64-yasc", TOP / "x86_64-libtcc1.a"):
         if not need.exists():
             sys.exit(f"missing {need}: make x86_64-yasc && make -C lib CROSS_TARGET=x86_64")
@@ -164,8 +157,6 @@ def main():
 
     summary(results)
     passing = {t for t, s in results.items() if s == "pass"}
-    base, base_excl = read_baseline()
-    excl = count_exclusions()
     # TCC_TEST_LEVELS / TCC_TEST_FULL (tests/ir_tests/conftest.py): `make test`
     # runs a subset of the levels, which is as partial as a -k.
     subset = os.environ.get("TCC_TEST_LEVELS", "all").strip() not in ("", "all")
@@ -174,14 +165,32 @@ def main():
     judged = (base & set(results) if partial else base) - SLOW_SKIPS
     regressed = sorted(t for t in judged if t not in passing)
     new = sorted(passing - base)
+    reports, unexplained = defaultdict(int), []
+    for t in sorted(t for t, s in results.items() if s == "fail" and t not in base):
+        rule = find_rule(known, t)
+        if rule:
+            reports[rule[1]] += 1
+        else:
+            unexplained.append(t)
+    fixed = sorted({r[0] for r in (find_rule(known, t) for t in new) if r})
 
     print(f"\nbaseline: {len(base)} passing; now {len(passing)} passing"
-          f" ({len(new)} new, {len(regressed)} regressed); exclusions {excl}"
-          + (f" (baseline {base_excl})" if base_excl is not None else ""))
+          f" ({len(new)} new, {len(regressed)} regressed)")
+    for reason, n in sorted(reports.items()):
+        print(f"  {n:3} known to fail: {reason}")
+    for t in fixed:
+        print(f"  passes now, at some level: take it out of x86_64_known_failures.txt, or narrow it: {t}")
     for t in regressed[:50]:
         print(f"  REGRESSED {t}")
     if len(regressed) > 50:
         print(f"  ... and {len(regressed) - 50} more")
+    for t in unexplained[:50]:
+        print(f"  UNEXPLAINED {t}")
+    if len(unexplained) > 50:
+        print(f"  ... and {len(unexplained) - 50} more")
+    if unexplained:
+        print("  A test about ARM code goes to x86_64_exclusions.txt.  Anything else gets a report in docs/tasks or\n"
+              "  docs/bugs and a line in x86_64_known_failures.txt (both lists: tests/ir_tests).")
 
     if SLOW_SKIPS:
         print(f"  {len(SLOW_SKIPS)} tests skipped under ASan/valgrind, not judged")
@@ -193,14 +202,14 @@ def main():
             sys.exit("--update needs a full run (no extra pytest arguments, TCC_TEST_LEVELS=all)")
         if regressed and not a.accept_regressions:
             sys.exit("not updating: tests regressed (--accept-regressions to drop them anyway)")
-        if base_excl is not None and excl > base_excl:
-            sys.exit(f"not updating: exclusions grew {base_excl} -> {excl}; the list may only shrink")
-        write_baseline(passing, excl)
+        if unexplained:
+            sys.exit("not updating: there are failures without a report")
+        write_baseline(passing)
         print(f"baseline updated: {len(passing)} passing")
         return 0
     if new:
         print(f"  {len(new)} new passes -- `scripts/x86_64_gate.py --update` keeps them")
-    return 1 if regressed else 0
+    return 1 if regressed or unexplained else 0
 
 
 if __name__ == "__main__":

@@ -1,13 +1,13 @@
-# Tests the x86_64 target skips (tests/ir_tests/tcc_target.py; plan:
+# Tests about ARM code: on x86_64 they are not collected (x86_64_lists.py; plan:
 # docs/plans/x86_64_target.md, step 2).  One per line:
 #
 #     PATTERN  # REASON
 #
 # PATTERN is an fnmatch over FILE::TEST_NAME.  Only tests that cannot pass on
-# x86_64 by design belong here -- ARM instructions, ARM ABIs, ARM-only flags.
-# A test that fails because the backend is not finished is NOT excluded: the
-# gate (scripts/x86_64_gate.py) tracks it as not passing yet.  This list may
-# only shrink; the gate refuses a baseline update when it grows.
+# x86_64 by design belong here -- ARM instructions, ARM ABIs, ARM-only flags,
+# addresses of the board.  Where only the expected output differs, write a
+# <test>.x86_64.expect instead.  A test that fails because of our compiler goes
+# to x86_64_known_failures.txt with its report.
 
 # ARM toolchain / ABI / YasOS modes
 test_qemu.py::test_abi_gcc_interop[*]        # links arm-none-eabi-gcc objects (AAPCS32 interop)
@@ -73,3 +73,62 @@ test_qemu.py::*[bug_regpair_static_by_name-*]  # Thumb asm (.thumb)
 test_qemu.py::*[test_return_address-*]       # Thumb asm (pc)
 test_qemu.py::*[913_arm_acle_dsp-*]          # ACLE DSP intrinsics
 test_qemu.py::*[bug_sl_fwd_widened_frame_address-*]  # a frame address kept in 32 bits
+test_qemu.py::*[1004_abort_tail_merge_asm_goto_entry*          # Thumb asm
+test_qemu.py::*[1005_asm_write_between_bitfield_reloads*       # Thumb asm
+test_qemu.py::*[1008_asm_expr_shift_count_out_of_range*        # Thumb asm
+test_qemu.py::*[1016_alwinl_const_param_m_input*               # Thumb asm (ldr)
+test_qemu.py::*[1016_asm_type_hash_function*                   # Thumb asm (`#` starts a comment in x86 asm)
+test_qemu.py::*[1039_asm_vfp_t_w_constraints*                  # Thumb asm (VFP)
+test_qemu.py::*[1046_opt_call_chain_and_may_write*             # Thumb asm
+test_qemu.py::*[1063_asm_goto_label_addr_taken*                # Thumb asm
+test_qemu.py::*[1114_asm_regvar_live_conflict*                 # Thumb asm (register variables r0..)
+test_qemu.py::*[1155_dead_init_asm_goto*                       # Thumb asm
+test_qemu.py::*[1172_csfwd_asm_goto_label*                     # Thumb asm
+test_qemu.py::*[bug_asm_big_endian_bitfield_output*            # Thumb asm
+test_qemu.py::*[bug_asm_check_bfi_range*                       # Thumb asm
+test_qemu.py::*[bug_asm_check_bleq_outside_it*                 # Thumb asm (IT blocks)
+test_qemu.py::*[bug_asm_check_bxeq_outside_it*                 # Thumb asm (IT blocks)
+test_qemu.py::*[bug_asm_check_cps_empty*                       # Thumb asm (cpsid)
+test_qemu.py::*[bug_asm_check_cps_flag*                        # Thumb asm (cpsid)
+test_qemu.py::*[bug_asm_check_pkhbt_operands*                  # Thumb asm
+test_qemu.py::*[bug_asm_check_sbfx_width*                      # Thumb asm
+test_qemu.py::*[bug_asm_check_ssat_operands*                   # Thumb asm
+test_qemu.py::*[bug_asm_forward_label_diff*                    # Thumb asm
+test_qemu.py::*[bug_asm_large_body_literal_pool*               # Thumb asm (literal pool)
+test_qemu.py::*[bug_asm_operand_halves*                        # Thumb asm (%Q/%R)
+test_qemu.py::*[bug_asm_operand_valid_forms*                   # Thumb asm (cpsid)
+test_qemu.py::*[bug_asm_park_two_cycles*                       # Thumb asm (register variables r0..)
+test_qemu.py::*[bug_asm_q_o_memory_constraints*                # Thumb asm (ldr)
+test_qemu.py::*[bug_asm_uppercase_mnemonics*                   # Thumb asm
+test_qemu.py::*[bug_asm_vfp_operand_core_regs*                 # Thumb asm (VFP)
+test_qemu.py::*[bug_fws_asm_read*                              # Thumb asm (ldr)
+test_qemu.py::*[bug_loop_reports*                              # Thumb asm
+test_qemu.py::*[bug_mx_asm_goto_header*                        # Thumb asm
+test_qemu.py::*[bug_nested_trampoline_keeps_r10*               # Thumb asm (push/pop of a register list)
+test_qemu.py::*[bug_ptr_iv_asm_goto*                           # Thumb asm
+test_qemu.py::*[bug_put_got_local_abs_branch*                  # Thumb asm
+
+# Diagnostics of the Thumb assembler (the `OK` variants are plain C elsewhere, and run)
+test_qemu.py::*[bug_asm_add_pc_operand_kind[BAD*               # Thumb asm
+test_qemu.py::*[bug_asm_adr_operands[BAD*                      # Thumb asm
+test_qemu.py::*[bug_asm_error_line_of_statement[BAD*           # Thumb asm
+test_qemu.py::*[bug_asm_literal_strd_ldrd[BAD*                 # Thumb asm
+test_qemu.py::*[bug_asm_operand_kinds[BAD*                     # Thumb asm
+test_qemu.py::*[bug_asm_shift_by_register[BAD*                 # Thumb asm
+test_qemu.py::*[bug_asm_shift_out_of_range_errors[*            # Thumb asm
+test_qemu.py::*[bug_asm_ssat_usat_invalid_operand_errors[*     # Thumb asm
+test_qemu.py::*[bug_asm_value_token_operands[BAD_IT]*          # Thumb asm (ite)
+test_qemu.py::*[bug_asm_value_token_operands[BAD_VM*           # VFP asm (vmrs, vmsr)
+
+# Memory of the board, read or written at a fixed address
+test_qemu.py::*[1074_mul_deref_const_addr-*                    # 0x20000000
+test_qemu.py::*[1075_mul_add_fuse_deref_const-*                # 0x20000000
+test_qemu.py::*[1157_dead_loop_guarded_addr-*                  # 0x20001000
+test_qemu.py::*[1161_deref_indexed_deref_const_offset-*        # reads address 8
+test_qemu.py::*[bug_licm_volatile_reads-*                      # NVIC and SysTick registers
+test_qemu.py::*[bug_sccp_load_through_var_pointer-*            # 0x20001000
+test_qemu.py::*[bug_sccp_store_through_var_pointer-*           # 0x20001000
+
+# Addresses are 32 bits wide
+test_qemu.py::*[1008_asm_long_symbol_plus_const-*              # `.long symbol` is a pointer
+test_qemu.py::*[1020_bitfield_unit_narrow_store_indexed_base-* # a pointer in a 32-bit bit-field unit

@@ -67,7 +67,7 @@ static void pd(double d)
 
 /* An imaginary integer constant has the integer constant's type. */
 _Static_assert(sizeof(5000000000LLi) == 16, "long long");
-_Static_assert(sizeof(1i) == 8 && sizeof(1Ui) == 8 && sizeof(3Li) == 8, "int");
+_Static_assert(sizeof(1i) == 8 && sizeof(1Ui) == 8 && sizeof(3Li) == 2 * sizeof(long), "int");
 _Static_assert(sizeof(1ULLi) == 16 && sizeof(0x100000000i) == 16, "wide");
 _Static_assert(_Generic(3Ui, unsigned _Complex: 1, default: 0), "unsigned");
 
