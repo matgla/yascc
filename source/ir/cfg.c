@@ -277,20 +277,18 @@ IRCFG *tcc_ir_cfg_build_keep(TCCIRState *ir, const int *keep_starts, int keep_co
   int has_ijump = 0;
   for (int i = 0; i < n; i++) {
     IRQuadCompact *q = &ir->compact_instructions[i];
-    has_ijump |= q->op == TCCIR_OP_IJUMP;
-    if (q->op == TCCIR_OP_INLINE_ASM)
-      for (int k = 0, target; (target = tcc_ir_asm_goto_target(ir, q, k)) >= 0; k++)
-        if (target < n)
-          is_leader[target] = 1;
-    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF) {
+    int ends = 1;
+    switch (q->op) {
+    case TCCIR_OP_JUMP:
+    case TCCIR_OP_JUMPIF: {
       int target = (int)tcc_ir_op_dest_imm(ir, q);
-      if (target >= 0 && target < n) {
+      if (target >= 0 && target < n)
         is_leader[target] = 1;
-      }
+      break;
     }
     /* Switch case/default targets must be leaders; otherwise SCCP folds
      * values along the wrong chain via merged blocks. */
-    if (q->op == TCCIR_OP_SWITCH_TABLE) {
+    case TCCIR_OP_SWITCH_TABLE: {
       int table_id = (int)tcc_ir_op_src2_imm(ir, q);
       if (table_id >= 0 && table_id < ir->num_switch_tables) {
         TCCIRSwitchTable *table = &ir->switch_tables[table_id];
@@ -302,16 +300,32 @@ IRCFG *tcc_ir_cfg_build_keep(TCCIRState *ir, const int *keep_starts, int keep_co
         if (table->default_target >= 0 && table->default_target < n)
           is_leader[table->default_target] = 1;
       }
+      break;
     }
-    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF ||
-        q->op == TCCIR_OP_RETURNVALUE || q->op == TCCIR_OP_RETURNVOID ||
-        q->op == TCCIR_OP_IJUMP || q->op == TCCIR_OP_SWITCH_TABLE ||
-        (q->op == TCCIR_OP_INLINE_ASM && tcc_ir_asm_goto_target(ir, q, 0) >= 0) ||
-        tcc_ir_cfg_instr_ends_flow(ir, q)) {
-      if (i + 1 < n) {
-        is_leader[i + 1] = 1;
+    case TCCIR_OP_INLINE_ASM:
+      ends = 0;
+      for (int k = 0, target; (target = tcc_ir_asm_goto_target(ir, q, k)) >= 0; k++) {
+        ends = 1;
+        if (target < n)
+          is_leader[target] = 1;
       }
+      break;
+    case TCCIR_OP_IJUMP:
+      has_ijump = 1;
+      break;
+    case TCCIR_OP_RETURNVALUE:
+    case TCCIR_OP_RETURNVOID:
+    case TCCIR_OP_TRAP:
+      break;
+    case TCCIR_OP_FUNCCALLVAL:
+    case TCCIR_OP_FUNCCALLVOID:
+      ends = tcc_ir_cfg_instr_ends_flow(ir, q);
+      break;
+    default:
+      ends = 0;
     }
+    if (ends && i + 1 < n)
+      is_leader[i + 1] = 1;
   }
 
   /* A computed goto enters at a label no jump names: each label starts a
@@ -466,13 +480,12 @@ void tcc_ir_cfg_free(IRCFG *cfg)
  * rpo_order/rpo_count (e.g. a plain dataflow ordering) call this instead of
  * tcc_ir_cfg_compute_dominators, whose fixpoint is quadratic on
  * many-predecessor join blocks and was being paid just for this ordering. */
-void tcc_ir_cfg_compute_rpo(IRCFG *cfg)
+/* With `pre`, the same walk also numbers the blocks in preorder, for the
+ * dominators: pre[block], -1 when unreachable, and by number vertex[] (block)
+ * and parent[] (number of the DFS parent). */
+static void cfg_dfs(IRCFG *cfg, int *pre, int *vertex, int *parent)
 {
-  if (!cfg)
-    return;
   int nb = cfg->num_blocks;
-  if (nb == 0)
-    return;
   tcc_free(cfg->rpo_order);
   cfg->rpo_order = NULL;
   cfg->rpo_count = 0;
@@ -486,6 +499,13 @@ void tcc_ir_cfg_compute_rpo(IRCFG *cfg)
   DFSFrame *stack = tcc_malloc(nb * sizeof(DFSFrame));
   int sp = 0;
 
+  int np = 0;
+  if (pre) {
+    for (int i = 0; i < nb; i++)
+      pre[i] = -1;
+    pre[0] = vertex[0] = parent[0] = 0;
+    np = 1;
+  }
   visited[0] = 1;
   stack[sp++] = (DFSFrame){0, 0};
 
@@ -497,6 +517,11 @@ void tcc_ir_cfg_compute_rpo(IRCFG *cfg)
       top->ci++;
       if (s >= 0 && s < nb && !visited[s]) {
         visited[s] = 1;
+        if (pre) {
+          pre[s] = np;
+          vertex[np] = s;
+          parent[np++] = pre[top->block];
+        }
         stack[sp++] = (DFSFrame){s, 0};
       }
     }
@@ -518,6 +543,12 @@ void tcc_ir_cfg_compute_rpo(IRCFG *cfg)
   tcc_free(visited);
   tcc_free(postorder);
   tcc_free(stack);
+}
+
+void tcc_ir_cfg_compute_rpo(IRCFG *cfg)
+{
+  if (cfg && cfg->num_blocks > 0)
+    cfg_dfs(cfg, NULL, NULL, NULL);
 }
 
 /* Semidominator EVAL with iterative path compression (simple unbalanced
@@ -551,8 +582,6 @@ void tcc_ir_cfg_compute_dominators(IRCFG *cfg)
   if (!cfg || cfg->num_blocks == 0)
     return;
 
-  tcc_ir_cfg_compute_rpo(cfg);
-
   /* Entry dominates itself */
   cfg->blocks[0].idom = 0;
 
@@ -571,35 +600,14 @@ void tcc_ir_cfg_compute_dominators(IRCFG *cfg)
   int nb = cfg->num_blocks;
   /* One block for everything below: a CFG builds these on every pass that asks, 8000
    * times in eight units, and each array was its own trip through malloc. */
-  typedef struct { int block; int ci; } DomFrame;
-  int *scratch = tcc_malloc(sizeof(int) * (size_t)nb * 7 + sizeof(DomFrame) * (size_t)nb);
+  int *scratch = tcc_malloc(sizeof(int) * (size_t)nb * 7);
+  cfg_dfs(cfg, scratch, scratch + nb, scratch + 2 * nb);
   if (nb > 1) {
     int *pre = scratch;          /* block -> preorder, -1 unreachable */
     int *vertex = scratch + nb;  /* preorder -> block */
     int *parent = vertex + nb;   /* preorder -> preorder of DFS parent */
-    for (int i = 0; i < nb; i++)
-      pre[i] = -1;
-
     int *semi = parent + nb, *ancestor = semi + nb, *label = ancestor + nb, *estk = label + nb;
-    DomFrame *stack = (DomFrame *)(estk + nb);
-    int sp = 0, np = 0;
-    pre[0] = 0; vertex[0] = 0; parent[0] = 0; np = 1;
-    stack[sp++] = (DomFrame){0, 0};
-    while (sp > 0) {
-      DomFrame *top = &stack[sp - 1];
-      IRBasicBlock *bb = &cfg->blocks[top->block];
-      if (top->ci < bb->num_succs) {
-        int s = bb->succs[top->ci];
-        top->ci++;
-        if (s >= 0 && s < nb && pre[s] < 0) {
-          pre[s] = np; vertex[np] = s; parent[np] = pre[top->block];
-          np++;
-          stack[sp++] = (DomFrame){s, 0};
-        }
-      } else {
-        sp--;
-      }
-    }
+    int np = cfg->rpo_count;
 
     /* Semidominators, processing vertices in decreasing preorder.  The
      * uniform eval covers both theorem cases: an unlinked (smaller-preorder)
