@@ -15,9 +15,5 @@ test_qemu.py::*[1117_sso_be_const_array_element_fold-*         # docs/bugs/x86-i
 test_qemu.py::*[1179_csfwd_alias_call_repro-*                  # docs/bugs/x86-icf-ignores-the-addend.md
 test_qemu.py::*[1016_asm_vcvt_half_fixed*                      # docs/bugs/x86-inlined-float-pun-reads-xmm.md
 test_qemu.py::*[bug_overaligned_compound_literal-*             # docs/bugs/x86-vector-literal-misaligned.md
-test_qemu.py::*[1130_bitint_wide_signed_widening-*             # docs/tasks/x86-bitint-runtime.md
-test_qemu.py::*[bug_bitint_wide-*                              # docs/tasks/x86-bitint-runtime.md
-test_qemu.py::*[bug_bitint_wide_vararg-*                       # docs/tasks/x86-bitint-runtime.md
-test_qemu.py::*[bug_c23_va_start_one_arg-*                     # docs/tasks/x86-c23-va-start.md
 test_qemu.py::*[bug_yasc_const_enum_slice_reports-*            # docs/tasks/x86-yasc-slices.md
 test_qemu.py::*[bug_yasc_sentinel_rhs-*                        # docs/tasks/x86-yasc-slices.md

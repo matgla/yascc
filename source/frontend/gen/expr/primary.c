@@ -48,6 +48,26 @@ static void complex_rvalue_part(int is_real, int elem_size, int result_type)
   vpushv(&t);
 }
 
+#if defined TCC_TARGET_ARM || defined TCC_TARGET_ARM_THUMB || (defined TCC_TARGET_X86_64 && !defined TCC_TARGET_PE)
+/* `va_start(ap)` or `va_start(ap, last)` (C23 7.16.1.4): leaves ap, `last` is parsed and dropped */
+static void parse_va_start_params(void)
+{
+  next(); /* __builtin_va_start */
+  skip('(');
+  expr_eq();
+  convert_parameter_type(&vtop->type);
+  while (tok == ',')
+  {
+    next();
+    nocode_wanted++;
+    expr_eq();
+    vpop();
+    nocode_wanted--;
+  }
+  skip(')');
+}
+#endif
+
 /* Drop const and volatile; an array's are those of its element type. */
 static void unqualify_type(CType *type)
 {
@@ -1353,8 +1373,7 @@ tok_next:
    * are left (x86_64_struct_eightbytes), any other struct 2. */
   case TOK_builtin_va_start:
   {
-    parse_builtin_params(0, "ee");
-    vpop(); /* `last` only marks the place */
+    parse_va_start_params();
     if (!nocode_wanted)
     {
       TCCIRState *ir = tcc_state->ir;
@@ -1452,23 +1471,7 @@ tok_next:
      * backend folds offset_to_args in via tcc_machine_addr_of_stack_slot) —
      * two instructions instead of a call to __tcc_va_start plus the three
      * frame-metadata stores that helper needed to rediscover the same value. */
-    /* C23 7.16.1.4: the second argument of va_start is optional — both
-     * `va_start(ap)` and `va_start(ap, last)` are valid.  `last` is only a
-     * syntactic marker here (the address comes from the frame layout), so
-     * any arguments after the first are parsed and discarded. */
-    next(); /* __builtin_va_start */
-    skip('(');
-    expr_eq();
-    convert_parameter_type(&vtop->type); /* same decay 'e' applies in parse_builtin_params */
-    while (tok == ',')
-    {
-      next();
-      nocode_wanted++;
-      expr_eq();
-      vpop(); /* `last` is only a syntactic marker — nothing to evaluate */
-      nocode_wanted--;
-    }
-    skip(')');
+    parse_va_start_params();
 
     if (!nocode_wanted)
     {
