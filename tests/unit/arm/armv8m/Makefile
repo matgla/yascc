@@ -271,6 +271,7 @@ UT_MODULE_SRCS := \
 		$(TOP)/source/backend/arch/arm/ssa_opt_arm.c \
 		$(TOP)/source/opt/late/fusion/shift64_dead_half.c \
 		$(TOP)/source/backend/arch/arm/thumb/arm-thumb-asm.c \
+		$(TOP)/source/frontend/asm_constraint.c \
 		$(TOP)/source/backend/arch/arm/arm-link.c \
 		$(TOP)/source/obj/tccld.c \
 		$(TOP)/source/support/tccdebug.c \

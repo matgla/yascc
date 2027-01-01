@@ -376,6 +376,10 @@ struct Sym *irop_get_sym(IROperand op);
 
 /* IROperand <-> SValue conversion functions */
 IROperand svalue_to_iroperand(struct TCCIRState *ir, const struct SValue *sv);
+
+/* frontend/asm_constraint.c: the operand for an asm operand resolved by
+ * tcc_ir_fill_registers. */
+IROperand asm_operand_irop(const struct SValue *sv);
 void iroperand_to_svalue(const struct TCCIRState *ir, IROperand op, struct SValue *out);
 
 /* Convert IROP_BTYPE to VT_BTYPE */

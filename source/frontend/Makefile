@@ -11,6 +11,7 @@ FRONTEND_INC = -I$(TOP)/source/frontend
 FRONTEND_SRC = \
 	source/frontend/tccpp.c \
 	source/frontend/tccasm.c \
+	source/frontend/asm_constraint.c \
 	source/frontend/svalue.c
 
 FRONTEND_HDRS = \

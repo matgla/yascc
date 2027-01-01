@@ -27,6 +27,7 @@ SELFHOST_COMPILE_SOURCES = [
     "source/frontend/svalue.c",
     "source/driver/tcc.c",
     "source/frontend/tccasm.c",
+    "source/frontend/asm_constraint.c",
     "source/obj/tccdbg.c",
     "source/support/tccdebug.c",
     "source/obj/tccelf.c",

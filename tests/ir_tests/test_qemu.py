@@ -2958,6 +2958,7 @@ TEST_FILES = [
     ("1033_aligned_param_alignof.c", 0),
     ("1034_asm_clobber_concat.c", 0),
     ("1035_asm_constraint_star_hash.c", 0),
+    ("bug_asm_constraint_hints.c", 0),
     ("1036_apply_args_hard_float.c", 0),
     ("1037_abi_arg_align256.c", 0),
     ("1016_asm_sym_minus_dot_pcrel.c", 0),

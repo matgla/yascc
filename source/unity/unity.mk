@@ -72,7 +72,10 @@ UNITY_MEMBERS_backend_generators = \
 	source/backend/generators/function.c \
 	source/backend/generators/stack_usage.c
 
-UNITY_GROUPS_frontend = frontend_gen_builtin frontend_gen_core frontend_gen_decl frontend_gen_expr frontend_gen_inline frontend_gen_op frontend_gen_stmt frontend_gen_store frontend_gen_sym frontend_gen_type frontend_gen_value
+UNITY_GROUPS_frontend = frontend frontend_gen_builtin frontend_gen_core frontend_gen_decl frontend_gen_expr frontend_gen_inline frontend_gen_op frontend_gen_stmt frontend_gen_store frontend_gen_sym frontend_gen_type frontend_gen_value
+UNITY_MEMBERS_frontend = \
+	source/frontend/asm_constraint.c \
+	source/frontend/tccasm.c
 UNITY_MEMBERS_frontend_gen_builtin = \
 	source/frontend/gen/builtin/call.c \
 	source/frontend/gen/builtin/chk.c \

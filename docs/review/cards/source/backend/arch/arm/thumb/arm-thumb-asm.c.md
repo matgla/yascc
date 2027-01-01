@@ -1,69 +1,5 @@
 # source/backend/arch/arm/thumb/arm-thumb-asm.c
 
-## `constraint_priority`
-
-- hash: 1ac0d3f073
-- status: draft
-- report: asm-memory-constraints-q-and-o.md, asm-vfp-register-constraint-t-unknown.md, asm-constraint-preference-star-hash-rejected.md
-- by: Antigravity, 2026-12-15
-- kind: reports
-
-**Says.**  Computes the register-allocation priority (max of letter priorities: 3 for `l`/`r`/`p`, 4 for immediates/memory/`g`/`X`) of constraint string `str`, erroring on any unknown constraint letter.
-
-**Needs.**
-1. Every supported ARM/generic constraint letter (`o`, `V`, `t`, `w`, etc.) is accepted.
-2. GCC register-preference hints `*` (ignore next letter) and `#` (ignore rest of alternative) are accepted (as `asm_check_constraints:939-950` strips them) when `asm_compute_constraints:1034` calls `constraint_priority(str)`.
-3. Register-only constraints (`r`, `l`, `p`) get lower priority number (3, allocated earlier) than immediate/memory/multi-class constraints (4).
-
-**Checked by.**
-1. NOTHING (`o` missing -> `asm-memory-constraints-q-and-o.md`; `t`/`w` missing -> `asm-vfp-register-constraint-t-unknown.md`).
-2. NOTHING (`asm_compute_constraints:1034` passes raw `str` containing `*`/`#` without stripping, and `constraint_priority` rejects `*`/`#` at line `888` — candidate new bug `out/p_constraint_star.c`).
-3. Lines `864-886`.
-
-**Tried.**  `out/probe.c` (`=r`, `r`, `I`); `out/p_constraint_star.c` fails on `armv8m-tcc` (`unknown constraint '*'`) while compiling cleanly on host `gcc -O2` and `clang -O2`.
-
-**Open.**  See `CANDIDATES.md` (`p_constraint_star.c`); also `asm-k-l-i-j-constant-range-unchecked.md` in `asm_compute_constraints`.
-
-## `skip_constraint_modifiers`
-
-- hash: 13951229e4
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Skips leading = & + % characters.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  none
-
-**Tried.**  none
-
-**Open.**  nothing
-
-## `asm_check_constraints`
-
-- hash: e29f755c8d
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: reports
-
-**Says.**  Early statement-time check: '+'/'&' only on outputs, references valid and unique, other constraints known (via constraint_priority on a '*'/'#'-stripped copy).
-
-**Needs.**
-1. the constraint check accepts exactly what compute_constraints accepts
-2. buf copy not truncated into a wrong accept
-
-**Checked by.**
-1. delegated to constraint_priority, which lacks K and L (see asm-constraint-k-l-unknown.md)
-2. NOTHING: 63-char truncation of a very long constraint
-
-**Tried.**  k3.c/k4.c exercise it (error at the statement); p1-p3.c: same.
-
-**Open.**  Constraints longer than 63 chars not run.
-
 ## `mc_ieq`
 
 - hash: 0b603670dd
@@ -1161,32 +1097,6 @@
 **Tried.**  none
 
 **Open.**  The encoders' own immediate range tests are not covered here (open report).
-
-## `asm_operand_irop`
-
-- hash: 90f520f7f8
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-10
-- kind: fact
-
-**Says.**  Returns the IR operand for an asm operand, with a spilled variable's stack offset restated as the original offset so it is not relocated twice.
-
-**Needs.**
-1. The vreg's live interval is found when the operand is a vreg stack slot.
-2. A STRUCT btype keeps its imm32 (not rewritten).
-3. The original_offset is the same slot after fill_registers (a non-spilled var is not touched).
-4. A null interval (unknown vreg) leaves the operand as is.
-
-**Checked by.**
-1. line 359 (try_get_live_interval, NULL on bad vreg).
-2. line 357.
-3. NOTHING beyond the comment at 340-351.
-4. line 360.
-
-**Tried.**  p1/p3: lines 359-361 did not run (non-spilled operands only).
-
-**Open.**  A spilled local as asm operand at -O1+ was not tried; a sub-component (struct member, array element) STACKOFF whose original_offset differs from c.i + delta is unchecked.
 
 ## `operand_is_64bit`
 
