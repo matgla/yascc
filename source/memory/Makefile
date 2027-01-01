@@ -6,6 +6,7 @@ MEMORY_INC = -I$(TOP)/source/memory/include
 MEMORY_SRC = \
 	source/memory/hot_arena.c \
 	source/memory/sort.c \
+	source/memory/tok_map.c \
 	source/memory/unique_ptr.c \
 	source/memory/vector.c
 

@@ -41,28 +41,6 @@
 
 **Open.**  nothing
 
-## `ts_loc`
-
-- hash: bf65c9925a
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Open-addressing hash lookup (add=0) or insert (add=1) of the TsLoc for token v, growing at half load.
-
-**Needs.**  1. v != 0 (0 marks a free slot)
-2. ts_cap a power of two and the table never full (load <= 1/2)
-3. after rehash, the returned slot is for the new table
-
-**Checked by.**  1. callers: tcc_typesig_note filters v>=SYM_FIRST_ANOM; ts_structs passes ref->v with SYM_STRUCT set, non-zero
-2. line 271 grows before ts_nlocs exceeds cap/2; cap doubles from 64
-3. line 286 recurses after rehash, returns the fresh slot
-
-**Tried.**  none (all met)
-
-**Open.**  Hash for tokens negative (SYM_STRUCT high bit) is unsigned-cast: fine. Not run beyond a small unit: the table is only reached with -Wcross-tu and a link.
-
 ## `tcc_typesig_reset`
 
 - hash: 4c2907740c

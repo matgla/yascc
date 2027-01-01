@@ -4915,6 +4915,8 @@ ST_FUNC void vset(CType *type, int r, int v);
 ST_FUNC void vset_VT_CMP(int op);
 ST_FUNC void vpushi(int v);
 ST_FUNC void vpushv(SValue *v);
+/* a parameter of the body being inlined whose argument is a constant: that constant */
+ST_FUNC void inline_subst_const_arg(SValue *sv);
 ST_FUNC void vpushsym(CType *type, Sym *sym);
 ST_FUNC void vswap(void);
 ST_FUNC void vrott(int n);

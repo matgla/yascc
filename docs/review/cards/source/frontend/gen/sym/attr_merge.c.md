@@ -119,28 +119,6 @@ Whether `typedef` with `weak`, `visibility`, `used`, or `naked` triggers a detec
 
 **Open.** Nothing.
 
-## `dp_loc`
-
-- hash: 0a060cd8de
-- status: draft
-- report: none
-- by: Antigravity
-- kind: fact
-
-**Says.** Looks up or inserts the open-addressed `DeclPlace` hash entry for token identifier `v` in `dp_locs`, growing and rehashing when load exceeds 50%.
-
-**Needs.**
-1. Never called with `v == 0` (used as empty-slot sentinel).
-2. Rehashes and frees `old` before retrying `dp_loc(v, add)` when `2 * (dp_n + 1) > dp_cap`.
-
-**Checked by.**
-1. Caller `decl_place_here` at line 182 rejects `v <= 0`.
-2. attr_merge.c:144-160 double `dp_cap`, reinsert non-zero entries, free `old`, and tail-recurse once.
-
-**Tried.**  `probe.c` (`review_pipeline.py eval` same): 15 of 30 lines of dp_loc ran; not: 131, 136, 143, 146-159.
-
-**Open.** Nothing.
-
 ## `decl_place_here`
 
 - hash: 3e22d3bbd3

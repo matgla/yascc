@@ -777,25 +777,6 @@
 **Tried.**  `out/t16_asm_text_reaches_and_section.c` (section restore), `out/t17_asm_goto_unused_label.c` (`same`, 22/25 lines combined); `out/t01_asm_goto_stub_sp_bias.c` (`o0` -> `asm-goto-stubs-zero-sp-bias.md`).
 **Open.**  none.
 
-## `maybe_substitute_inline_const_arg`
-
-- hash: 1c74eda428
-- status: draft
-- report: inline-body-writes-ident-misses-parenthesised-write.md
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-10
-- kind: fact
-
-**Says.**  Replaces a local-variable operand by the recorded constant of an inlined call argument.
-
-**Needs.**  1. The slot (vreg, offset) is the parameter's slot.
-2. The body never writes or takes the address of the parameter.
-
-**Checked by.**  1. line 1889. 2. NOTHING here: the recording side in call.c checks it, with the open report on parenthesised writes.
-
-**Tried.**  Known report; not run. out/g3.c (verifier): always_inline body with constant arguments as asm inputs, 8 of 9 lines ran, output correct.
-
-**Open.**  nothing
-
 ## `asm_global_instr`
 
 - hash: 1ceab43095

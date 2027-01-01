@@ -212,6 +212,7 @@ UNITY_MEMBERS_machine_s1 = \
 UNITY_GROUPS_memory = memory_s1
 UNITY_MEMBERS_memory_s1 = \
 	source/memory/sort.c \
+	source/memory/tok_map.c \
 	source/memory/unique_ptr.c \
 	source/memory/vector.c
 

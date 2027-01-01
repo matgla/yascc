@@ -233,6 +233,7 @@ SELFHOST_COMPILE_SOURCES = [
     # source/memory/
     "source/memory/hot_arena.c",
     "source/memory/sort.c",
+    "source/memory/tok_map.c",
     "source/memory/unique_ptr.c",
     "source/memory/vector.c",
     # source/opt/

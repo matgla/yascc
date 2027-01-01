@@ -2613,7 +2613,7 @@ static void unary_funcall_body(void)
         (inline_body_has_apply_args(inline_fn->func_str) || body_uses_frame_builtins(inline_fn->func_str)))
       force_always_inline = 0;
     /* Note: has_inline_asm no longer blocks always_inline expansion.
-     * tccasm.c's maybe_substitute_inline_const_arg() substitutes constant
+     * tccasm.c's inline_subst_const_arg() substitutes constant
      * arguments for 'n'/'i' asm constraints during inline replay, so
      * always_inline+asm functions with constant call-site arguments work
      * correctly (e.g. pr27528: insn1(2), insn1(400), insn1(__LINE__)).
@@ -3019,7 +3019,7 @@ static void unary_funcall_body(void)
         }
 
         /* Only record the constant when the body never writes/addresses the
-         * parameter: tccasm.c's maybe_substitute_inline_const_arg() feeds it to
+         * parameter: tccasm.c's inline_subst_const_arg() feeds it to
          * inline-asm operands, and if the body assigns to the parameter first,
          * the asm must see the new value, not the argument. */
         if (force_always_inline && inline_arg_is_constant_like(&saved_args[pi]) &&

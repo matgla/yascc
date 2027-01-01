@@ -82,6 +82,7 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/ir/stack.c \
 	$(TOP)/source/ir/ssa.c \
 	$(TOP)/source/memory/sort.c \
+	$(TOP)/source/memory/tok_map.c \
 	$(TOP)/source/memory/unique_ptr.c \
 	$(TOP)/source/memory/vector.c \
 	$(TOP)/source/opt/ssa/scalar/gvn.c \
@@ -844,6 +845,7 @@ $(COV_STAMP3):
 UT3_MODULE_SRCS := \
 	$(TOP)/source/ir/tccir_operand.c \
 	$(TOP)/source/memory/sort.c \
+	$(TOP)/source/memory/tok_map.c \
 	$(TOP)/source/memory/vector.c \
 	$(TOP)/source/opt/util/const_string_eval.c \
 	$(TOP)/source/opt/util/vreg_query.c
@@ -1052,6 +1054,7 @@ $(COV_STAMP7):
 	@touch $@
 
 UT7_MODULE_SRCS := \
+	$(TOP)/source/memory/tok_map.c \
 	$(TOP)/source/frontend/tccpp.c
 UT7_MODULE_OBJS := $(patsubst $(TOP)/%.c,$(BUILD_DIR7)/%.o,$(UT7_MODULE_SRCS))
 
@@ -1533,6 +1536,7 @@ $(COV_STAMP12):
 
 UT12_MODULE_SRCS := \
 	$(TOP)/source/memory/sort.c \
+	$(TOP)/source/memory/tok_map.c \
 	$(TOP)/source/memory/unique_ptr.c \
 	$(TOP)/source/memory/vector.c
 UT12_MODULE_OBJS := $(patsubst $(TOP)/%.c,$(BUILD_DIR12)/%.o,$(UT12_MODULE_SRCS))
@@ -1546,6 +1550,7 @@ UT12_LOCAL_SRCS := \
 	test_chunk_map.c \
 	test_small_sequence.c \
 	test_sort.c \
+	test_tok_map.c \
 	test_unique_ptr.c \
 	test_vector.c \
 	stubs_unique_ptr.c
