@@ -10758,7 +10758,7 @@ static void lt_block_scope_check(TCCIRState *ir, const LtCalls *calls)
       bs_prepare_mem(&c);
     }
     /* the variables that may be given its address: a linear look, twice
-       for copies between them (the dataflow decides where) */
+       for copies between them, if any (the dataflow decides where) */
     if (!c.tflag)
     {
       c.tflag = tcc_mallocz(c.ntemps + 1);
@@ -10768,7 +10768,7 @@ static void lt_block_scope_check(TCCIRState *ir, const LtCalls *calls)
     }
     c.nv = 0;
     c.nlocs = 0;
-    for (int pass = 0; pass < 2; pass++)
+    for (int pass = 0; pass < 2 && (!pass || c.nv || c.nlocs); pass++)
     {
       memset(c.tflag, 0, c.ntemps + 1);
       memset(c.callv, 0, calls->n + 1);
