@@ -11,13 +11,12 @@ lib/fp/
 ├── README.md                     # This file
 │
 ├── soft/                         # Software-only floating point
-│   ├── fadd.c                   # Addition (float, double)
-│   ├── fmul.c                   # Multiplication (float, double)
-│   ├── fdiv.c                   # Division (float, double)
-│   ├── fcmp.c                   # Single-precision comparison
-│   ├── dcmp.c                   # Double-precision comparison
-│   ├── conv.c                   # Integer/float conversions
-│   ├── fmt.c                    # Format conversions (f2d, d2f)
+│   ├── fadd.c fmul.c fdiv.c     # float arithmetic
+│   ├── dadd.c dmul.c ddiv.c     # double arithmetic
+│   ├── fcmp.c dcmp.c            # Comparisons (+ fcmp_asm.S, dcmp_asm.S)
+│   ├── conv.c dconv.c conv64.c  # Conversions (+ f2d_stub.S)
+│   ├── divc3.c                  # Complex division
+│   ├── fp16.c bf16.c            # Half and bfloat16
 │   └── Makefile
 │
 └── arm/                          # ARM architecture specific
@@ -144,13 +143,6 @@ Comparison functions return CPSR flags in `r0`:
 - **V** (bit 28): Unordered (NaN)
 
 ## Implementation Notes
-
-### Incomplete Stubs
-Most soft float functions are currently TODO stubs. Priority implementations:
-1. Basic arithmetic (add, sub, mul, div)
-2. Comparisons
-3. int/float conversions
-4. float/double conversions
 
 ### Soft Float Algorithm Suggestions
 - **Significand**: Stored as normalized 24-bit (float) or 53-bit (double)

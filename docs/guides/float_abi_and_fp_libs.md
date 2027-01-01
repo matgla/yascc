@@ -92,3 +92,58 @@ newlib reads arguments from the wrong registers. `readelf -A obj.o`: `Tag_ABI_VF
    in the others (`make test-fp FLOAT_ABI=hard` and `FLOAT_ABI=softfp`).
 5. Do not change `lib/fp/` and the compiler's lowering in the same step without a test for each ABI: the runtime and
    `ir_put_soft_call_fpu_if_needed()` (`ir/gen/softfloat.c`) read the same `has_*` bits of the FPU table.
+
+## 6. Coverage per operation
+
+What is emitted inline per operation (with `-mfloat-abi=softfp` or `hard`;
+`-mfloat-abi=soft` disables all inline FP codegen regardless of `-mfpu`):
+
+| Operation | `-mfpu=none` | `fpv4/fpv5-sp-d16` | `-mfpu=rp2350` |
+|---|---|---|---|
+| `float` add/sub/mul/div | `__aeabi_f*` | `vadd/vsub/vmul/vdiv.f32` | `vadd/vsub/vmul/vdiv.f32` |
+| `float` compare/convert/negate | `__aeabi_*` | `__aeabi_*` | `__aeabi_*` |
+| `double` add/sub/compare | `__aeabi_d*` | `__aeabi_d*` | inline DCP (CP4) sequences |
+| `double` mul/div/convert | `__aeabi_d*` | `__aeabi_d*` | `__aeabi_d*` (DCP-backed library) |
+
+**Hard-float ABI** (`-mfloat-abi=hard`) is complete: `float` arguments in
+`s0-s15`, `double` arguments in `d0-d7` with AAPCS back-filling, returns in
+`s0`/`d0`, VFP spills/reloads via `vldr`/`vstr`, and `.ARM.attributes`
+(`Tag_FP_arch`, `Tag_ABI_HardFP_use`, `Tag_ABI_VFP_args`) matching
+`arm-none-eabi-gcc` byte-for-byte. `softfp` keeps the base PCS at call
+boundaries while still using the FPU internally, so it links against
+soft-float libraries unchanged.
+
+Note that AAPCS-VFP passes doubles in `d0-d7` even on a single-precision-only
+FPU — the ABI says where arguments live, not which arithmetic exists, so a
+callee unpacks `d0` into a GPR pair to call `__aeabi_dadd`.
+
+## 7. Conformance on RP2350 hardware
+
+```bash
+# IEEE-754 conformance on real RP2350 silicon (inline DCP/VFP codegen,
+# which QEMU cannot model); the same vectors run under QEMU as
+# tests/ir_tests/421_fp_conformance.c
+python3 tests/benchmarks/run_fp_conformance.py <host> --opt-level 1 \
+    --fp-lib rp2350fp --mfpu rp2350 --allow-ftz
+```
+
+`--allow-ftz` applies only to the DCP configuration: the coprocessor flushes
+subnormals to zero and has no path that doesn't. It accepts exactly the flushed
+result and prints how many there were. The soft-float baseline (the same script
+without those flags) stays held to full IEEE-754.
+
+## 8. Current limits
+
+- `float` compares, conversions and negate still go through `__aeabi_*`
+  helpers even with an FPU selected.
+- No native `vadd.f64` on a double-precision unit (`-mfpu=fpv5-d16`); doubles
+  always call, or use DCP on RP2350.
+- DCP `dmul`, `dneg` and the double conversions are not inlined yet.
+- `.ARM.attributes` is written at link time only — object files carry none, so
+  GNU `ld` cannot ABI-check them.
+- `-mfloat-abi=hard` on RP2350 silicon is untested (needs pico-sdk rebuilt for
+  the hard ABI); RP2350 uses `softfp` today.
+- The DCP save/restore hooks exist in `dcp_aeabi.S` but the library entry
+  points do not use them, so an interrupt handler doing `double` math can
+  corrupt an interrupted user-space DCP sequence. The OS context switch half
+  is handled on YasOS.
