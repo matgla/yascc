@@ -551,8 +551,6 @@ OPT_GEN_FLAT(setif_branch_remat, TCCIR_OP_CMP)
   for (int u = 0; u < nuses; u++)
   {
     tcc_ir_pool_ensure(ir, 2);
-    if (ir->iroperand_pool_count + 2 > ir->iroperand_pool_capacity)
-      return 0;
     new_base[u] = ir->iroperand_pool_count;
     tcc_ir_pool_add(ir, src1);
     tcc_ir_pool_add(ir, src2);

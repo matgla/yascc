@@ -2664,19 +2664,12 @@ static int ssa_setif_branch_remat(IRSSAOptCtx *ctx)
         continue;
 
       int new_base[8];
-      int pool_ok = 1;
       for (int u = 0; u < nuses; u++) {
         tcc_ir_pool_ensure(ir, 2);
-        if (ir->iroperand_pool_count + 2 > ir->iroperand_pool_capacity) {
-          pool_ok = 0;
-          break;
-        }
         new_base[u] = ir->iroperand_pool_count;
         tcc_ir_pool_add(ir, src1);
         tcc_ir_pool_add(ir, src2);
       }
-      if (!pool_ok)
-        continue;
 
       for (int u = 0; u < nuses; u++) {
         int ui = use_idx[u];

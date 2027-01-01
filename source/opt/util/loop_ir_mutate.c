@@ -41,16 +41,7 @@ int insert_instr_at(TCCIRState *ir, int pos, TccIrOp op, IROperand dest, IROpera
     ir->compact_instructions_size = new_size;
   }
 
-  if (ir->iroperand_pool_count + 3 > ir->iroperand_pool_capacity)
-  {
-    tcc_ir_pool_ensure(ir, 3);
-    if (ir->iroperand_pool_count + 3 > ir->iroperand_pool_capacity)
-    {
-      if (TCC_LOG_IV_SR)
-        fprintf(stderr, "[IV_SR] ERROR: iroperand_pool_capacity limit reached\n");
-      return -1;
-    }
-  }
+  tcc_ir_pool_ensure(ir, 3);
 
   for (int i = n; i > pos; i--)
   {

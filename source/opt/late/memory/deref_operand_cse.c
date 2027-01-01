@@ -241,8 +241,7 @@ static int docse_apply(TCCIRState *ir, DOCseEntry *e, const uint8_t *entry_map)
   IROperand tmp = irop_make_vreg(vreg, read.btype);
   tmp.is_unsigned = read.is_unsigned;
 
-  if (ir->iroperand_pool_count + 2 > ir->iroperand_pool_capacity)
-    tcc_ir_pool_ensure(ir, 2);
+  tcc_ir_pool_ensure(ir, 2);
 
   IRQuadCompact assign = {0};
   assign.op = TCCIR_OP_ASSIGN;

@@ -170,8 +170,7 @@ static int edit_append_raw(TCCIRState *ir, TccIrOp op, IROperand dest, IROperand
         ir->compact_instructions, new_size * sizeof(IRQuadCompact));
     ir->compact_instructions_size = new_size;
   }
-  if (ir->iroperand_pool_count + 4 > ir->iroperand_pool_capacity)
-    tcc_ir_pool_ensure(ir, 4);
+  tcc_ir_pool_ensure(ir, 4);
   int base = ir->iroperand_pool_count;
   if (irop_config[op].has_dest)
     tcc_ir_pool_add(ir, dest);
@@ -198,8 +197,7 @@ static int edit_append_slot3(TCCIRState *ir, TccIrOp op, IROperand dest,
         ir->compact_instructions, new_size * sizeof(IRQuadCompact));
     ir->compact_instructions_size = new_size;
   }
-  if (ir->iroperand_pool_count + 4 > ir->iroperand_pool_capacity)
-    tcc_ir_pool_ensure(ir, 4);
+  tcc_ir_pool_ensure(ir, 4);
   int base = ir->iroperand_pool_count;
   if (irop_config[op].has_dest)
     tcc_ir_pool_add(ir, dest);
@@ -624,8 +622,6 @@ void ssa_edit_clear_block(IRSSAOptCtx *ctx, int b)
     IRQuadCompact *q = &ir->compact_instructions[last];
     q->op = TCCIR_OP_JUMP;
     q->orig_index = tcc_ir_fresh_orig_index(ir);
-    if (ir->iroperand_pool_count + 1 > ir->iroperand_pool_capacity)
-      tcc_ir_pool_ensure(ir, 1);
     q->operand_base = tcc_ir_pool_add(ir, irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
     edit_set_fixup(e, last, b);
   }
@@ -966,8 +962,6 @@ static int edit_redirect_raw(IRSSAOptCtx *ctx, int from, int old_to, int new_to)
     q->op = TCCIR_OP_JUMP;
     q->orig_index = tcc_ir_fresh_orig_index(ir);
     q->is_jump_target = 0;
-    if (ir->iroperand_pool_count + 1 > ir->iroperand_pool_capacity)
-      tcc_ir_pool_ensure(ir, 1);
     q->operand_base = tcc_ir_pool_add(ir, irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
     edit_set_fixup(e, idx, new_to);
   }
@@ -1219,8 +1213,6 @@ static int edit_normalize_fallthrough(IRSSAOptCtx *ctx, int from, int to)
   jmp_q->op = TCCIR_OP_JUMP;
   jmp_q->is_jump_target = keep_jt;
   jmp_q->orig_index = tcc_ir_fresh_orig_index(ir);
-  if (ir->iroperand_pool_count + 1 > ir->iroperand_pool_capacity)
-    tcc_ir_pool_ensure(ir, 1);
   jmp_q->operand_base = tcc_ir_pool_add(ir, irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
   edit_set_fixup(e, last_i, stub);
   return out_pred;
@@ -1620,8 +1612,6 @@ static void edit_write_jump_slot(TCCIRState *ir, IRSSAEdit *e, int slot, int blk
   jq->op = TCCIR_OP_JUMP;
   jq->is_jump_target = keep_jt;
   jq->orig_index = tcc_ir_fresh_orig_index(ir);
-  if (ir->iroperand_pool_count + 1 > ir->iroperand_pool_capacity)
-    tcc_ir_pool_ensure(ir, 1);
   jq->operand_base = tcc_ir_pool_add(ir, irop_make_imm32(-1, 0, IROP_BTYPE_INT32));
   edit_set_fixup(e, slot, target_blk);
 }

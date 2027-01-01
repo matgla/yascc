@@ -2780,8 +2780,7 @@ void ssa_deconstruct_hoist_backedge_phis(TCCIRState *ir, int only_exit_conflict)
     }
 
     int new_jif_idx = i + hoist_exit_save + num_assigns;
-    if (ir->iroperand_pool_count + 2 > ir->iroperand_pool_capacity)
-      tcc_ir_pool_ensure(ir, 2);
+    tcc_ir_pool_ensure(ir, 2);
     int base = ir->iroperand_pool_count;
     tcc_ir_pool_add(ir, irop_make_imm32(-1, body_target, IROP_BTYPE_INT32));
     tcc_ir_pool_add(ir, irop_make_imm32(-1, inv_cond, IROP_BTYPE_INT32));

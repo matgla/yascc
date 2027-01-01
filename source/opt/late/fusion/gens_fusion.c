@@ -575,17 +575,7 @@ static int ir_gen_indexed_memory_fusion(IROptCtx *ctx, int i)
 
   q->op = is_store ? TCCIR_OP_STORE_INDEXED : TCCIR_OP_LOAD_INDEXED;
 
-  tcc_ir_pool_ensure(ir, 4);
-  int new_base_idx = ir->iroperand_pool_count;
-  if (new_base_idx + 4 > ir->iroperand_pool_capacity) {
-    q->op = is_store ? TCCIR_OP_STORE : TCCIR_OP_LOAD;
-    return 0;
-  }
-
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
+  int new_base_idx = tcc_ir_pool_reserve(ir, 4);
   q->operand_base = new_base_idx;
 
   IROperand base_op_clean = base_op;
@@ -856,10 +846,6 @@ static int ir_gen_deref_indexed_fusion(IROptCtx *ctx, int i)
     int32_t loaded_vr = tcc_ir_vreg_alloc_temp(ir);
     if (loaded_vr < 0)
       continue;
-    /* Grow the pool rather than bail when full, so large unrolled code doesn't
-     * leave later derefs unfolded once capacity is hit. */
-    tcc_ir_pool_ensure(ir, 4);
-
     int new_base_idx = tcc_ir_pool_reserve(ir, 4);
 
     IROperand loaded_op = irop_make_vreg(loaded_vr, deref_op.btype ? deref_op.btype : IROP_BTYPE_INT32);

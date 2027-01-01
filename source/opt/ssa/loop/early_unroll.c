@@ -1328,8 +1328,6 @@ static int eu_try_counted_loop(IRSSAOptCtx *ctx, const SsaLoopInfo *li, const ui
     ssa_opt_nop_instr(ctx, jmpif_idx);
     jq_mut->op = TCCIR_OP_JUMP;
     jq_mut->orig_index = tcc_ir_fresh_orig_index(ir);
-    if (ir->iroperand_pool_count + 1 > ir->iroperand_pool_capacity)
-      tcc_ir_pool_ensure(ir, 1);
     jq_mut->operand_base = tcc_ir_pool_add(ir, irop_make_imm32(-1, cfg->blocks[h].start_idx, IROP_BTYPE_INT32));
   }
 

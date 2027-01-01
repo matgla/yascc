@@ -236,14 +236,7 @@ OPT_GEN_FLAT(disp, TCCIR_OP_LOAD)
   if (unwrap_idx >= 0)
     ir->compact_instructions[unwrap_idx].op = TCCIR_OP_NOP;
 
-  tcc_ir_pool_ensure(ir, 4);
-  int new_base_idx = ir->iroperand_pool_count;
-  if (new_base_idx + 4 > ir->iroperand_pool_capacity)
-    return 0;
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
+  int new_base_idx = tcc_ir_pool_reserve(ir, 4);
 
   IROperand index_imm = irop_make_imm32(0, imm, IROP_BTYPE_INT32);
   IROperand scale_imm = irop_make_imm32(0, 0, IROP_BTYPE_INT32);

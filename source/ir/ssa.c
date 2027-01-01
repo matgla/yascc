@@ -1881,8 +1881,7 @@ static void ssa_insert_nop_at(TCCIRState *ir, int pos)
     ir->compact_instructions = (IRQuadCompact *)tcc_hot_realloc(ir->compact_instructions, new_size * sizeof(IRQuadCompact));
     ir->compact_instructions_size = new_size;
   }
-  if (ir->iroperand_pool_count + 3 > ir->iroperand_pool_capacity)
-    tcc_ir_pool_ensure(ir, 3);
+  tcc_ir_pool_ensure(ir, 3);
   for (int i = n; i > pos; i--)
     ir->compact_instructions[i] = ir->compact_instructions[i - 1];
   ir->next_instruction_index++;
