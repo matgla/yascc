@@ -81,7 +81,28 @@ CASE_SPECS = _parse_cases()
 # -----------------------------------------------------------------------------
 # The traces
 # -----------------------------------------------------------------------------
-def _token(mnem, ops):
+def _track_adds(known, mnem, ops):
+    """Update `known`, {register: (base register, offset)}, for one instruction.
+
+    The address of a polled register is computed once in front of its loop
+    (`adds r1, r0, #4; 1: ldr r3, [r1]; ...; bne 1b`), and its offset is then in
+    the add, not in the load."""
+    m = re.match(r"^(\w+), (\w+), #(\d+)$", ops) if re.match(r"^adds?(\.w)?$", mnem) else None
+    add = known.get(m.group(2), (m.group(2), 0)) if m and m.group(2) not in ("sp", "pc") else None
+    written = re.findall(r"^\w+", ops) if not re.match(r"^(str|stm|vstr|cmp|cmn|tst|teq|b|cb)", mnem) else []
+    if mnem.startswith("bl"):
+        written = ["r0", "r1", "r2", "r3", "ip", "lr"]
+    elif mnem.startswith(("ldrd", "ldm", "pop", "umull", "smull", "umlal", "smlal")) or "!" in ops or "], #" in ops:
+        written = re.findall(r"\b(?:r\d+|ip|lr|sl|fp)\b", ops)
+    for reg in written:
+        known.pop(reg, None)
+        for other in [k for k, v in known.items() if v[0] == reg]:
+            del known[other]
+    if add and add[0] != m.group(1):
+        known[m.group(1)] = (add[0], add[1] + int(m.group(3)))
+
+
+def _token(mnem, ops, known=None):
     """Trace token for one instruction, or None if it is not a memory access.
 
     Literal-pool loads (`[pc, #N]`) materialize a constant, not an access.
@@ -107,6 +128,8 @@ def _token(mnem, ops):
         return None
     parts = [x.strip() for x in mem.group(1).split(",")]
     off = "@0" if len(parts) == 1 else ("@" + str(int(parts[1][1:].split()[0], 0)) if parts[1].startswith("#") else "@r")
+    if known and parts[0] in known and off != "@r":
+        off = "@" + str(int(off[1:]) + known[parts[0]][1])
     return ("s" if parts[0] == "sp" else "") + kind + width + off
 
 
@@ -126,11 +149,11 @@ def _traces(level):
                        errors="replace")
     assert r.returncode == 0, r.stderr
 
-    funcs, cur = {}, None
+    funcs, cur, known = {}, None, {}
     for line in r.stdout.splitlines():
         header = re.match(r"^\s*[0-9a-f]+\s+<([^>]+)>:$", line)
         if header:
-            cur = funcs.setdefault(header.group(1), [])
+            cur, known = funcs.setdefault(header.group(1), []), {}
             continue
         if cur is None:
             continue
@@ -140,7 +163,9 @@ def _traces(level):
             continue
         ins = re.match(r"^\s*[0-9a-f]+:\s+(\S+)\s*(.*)$", line)
         if ins:
-            tok = _token(ins.group(1), ins.group(2).split(";")[0].split("@")[0].strip())
+            ops = ins.group(2).split(";")[0].split("@")[0].strip()
+            tok = _token(ins.group(1), ops, known)
+            _track_adds(known, ins.group(1), ops)
             if tok:
                 cur.append(tok)
     return funcs
