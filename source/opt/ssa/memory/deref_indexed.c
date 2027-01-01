@@ -337,9 +337,7 @@ static int di_try_multi_imm(IRSSAOptCtx *ctx, int32_t avr)
       tcc_ir_pool_ensure(ir, 4);
       if (ir->iroperand_pool_count + 4 > ir->iroperand_pool_capacity)
         return inserted_any ? -1 : 1;
-      int pb = ir->iroperand_pool_count;
-      for (int m = 0; m < 4; m++)
-        tcc_ir_pool_add(ir, IROP_NONE);
+      int pb = tcc_ir_pool_reserve(ir, 4);
       if (side == 3) {
         ir->iroperand_pool[pb + 0] = base_clean;
         ir->iroperand_pool[pb + 1] = orig_src1;
@@ -389,9 +387,7 @@ static int di_try_multi_imm(IRSSAOptCtx *ctx, int32_t avr)
     if (ui < add_idx)
       add_idx++;
     inserted_any = 1;
-    int pb = ir->iroperand_pool_count;
-    for (int m = 0; m < 4; m++)
-      tcc_ir_pool_add(ir, IROP_NONE);
+    int pb = tcc_ir_pool_reserve(ir, 4);
     ir->iroperand_pool[pb + 0] = dest;
     ir->iroperand_pool[pb + 1] = base_clean;
     ir->iroperand_pool[pb + 2] = idx_op;
@@ -555,9 +551,7 @@ static int di_try(IRSSAOptCtx *ctx, int i, int side)
     return 0;
 
   tcc_ir_pool_ensure(ir, 4);
-  int pb = ir->iroperand_pool_count;
-  for (int k = 0; k < 4; k++)
-    tcc_ir_pool_add(ir, IROP_NONE);
+  int pb = tcc_ir_pool_reserve(ir, 4);
   aq = &ir->compact_instructions[add_idx];
   base.is_lval = 0;
   irop_carry_access_marks(&base, deref);
@@ -626,9 +620,7 @@ static int di_try_standalone_lp64(IRSSAOptCtx *ctx, int i)
     if (!is_store && !irop_indexed_load_dest(&dest_op, deref))
       return 0;
     tcc_ir_pool_ensure(ir, 4);
-    int pb = ir->iroperand_pool_count;
-    for (int m = 0; m < 4; m++)
-      tcc_ir_pool_add(ir, IROP_NONE);
+    int pb = tcc_ir_pool_reserve(ir, 4);
     base.is_lval = 0;
     irop_carry_access_marks(&base, deref);
     q = &ir->compact_instructions[i];

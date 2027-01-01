@@ -1832,13 +1832,7 @@ static int ra_load_postinc_fuse(TCCIRState *ir)
     IROperand incr = tcc_ir_op_get_src2(ir, aq);
 
     /* Four fresh pool slots: dest, ptr, unused, increment (see the header). */
-    int nb = ir->iroperand_pool_count;
-    tcc_ir_pool_add(ir, IROP_NONE);
-    tcc_ir_pool_add(ir, IROP_NONE);
-    tcc_ir_pool_add(ir, IROP_NONE);
-    tcc_ir_pool_add(ir, IROP_NONE);
-    if (nb + 3 >= ir->iroperand_pool_capacity)
-      continue;
+    int nb = tcc_ir_pool_reserve(ir, 4);
 
     q->op = is_load ? TCCIR_OP_LOAD_POSTINC : TCCIR_OP_STORE_POSTINC;
     q->operand_base = (uint32_t)nb;

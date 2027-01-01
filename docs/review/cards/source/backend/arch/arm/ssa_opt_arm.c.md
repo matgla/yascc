@@ -754,24 +754,6 @@ not attacked.
 
 **Open.**  Use at mem_idx in a block the ADD does not dominate: single-def temps are not constructed by the front end that way.
 
-## `arm_addreg_retarget_uses`
-
-- hash: 44a5b9c766
-- status: draft
-- report: none
-- by: Sonnet 5.5 (Claude Code), verified by claude-opus-5-5, 2026-12-09
-- kind: fact
-
-**Says.**  Moves the use-list entry for mem_idx from t to a and b.
-
-**Needs.**  none beyond the types
-
-**Checked by.**  n/a (trivial)
-
-**Tried.**  n/a
-
-**Open.**  nothing
-
 ## `ssa_gen_arm_fuse_load_combined`
 
 - hash: e42b4e3694

@@ -860,11 +860,7 @@ static int ir_gen_deref_indexed_fusion(IROptCtx *ctx, int i)
      * leave later derefs unfolded once capacity is hit. */
     tcc_ir_pool_ensure(ir, 4);
 
-    int new_base_idx = ir->iroperand_pool_count;
-    tcc_ir_pool_add(ir, IROP_NONE);
-    tcc_ir_pool_add(ir, IROP_NONE);
-    tcc_ir_pool_add(ir, IROP_NONE);
-    tcc_ir_pool_add(ir, IROP_NONE);
+    int new_base_idx = tcc_ir_pool_reserve(ir, 4);
 
     IROperand loaded_op = irop_make_vreg(loaded_vr, deref_op.btype ? deref_op.btype : IROP_BTYPE_INT32);
     loaded_op.is_unsigned = deref_op.is_unsigned;

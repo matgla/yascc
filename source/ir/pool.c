@@ -55,6 +55,14 @@ int tcc_ir_pool_add(TCCIRState *ir, IROperand irop)
   return ir->iroperand_pool_count++;
 }
 
+int tcc_ir_pool_reserve(TCCIRState *ir, int n)
+{
+  const int first = ir->iroperand_pool_count;
+  while (n-- > 0)
+    tcc_ir_pool_add(ir, IROP_NONE);
+  return first;
+}
+
 /* Before a pipeline: drop operands no instruction refers to, lay the rest out in
  * instruction order, and reseat both arrays at their real size.  44% of the pool
  * is dead by the time registers are allocated, and these two arrays are most of a

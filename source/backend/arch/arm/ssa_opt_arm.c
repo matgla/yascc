@@ -206,13 +206,7 @@ int ssa_gen_arm_fuse_mul_add_to_mla(IRSSAOptCtx *ctx, int instr_idx)
   /* Allocate fresh pool space for the MLA's 4 operands (dest, src1, src2,
    * accum). Reusing the ADD's operand_base would clobber the next
    * instruction's operands at base+2 and base+3. */
-  int nb = ir->iroperand_pool_count;
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  if (nb + 3 >= ir->iroperand_pool_capacity)
-    return 0;
+  int nb = tcc_ir_pool_reserve(ir, 4);
 
   add_q->op = TCCIR_OP_MLA;
   add_q->operand_base = nb;
@@ -444,13 +438,7 @@ static int ssa_gen_arm_commit_shl_add_indexed(IRSSAOptCtx *ctx, int shl_idx, int
   IRQuadCompact *mem_q = &ir->compact_instructions[mem_idx];
 
   /* Allocate NEW pool space so 2-slot LOAD/STORE never overwrites adjacent instructions. */
-  int pb = ir->iroperand_pool_count;
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  if (pb + 3 >= ir->iroperand_pool_capacity)
-    return 0;
+  int pb = tcc_ir_pool_reserve(ir, 4);
 
   mem_q->op = new_op;
   mem_q->operand_base = pb;
@@ -733,6 +721,34 @@ static int arm_extract_add_imm_base(TCCIRState *ir, IRSSAOptCtx *ctx,
   return 1;
 }
 
+/* Turn the LOAD or STORE at mem_idx, whose address is the vreg `addr`, into the indexed access
+ * [base, index] of the value `val`.  The ADD that made the address dies with its last use. */
+static void arm_access_to_indexed(IRSSAOptCtx *ctx, int mem_idx, int32_t addr, IROperand val, IROperand base,
+                                  IROperand index)
+{
+  TCCIRState *ir = ctx->ir;
+  const int p = tcc_ir_pool_reserve(ir, 4);
+  IRQuadCompact *q = &ir->compact_instructions[mem_idx];
+  const int store = q->op == TCCIR_OP_STORE;
+
+  base.is_lval = 0;
+  irop_carry_access_marks(&base, store ? tcc_ir_op_get_dest(ir, q) : tcc_ir_op_get_src1(ir, q));
+  q->op = store ? TCCIR_OP_STORE_INDEXED : TCCIR_OP_LOAD_INDEXED;
+  q->operand_base = p;
+  ir->iroperand_pool[p + 0] = store ? base : val;
+  ir->iroperand_pool[p + 1] = store ? val : base;
+  ir->iroperand_pool[p + 2] = index;
+  ir->iroperand_pool[p + 3] = irop_make_imm32(0, 0, IROP_BTYPE_INT32);
+
+  IRSSAVregInfo *vi = ssa_opt_vinfo(ctx, addr);
+  if (vi)
+    ssa_opt_remove_use_instr(vi, mem_idx);
+  if ((vi = ssa_opt_vinfo(ctx, irop_get_vreg(base))))
+    ssa_opt_add_use_instr(vi, mem_idx);
+  if ((vi = ssa_opt_vinfo(ctx, irop_get_vreg(index))))
+    ssa_opt_add_use_instr(vi, mem_idx);
+}
+
 int ssa_gen_arm_fuse_load_through_add_imm(IRSSAOptCtx *ctx, int instr_idx)
 {
   TCCIRState *ir = ctx->ir;
@@ -769,42 +785,7 @@ int ssa_gen_arm_fuse_load_through_add_imm(IRSSAOptCtx *ctx, int instr_idx)
   if (!irop_indexed_load_dest(&load_dest, load_src))
     return 0;
 
-  /* Build the new operand pool entry for LOAD_INDEXED(base, imm, scale=0). */
-  int lb = ir->iroperand_pool_count;
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  if (lb + 3 >= ir->iroperand_pool_capacity)
-    return 0;
-
-  IROperand idx_op = irop_make_imm32(0, imm, load_dest.btype);
-  IROperand scale_op = irop_make_imm32(0, 0, IROP_BTYPE_INT32);
-  IROperand base_clean = base;
-  base_clean.is_lval = 0;
-  irop_carry_access_marks(&base_clean, load_src);
-
-  load_q->op = TCCIR_OP_LOAD_INDEXED;
-  load_q->operand_base = lb;
-  ir->iroperand_pool[lb + 0] = load_dest;
-  ir->iroperand_pool[lb + 1] = base_clean;
-  ir->iroperand_pool[lb + 2] = idx_op;
-  ir->iroperand_pool[lb + 3] = scale_op;
-
-  /* Use-def chain maintenance:
-   *   - Drop the use of lea_vr from this LOAD (no longer references it).
-   *   - Add a use of base_vr at this LOAD.
-   * The defining ADD becomes dead when lea_vr.use_count hits 0; DCE will
-   * remove it. */
-  IRSSAVregInfo *lea_vi = ssa_opt_vinfo(ctx, lea_vr);
-  if (lea_vi)
-    ssa_opt_remove_use_instr(lea_vi, instr_idx);
-
-  int32_t base_vr = irop_get_vreg(base_clean);
-  IRSSAVregInfo *base_vi = ssa_opt_vinfo(ctx, base_vr);
-  if (base_vi)
-    ssa_opt_add_use_instr(base_vi, instr_idx);
-
+  arm_access_to_indexed(ctx, instr_idx, lea_vr, load_dest, base, irop_make_imm32(0, imm, load_dest.btype));
   return 1;
 }
 
@@ -912,20 +893,6 @@ static int arm_addreg_base(IRSSAOptCtx *ctx, int32_t lea_vr, int mem_idx, IROper
   return 1;
 }
 
-/* Swap t's use at mem_idx for uses of a and b. */
-static void arm_addreg_retarget_uses(IRSSAOptCtx *ctx, int32_t lea_vr, int mem_idx, IROperand a, IROperand b)
-{
-  IRSSAVregInfo *lvi = ssa_opt_vinfo(ctx, lea_vr);
-  if (lvi)
-    ssa_opt_remove_use_instr(lvi, mem_idx);
-  IRSSAVregInfo *avi = ssa_opt_vinfo(ctx, irop_get_vreg(a));
-  if (avi)
-    ssa_opt_add_use_instr(avi, mem_idx);
-  IRSSAVregInfo *bvi = ssa_opt_vinfo(ctx, irop_get_vreg(b));
-  if (bvi)
-    ssa_opt_add_use_instr(bvi, mem_idx);
-}
-
 static int ssa_gen_arm_fuse_load_through_add_reg(IRSSAOptCtx *ctx, int instr_idx)
 {
   TCCIRState *ir = ctx->ir;
@@ -944,22 +911,7 @@ static int ssa_gen_arm_fuse_load_through_add_reg(IRSSAOptCtx *ctx, int instr_idx
     return 0;
   if (!irop_indexed_load_dest(&dest, src))
     return 0;
-  int nb = ir->iroperand_pool_count;
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  if (nb + 3 >= ir->iroperand_pool_capacity)
-    return 0;
-  a.is_lval = 0;
-  irop_carry_access_marks(&a, src);
-  q->op = TCCIR_OP_LOAD_INDEXED;
-  q->operand_base = nb;
-  ir->iroperand_pool[nb + 0] = dest;
-  ir->iroperand_pool[nb + 1] = a;
-  ir->iroperand_pool[nb + 2] = b;
-  ir->iroperand_pool[nb + 3] = irop_make_imm32(0, 0, IROP_BTYPE_INT32);
-  arm_addreg_retarget_uses(ctx, lea_vr, instr_idx, a, b);
+  arm_access_to_indexed(ctx, instr_idx, lea_vr, dest, a, b);
   return 1;
 }
 
@@ -978,22 +930,7 @@ static int ssa_gen_arm_fuse_store_through_add_reg(IRSSAOptCtx *ctx, int instr_id
   IROperand a, b;
   if (!arm_addreg_base(ctx, lea_vr, instr_idx, &a, &b))
     return 0;
-  int nb = ir->iroperand_pool_count;
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  if (nb + 3 >= ir->iroperand_pool_capacity)
-    return 0;
-  a.is_lval = 0;
-  irop_carry_access_marks(&a, dest);
-  q->op = TCCIR_OP_STORE_INDEXED;
-  q->operand_base = nb;
-  ir->iroperand_pool[nb + 0] = a;
-  ir->iroperand_pool[nb + 1] = val;
-  ir->iroperand_pool[nb + 2] = b;
-  ir->iroperand_pool[nb + 3] = irop_make_imm32(0, 0, IROP_BTYPE_INT32);
-  arm_addreg_retarget_uses(ctx, lea_vr, instr_idx, a, b);
+  arm_access_to_indexed(ctx, instr_idx, lea_vr, val, a, b);
   return 1;
 }
 
@@ -1039,36 +976,7 @@ int ssa_gen_arm_fuse_store_through_add_imm(IRSSAOptCtx *ctx, int instr_idx)
   if (!arm_extract_add_imm_base(ir, ctx, lea_vr, instr_idx, &base, &imm, &lea_idx))
     return 0;
 
-  int sb = ir->iroperand_pool_count;
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  if (sb + 3 >= ir->iroperand_pool_capacity)
-    return 0;
-
-  IROperand idx_op = irop_make_imm32(0, imm, store_src.btype);
-  IROperand scale_op = irop_make_imm32(0, 0, IROP_BTYPE_INT32);
-  IROperand base_clean = base;
-  base_clean.is_lval = 0;
-  irop_carry_access_marks(&base_clean, store_dest);
-
-  store_q->op = TCCIR_OP_STORE_INDEXED;
-  store_q->operand_base = sb;
-  ir->iroperand_pool[sb + 0] = base_clean;
-  ir->iroperand_pool[sb + 1] = store_src;
-  ir->iroperand_pool[sb + 2] = idx_op;
-  ir->iroperand_pool[sb + 3] = scale_op;
-
-  IRSSAVregInfo *lea_vi = ssa_opt_vinfo(ctx, lea_vr);
-  if (lea_vi)
-    ssa_opt_remove_use_instr(lea_vi, instr_idx);
-
-  int32_t base_vr = irop_get_vreg(base_clean);
-  IRSSAVregInfo *base_vi = ssa_opt_vinfo(ctx, base_vr);
-  if (base_vi)
-    ssa_opt_add_use_instr(base_vi, instr_idx);
-
+  arm_access_to_indexed(ctx, instr_idx, lea_vr, store_src, base, irop_make_imm32(0, imm, store_src.btype));
   return 1;
 }
 
@@ -1186,13 +1094,7 @@ static int ssa_gen_arm_hoist_add_imm_load(IRSSAOptCtx *ctx, int instr_idx, IROpe
   base_clean.is_lval = 0;
   irop_carry_access_marks(&base_clean, deref_op);
 
-  int lb = ir->iroperand_pool_count;
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  if (lb + 3 >= ir->iroperand_pool_capacity)
-    return 0;
+  int lb = tcc_ir_pool_reserve(ir, 4);
 
   IROperand idx_op = irop_make_imm32(0, imm, idx_btype);
   IROperand scale_op = irop_make_imm32(0, 0, IROP_BTYPE_INT32);
@@ -1322,12 +1224,7 @@ static int ssa_gen_arm_mla_zero_product(IRSSAOptCtx *ctx, int instr_idx)
   }
   /* ASSIGN dest <- accum: the 3-operand layout ([dest, src1, src2]) at a
    * fresh pool slot, as the fusion allocates one for its 4. */
-  int nb = ir->iroperand_pool_count;
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  tcc_ir_pool_add(ir, IROP_NONE);
-  if (nb + 2 >= ir->iroperand_pool_capacity)
-    return 0;
+  int nb = tcc_ir_pool_reserve(ir, 3);
   ir->iroperand_pool[nb + 0] = dest;
   ir->iroperand_pool[nb + 1] = accum;
   ir->iroperand_pool[nb + 2] = IROP_NONE;
