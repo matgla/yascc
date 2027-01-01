@@ -9,7 +9,7 @@ command a screen of all of it.
 
 ## Open tasks
 
-All planned work that is concrete enough to start, 142 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
+All planned work that is concrete enough to start, 141 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
 are in [docs/bugs](../bugs/README.md). `scripts/bugdesk_tasks.py list` prints them in an order in which they can be done.
 
 Good first ones: `o2-switch-operand-reg` (small, its cause is confirmed, and every switch gains), `kernel-gvn-param-pointee` (small, one
@@ -142,7 +142,6 @@ The plan "strict lifetimes" in [static_analysis_todo.md](../static_analysis_todo
 
 What is left of [x86_64_target.md](../plans/x86_64_target.md).
 
-- [x86-yasc-pytests](x86-yasc-pytests.md): the yasc and diagnostic tests run with any target's compiler
 - [x86-objects-past-2gb](x86-objects-past-2gb.md): code can address a global beyond 2 GB
 - [x86-omit-frame-pointer](x86-omit-frame-pointer.md): `rbp` holds a value in functions that need no frame pointer
 - [x86-register-moves](x86-register-moves.md): fewer register copies in x86_64 code

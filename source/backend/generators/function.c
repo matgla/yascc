@@ -1362,16 +1362,20 @@ static void gen_function_body(Sym *sym)
   /* Parsed: the replayed body's tokens need not stay in memory through the
    * backend (the post-backend next() reads only its final TOK_EOF). */
   tok_str_release_parsed();
+  /* -Wlifetime: yasc ownership on the IR as the frontend wrote it, so that
+   * what it reports does not depend on -O (lifetime.c).  Before any pass that
+   * inserts an instruction: the checks' notes hold instruction indexes. */
+  tcc_ir_settle(ir);
+  tcc_ir_flow_checks(ir, sym);
   /* Before anything else reads the IR: struct-return buffers a callee could
    * reach some other way become fresh temporaries (sret_nrvo.c). */
   if (tcc_ir_sret_dealias(ir))
+  {
     tcc_ir_dump_after_pass(ir, "sret_dealias");
-  tcc_ir_settle(ir);
+    tcc_ir_settle(ir);
+  }
   tcc_ir_tir_save(ir, sym);
   tcc_ir_check_begin(ir, sym);
-  /* -Wlifetime: yasc ownership on the IR as the frontend wrote it, so that
-   * what it reports does not depend on -O (lifetime.c) */
-  tcc_ir_flow_checks(ir, sym);
   if (TCC_OPT(tcc_state, optimize) > 0 && (tcc_state->warn_null_dereference & WARN_ON) && !tcc_state->warn_none)
     tcc_ir_null_deref_check(ir);
   /* The temps the frontend made that nothing names (a quarter of the Zig

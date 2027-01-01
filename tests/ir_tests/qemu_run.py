@@ -611,6 +611,7 @@ def build_make_command(test_file, machine, compiler, output_dir=None, cflags=Non
         f"OUTPUT={output_dir}",
         f"TEST_FILES={test_files_value}",
         f"CC={compiler}",
+        f"IS_YASC={'' if 'gcc' in Path(compiler).name else 1}",
         f"TARGET={get_test_output_file(test_file, output_dir, prefix=output_prefix, suffix=output_suffix)}",
     ]
     # Build EXTRA_CFLAGS from cflags and defines
@@ -640,6 +641,11 @@ def build_make_command(test_file, machine, compiler, output_dir=None, cflags=Non
 
 
 def build_qemu_command(machine, kernel_file, args=None):
+    """The shell command that runs KERNEL_FILE: in QEMU, or the x86_64 program itself, whose trap (SIGILL) is
+    reported in the board's words."""
+    if IS_X86_64:
+        run = shlex.join(["stdbuf", "-oL", str(kernel_file)] + [str(a) for a in (args or [])])
+        return f'{run}; r=$?; [ $r != 132 ] || echo "HardFault CFSR=0x00010000 (SIGILL)"; exit $r'
     cmd = f'qemu-system-arm -machine {machine} -nographic -semihosting -kernel {kernel_file}'
     if args:
         cmd += ' -append "' + ' '.join(args) + '"'

@@ -18,12 +18,13 @@ import subprocess
 import pytest
 
 from cross_includes import INCLUDE_FLAGS, ROOT
+from tcc_target import BINUTILS, TARGET_COMPILER
 
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 GCC = shutil.which("gcc")
-OBJDUMP = shutil.which("arm-none-eabi-objdump")
+OBJDUMP = shutil.which(BINUTILS + "objdump")
 
-pytestmark = pytest.mark.skipif(not TCC.exists() or not OBJDUMP, reason="needs armv8m-yasc and objdump")
+pytestmark = pytest.mark.skipif(not TCC.exists() or not OBJDUMP, reason="needs the compiler and objdump")
 
 OPTS = ["-O0", "-O1", "-O2", "-Os"]
 

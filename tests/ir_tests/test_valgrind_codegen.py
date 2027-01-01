@@ -19,13 +19,14 @@ from pathlib import Path
 import pytest
 
 from qemu_run import ASAN_ENABLED
+from tcc_target import TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 
 pytestmark = [
-    pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc"),
+    pytest.mark.skipif(not TCC.exists(), reason="needs the compiler"),
     pytest.mark.skipif(shutil.which("valgrind") is None, reason="needs valgrind"),
     pytest.mark.skipif(ASAN_ENABLED, reason="valgrind cannot run an ASan-built tcc"),
 ]

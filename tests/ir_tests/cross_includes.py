@@ -1,4 +1,4 @@
-"""The include setup for tests that run armv8m-yasc on a C file themselves.
+"""The include setup for tests that run the compiler on a C file themselves.
 
 Mirrors the QEMU Makefile's compile step: the newlib headers checked out with
 the tests, then tcc's own include/.  -nostdinc drops the compiler's default

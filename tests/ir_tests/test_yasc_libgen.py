@@ -15,14 +15,15 @@ import pytest
 
 from qemu_run import CompileConfig, build_qemu_command, compile_testcase
 from test_fortify import _libc_dir
+from tcc_target import BINUTILS, TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 MACHINE = "mps2-an505"
 BASE_FLAGS = ["-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft", "-fno-pic", "-mno-sb-relative-got"]
 
-pytestmark = [pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc"),
+pytestmark = [pytest.mark.skipif(not TCC.exists(), reason="needs the compiler"),
               pytest.mark.skipif(_libc_dir() is None, reason="no yasos libc (libs/libc or YASOS_LIBC_DIR)")]
 
 
@@ -34,7 +35,7 @@ def _libgen(tmp_path, opt):
                            f"-I{ROOT / 'include'}", "-U_FORTIFY_SOURCE", *BASE_FLAGS, opt, "-c",
                            str(libc / "libgen.yc"), "-o", str(obj)], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
-    dis = subprocess.run(["arm-none-eabi-objdump", "-d", str(obj)], capture_output=True, text=True).stdout
+    dis = subprocess.run([BINUTILS + "objdump", "-d", str(obj)], capture_output=True, text=True).stdout
     return obj, dis
 
 

@@ -17,6 +17,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from tcc_target import BINUTILS
+
 CURRENT_DIR = Path(__file__).parent
 TCC_ELF = CURRENT_DIR / "../../bin/armv8m-yasc.elf"
 
@@ -72,7 +74,7 @@ DEEP_CALL_CHAIN = [
 
 def _get_objdump():
     """Return arm-none-eabi-objdump path or skip."""
-    for name in ("arm-none-eabi-objdump",):
+    for name in (BINUTILS + "objdump",):
         result = subprocess.run(["which", name], capture_output=True)
         if result.returncode == 0:
             return name

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The x86_64 test gate (docs/plans/x86_64_target.md, step 2).
 
-Runs the IR execution suite and the GCC torture suite natively with
-x86_64-yasc (pytest --target=x86_64) and compares the set of passing tests with
+Runs the test files of tests/ir_tests (the IR programs and the GCC torture
+suite natively, the yasc and diagnostic tests) with x86_64-yasc (pytest
+--target=x86_64) and compares the set of passing tests with
 tests/ir_tests/x86_64_baseline.txt:
 
   * a test in the baseline that no longer passes fails the gate;
@@ -37,7 +38,7 @@ IR = TOP / "tests" / "ir_tests"
 BASELINE = IR / "x86_64_baseline.txt"
 sys.path.insert(0, str(IR))
 from x86_64_lists import EXCLUSIONS, find_rule, load_known_failures, load_rules  # noqa: E402
-SUITES = ["test_qemu.py", "test_gcc_torture_ir.py", "test_x86_64_abi.py"]
+SUITES = ["."]
 LEVEL_RE = re.compile(r"-(O[0-3s])\]$|_(O[0-3s])\]$|(O[0-3s])\]$")
 
 
@@ -59,7 +60,8 @@ def write_baseline(passing):
 def run_pytest(junit, jobs, extra):
     py = os.environ.get("PYTHON", sys.executable)
     cmd = [py, "-m", "pytest", *SUITES, "--target=x86_64", "-q", "-p", "no:cacheprovider",
-           f"--junitxml={junit}", "-o", "junit_family=xunit1"]
+           f"--junitxml={junit}", "-o", "junit_family=xunit1",
+           "-o", "tmp_path_retention_policy=failed"]  # 2 GB otherwise: too much for a /tmp in memory
     if jobs != "1":
         cmd += ["-n", jobs, "--dist", "worksteal"]
     cmd += extra
@@ -97,6 +99,7 @@ SUITE_NAMES = {
     "test_gcc_compile_ir": "GCC torture compile",
     "test_x86_64_abi": "SysV interop with gcc",
 }
+RUNS = ("test_qemu.py", "test_gcc_torture_ir.py", "test_x86_64_abi.py")
 
 
 def group_of(tid):
@@ -104,6 +107,8 @@ def group_of(tid):
     func = name.split("[", 1)[0]
     m = LEVEL_RE.search(name)
     level = next((g for g in m.groups() if g), "-") if m else "-"
+    if mod not in RUNS:
+        return "yasc and diagnostics", "-"
     return SUITE_NAMES.get(func, f"{mod} (other)"), level
 
 

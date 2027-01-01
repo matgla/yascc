@@ -12,11 +12,13 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
-NM = shutil.which("arm-none-eabi-nm")
+from tcc_target import BINUTILS, TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+NM = shutil.which(BINUTILS + "nm")
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 

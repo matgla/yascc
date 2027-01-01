@@ -18,10 +18,11 @@ import subprocess
 import pytest
 
 from cross_includes import INCLUDE_FLAGS, ROOT
+from tcc_target import TARGET_COMPILER
 
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 HEAD = """#include <stddef.h>
 alias void *borrows(frame) stack(size_t size) = __builtin_alloca;

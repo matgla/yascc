@@ -37,7 +37,7 @@
    -fleading-underscore change the rename spellings and keep the text.
 
    Signature codes, first char is the return type:
-     v void   i int   u unsigned   z size_t (unsigned int here)
+     v void   i int   u unsigned   z size_t
      l long   L unsigned long   x long long   X unsigned long long
      p void*  P const void*  s char*  S const char*   trailing '.' = ellipsis
    Keep the table in sync with tccdecls.h; the byte-identity A/B against the
@@ -130,8 +130,10 @@ static CType tccgen_predef_sig_type(int c)
     t.t = VT_INT;
     break;
   case 'u':
-  case 'z':
     t.t = VT_INT | VT_UNSIGNED;
+    break;
+  case 'z': /* __SIZE_TYPE__ */
+    t.t = VT_SIZE_T;
     break;
   case 'l': /* long: 32 or 64 bits by the target (LP64) */
     t.t = VT_LONG | (LONG_SIZE == 8 ? VT_LLONG : VT_INT);

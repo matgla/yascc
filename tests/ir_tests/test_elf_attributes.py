@@ -21,9 +21,11 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import BINUTILS, TARGET_COMPILER
+
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
-READELF = shutil.which("arm-none-eabi-readelf")
+TCC = TARGET_COMPILER
+READELF = shutil.which(BINUTILS + "readelf")
 
 pytestmark = pytest.mark.skipif(
     READELF is None or not TCC.exists(),

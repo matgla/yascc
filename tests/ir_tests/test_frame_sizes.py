@@ -27,9 +27,11 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import BINUTILS, TARGET_COMPILER
+
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
-OBJDUMP = shutil.which("arm-none-eabi-objdump")
+TCC = TARGET_COMPILER
+OBJDUMP = shutil.which(BINUTILS + "objdump")
 
 pytestmark = pytest.mark.skipif(
     OBJDUMP is None or not TCC.exists(),

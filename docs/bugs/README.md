@@ -20,11 +20,6 @@ Alarms not explained yet: [../plans/queue_gcc_dg.md](../plans/queue_gcc_dg.md).
 - [object-with-more-than-65279-sections-is-corrupt.md](object-with-more-than-65279-sections-is-corrupt.md): the
   section count overflows `e_shnum` silently; linking the object crashes.
 
-## Open reports — test suite (2027-01-01)
-
-- [qemu-tests-ignore-compiler-option.md](qemu-tests-ignore-compiler-option.md): `--compiler` is accepted and ignored by
-  `test_qemu.py` and four more files; `--compiler /bin/false` passes.
-
 ## Open reports — x86_64 (2027-01-01)
 
 Found by sorting the failures the x86_64 gate used to accept. Each is a line in `tests/ir_tests/x86_64_known_failures.txt`. ARM is not
@@ -40,6 +35,22 @@ affected.
 - [x86-ulabs-is-long-long.md](x86-ulabs-is-long-long.md): wrong type of `__builtin_ulabs(x)`.
 - [x86-complex-long-becomes-long-long.md](x86-complex-long-becomes-long-long.md): wrong type of
   `_Complex long` arithmetic.
+
+Found by running the yasc and diagnostic tests on x86_64:
+
+- [x86-register-returned-borrow.md](x86-register-returned-borrow.md): a borrowing struct returned in registers is not
+  followed by `-Wlifetime`.
+- [x86-stack-usage-aborts.md](x86-stack-usage-aborts.md): `-fstack-usage` and the frame size warnings abort.
+- [x86-stack-protector-ignored.md](x86-stack-protector-ignored.md): `-fstack-protector*` does nothing, silently.
+- [x86-ir-interpreter-not-run.md](x86-ir-interpreter-not-run.md): `TCC_IR_EXEC` checks no function.
+- [x86-bcheck-not-built.md](x86-bcheck-not-built.md): a program compiled with `-b` does not link.
+- [x86-slice-checks-not-eliminated.md](x86-slice-checks-not-eliminated.md): slice checks a loop proves stay.
+- [x86-syntax-only-reads-arm-interfaces.md](x86-syntax-only-reads-arm-interfaces.md): `-fsyntax-only` stops at
+  ARM's `include/*.ymi`.
+- [x86-write-only-static-stays.md](x86-write-only-static-stays.md): a write-only static that receives a struct result stays.
+- [x86-string-check-not-folded.md](x86-string-check-not-folded.md): the `-ffortify` check of a known string stays.
+- [lifetime-struct-over-32-bytes.md](lifetime-struct-over-32-bytes.md): all targets: `owned` members of a local struct
+  over 32 bytes are not followed.
 
 ## Not here: performance
 

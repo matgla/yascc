@@ -22,18 +22,21 @@ from pathlib import Path
 
 import pytest
 
-TCC = Path(__file__).parent.parent.parent / "armv8m-yasc"
+from tcc_target import IS_X86_64, TARGET_COMPILER
+
+TCC = TARGET_COMPILER
 LIMIT_KB = 100 * 1024
 LIMIT_ASAN_KB = 170 * 1024
-LINK_LIMIT_KB = 25500
-LINK_LIMIT_ASAN_KB = 35300
+# ELF64's relocation entries are three times ELF32's: 51 MB
+LINK_LIMIT_KB = 58000 if IS_X86_64 else 25500
+LINK_LIMIT_ASAN_KB = 80000 if IS_X86_64 else 35300
 # From a small process of its own: a child's ru_maxrss starts at the size of the
 # process that forked it, and pytest's is larger than the compiler's.
 MEASURE = """import resource, subprocess, sys
 subprocess.run(sys.argv[1:], check=True)
 print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)"""
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 
 def _source(n):

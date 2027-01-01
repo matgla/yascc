@@ -11,12 +11,14 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import TARGET_COMPILER
+
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+TCC = TARGET_COMPILER
 # the libc contracts, not the compiler's system libc (yasc_libc/stdlib.h)
 LIBC = ("-isystem", str(CURRENT_DIR / "yasc_libc"))
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PRELUDE = """\
 #include <stdlib.h>

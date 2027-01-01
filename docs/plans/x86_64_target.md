@@ -22,8 +22,7 @@ emulation. The ARM cross and the device `tcc` must not change.
 The target works: IR programs, the GCC torture suite, SysV interop with gcc and linking against glibc. How it was built, step by step
 with the bugs on the way, is in this file's history: `git show e4dedc88:docs/plans/x86_64_target.md`.
 
-Open, each with a task: [the yasc tests on this target](../tasks/x86-yasc-pytests.md),
-[globals past 2 GB](../tasks/x86-objects-past-2gb.md), and the two under "Code quality". `__int128` is
+Open, each with a task: [globals past 2 GB](../tasks/x86-objects-past-2gb.md), and the two under "Code quality". `__int128` is
 [step 6 of the arm64 plan](arm64/06_int128.md).
 
 There is no `-run`: the option and `tcc_run`/`tcc_relocate` were removed on 2027-01-01, as nothing had implemented them since the fork.
@@ -43,6 +42,8 @@ the mibench and newlib submodules.
 
 Tests about ARM code are listed in `tests/ir_tests/x86_64_exclusions.txt` and are not collected. A test that fails because of our compiler
 is in `x86_64_known_failures.txt` with its report. Any other failure stops the gate, so a new ARM test has to be sorted when it is added.
+Since 2027-01-02 the gate runs every test file, the yasc and diagnostic ones too: the compiler, its flags and the binutils come from
+`tests/ir_tests/tcc_target.py`, and `pytest --compiler PATH` tests another build of the compiler.
 Until 2027-01-01 the gate accepted such failures without a word: 403 had gathered over all levels, and seven compiler bugs were among them.
 
 ### 3. IR width

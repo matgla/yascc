@@ -19,7 +19,7 @@
  * `!T` holds a T or an error: a 64-bit value, T's bits in the low word and
  * the error (0 = none) in the high word, so the AAPCS returns it in r0:r1
  * and plain C sees an unsigned long long.  On LP64 the error takes the top
- * 16 bits instead and a pointer payload the low 48 (EU_ERR_SHIFT).  Its type is unsigned long long
+ * 16 bits instead and a pointer payload the low 48 (EU_ERR_SHIFT, tcc.h).  Its type is unsigned long long
  * with type.ref an interned node (YASC_ERRUNION) whose type is T.  try,
  * catch and the returns of a `!T` function are lowered here into branches:
  * nothing after the frontend knows about them.  docs/yasc/errors.md. */
@@ -394,10 +394,7 @@ void yasc_errunion_wrap(CType *type)
  * 0x100 + a hash % 0xff00), leaving 48 bits for a pointer payload -- a
  * user-space x86_64 address -- in the same 64-bit value. */
 #if PTR_SIZE == 8
-#define EU_ERR_SHIFT 48
 #define EU_PAYLOAD_MASK 0x0000FFFFFFFFFFFFull
-#else
-#define EU_ERR_SHIFT 32
 #endif
 
 #if PTR_SIZE == 8

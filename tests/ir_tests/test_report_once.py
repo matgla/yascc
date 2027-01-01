@@ -18,10 +18,12 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import BINUTILS, TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
@@ -235,7 +237,7 @@ def test_check_only_asm_goto_labels_stay_out(tmp_path, level):
         proc = _run(tmp_path, ASM_GOTO_INLINE, level, *flags)
         assert proc.returncode == 0, proc.stderr
         objs.append((tmp_path / "t.o").read_bytes())
-        nm = subprocess.run(["arm-none-eabi-nm", str(tmp_path / "t.o")], capture_output=True, text=True).stdout
+        nm = subprocess.run([BINUTILS + "nm", str(tmp_path / "t.o")], capture_output=True, text=True).stdout
         assert not [l for l in nm.splitlines() if l.split()[-2:] in (["U", "lab"], ["U", "top"], ["U", "out"])], nm
     assert all(o == objs[0] for o in objs), level
 

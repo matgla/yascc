@@ -13,13 +13,15 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import BINUTILS, TARGET_COMPILER
+
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 LIBS = [f"-B{ROOT}", f"-L{ROOT}/lib", f"-L{ROOT}/lib/fp"]
-READELF = shutil.which("arm-none-eabi-readelf")
+READELF = shutil.which(BINUTILS + "readelf")
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 START = "void _start(void) { for (;;) ; }\n"
 

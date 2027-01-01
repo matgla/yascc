@@ -16,14 +16,15 @@ from pathlib import Path
 import pytest
 
 from cross_includes import INCLUDE_FLAGS
+from tcc_target import BINUTILS, TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
-READELF = shutil.which("arm-none-eabi-readelf")
-OBJDUMP = shutil.which("arm-none-eabi-objdump")
+TCC = TARGET_COMPILER
+READELF = shutil.which(BINUTILS + "readelf")
+OBJDUMP = shutil.which(BINUTILS + "objdump")
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 COPY = (
     "of type 'struct __yasc_src_fn': a header's names are stored relative to it, so a copy would point nowhere; "

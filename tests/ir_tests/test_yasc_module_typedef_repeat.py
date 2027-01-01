@@ -9,10 +9,11 @@ from pathlib import Path
 import pytest
 
 from cross_includes import INCLUDE_FLAGS
+from tcc_target import TARGET_COMPILER
 
-TCC = Path(__file__).parent.parent.parent / "armv8m-yasc"
+TCC = TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 MODULE = "module m;\nexport public {\n  typedef struct ctx { int pid; int sig; } ctx;\n  int use(ctx *c);\n}\n" \
          "int use(ctx *c) { return c->pid + c->sig; }\n"

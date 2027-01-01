@@ -22,10 +22,12 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
@@ -38,7 +40,7 @@ typedef struct { char *?owned file; char *?owned name; } Page;
 typedef struct { char *?owned file; char *?owned name; int pad[4]; } Page4;
 typedef struct { int k; Page p; } Outer;
 bool locate(out Page1 *out);
-alias void *borrows(frame) stack(unsigned size) = __builtin_alloca;
+alias void *borrows(frame) stack(__SIZE_TYPE__ size) = __builtin_alloca;
 """
 PRELUDE_LINES = PRELUDE.count("\n")
 

@@ -21,14 +21,16 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PRELUDE = """\
-typedef unsigned int size_t;
-typedef int ptrdiff_t;
+typedef __SIZE_TYPE__ size_t;
+typedef __PTRDIFF_TYPE__ ptrdiff_t;
 typedef long long intmax_t;
 int pf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int sf(const char *fmt, ...) __attribute__((__format__(__scanf__, 1, 2)));
@@ -365,7 +367,7 @@ def test_header_inline_named_by_its_file(tmp_path, opt):
 
 
 TIME_PRELUDE = """\
-typedef unsigned int size_t;
+typedef __SIZE_TYPE__ size_t;
 struct tm;
 size_t my_strftime(char *, size_t, const char *, const struct tm *) __attribute__((format(strftime, 3, 0)));
 long my_strfmon(char *, size_t, const char *, ...) __attribute__((format(strfmon, 3, 4)));

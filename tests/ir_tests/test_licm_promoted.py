@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from cross_includes import INCLUDE_FLAGS
+from tcc_target import BINUTILS, TARGET_COMPILER
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = Path(__file__).with_name("896_licm_promoted.c")
@@ -18,7 +19,7 @@ def _dump(tmp_path, function, flags=(), disabled=None):
     if disabled:
         env["TCC_DISABLE_PASS"] = disabled
     result = subprocess.run(
-        [str(ROOT / "armv8m-yasc"), "-ccompat", *INCLUDE_FLAGS, "-O2", *flags,
+        [str(TARGET_COMPILER), "-ccompat", *INCLUDE_FLAGS, "-O2", *flags,
          "-dump-ir-passes=ra:umaal", "-c", str(SOURCE),
          "-o", str(tmp_path / "promoted.o")],
         env=env, capture_output=True, text=True, check=True,
@@ -71,7 +72,7 @@ def test_call_crossing_hoist_retains_shared_source(tmp_path):
 def _asm(tmp_path, function, disabled=None):
     _dump(tmp_path, function, disabled=disabled)
     result = subprocess.run(
-        ["arm-none-eabi-objdump", "-d", "--no-show-raw-insn",
+        [BINUTILS + "objdump", "-d", "--no-show-raw-insn",
          f"--disassemble={function}", str(tmp_path / "promoted.o")],
         capture_output=True, text=True, check=True,
     )

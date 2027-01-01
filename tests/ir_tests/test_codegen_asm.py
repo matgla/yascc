@@ -19,13 +19,14 @@ from pathlib import Path
 import pytest
 
 from cross_includes import INCLUDE_FLAGS
+from tcc_target import BINUTILS, TARGET_COMPILER
 
 ROOT = Path(__file__).parent.parent.parent  # apps/yascc
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 ASM_DIR = Path(__file__).parent / "asm"
 BUILD_DIR = Path(__file__).parent / "build" / "asm"
 
-OBJDUMP = "arm-none-eabi-objdump"
+OBJDUMP = BINUTILS + "objdump"
 
 
 def test_kernel_validator_overwritten_zeroing():
@@ -610,7 +611,7 @@ def test_literal_body_word_aligned():
     """
     obj = _compile("func_align_literal", extra_cflags=["-fno-function-sections"])
     syms = {}
-    out = subprocess.run(["arm-none-eabi-nm", str(obj)], stdout=subprocess.PIPE, text=True).stdout
+    out = subprocess.run([BINUTILS + "nm", str(obj)], stdout=subprocess.PIPE, text=True).stdout
     for line in out.splitlines():
         parts = line.split()
         if len(parts) == 3:
@@ -2994,7 +2995,7 @@ def _compile_regpair(opt="-O2", disable=None, extra=()):
 
 def _elf_funcs(obj):
     """{name: (section index, value)} of the object's function symbols."""
-    out = subprocess.run(["arm-none-eabi-readelf", "-sW", str(obj)], stdout=subprocess.PIPE, text=True).stdout
+    out = subprocess.run([BINUTILS + "readelf", "-sW", str(obj)], stdout=subprocess.PIPE, text=True).stdout
     syms = {}
     for line in out.splitlines():
         p = line.split()
@@ -3476,7 +3477,7 @@ def test_live_through_value_leaves_loops_their_constants():
     """rounds(): ctx is not read in the round loops, so each keeps its constant
     in a register instead of loading it on every trip (ra:parked_split)."""
     obj = _compile("live_through_loops", ("-O2",))
-    out = subprocess.run(["arm-none-eabi-objdump", "-d", "--no-show-raw-insn", "--disassemble=rounds", str(obj)],
+    out = subprocess.run([BINUTILS + "objdump", "-d", "--no-show-raw-insn", "--disassemble=rounds", str(obj)],
                          capture_output=True, text=True, check=True).stdout
     insns = [(int(m[1], 16), m[2]) for m in re.finditer(r"^\s*([0-9a-f]+):\t(.*)$", out, re.M)]
     pool, spans = [], []

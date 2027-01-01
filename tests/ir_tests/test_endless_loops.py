@@ -8,8 +8,10 @@ from pathlib import Path
 
 import pytest
 
-TCC = Path(__file__).resolve().parent.parent.parent / "armv8m-yasc"
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+from tcc_target import BINUTILS, TARGET_COMPILER
+
+TCC = TARGET_COMPILER
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 # each hangs for n = 0xfffffffe
 STAYS = {
@@ -38,7 +40,7 @@ GOES = {
 def loops(tmp_path, src, level):
     (tmp_path / "t.c").write_text(src + "\n")
     subprocess.run([str(TCC), "-ccompat", "-w", level, "-c", str(tmp_path / "t.c"), "-o", str(tmp_path / "t.o")], check=True)
-    dis = subprocess.run(["arm-none-eabi-objdump", "-d", "--disassemble=f", str(tmp_path / "t.o")], capture_output=True,
+    dis = subprocess.run([BINUTILS + "objdump", "-d", "--disassemble=f", str(tmp_path / "t.o")], capture_output=True,
                          text=True, check=True).stdout
     found = re.findall(r"^\s*([0-9a-f]+):\t.*\tb(?!x|l|ic|fi|fc)[a-z.]*\t([0-9a-f]+) <", dis, re.M)
     return [m for m in found if int(m[1], 16) <= int(m[0], 16)], dis

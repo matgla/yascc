@@ -1,6 +1,6 @@
 # a64-selfhost-macos: the compiler builds itself on the Mac, and yasc runs on both
 
-**Status:** open · **Fix complexity:** M · **Depends on:** a64-selfhost-linux, macos-linker, x86-yasc-pytests · **Board:** no
+**Status:** open · **Fix complexity:** M · **Depends on:** a64-selfhost-linux, macos-linker · **Board:** no
 **Plan:** [step 11](../plans/arm64/11_selfhost.md)
 **Hidden tests:** 0 files
 

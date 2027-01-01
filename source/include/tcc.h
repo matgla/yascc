@@ -1154,6 +1154,7 @@ ST_FUNC void yasc_struct_result_bind(int name, int code); /* function NAME's res
 ST_FUNC int yasc_struct_result_code(int name);         /* -1: none recorded */
 ST_DATA int yasc_sbind_pending, yasc_sbind_static, yasc_sbind_nb, yasc_sbind_names[4];
 ST_DATA Sym yasc_static_bound; /* SValue.sym of a call result bound to static storage */
+#define EU_ERR_SHIFT (PTR_SIZE == 8 ? 48 : 32) // `!T`: the first bit of its error (yasc_errors.c)
 ST_DATA int yasc_borrows_field_ok, yasc_field_bnb, yasc_field_bstatic, yasc_field_bnames[YASC_BORROWS_MAX_PARAMS];
 /* yasc `static T *?borrows(owner) g;`: a file-scope global whose pointer
  * points into what the global OWNER (an owned pointer) owns.  By the

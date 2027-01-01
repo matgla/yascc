@@ -24,10 +24,11 @@ from pathlib import Path
 import pytest
 
 from qemu_run import CompileConfig, build_qemu_command, compile_testcase
+from tcc_target import BINUTILS, TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 CASES = CURRENT_DIR / "bcheck" / "bcheck_cases.c"
@@ -99,7 +100,7 @@ def _has_b():
     return proc.returncode == 0
 
 
-pytestmark = pytest.mark.skipif(not _has_b(), reason="needs armv8m-yasc with -b (configure without --disable-bcheck-cross)")
+pytestmark = pytest.mark.skipif(not _has_b(), reason="needs the compiler with -b (configure without --disable-bcheck-cross)")
 
 
 def _includes():
@@ -169,8 +170,8 @@ def _symbols(tmp_path, src, *flags):
     proc = subprocess.run([str(TCC), *BASE_FLAGS, *flags, "-c", str(src), "-o", str(obj)], capture_output=True,
                           text=True)
     assert proc.returncode == 0, proc.stderr
-    nm = subprocess.run(["arm-none-eabi-nm", str(obj)], capture_output=True, text=True).stdout
-    sections = subprocess.run(["arm-none-eabi-readelf", "-SW", str(obj)], capture_output=True, text=True).stdout
+    nm = subprocess.run([BINUTILS + "nm", str(obj)], capture_output=True, text=True).stdout
+    sections = subprocess.run([BINUTILS + "readelf", "-SW", str(obj)], capture_output=True, text=True).stdout
     return nm, sections
 
 

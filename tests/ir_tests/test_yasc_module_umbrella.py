@@ -20,11 +20,12 @@ import subprocess
 import pytest
 
 from cross_includes import INCLUDE_FLAGS, ROOT
+from tcc_target import TARGET_COMPILER
 
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 GCC = shutil.which("gcc")
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 ALLOC = "module lib.alloc export public {\n  char *?owned lib_alloc(int n);\n  void lib_free(drop char *?owned p);\n}\n\n"
 TMP = "module lib.tmp export public {\n  int lib_tmp(int x);\n}\n\nint lib_tmp(int x) { return x + 1; }\n"
@@ -46,8 +47,8 @@ def _cc(tmp_path, name, body, *flags, ext=".yc"):
     src = tmp_path / (name + ext)
     src.write_text(body)
     return subprocess.run(
-        [str(TCC), *INCLUDE_FLAGS, "-Wno-missing-prototypes", f"-fmodule-dir={tmp_path / 'ifc'}",
-         f"-I{tmp_path / 'inc'}", *flags, "-c", str(src), "-o", str(tmp_path / (name + ".o"))],
+        [str(TCC), f"-I{tmp_path / 'inc'}", *INCLUDE_FLAGS, "-Wno-missing-prototypes",
+         f"-fmodule-dir={tmp_path / 'ifc'}", *flags, "-c", str(src), "-o", str(tmp_path / (name + ".o"))],
         capture_output=True,
         text=True,
     )

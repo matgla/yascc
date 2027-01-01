@@ -22,14 +22,15 @@ import pytest
 from cross_includes import INCLUDE_FLAGS
 
 from qemu_run import CompileConfig, build_qemu_command, compile_testcase
+from tcc_target import BINUTILS, IS_X86_64, TARGET_COMPILER, TRAP
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 DECLS = """\
 #include <stddef.h>
@@ -83,7 +84,7 @@ def _compile(tmp_path, body, *flags, name="t", ccompat=True):
 
 def _funcs(obj):
     """{function: its disassembly}"""
-    dis = subprocess.run(["arm-none-eabi-objdump", "-dr", str(obj)], capture_output=True, text=True).stdout
+    dis = subprocess.run([BINUTILS + "objdump", "-dr", str(obj)], capture_output=True, text=True).stdout
     out, cur = {}, None
     for line in dis.splitlines():
         m = re.match(r"[0-9a-f]+ <(\w+)>:", line)
@@ -96,7 +97,7 @@ def _funcs(obj):
 
 
 def _checked(text):
-    return "__tcc_fortify_str" in text or "udf" in text
+    return "__tcc_fortify_str" in text or TRAP in text
 
 
 @pytest.mark.parametrize("opt", LEVELS)
@@ -106,7 +107,8 @@ def test_what_is_checked(tmp_path, opt):
     funcs = _funcs(obj)
     for f, text in funcs.items():
         assert _checked(text) == f.startswith("chk"), (f, text)
-    assert "__tcc_fortify_str" in funcs["chk_member"] and "movs\tr1, #4" in funcs["chk_member"]
+    size = r"mov\s+\$0x4,%esi" if IS_X86_64 else r"movs\tr1, #4"
+    assert "__tcc_fortify_str" in funcs["chk_member"] and re.search(size, funcs["chk_member"])
 
 
 @pytest.mark.parametrize("opt", LEVELS)
@@ -125,7 +127,7 @@ def test_constant_overflow_warns_and_traps(tmp_path):
     assert "'fill' accesses 9 bytes of an object of 8" in proc.stderr, proc.stderr
     assert "'fill_rev' accesses 5 bytes of an object of 4" in proc.stderr, proc.stderr
     for f, text in _funcs(obj).items():
-        assert "udf" in text, (f, text)
+        assert TRAP in text, (f, text)
 
 
 @pytest.mark.parametrize("flags,on", [
@@ -147,8 +149,8 @@ def test_off_is_the_unchecked_code(tmp_path):
     plain = re.sub(r" __attribute__\(\(\w+\([^)]*\)\)\)", "", SRC)
     _, a = _compile(tmp_path, SRC, "-O2", "-fno-fortify", name="a")
     _, b = _compile(tmp_path, plain, "-O2", "-ffortify", name="b")
-    da = subprocess.run(["arm-none-eabi-objdump", "-d", str(a)], capture_output=True, text=True).stdout
-    db = subprocess.run(["arm-none-eabi-objdump", "-d", str(b)], capture_output=True, text=True).stdout
+    da = subprocess.run([BINUTILS + "objdump", "-d", str(a)], capture_output=True, text=True).stdout
+    db = subprocess.run([BINUTILS + "objdump", "-d", str(b)], capture_output=True, text=True).stdout
     assert da.split("\n", 2)[2] == db.split("\n", 2)[2]
 
 
@@ -158,10 +160,10 @@ def test_on_by_default_in_the_safe_mode(tmp_path):
             "void chk_rt(size_t n) { char b[8] = undefined; fill(b, n); }\n")
     proc, obj = _compile(tmp_path, body, "-O1", ccompat=False)
     assert proc.returncode == 0, proc.stderr
-    assert "udf" in _funcs(obj)["chk_rt"]
+    assert TRAP in _funcs(obj)["chk_rt"]
     proc, obj = _compile(tmp_path, body, "-O1", "-fno-fortify", name="off", ccompat=False)
     assert proc.returncode == 0, proc.stderr
-    assert "udf" not in _funcs(obj)["chk_rt"]
+    assert TRAP not in _funcs(obj)["chk_rt"]
 
 
 def test_attributes_merge_over_declarations(tmp_path):
@@ -176,7 +178,7 @@ def test_attributes_merge_over_declarations(tmp_path):
     proc, obj = _compile(tmp_path, body, "-O1", "-ffortify", "-Wall", "-Werror")
     assert proc.returncode == 0, proc.stderr
     funcs = _funcs(obj)
-    assert "udf" in funcs["chk_rt"] and "__tcc_fortify_str" in funcs["chk_str"]
+    assert TRAP in funcs["chk_rt"] and "__tcc_fortify_str" in funcs["chk_str"]
 
 
 # --------------------------------------------------------------------------
@@ -262,7 +264,7 @@ def _undefined(tmp_path, src, *flags):
     proc = subprocess.run([str(TCC), "-ccompat", "-O1", "-w", *INCLUDE_FLAGS, *flags, "-c", str(c), "-o", str(o)],
                           capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
-    nm = subprocess.run(["arm-none-eabi-nm", str(o)], capture_output=True, text=True).stdout
+    nm = subprocess.run([BINUTILS + "nm", str(o)], capture_output=True, text=True).stdout
     return {line.split()[-1] for line in nm.splitlines() if " U " in line}
 
 
@@ -379,7 +381,7 @@ def test_bound_after_the_array_checks_the_body(tmp_path):
     proc, obj = _compile(tmp_path, body, "-O2", "-fsanitize=bounds", "-Wno-missing-prototypes", ccompat=False)
     assert proc.returncode == 0, proc.stderr
     funcs = _funcs(obj)
-    assert "udf" in funcs["bad"] and "udf" not in funcs["good"]
+    assert TRAP in funcs["bad"] and TRAP not in funcs["good"]
 
 
 @pytest.mark.parametrize("decl,msg", [

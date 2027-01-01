@@ -15,14 +15,15 @@ import pytest
 from cross_includes import INCLUDE_FLAGS
 
 from qemu_run import CompileConfig, build_qemu_command, compile_testcase
+from tcc_target import BINUTILS, TARGET_COMPILER, TRAP
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 RUNS = {
     "u8_ok": 255,
@@ -285,11 +286,11 @@ def test_cast_is_a_name_where_one_is_declared(tmp_path):
 
 
 def _disasm(obj):
-    return subprocess.run(["arm-none-eabi-objdump", "-d", str(obj)], capture_output=True, text=True).stdout
+    return subprocess.run([BINUTILS + "objdump", "-d", str(obj)], capture_output=True, text=True).stdout
 
 
 def _udfs(obj):
-    return len(re.findall(r"\budf\b", _disasm(obj)))
+    return len(re.findall(rf"\b{TRAP}\b", _disasm(obj)))
 
 
 @pytest.mark.parametrize("opt", LEVELS)

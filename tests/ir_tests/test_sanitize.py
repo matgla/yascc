@@ -18,14 +18,15 @@ import pytest
 
 from cross_includes import INCLUDE_FLAGS
 from qemu_run import CompileConfig, build_qemu_command, compile_testcase
+from tcc_target import BINUTILS, IS_X86_64, TARGET_COMPILER, TRAP
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 TRAPS = """add add_const sub sub_const mul mul_min neg inc compound inline ladd lsub lmul lmul_min
 div0 mod0 udiv0 divmin ldiv0 shl_big shl_neg shr_big shl_sign shl_negbase null null_store align
@@ -89,7 +90,7 @@ def test_trapv_is_the_arithmetic_subset(tmp_path, opt):
         assert _run(elf, c) == "trap", c
     # not -ftrapv's: division, shifts, pointers, bounds (SDIV by 0 gives 0)
     for c in ["add_ok", "mul_ok", "div0", "shl_big", "bounds", "vla_ok"]:
-        assert _run(elf, c) == "ok", c
+        assert c in FAULTS or _run(elf, c) == "ok", c
 
 
 @pytest.mark.parametrize("opt", ["-O0", "-O2"])
@@ -101,7 +102,7 @@ def test_sub_options(tmp_path, opt):
         assert _run(elf, c) == "ok", c
     elf = _build(tmp_path, f"{opt} -fsanitize=undefined -fno-sanitize=bounds,signed-integer-overflow", "nob" + opt.strip("-"))
     for c in ["bounds", "add", "divmin"]:
-        assert _run(elf, c) == "ok", c
+        assert c in FAULTS or _run(elf, c) == "ok", c
     for c in ["null", "vla", "div0"]:
         assert _run(elf, c) == "trap", c
 
@@ -188,8 +189,8 @@ def test_constant_contexts_untouched(tmp_path):
     proc = subprocess.run([str(TCC), "-ccompat", "-c", "-O1", "-fsanitize=undefined", str(src), "-o",
                            str(tmp_path / "t.o")], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
-    nm = subprocess.run(["arm-none-eabi-objdump", "-d", str(tmp_path / "t.o")], capture_output=True, text=True)
-    assert "udf" not in nm.stdout, nm.stdout
+    nm = subprocess.run([BINUTILS + "objdump", "-d", str(tmp_path / "t.o")], capture_output=True, text=True)
+    assert TRAP not in nm.stdout, nm.stdout
 
 
 PROVEN = """
@@ -219,8 +220,8 @@ def _udf_count(tmp_path, src, opt):
     proc = subprocess.run([str(TCC), "-ccompat", "-c", opt, "-fsanitize=bounds", str(c), "-o", str(tmp_path / "t.o")],
                           capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
-    dis = subprocess.run(["arm-none-eabi-objdump", "-d", str(tmp_path / "t.o")], capture_output=True, text=True)
-    return dis.stdout.count("udf"), dis.stdout
+    dis = subprocess.run([BINUTILS + "objdump", "-d", str(tmp_path / "t.o")], capture_output=True, text=True)
+    return dis.stdout.count(TRAP), dis.stdout
 
 
 def _text(tmp_path, src, flags, tag):
@@ -229,7 +230,7 @@ def _text(tmp_path, src, flags, tag):
     o = tmp_path / f"{tag}.o"
     proc = subprocess.run([str(TCC), "-ccompat", "-c", *flags, str(c), "-o", str(o)], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
-    dis = subprocess.run(["arm-none-eabi-objdump", "-d", str(o)], capture_output=True, text=True).stdout
+    dis = subprocess.run([BINUTILS + "objdump", "-d", str(o)], capture_output=True, text=True).stdout
     # instructions only: no addresses, encodings, file names or pc-relative comments
     return [re.sub(r"\s+@.*$|[0-9a-f]+ <([^>+]*)(\+0x[0-9a-f]+)?>", r"<\1>", l.split("\t", 2)[-1])
             for l in dis.splitlines() if re.match(r"\s+[0-9a-f]+:\t", l)]
@@ -355,13 +356,21 @@ def _run_out(elf, case):
     return proc.returncode, out
 
 
+# what an x86-64 program does not survive once it was reported: DIV by 0 and of
+# INT_MIN by -1, and memory at 0 (ARM's SDIV gives 0, its address 0 is flash)
+FAULTS = set()
+if IS_X86_64:
+    FAULTS = {"div0", "mod0", "udiv0", "ldiv0", "divmin", "null", "null_store", "null_compound", "null_inc",
+              "null_postinc", "null_member", "null_member_store", "null_dot"}
+
+
 @pytest.mark.heavy
 @pytest.mark.parametrize("opt", LEVELS)
 def test_handler_recover_reports_and_goes_on(tmp_path, opt):
     elf = _build(tmp_path, f"{opt} -fsanitize=undefined -fsanitize-recover", "rec" + opt.strip("-"), handlers=True)
     for case, msg in list(REPORTS.items()) + list(OTHER_LINE.items()):
         rc, out = _run_out(elf, case)
-        assert rc == 0 and re.search(rf"(?m)^ok {case} ", out), (case, out)
+        assert case in FAULTS or (rc == 0 and re.search(rf"(?m)^ok {case} ", out)), (case, out)
         line = rf"\d+" if case in OTHER_LINE else str(_case_line(case))
         reports = re.findall(r"(?m)^.*runtime error: .*$", out)
         assert len(reports) == 1, (case, out)
@@ -395,7 +404,7 @@ def test_trap_wins_over_handlers(tmp_path, opt):
                  "mix" + opt.strip("-"), handlers=True)
     assert _run(elf, "add") == "trap"
     rc, out = _run_out(elf, "div0")
-    assert rc == 0 and "runtime error: division by zero" in out, out
+    assert (FAULTS or rc == 0) and "runtime error: division by zero" in out, out
     elf = _build(tmp_path, f"{opt} -ftrapv -fsanitize=shift -fno-sanitize-recover", "tv" + opt.strip("-"),
                  handlers=True)
     assert _run(elf, "add") == "trap"
@@ -404,7 +413,7 @@ def test_trap_wins_over_handlers(tmp_path, opt):
 
 
 def _readelf(obj, *args):
-    return subprocess.run(["arm-none-eabi-readelf", *args, str(obj)], capture_output=True, text=True).stdout
+    return subprocess.run([BINUTILS + "readelf", *args, str(obj)], capture_output=True, text=True).stdout
 
 
 def test_handler_record_layout(tmp_path):
@@ -417,20 +426,22 @@ def test_handler_record_layout(tmp_path):
     relocs = _readelf(obj, "-rW")
     assert "__ubsan_handle_add_overflow" in relocs and "__ubsan_handle_type_mismatch_v1" in relocs, relocs
     assert "_abort" not in relocs
-    data = subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", "-j", ".data", str(obj), "/dev/stdout"],
+    data = subprocess.run([BINUTILS + "objcopy", "-O", "binary", "-j", ".data", str(obj), "/dev/stdout"],
                           capture_output=True).stdout
-    rodata = subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", "-j", ".rodata", str(obj), "/dev/stdout"],
+    rodata = subprocess.run([BINUTILS + "objcopy", "-O", "binary", "-j", ".data.ro" if IS_X86_64 else ".rodata", str(obj), "/dev/stdout"],
                             capture_output=True).stdout
     # add_overflow {file, line 3, column 0, type}; type_mismatch_v1 {file,
     # line 5, column 0, type, log2(4), 0 = load}
-    assert data[4:12] == bytes([3, 0, 0, 0, 0, 0, 0, 0]), data.hex()
-    assert data[16 + 4:16 + 12] == bytes([5, 0, 0, 0, 0, 0, 0, 0]), data.hex()
-    assert data[16 + 16:16 + 18] == bytes([2, 0]), data.hex()
+    p = 8 if IS_X86_64 else 4  # a pointer's size
+    second = 2 * p + 8
+    assert data[p:p + 8] == bytes([3, 0, 0, 0, 0, 0, 0, 0]), data.hex()
+    assert data[second + p:second + p + 8] == bytes([5, 0, 0, 0, 0, 0, 0, 0]), data.hex()
+    assert data[second + 2 * p + 8:second + 2 * p + 10] == bytes([2, 0]), data.hex()
     # one "int" descriptor {kind 0, info log2(32) << 1 | signed} and the file
     # name, shared by both records (relocations: file, type, file, type)
     assert rodata.count(bytes([0, 0, 0x0B, 0]) + b"int\0") == 1, rodata
     assert rodata.count(b"t.c\0") == 1, rodata
-    assert len(re.findall(r"R_ARM_ABS32", relocs.split(".rel.text")[0])) == 4, relocs
+    assert len(re.findall(r"R_ARM_ABS32|R_X86_64_64", re.split(r"\.rela?\.text", relocs)[0])) == 4, relocs
     proc = subprocess.run([str(TCC), "-ccompat", "-c", "-O1", "-fsanitize=signed-integer-overflow",
                            "-fno-sanitize-recover=signed-integer-overflow", str(src), "-o", str(obj)],
                           capture_output=True, text=True)

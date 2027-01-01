@@ -11,8 +11,10 @@ import re
 from pathlib import Path
 from collections import defaultdict, Counter
 
+from tcc_target import TARGET_COMPILER
+
 PROJECT_ROOT = Path(__file__).parent.parent.parent
-COMPILER = PROJECT_ROOT / "armv8m-yasc"
+COMPILER = TARGET_COMPILER
 
 sys.path.insert(0, str(PROJECT_ROOT / "tests" / "gcctestsuite"))
 from conftest import discover_gcc_compile_tests, should_skip_gcc_test

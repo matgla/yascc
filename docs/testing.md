@@ -26,7 +26,7 @@ make test-all
 | `make test-selfhost` | The compiler compiling its own sources |
 | `make test-frontend`, `test-linker`, `test-debug`, `test-runtime` | Per-subsystem suites |
 | `make test-gcc-torture-compile`, `test-gcc-torture-execute` | GCC torture, split by phase |
-| `make test-x86_64` | The x86_64 compiler, run natively |
+| `make test-x86_64` | The x86_64 compiler, run natively: every test file but those about ARM code |
 | `make test-golden-ir` | Golden IR dumps (needs a `CONFIG_TCC_DEBUG` build) |
 
 `make help` lists the rest.

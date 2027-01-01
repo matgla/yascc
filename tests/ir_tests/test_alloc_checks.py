@@ -26,13 +26,15 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PRELUDE = """\
-typedef unsigned int size_t;
+typedef __SIZE_TYPE__ size_t;
 void free(void *);
 void *malloc(size_t) __attribute__((malloc, malloc(free, 1)));
 void *calloc(size_t, size_t);
@@ -281,7 +283,7 @@ def test_once_per_place(tmp_path):
 
 
 def test_safe_default(tmp_path):
-    prelude = "typedef unsigned int size_t;\nvoid free(drop void *?owned p);\n"
+    prelude = "typedef __SIZE_TYPE__ size_t;\nvoid free(drop void *?owned p);\n"
     # the cast needs unsafe in safe mode (strict lifetimes); -Wfree-nonheap-object still speaks
     body = "int g;\nvoid f(void)\n{\n  free(unsafe(cast<as(void *owned)>(&g)));\n}\n"
     proc = _run(tmp_path, body, prelude=prelude, ccompat=False)

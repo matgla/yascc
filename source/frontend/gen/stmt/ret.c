@@ -578,6 +578,8 @@ void gfunc_return(CType *func_type)
           mk_pointer(&type);
           vset(&type, VT_LOCAL | VT_LVAL, func_vc);
           indir();
+          if (yasc_borrowing_struct(func_type))
+            vtop->sym = &yasc_static_bound; // the caller's object: its type says what it borrows from
           vswap();
           /* copy structure value to pointer */
           vstore();

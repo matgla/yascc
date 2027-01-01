@@ -18,13 +18,15 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PRELUDE = """\
-typedef unsigned size_t;
+typedef __SIZE_TYPE__ size_t;
 int printf(const char *, ...);
 int snprintf(char *, size_t, const char *, ...);
 char *getenv(const char *);
@@ -168,7 +170,7 @@ int main(int argc, char **argv)
 
 # the functions PRELUDE declares, for a link
 STUBS = """\
-typedef unsigned size_t;
+typedef __SIZE_TYPE__ size_t;
 void _start(void) {}
 int printf(const char *f, ...) { return 0; }
 int snprintf(char *b, size_t n, const char *f, ...) { return 0; }

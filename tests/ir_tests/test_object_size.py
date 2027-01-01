@@ -26,13 +26,15 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import BINUTILS, TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PRELUDE = """\
-typedef unsigned int size_t;
+typedef __SIZE_TYPE__ size_t;
 void *malloc(size_t);
 void *calloc(size_t, size_t);
 void *realloc(void *, size_t);
@@ -171,7 +173,7 @@ size_t b(void) { return inl(malloc(10)); }
     for opt in ("-O0", "-O1", "-O2"):
         proc = _run(tmp_path, body, opt)
         assert proc.returncode == 0, proc.stderr
-        dis = subprocess.run(["arm-none-eabi-objdump", "-d", str(tmp_path / "t.o")], capture_output=True,
+        dis = subprocess.run([BINUTILS + "objdump", "-d", str(tmp_path / "t.o")], capture_output=True,
                              text=True).stdout
         assert "mvn.w\tr0, #0" in dis, (opt, dis)
 
@@ -209,7 +211,7 @@ def test_has_builtin(tmp_path):
 def test_safe_default(tmp_path):
     body = "void f(void) { char a[10] = undefined; _Static_assert(__builtin_object_size(&a[2], 1) == 8, \"\"); }\n"
     src = tmp_path / "s.c"
-    src.write_text("typedef unsigned int size_t;\n" + body)
+    src.write_text("typedef __SIZE_TYPE__ size_t;\n" + body)
     proc = subprocess.run([str(TCC), "-c", str(src), "-o", str(tmp_path / "s.o")], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
 

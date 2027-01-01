@@ -25,12 +25,14 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import TARGET_COMPILER
+
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+TCC = TARGET_COMPILER
 # the libc contracts, not the compiler's system libc (yasc_libc/stdlib.h)
 LIBC = ("-isystem", str(CURRENT_DIR / "yasc_libc"))
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 LEVELS = ["-O0", "-O2"]
 
@@ -39,7 +41,7 @@ PRELUDE = """\
 #include <stdlib.h>
 @discard int use(char *?p);
 void fill(inout char *?owned(free) *pp);
-alias void *borrows(frame) stack(unsigned size) = __builtin_alloca;
+alias void *borrows(frame) stack(__SIZE_TYPE__ size) = __builtin_alloca;
 typedef struct { char *?owned f; int k; } S;
 typedef struct { int k; S in; } O;
 typedef struct { int n; S arr[3]; } W;

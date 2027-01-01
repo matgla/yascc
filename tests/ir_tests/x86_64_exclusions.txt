@@ -132,3 +132,77 @@ test_qemu.py::*[bug_sccp_store_through_var_pointer-*           # 0x20001000
 # Addresses are 32 bits wide
 test_qemu.py::*[1008_asm_long_symbol_plus_const-*              # `.long symbol` is a pointer
 test_qemu.py::*[1020_bitfield_unit_narrow_store_indexed_base-* # a pointer in a 32-bit bit-field unit
+
+# Files about ARM code: Thumb output, ARM ELF attributes, YAFF, Cortex-M cores
+test_*_codegen.py::*                                          # Thumb instructions
+test_codegen_asm.py::*                                        # Thumb instructions
+test_volatile_trace.py::*                                     # reads the accesses out of Thumb code
+test_o2_targets.py::*                                         # compares Thumb code with arm-none-eabi-gcc
+test_endless_loops.py::*                                      # Thumb branches
+test_loop_param_homes.py::*                                   # Thumb loads and stores
+test_ssa_ratchet.py::*                                        # counts Thumb instructions
+test_licm_promoted.py::*                                      # counts Thumb instructions
+test_vla_return_load_order.py::*                              # Thumb instructions
+test_stack_arg_halves.py::*                                   # 64-bit arguments in register pairs (AAPCS32)
+test_naked_return.py::*                                       # Thumb asm
+test_text_data_func_align.py::*                               # halfword alignment of Thumb code
+test_fp_mode_selection.py::*                                  # ARM float ABIs, DCP, soft float runtimes
+test_mcpu_profiles.py::*                                      # -mcpu of Cortex-M cores
+test_elf_attributes.py::*                                     # ARM build attributes
+test_yaff_relocations.py::*                                   # YAFF is ARM only
+test_yaff_section_padding.py::*                               # YAFF is ARM only
+test_debug_frame_gdb.py::*                                    # runs gdb against the ARM emulator
+
+# Single tests that read Thumb code or compile ARM asm
+test_at_bswap.py::test_code[*]                                # REV
+test_at_bswap.py::test_yasc                                   # REV
+test_at_min_max.py::test_constant_fold                        # Thumb instructions
+test_at_min_max.py::test_float_falls_back_to_call[*]          # __aeabi calls
+test_at_min_max.py::test_float_is_vminnm[*]                   # VMINNM
+test_at_min_max.py::test_integer_is_cmp_it_mov[*]             # IT blocks
+test_at_min_max.py::test_ternary_of_registers_has_no_branch[*]  # IT blocks
+test_max_errors.py::test_asm_operand_errors_drop_the_statement  # ARM asm
+test_unused.py::test_nested_function_asm_goto_computed_goto   # ARM asm
+test_object_size.py::test_parameters_are_not_looked_at        # MVN
+test_sanitize.py::test_param_bounds_check_is_one_compare[*]   # Thumb instructions
+test_sanitize.py::test_unsigned_loop_bound_does_not_decide_a_signed_compare  # Thumb instructions
+test_stack_protector.py::test_off_means_no_change[*]          # ARM asm (bx)
+test_stack_protector.py::test_which_functions[*]              # ARM asm (bx)
+test_tir.py::test_stack_argument_address_is_not_loaded[*]     # Thumb instructions
+test_yasc_import_libcall_by_name.py::test_imported_strlen_of_a_literal_folds[*]  # Thumb instructions
+test_yasc_src.py::test_call_passes_two_words[*]               # r0:r1
+test_yasc_src.py::test_one_header_per_function_in_rodata[*]   # literal pools
+test_compiler_fortify.py::test_chk_fail_is_libtcc1s           # links with the board's addresses
+test_fp_conformance_ftz.py::test_library_calls_do_not_pass_as_inline_code[*]  # float units of ARM cores
+test_qemu_output_capture.py::test_output_is_readable_while_the_guest_runs  # there is no guest
+
+# ILP32, unsigned plain char and other facts of the ARM ABI written into the test
+test_const_expr_checks.py::test_case[overflow-check_hit]      # plain char is unsigned
+test_const_expr_checks.py::test_case[overflow-check_werror]   # plain char is unsigned
+test_const_expr_checks.py::test_case[overflow-check_ccompat]  # plain char is unsigned
+test_const_expr_checks.py::test_case[overflow-check_safe_default]  # plain char is unsigned
+test_const_expr_checks.py::test_case[overflow-check_levels]   # plain char is unsigned
+test_const_expr_checks.py::test_file_scope                    # plain char is unsigned
+test_system_header_macro.py::test_arguments_speak_system_tokens_quiet[*]  # plain char is unsigned
+test_cross_tu.py::test_layout_differs[struct s { int a; struct t *n;*  # offsets with 4-byte pointers
+test_format.py::test_hits                                     # int and long of one size
+test_yasc_borrows_frame.py::test_the_type_says_borrows_frame  # size_t is unsigned int
+test_yasc_casts.py::test_cast_cases[*]                        # int and long of one size
+test_yasc_casts.py::test_no_check_traps_in_the_cases_build[*]  # int and long of one size
+test_yasc_casts.py::test_misuse_is_an_error[c_addr]           # size_t is unsigned int
+test_yasc_plain_pointer.py::test_cast_before_a_function_macro[as-*  # int and long of one size
+test_yasc_module_umbrella.py::test_a_declared_only_tag_behind_a_pointer_is_completed[*  # int and long of one size
+test_yasc_compiler_modules.py::test_one_typedef_from_two_modules[ta-tc]  # the module declares another type for __x86_64__
+test_yasc_compiler_modules.py::test_one_typedef_from_two_modules[tc-ta]  # the module declares another type for __x86_64__
+test_yasc_modules.py::test_import_other_float_abi             # one float ABI
+test_yasc_constexpr_functions.py::test_constexpr_if_defined_and_unknown_names  # __arm__
+test_yasc_slices.py::test_const_static_slices_are_where_they_can_be_relocated[*]  # -share-rodata is ARM only
+test_checks_examples.py::test_sanitizers_*                    # goes on after reading address 0
+test_yasc_header_forms.py::test_alias_argument_list           # the __arm__ branch, or Thumb code
+test_yasc_header_forms.py::test_constexpr_expression_is_one_operand  # the __arm__ branch, or Thumb code
+test_yasc_header_forms.py::test_constexpr_if_arm_names_its_own_constants  # the __arm__ branch, or Thumb code
+test_yasc_header_forms.py::test_constexpr_if_compiles_this_targets_arm  # the __arm__ branch, or Thumb code
+test_yasc_header_forms.py::test_constexpr_if_typedef_after_what_it_uses  # the __arm__ branch, or Thumb code
+test_yasc_header_forms.py::test_constexpr_string_joined_by_module_names  # the __arm__ branch, or Thumb code
+test_yasc_header_forms.py::test_constexpr_string_joined_keeps_its_spelling  # the __arm__ branch, or Thumb code
+test_yasc_header_forms.py::test_typedefs_for_each_target      # the __arm__ branch, or Thumb code

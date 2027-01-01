@@ -18,10 +18,12 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PRELUDE = """\
 #pragma yasc
@@ -285,3 +287,17 @@ def test_flow_code_unchanged(tmp_path, opt):
         assert proc.returncode == 0, proc.stderr
         objs.append(out.read_bytes())
     assert objs[0] == objs[1]
+
+
+@pytest.mark.parametrize("opt", LEVELS)
+def test_large_struct_is_returned(tmp_path, opt):
+    # past 16 bytes the result is copied through the caller's pointer: no store that outlives the function
+    body = (
+        "struct big borrows(text) { const char *borrows(text) pos; int n[6]; };\n"
+        "struct big borrows(src) big_init(const char *src);\n"
+        "struct big borrows(src) big_wrap(const char *src);\n"
+        "struct big borrows(src) big_wrap(const char *src)\n{\n  struct big t = big_init(src);\n"
+        "  t.n[0] = 1;\n  return t;\n}\n"
+    )
+    proc = _compile(tmp_path, body, opt)
+    assert proc.returncode == 0 and "outlives" not in proc.stderr, proc.stderr

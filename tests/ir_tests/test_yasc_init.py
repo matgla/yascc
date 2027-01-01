@@ -24,10 +24,12 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import BINUTILS, TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 PRELUDE = (
@@ -249,7 +251,7 @@ def test_undefined_emits_no_code(tmp_path):
             text=True,
         )
         assert proc.returncode == 0, proc.stderr
-        objs.append(subprocess.run(["arm-none-eabi-objdump", "-d", str(out)], capture_output=True, text=True).stdout)
+        objs.append(subprocess.run([BINUTILS + "objdump", "-d", str(out)], capture_output=True, text=True).stdout)
     strip = lambda s: [l.split(":", 1)[1] for l in s.splitlines() if l.startswith("  ") and ":" in l]
     assert strip(objs[0]) == strip(objs[1])
 

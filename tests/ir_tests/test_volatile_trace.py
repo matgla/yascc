@@ -24,12 +24,14 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import BINUTILS, TARGET_COMPILER
+
 ROOT = Path(__file__).parent.parent.parent  # apps/yascc
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 CASES = Path(__file__).parent / "asm" / "volatile_trace.c"
 BUILD_DIR = Path(__file__).parent / "build" / "asm"
 BUGS_DIR = ROOT / "docs" / "bugs"
-OBJDUMP = "arm-none-eabi-objdump"
+OBJDUMP = BINUTILS + "objdump"
 
 LEVELS = ("-O0", "-O1", "-O2", "-Os")
 COND = r"(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)"

@@ -5,7 +5,7 @@ import pytest
 import re
 from pathlib import Path
 from cross_includes import INCLUDE_FLAGS
-from tcc_target import TEST_TARGET
+from tcc_target import TARGET_COMPILER, TEST_TARGET
 from qemu_run import run_test, compile_testcase, CompileConfig, prepare_test, ASAN_ENABLED, VALGRIND_ENABLED
 
 
@@ -3872,7 +3872,7 @@ YASOS_ONLY_TEST_FILES = {"bug_thread_local_static.c"}
 
 @functools.lru_cache(maxsize=None)
 def _targets_yasos():
-    proc = subprocess.run([str(Path(__file__).parents[2] / "armv8m-yasc"), "-dM", "-E", "-"], input="", capture_output=True, text=True)
+    proc = subprocess.run([str(TARGET_COMPILER), "-dM", "-E", "-"], input="", capture_output=True, text=True)
     return "__YasOS__" in proc.stdout
 
 
@@ -4234,9 +4234,9 @@ def _module_tcc():
     own (a .ymi records the ABI it was built for, so the ARM cross's one is
     refused by x86_64-yasc), with BARE_METAL_FLAGS' includes either way."""
     if TEST_TARGET == "x86_64":
-        from tcc_target import TARGET_COMPILER, X86_64_FLAGS
+        from tcc_target import X86_64_FLAGS
         return str(TARGET_COMPILER), [*X86_64_FLAGS, *INCLUDE_FLAGS]
-    return (str(CURRENT_DIR.parent.parent / "armv8m-yasc"),
+    return (str(TARGET_COMPILER),
             ["-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft", "-nostdlib", "-fvisibility=hidden",
              *BARE_METAL_FLAGS])
 

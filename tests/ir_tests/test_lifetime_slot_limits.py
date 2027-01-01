@@ -9,9 +9,11 @@ from pathlib import Path
 
 import pytest
 
-TCC = Path(__file__).parents[2] / "armv8m-yasc"
+from tcc_target import TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PRELUDE = "#pragma yasc\nchar *?owned malloc(unsigned long n);\nvoid f(void);\n"
 

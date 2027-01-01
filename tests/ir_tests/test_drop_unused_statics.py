@@ -16,13 +16,15 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import BINUTILS, TARGET_COMPILER
+
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
-READELF = shutil.which("arm-none-eabi-readelf")
+TCC = TARGET_COMPILER
+READELF = shutil.which(BINUTILS + "readelf")
 
 pytestmark = pytest.mark.skipif(
     READELF is None or not TCC.exists(),
-    reason="needs armv8m-yasc and arm-none-eabi-readelf",
+    reason="needs the compiler and readelf",
 )
 
 SOURCE = r"""
@@ -165,7 +167,7 @@ int main(void) { return 0; }
     names = [cols[7] for cols in (line.split() for line in out.splitlines())
              if len(cols) == 8 and cols[0][:-1].isdigit() and cols[3] not in ("FILE", "SECTION") and cols[7] != "$t"]
     assert names == ["main"], names
-    sizes = subprocess.run(["arm-none-eabi-size", "-A", str(obj)], capture_output=True, text=True, check=True).stdout
+    sizes = subprocess.run([BINUTILS + "size", "-A", str(obj)], capture_output=True, text=True, check=True).stdout
     for line in sizes.splitlines():
         cols = line.split()
         if cols and cols[0] in (".data", ".rodata", ".bss"):
