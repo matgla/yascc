@@ -1669,8 +1669,19 @@ static void ssa_promote_multidef_temps_to_vars(TCCIRState *ir, IRCFG *cfg)
   tcc_free(temp_to_var);
 }
 
-/* Functions calling setjmp/longjmp keep every local VAR in its stack slot
- * so register values are preserved across non-local returns. */
+/* Is a VAR up to max_var marked addrtaken, with no bit in `live` (if given)? */
+static int ssa_has_addrtaken_var(TCCIRState *ir, int max_var, const uint8_t *live)
+{
+  for (int p = 0; p <= max_var; p++) {
+    if (live && raw_bitset_test(live, p))
+      continue;
+    const IRLiveInterval *iv = tcc_ir_try_get_live_interval(ir, TCCIR_ENCODE_VREG(TCCIR_VREG_TYPE_VAR, p));
+    if (iv && iv->addrtaken)
+      return 1;
+  }
+  return 0;
+}
+
 /* Clears interval->addrtaken on VARs whose LEAs were all eliminated (or whose
  * LEA destinations are never read), so promotion sees the current IR state. */
 int tcc_ir_refresh_stale_var_addrtaken(TCCIRState *ir)
@@ -1681,10 +1692,12 @@ int tcc_ir_refresh_stale_var_addrtaken(TCCIRState *ir)
 
   int max_var = -1;
   int max_tmp = -1;
+  int has_lea = 0;
   for (int i = 0; i < n; i++) {
     IRQuadCompact *q = &ir->compact_instructions[i];
     if (q->op == TCCIR_OP_NOP)
       continue;
+    has_lea |= q->op == TCCIR_OP_LEA;
     if (q->op == TCCIR_OP_SET_CHAIN || q->op == TCCIR_OP_INIT_CHAIN_SLOT)
       return 0;
     for (int k = 0; k < 3; k++) {
@@ -1700,8 +1713,8 @@ int tcc_ir_refresh_stale_var_addrtaken(TCCIRState *ir)
         max_tmp = p;
     }
   }
-  if (max_var < 0)
-    return 0;
+  if (max_var < 0 || (!has_lea && !ssa_has_addrtaken_var(ir, max_var, NULL)))
+    return 0; /* no LEA to drop, no mark to clear */
 
   small_sequence(SSARefreshBits) var_read_owner = {0}, tmp_read_owner = {0}, var_addr_taken_owner = {0};
   if (SSARefreshBits_init(&var_read_owner, (size_t)((max_var + 8) / 8)) != 0 ||
@@ -1814,6 +1827,9 @@ int tcc_ir_refresh_stale_var_addrtaken(TCCIRState *ir)
       q->op = TCCIR_OP_NOP;
   }
 
+  if (!ssa_has_addrtaken_var(ir, max_var, has_live_lea))
+    return 0;
+
   int cleared = 0;
   small_sequence(SSARefreshBits) seen_owner = {0};
   if (SSARefreshBits_init(&seen_owner, (size_t)((max_var + 8) / 8)) != 0)
@@ -1844,6 +1860,8 @@ int tcc_ir_refresh_stale_var_addrtaken(TCCIRState *ir)
   return cleared;
 }
 
+/* Functions calling setjmp/longjmp keep every local VAR in its stack slot
+ * so register values are preserved across non-local returns. */
 static void ssa_mark_setjmp_addrtaken(TCCIRState *ir)
 {
   int has_setjmp = 0;
