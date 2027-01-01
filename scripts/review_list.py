@@ -53,8 +53,7 @@ FAMILIES = [
                                           "source/backend/generators/regalloc.c",
                                           # 2026-12-06 USER: the allocator's core and machine layer too
                                           "source/machine/tccls.c", "source/machine/tccmachine.",
-                                          "source/backend/arch/arm/arm_regalloc.c",
-                                          "source/backend/arch/arm/thumb/arm-thumb-scratch.c"]),
+                                          "source/backend/arch/arm/arm_regalloc.c"]),
     ("ir", "CFG, SSA construction, frame layout, code merging, emission", ["source/ir/"]),
     ("inliner", "inlining and compile-time evaluation", ["source/frontend/gen/inline/"]),
     ("yasc-checks", "yasc rules checked while parsing",

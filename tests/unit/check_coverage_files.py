@@ -31,9 +31,6 @@ EXCLUDED_FILES = {
         'data-only FPU config table, no executable lines for gcov',
     'source/backend/arch/fpu/arm/fpv5-sp-d16.c':
         'data-only FPU config table, no executable lines for gcov',
-    'source/backend/arch/arm/thumb/arm-thumb-scratch.c':
-        'WIP extraction not wired into any build (includes nonexistent'
-        ' arm-thumb-scratch.h, does not compile)',
     'source/opt/framework/example_strength.c':
         'OPT DSL example, compile-check only (OPT_DSL_EXAMPLES=no)',
 }
