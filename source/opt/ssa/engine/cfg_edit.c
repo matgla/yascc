@@ -2839,6 +2839,25 @@ int ssa_opt_collect_loop(TCCIRState *ir, IRCFG *cfg, int h, uint8_t *member,
   return 1;
 }
 
+int ssa_opt_collect_loops(TCCIRState *ir, IRCFG *cfg, int one_entry, uint8_t *member, int *work,
+                          SsaLoopInfo *loops)
+{
+  const int nb = cfg->num_blocks;
+  uint8_t *inside = tcc_mallocz((size_t)nb); /* in a loop another block heads */
+  int n = 0;
+  for (int h = 0; h < nb; h++) {
+    if (!ssa_opt_collect_loop(ir, cfg, h, member, work, &loops[n]) || (one_entry && loops[n].noutside != 1))
+      continue;
+    n++;
+    for (int b = 0; b < nb; b++)
+      inside[b] |= member[b] && b != h;
+  }
+  for (int i = 0; i < n; i++)
+    loops[i].is_nested = inside[loops[i].header];
+  tcc_free(inside);
+  return n;
+}
+
 void ssa_edit_materialize_epilogue_void(IRSSAOptCtx *ctx)
 {
   TCCIRState *ir = ctx->ir;
