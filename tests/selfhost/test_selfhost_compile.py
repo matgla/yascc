@@ -350,6 +350,7 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/ra/load_sink.c",
     "source/opt/ra/phi_const_chain.c",
     "source/opt/ra/return_sink.c",
+    "source/opt/ra/half_load.c",
     "source/opt/ra/sat_fusion.c",
     "source/opt/ra/smulxy_fusion.c",
     "source/opt/ra/umaal_fusion.c",

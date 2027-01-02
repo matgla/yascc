@@ -2769,6 +2769,14 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
     ra_rebuild_cfg(ir, &cfg, ssa);
   }
 
+  /* One half of a 64-bit value in memory is a 32-bit load. */
+  RA_FLAT_PASS(ra_ch, "ra:half_load", TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:half_load"),
+               ra_half_load(ir));
+  if (ra_ch > 0) {
+    tcc_ir_opt_compact_nops(ir);
+    ra_rebuild_cfg(ir, &cfg, ssa);
+  }
+
   /* Promotion exposes new invariants; phis are explicit copies now. */
   RA_FLAT_PASS(ra_ch, "ra:licm", TCC_OPT(tcc_state, opt_licm) && !tcc_ir_opt_pass_disabled("ssa:licm"),
                ssa_opt_licm_late(ir));

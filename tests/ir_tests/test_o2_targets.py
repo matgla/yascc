@@ -273,6 +273,7 @@ DONE = {
     "o2-nested-select",
     "o2-range-test",
     "o2-sat-clamp",
+    "o2-slice-half-load",
     "o2-switch-admission",
     "o2-switch-data-width",
     "o2-switch-int64",

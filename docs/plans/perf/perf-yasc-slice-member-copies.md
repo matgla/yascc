@@ -28,14 +28,13 @@ The same loop in C (`const W *a, unsigned n`, `typedef struct { const char *ptr;
 
 ## Root cause
 
-Partly known (2027-01-01). Not special to yasc: `(unsigned)(p[i] >> 32)` on an array of `unsigned long long` in C gives the same `ldrd` and `mov`. No
-pass narrows a 64-bit load of which only one half is read.
+The `ldrd` in `f` was not special to yasc: no pass narrowed a 64-bit load of which one half is read. `ra:half_load` does since 2027-01-02, and the
+loop of `f` has neither the `ldrd` nor the copies.
 
-State today: in `f` the `ldrd` and the copy of the half are still there. In `any` the copy has moved out of the loop. In `count` one copy of the
-length is left in the outer loop.
+State today: in `any` the copy has moved out of the loop. In `count` one copy of the length is left in the outer loop.
 
 ## Likely fix
 
-A 64-bit load with only one half used becomes a 32-bit load at the right offset; a copy of a half that does not change in the loop is propagated to its uses.
+A copy of a half that does not change in the loop is propagated to its uses.
 
-**Fix complexity:** M. Task: [o2-slice-half-load](../../tasks/o2-slice-half-load.md), with its tests.
+**Fix complexity:** M. No task.

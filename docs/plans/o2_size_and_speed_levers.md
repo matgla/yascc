@@ -64,7 +64,7 @@ at a time, each with its own measurement.
 - nested-select: done. `ra:twin_arms` (`source/opt/late/cfg/twin_arms.c`) does not convert the arms: when they do the same with two different values, the value is chosen first and one arm is left. So loads and stores may be in it, as nothing runs that did not run before. Instructions executed stay the same over the corpus; `max3` runs without a branch, 2 bytes shorter.
 - fill-loop: done. `loop_addr_hoist` takes the constant of an indexed or post-increment store, one that runs in every turn, when the loop has two registers to spare. A store behind a branch is left alone: it cost `mibench_dijkstra` the scratch registers of its divisions. No `memset` call: it pays only from some length on.
 - range-test: done. `ra:range_test` (`source/opt/late/cfg/range_test.c`) runs once the conditions are branches and the phis copies, so `ssa:vrp` has read both compares by then. A bound the target cannot encode is left alone. A value below the range costs one instruction more than before, one in or above it one less.
-- [slice-half-load](../tasks/o2-slice-half-load.md): `ldrd` for a value of which one half is read ([finding](perf/perf-yasc-slice-member-copies.md)).
+- slice-half-load: done. `ra:half_load` (`source/opt/ra/half_load.c`), for loads and for shifts that read memory themselves. The word at offset 4 of `p[i]` is `[p + 4, i, lsl #3]`, so a loop needs one `add` in front of it.
 
 Not a task: `memcpy` of part of a scalar in a register goes through memory instead of `lsrs` + `bfi`. Rare (`pr98853-1`).
 

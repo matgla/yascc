@@ -17,6 +17,8 @@
 #undef USING_GLOBALS
 #include "../opt/ra/fma_fusion.c"
 #undef USING_GLOBALS
+#include "../opt/ra/half_load.c"
+#undef USING_GLOBALS
 #include "../opt/ra/incomplete_calls.c"
 #undef USING_GLOBALS
 #include "../opt/ra/licm_late.c"

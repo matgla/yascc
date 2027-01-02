@@ -259,6 +259,7 @@ UT_MODULE_SRCS := \
 		$(TOP)/source/opt/ra/load_sink.c \
 		$(TOP)/source/opt/ra/phi_const_chain.c \
 		$(TOP)/source/opt/ra/return_sink.c \
+		$(TOP)/source/opt/ra/half_load.c \
 		$(TOP)/source/opt/ra/sat_fusion.c \
 		$(TOP)/source/opt/ra/smulxy_fusion.c \
 		$(TOP)/source/opt/late/cfg/range_test.c \
