@@ -38,7 +38,7 @@ jobs:
     permissions:
       packages: read
     container:
-      image: ghcr.io/matgla/tinycc-armv8m:0.2.0
+      image: ghcr.io/matgla/tinycc-armv8m:0.3.0
       # --privileged for the mmap randomisation step below (vm.* is not
       # namespaced, so a plain container cannot write it).
       options: --user root --privileged
@@ -162,7 +162,7 @@ jobs:
     permissions:
       packages: read
     container:
-      image: ghcr.io/matgla/tinycc-armv8m:0.2.0
+      image: ghcr.io/matgla/tinycc-armv8m:0.3.0
       options: --user root --privileged
       credentials:
         username: ${{ github.actor }}
@@ -218,7 +218,7 @@ jobs:
     permissions:
       packages: read
     container:
-      image: ghcr.io/matgla/tinycc-armv8m:0.2.0
+      image: ghcr.io/matgla/tinycc-armv8m:0.3.0
       options: --user root --privileged
       credentials:
         username: ${{ github.actor }}
@@ -287,7 +287,7 @@ jobs:
     permissions:
       packages: read
     container:
-      image: ghcr.io/matgla/tinycc-armv8m:0.2.0
+      image: ghcr.io/matgla/tinycc-armv8m:0.3.0
       options: --user root
       credentials:
         username: ${{ github.actor }}
