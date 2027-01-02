@@ -264,7 +264,13 @@ TARGETS = [
 ]
 
 # Slugs whose task is done: the marker is gone and the check holds from now on.
-DONE = {"o2-switch-data-width", "o2-switch-operand-reg", "o2-switch-return-data", "o2-switch-tbb"}
+DONE = {
+    "o2-switch-admission",
+    "o2-switch-data-width",
+    "o2-switch-operand-reg",
+    "o2-switch-return-data",
+    "o2-switch-tbb",
+}
 
 CASES = [(c, o) for c in TARGETS for o in c.opts]
 
