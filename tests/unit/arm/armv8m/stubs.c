@@ -917,3 +917,12 @@ int find_elf_sym(struct Section *s, const char *name)
   (void)name;
   return 0;
 }
+
+/* frontend/gen/type/compare.c: a null test of a pointer yasc says is never
+ * null (-fyasc-facts=nonnull); the unit tests have no yasc types. */
+struct SValue;
+int yasc_never_null(const struct SValue *p)
+{
+  (void)p;
+  return 0;
+}
