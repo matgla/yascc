@@ -3,7 +3,7 @@ over a jump that threading orphaned (bug_orphan_jump_hop.c).
 
 - `if (!c) return v;` with v already in the return registers is one
   CBZ/CBNZ to the epilogue, not `cbnz c, L; b <epilogue>; L:`.
-- a return that moves its value keeps its jump; a tail-call-only body still
+- a return that moves its value keeps its jump or returns in place; a tail-call-only body still
   has an epilogue for the early return to land on.
 - a conditional branch to the epilogue is narrowed / fused like any forward
   branch.
@@ -70,7 +70,8 @@ def test_return_that_moves_keeps_its_jump(opt):
     for name in ("move_b", "find_neg"):
         insns = funcs[name]
         epi = _epilogue_start(insns)
-        assert any(m in _UNCOND and _target(o) == epi for _, m, o in insns), (name, insns)
+        returns = [a for a, m, o in insns if (m, o) == ("bx", "lr") or (m.startswith("pop") and "pc" in o)]
+        assert len(returns) > 1 or any(m in _UNCOND and _target(o) == epi for _, m, o in insns), (name, insns)
 
 
 @pytest.mark.parametrize("opt", ["-O1", "-O2", "-Os"])

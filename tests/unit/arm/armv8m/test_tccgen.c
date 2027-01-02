@@ -2506,7 +2506,17 @@ UT_TEST(test_switch_can_use_jump_table)
   sw.n = 4;
 
   sw.sv.type.t = VT_LLONG;
-  UT_ASSERT(!switch_can_use_jump_table(&sw)); /* long long unsupported */
+  UT_ASSERT(switch_can_use_jump_table(&sw)); /* dispatched by the low word */
+  c3.v1 = c3.v2 = (int64_t)INT32_MAX + 1;
+  c2.v1 = c2.v2 = INT32_MAX;
+  c1.v1 = c1.v2 = INT32_MAX - 1;
+  c0.v1 = c0.v2 = INT32_MAX - 2;
+  UT_ASSERT(!switch_can_use_jump_table(&sw)); /* a case outside int */
+  sw.sv.type.t = VT_LLONG | VT_UNSIGNED;
+  UT_ASSERT(switch_can_use_jump_table(&sw)); /* but not outside unsigned */
+  c0.v1 = c0.v2 = 0;
+  c1.v1 = c1.v2 = 1;
+  c2.v1 = c2.v2 = 2;
   sw.sv.type.t = VT_INT;
 
   /* sparse: 0,1,2,100 -> range 101, 2*n=8 < 101 -> reject */
