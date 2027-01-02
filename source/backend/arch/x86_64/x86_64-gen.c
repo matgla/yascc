@@ -1507,6 +1507,16 @@ ST_FUNC void tcc_gen_machine_epilog(int leaffunc)
   ob(0xC3); /* ret */
 }
 
+/* Return from the middle of the body when the epilogue is [leave;] ret, shorter than a jump to it.  Returns its size, or 0. */
+ST_FUNC int tcc_gen_machine_return_in_place(void)
+{
+  if (x86_saved || (x86_no_fp && x86_frame_size + 8 != 0))
+    return 0;
+  const int start = ind;
+  tcc_gen_machine_epilog(0);
+  return ind - start;
+}
+
 ST_FUNC void tcc_gen_machine_finish_noreturn(void)
 {
   ob(0x0F); /* ud2 */

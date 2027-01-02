@@ -5656,6 +5656,7 @@ ST_FUNC void tcc_gen_machine_fp_mop(MachineOperand src1, MachineOperand src2, Ma
                                     int is_complex);
 ST_FUNC void tcc_gen_machine_vla_mop(MachineOperand dest, MachineOperand src1, MachineOperand src2, TccIrOp op);
 ST_FUNC void tcc_gen_machine_epilog(int leaffunc);
+ST_FUNC int tcc_gen_machine_return_in_place(void);
 ST_FUNC void tcc_gen_machine_finish_noreturn(void);
 ST_FUNC void tcc_gen_machine_prolog(int leaffunc, uint64_t used_registers, int stack_size,
                                     uint32_t extra_prologue_regs);

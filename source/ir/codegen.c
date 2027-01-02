@@ -4569,6 +4569,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
   int *return_jump_addrs = tcc_malloc(sizeof(int) * ir->next_instruction_index);
   ir->codegen_return_jump_addrs = return_jump_addrs;
   int num_return_jumps = 0;
+  const int returns_in_place = TCC_OPT(tcc_state, opt_peephole) && !ir->naked && !ir->noreturn;
   int epilogue_branches = 0; /* real pass: JUMP/JUMPIF emitted to the epilogue */
 
   /* Clear spill cache at function start */
@@ -5377,7 +5378,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
   uint16_t *dry_pool_entries = NULL;
   /* Bit 0: the rehearsal laid the op out as zero bytes.  Bit 1: the real pass
    * dropped this JUMP/return jump (tcc_ir_codegen_jump_elidable, or hopped by
-   * an inverted JUMPIF).  Bit 2: the real pass emitted this JUMPIF inverted
+   * an inverted JUMPIF) or returned instead of a JUMP to the epilogue.  Bit 2: the real pass emitted this JUMPIF inverted
    * over the JUMP after it (ir_codegen_jumpif_hops_jump).  Bit 3: a return
    * whose only code in the rehearsal was its jump to the epilogue.  Bit 4: a
    * JUMP nothing reaches once branches are threaded, which the real pass
@@ -7038,6 +7039,8 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
           {
             /* Target -1 means "the epilogue", which is not an IR index.  The
              * emitter sizes it from the rehearsal's end-of-body address. */
+            if (!is_dry_run && returns_in_place && tcc_gen_machine_return_in_place())
+              break;
             int ret_branch_size = tcc_gen_machine_jump_mop(cq->op, -1, i);
             if (!is_dry_run)
               return_jump_addrs[num_return_jumps++] = ind - ret_branch_size;
@@ -7199,6 +7202,18 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
           int threaded = ir_codegen_thread_target(ir, jump_target);
           if (threaded != jump_target)
             jump_retarget[i] = jump_target = threaded;
+        }
+        if (!is_dry_run && returns_in_place && rehearsal_empty && jump_target == ir->next_instruction_index)
+        {
+          const int size = tcc_gen_machine_return_in_place();
+          if (size)
+          {
+            /* no branch is left here for tcc_ir_codegen_backpatch_jumps */
+            ir_to_code_mapping[i] = ind - size;
+            rehearsal_empty[i] |= 2;
+            tcc_ir_spill_cache_clear(&ir->spill_cache);
+            break;
+          }
         }
         int branch_size = tcc_gen_machine_jump_mop(cq->op, jump_target, i);
         if (!is_dry_run)

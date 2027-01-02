@@ -270,6 +270,7 @@ DONE = {
     "o2-switch-int64",
     "o2-switch-operand-reg",
     "o2-switch-return-data",
+    "o2-switch-return-dup",
     "o2-switch-tbb",
 }
 

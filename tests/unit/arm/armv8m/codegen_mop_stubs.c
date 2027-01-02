@@ -837,6 +837,11 @@ void tcc_gen_machine_epilog(int leaffunc)
   cgstub_push("epilog", (TccIrOp)-1, MACH_OP_NONE, -1, MACH_OP_NONE, -1, MACH_OP_NONE, -1, leaffunc, 0);
 }
 
+int tcc_gen_machine_return_in_place(void)
+{
+  return 0;
+}
+
 void tcc_gen_machine_finish_noreturn(void)
 {
   cgstub_record("finish_noreturn", (TccIrOp)-1, CGSTUB_NO_OP, CGSTUB_NO_OP, CGSTUB_NO_OP);

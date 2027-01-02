@@ -41,7 +41,7 @@ The largest gap left. In the order of the work:
 4. switch-tbb: done. The width comes from the rehearsal with the bound of the narrow forward branches; tables that reach backwards or over inline asm keep 4 bytes. switch_head had to learn that a branch may lead to the switch: an `if` before it left the dispatch behind the cases.
 5. switch-admission: done. A table may have 5 entries for each compare it replaces, and a range counts as two compares, so runs of labels for one body are tables as well. Corpus: +772 bytes, of which 648 in one program that was evaluated at compile time before.
 6. switch-int64: done. The dispatch is by the low word after a check that the high word extends it; x86_64 subtracts and compares in 64 bits instead. Corpus: -242 bytes, 3 objects better, none worse.
-7. [switch-return-dup](../tasks/o2-switch-return-dup.md), after 1: every case branches to one shared return.
+7. switch-return-dup: done. Not for switches alone: the real pass emits any jump to the epilogue as the `bx lr` or `pop {..., pc}` itself when that is all the epilogue is. It is as short as the narrowest branch, which the bounds count on already. Corpus: -154 bytes, no object worse.
 
 **Risk:** low for 1, 3 and 5, medium for 2, 6 and 7, highest for 4: the entry width depends on distances, so it needs a bound that holds for the
 real pass, as narrow branches have. Signed and unsigned edge cases in the case compares are where this area broke before.
