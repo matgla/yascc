@@ -171,3 +171,30 @@ def test_c_header_keeps_words_before_c_api_result(tmp_path, word):
     kept = "__yasc_unimplemented(" if "unimplemented" in word else "noreturn"
     line = next(l for l in text.splitlines() if " get(" in l)
     assert kept in line and "char * get(" in line, text
+
+
+@pytest.mark.parametrize("word", ['@deprecated("use strlcpy")', "@deprecated"])
+@pytest.mark.parametrize("result", ["char *borrows(s)", "const char *@(borrows(s), c_api(char *))"])
+def test_module_c_header_leaves_deprecated_out(tmp_path, word, result):
+    """@deprecated is told to yasc code only: the module's C header has neither
+    the word nor its message (it kept both, which no C compiler reads)."""
+    src = tmp_path / "dm.yc"
+    src.write_text(
+        f"module dm;\nexport public {{\n  int first(void);\n  {word}\n  {result} get(char *s);\n  int last(void);\n}}\n"
+        f"int first(void) {{ return 1; }}\n{result} get(char *s) {{ unused(s); for (;;) {{}} }}\nint last(void) {{ return 2; }}\n"
+    )
+    proc = subprocess.run(
+        [str(TCC), f"-fmodule-dir={tmp_path / 'm'}", f"-fmodule-header={tmp_path / 'h'}",
+         "-fmodule-interface", "-c", str(src), "-o", str(tmp_path / "dm.o")],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    text = (tmp_path / "h" / "dm.h").read_text()
+    line = next(l for l in text.splitlines() if " get(" in l)
+    assert line.startswith("char * get(") and "deprecated" not in line and "strlcpy" not in text, text
+    user = tmp_path / "user.c"
+    user.write_text('#include "dm.h"\nint f(char *s) { return get(s) != 0 && first() && last(); }\n')
+    proc = subprocess.run([str(TCC), "-ccompat", "-Wall", "-Werror", f"-I{tmp_path / 'h'}", f"-fmodule-dir={tmp_path / 'm'}",
+                           "-fsyntax-only", str(user)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr

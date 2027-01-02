@@ -5151,9 +5151,10 @@ static void yasc_export_piece(void)
       c_qskip = 0, c_drop = 1;
     else if (yasc_cheader && t >= TOK_CONST1 && t <= TOK_CONST3 && yasc_peek(p, stop, NULL) == '?')
       c_qskip = c_qconst = c_drop = 1, c_qpos = yasc_cheader->len;
-    /* `@discard` before a declaration: C asks for no result anyway */
+    /* `@discard` before a declaration: C asks for no result anyway.
+       `@deprecated("why")` is told to yasc code only: its group goes too */
     else if (c_next)
-      c_next = 0, c_drop = 1;
+      c_next = 0, c_drop = 1, c_arm = yasc_peek(p, stop, NULL) == '(';
     else if (c_noret)
     {
       static const int attr[] = {TOK_ATTRIBUTE2, '(', '(', TOK_NORETURN2, ')', ')'};
@@ -5191,6 +5192,8 @@ static void yasc_export_piece(void)
       const int *q;
       int n = yasc_peek(p, stop, &q);
       if (n >= TOK_IDENT && !strcmp(get_tok_str(n, NULL), "discard") && yasc_peek(q, stop, NULL) != '(')
+        c_next = c_drop = 1;
+      else if (n >= TOK_IDENT && !strcmp(get_tok_str(n, NULL), "deprecated"))
         c_next = c_drop = 1;
       else if (n == TOK_NORETURN1)
         c_noret = c_drop = 1;
