@@ -60,7 +60,7 @@ at a time, each with its own measurement.
 ## 3. Idioms
 
 - [div-const](../tasks/o2-div-const.md): multiply instead of `sdiv`/`udiv`. Speed only, the code gets larger, and the board has to say first whether it pays.
-- [sat-clamp](../tasks/o2-sat-clamp.md): `usat` / `ssat`.
+- sat-clamp: done. `ra:sat` (`source/opt/ra/sat_fusion.c`) matches no shape: it runs the code for every constant in it and its neighbours, which proves the clamp for all values, in any order and with branches or selects. `max(x, 0)` is `usat #31`.
 - [nested-select](../tasks/o2-nested-select.md): nested `?:` without branches.
 - fill-loop: done. `loop_addr_hoist` takes the constant of an indexed or post-increment store, one that runs in every turn, when the loop has two registers to spare. A store behind a branch is left alone: it cost `mibench_dijkstra` the scratch registers of its divisions. No `memset` call: it pays only from some length on.
 - range-test: done. `ra:range_test` (`source/opt/late/cfg/range_test.c`) runs once the conditions are branches and the phis copies, so `ssa:vrp` has read both compares by then. A bound the target cannot encode is left alone. A value below the range costs one instruction more than before, one in or above it one less.

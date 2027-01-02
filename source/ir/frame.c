@@ -1075,6 +1075,7 @@ static int frame_op_passes_value(int op)
   case TCCIR_OP_LEA:
   case TCCIR_OP_SELECT:
   case TCCIR_OP_UBFX:
+  case TCCIR_OP_SAT:
   case TCCIR_OP_SBFX:
   case TCCIR_OP_BFI:
   case TCCIR_OP_ZEXT:

@@ -136,6 +136,8 @@ const char *tcc_ir_get_op_name(TccIrOp op)
     return "FMIN";
   case TCCIR_OP_FMAX:
     return "FMAX";
+  case TCCIR_OP_SAT:
+    return "SAT";
   case TCCIR_OP_SMULBB:
     return "SMULBB";
   case TCCIR_OP_SMULBT:

@@ -95,6 +95,7 @@ int ra_fold_phi_const_chain(struct TCCIRState *ir);
 int ra_fuse_umaal(struct TCCIRState *ir);
 int ra_fuse_fma(struct TCCIRState *ir);
 int ra_fuse_smulxy(struct TCCIRState *ir);
+int ra_fuse_sat(struct TCCIRState *ir);
 int ra_exit_sink(struct TCCIRState *ir);
 int ra_load_sink(struct TCCIRState *ir);
 int ra_tmp_into_var(struct TCCIRState *ir);

@@ -1823,6 +1823,22 @@ void tcc_gen_machine_sbfx_mop(MachineOperand src1, MachineOperand src2, MachineO
   thumb_emit_bitfield_extract(src1, &src2, &dest, 1);
 }
 
+ST_FUNC int tcc_machine_has_sat(void)
+{
+  return arm_target_dependent.feat.t32;
+}
+
+ST_FUNC void tcc_gen_machine_sat_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest)
+{
+  MachineCodegenContext ctx = {0};
+  const uint32_t rd = (uint32_t)mach_get_dest_reg(&ctx, &dest, 0);
+  const uint32_t rn = (uint32_t)mach_ensure_in_reg(&ctx, &src1, 1u << rd);
+  const uint32_t param = (uint32_t)src2.u.imm.val, bits = param & (SAT_SIGNED - 1);
+  ot_check((param & SAT_SIGNED ? th_ssat : th_usat)(rd, bits, rn, THUMB_SHIFT_DEFAULT));
+  mach_writeback_dest(&dest, (int)rd);
+  mach_release_all(&ctx);
+}
+
 /* tcc_machine_has_bit_ops: does the active core encode clz/rbit/rev/rev16?
  * All four live in the Thumb-2 main extension (rev/rev16 also have a T16 form,
  * but the front end needs one answer for the whole family, so require T32 +

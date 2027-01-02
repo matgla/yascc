@@ -317,6 +317,17 @@ void tcc_gen_machine_smull_mop(MachineOperand src1, MachineOperand src2, Machine
   cgstub_record("smull_mop", (TccIrOp)-1, dest, src1, src2);
 }
 
+/* 0: the unit build never selects SAT either. */
+int tcc_machine_has_sat(void)
+{
+  return 0;
+}
+
+void tcc_gen_machine_sat_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest)
+{
+  cgstub_record("sat_mop", (TccIrOp)-1, dest, src1, src2);
+}
+
 /* 0: the unit build never selects SMUL<x><y>, so its IR expectations stay put. */
 int tcc_machine_has_smulxy(void)
 {

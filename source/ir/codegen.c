@@ -5958,6 +5958,12 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
         SCRATCH_WRAP(tcc_gen_machine_smulxy_mop(a.src1, a.src2, none, a.dest, tcc_ir_smulxy_halves(cq->op)));
         break;
       }
+      case TCCIR_OP_SAT:
+      {
+        MopArgs a = DECODE(.dest = 1, .src1 = 1, .src2 = 1);
+        SCRATCH_WRAP(tcc_gen_machine_sat_mop(a.src1, a.src2, a.dest));
+        break;
+      }
       case TCCIR_OP_SMLABB:
       case TCCIR_OP_SMLABT:
       case TCCIR_OP_SMLATB:

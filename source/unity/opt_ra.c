@@ -31,6 +31,11 @@
 #undef USING_GLOBALS
 #include "../opt/ra/return_sink.c"
 #undef USING_GLOBALS
+#include "../opt/ra/sat_fusion.c"
+#undef SAT_MAX_CONSTS
+#undef SAT_MAX_LEN
+#undef SAT_MAX_VARS
+#undef USING_GLOBALS
 #include "../opt/ra/smulxy_fusion.c"
 #undef USING_GLOBALS
 #include "../opt/ra/stack_param_promote.c"

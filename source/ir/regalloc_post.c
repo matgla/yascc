@@ -1175,6 +1175,7 @@ static int ra_rp_def_is_retargetable(int op)
   case TCCIR_OP_SAR:
   case TCCIR_OP_SHR:
   case TCCIR_OP_UBFX:
+  case TCCIR_OP_SAT:
   case TCCIR_OP_SBFX:
   case TCCIR_OP_ZEXT:
   case TCCIR_OP_SETIF:

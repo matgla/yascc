@@ -281,6 +281,10 @@ typedef enum TccIrOp
   TCCIR_OP_SMLABT,
   TCCIR_OP_SMLATB,
   TCCIR_OP_SMLATT,
+  /* dest = src1 cut off at the ends of a range (USAT / SSAT), src2 = its width
+   * in bits: 0 .. 2^n - 1, with SAT_SIGNED -2^(n-1) .. 2^(n-1) - 1.  Written
+   * only by ra:sat (opt/ra/sat_fusion.c), like SMUL<x><y>. */
+  TCCIR_OP_SAT,
   /* Number of opcodes -- not an op.  Sizes ir_op_props[] (op_props.h), whose
    * selftest fails for any op below it that the table does not classify. */
   TCCIR_OP_COUNT
@@ -1884,6 +1888,9 @@ uint8_t tcc_ir_barrel_shift_at(const TCCIRState *ir, const IRQuadCompact *q);
 uint8_t tcc_ir_shift64_dead_half_at(const TCCIRState *ir, const IRQuadCompact *q);
 
 uint8_t tcc_ir_zero_half64_at(const TCCIRState *ir, const IRQuadCompact *q);
+
+/* SAT parameter word: the width in bits 0-5 and this. */
+#define SAT_SIGNED 0x40
 
 /* UBFX/SBFX parameter word: lsb in bits 0-4, width in bits 5-9.  Bit 12 says
  * the field lives in the HIGH word of a 64-bit src1 -- `(v64 >> 52) & 0x7FF`

@@ -2739,6 +2739,14 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
   }
   tcc_ir_dump_after_pass(ir, "ra:setif_fuse");
 
+  /* Clamps into USAT / SSAT, before their compares are taken apart. */
+  RA_FLAT_PASS(ra_ch, "ra:sat", TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:sat"),
+               ra_fuse_sat(ir));
+  if (ra_ch > 0) {
+    tcc_ir_opt_compact_nops(ir);
+    ra_rebuild_cfg(ir, &cfg, ssa);
+  }
+
   /* A range test becomes one compare: once the conditions are branches, and
    * after every pass that learns a value's range from the two compares. */
   RA_FLAT_PASS(ra_ch, "ra:range_test", TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:range_test"),

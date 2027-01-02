@@ -62,6 +62,7 @@ const uint32_t ir_op_props[TCCIR_OP_COUNT] = {
     [TCCIR_OP_SHR] = K,
     [TCCIR_OP_ROR] = K,
     [TCCIR_OP_UBFX] = K,
+    [TCCIR_OP_SAT] = K,
     [TCCIR_OP_SBFX] = K,
     [TCCIR_OP_BFI] = K,
     [TCCIR_OP_ZEXT] = K,

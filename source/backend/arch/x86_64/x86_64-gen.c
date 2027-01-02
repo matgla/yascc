@@ -913,6 +913,11 @@ ST_FUNC int tcc_machine_has_ffma(void)
   return 0;
 }
 
+ST_FUNC int tcc_machine_has_sat(void)
+{
+  return 0;
+}
+
 ST_FUNC int tcc_machine_has_smulxy(void)
 {
   return 0;
