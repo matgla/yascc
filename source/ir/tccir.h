@@ -1621,6 +1621,7 @@ enum
   YF_FRESH = 2,     /* O2: an `owned` result is new memory */
   YF_EXCLUSIVE = 4, /* O4: nobody else reaches a `restrict` or `owned` parameter's object */
   YF_DEAD_DROP = 8, /* O6: what is stored in an object before its `drop` is not read */
+  YF_NONNULL = 16,  /* O7: a pointer without `?` is not null; only if asked for */
   YF_DEFAULT = YF_NO_ESCAPE | YF_FRESH | YF_EXCLUSIVE | YF_DEAD_DROP
 };
 /* -fyasc-facts (S4): per call, by declared parameter (bit i) */

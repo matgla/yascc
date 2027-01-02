@@ -30,7 +30,9 @@
 static int condition_3way(void)
 {
   int c = -1;
-  if (tcc_ir_codegen_cond_nonconst())
+  if (yasc_never_null(vtop))
+    c = 1;
+  else if (tcc_ir_codegen_cond_nonconst())
     gv(RC_INT);
   else if ((vtop->r & (VT_VALMASK | VT_LVAL)) == VT_CONST && (!(vtop->r & VT_SYM) || !vtop->sym->a.weak))
   {

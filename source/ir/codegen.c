@@ -1175,6 +1175,11 @@ int tcc_ir_codegen_test_gen(TCCIRState *ir, int invert, int test)
   }
   else
   {
+    if (yasc_never_null(vtop))
+    {
+      --vtop;
+      vpushi(1);
+    }
     if ((vtop->r & (VT_VALMASK | VT_LVAL | VT_SYM)) == VT_CONST && !tcc_ir_codegen_cond_nonconst() &&
         !tcc_ir_codegen_cond_by_value())
     {

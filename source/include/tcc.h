@@ -1012,6 +1012,7 @@ ST_FUNC void yasc_slice_misuse(void);
    __yasc_error_name and checked by the linker */
 #define YASC_ERRNAME_SECTION "yasc_errname"
 ST_FUNC void yasc_errunion_misuse(void);
+int yasc_never_null(const SValue *p);
 /* cheap pre-test for the checks on hot paths: an error union is an unsigned
  * long long with a type.ref */
 #define MAYBE_ERRUNION(type) (((type)->t & VT_BTYPE) == VT_LLONG && (type)->ref)

@@ -191,3 +191,60 @@ def test_stores_before_a_drop(tmp_path):
     want = {"free": 0, "access_none": 0, "destroy": 1, "volatile": 1, "read": 1, "other": 1}
     assert {c: _stores(code[f"case_drop_{c}"]) for c in want} == want
     assert "memset_explicit" in code["case_drop_explicit"]
+
+
+NONNULL = """
+#pragma yasc
+struct S { int n; struct S *next; struct S *?maybe; };
+void hit(void);
+int get(struct S *p);
+void t_if(struct S *p) { if (p) return; hit(); }
+void t_not(struct S *p) { if (!p) hit(); }
+void t_eq(struct S *p) { if (p == nullptr) hit(); }
+void t_ne(struct S *p) { if (nullptr != p) return; hit(); }
+void t_and(struct S *p, int c) { if (c && !p) hit(); }
+void t_or(struct S *p, int c) { if (c || p) return; hit(); }
+int t_cond(struct S *p) { return p ? 1 : 2; }
+int t_value(struct S *p) { return p != nullptr; }
+int t_elvis(struct S *p) { return get(p ?: p->next); }
+void t_loop(struct S *p) { while (!p) hit(); }
+void t_member(struct S *p) { if (!p->next) hit(); }
+void k_maybe(struct S *?p) { if (!p) hit(); }
+void k_cast(struct S *p) { if (cast<as(const struct S *?view)>(p) == nullptr) hit(); }
+void k_cast_not(struct S *p) { if (!cast<as(const struct S *?view)>(p)) hit(); }
+void k_member(struct S *p) { if (!p->maybe) hit(); }
+void k_two(struct S *p, struct S *q) { if (p == q) hit(); }
+void k_deref(struct S *p) { if (!p->n) hit(); }
+"""
+
+
+def _source_functions(tmp_path, text, name, *flags):
+    """The code of each function of TEXT, by name, without the addresses."""
+    src, obj = tmp_path / "text.c", tmp_path / f"{name}.o"
+    src.write_text(text)
+    proc = subprocess.run([str(TCC), *QUIET, *OBJ_FLAGS, *flags, "-c", str(src), "-o", str(obj)],
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    dump = subprocess.run([f"{BINUTILS}objdump", "-dr", str(obj)], capture_output=True, text=True, check=True).stdout
+    return {p.split(":", 1)[0].removeprefix(".text."): p.split("\n", 1)[1]
+            for p in dump.split("Disassembly of section ")[1:]}
+
+
+@pytest.mark.parametrize("opt", ["-O1", "-O2"])
+def test_null_tests_fold_only_if_asked_for(tmp_path, opt):
+    """O7: -fyasc-facts=nonnull folds a test of a pointer without `?`; (T *?)p is how a test is kept."""
+    text = NONNULL
+    plain = _source_functions(tmp_path, text, "plain", opt)
+    asked = _source_functions(tmp_path, text, "asked", opt, "-fyasc-facts=nonnull")
+    assert plain == _source_functions(tmp_path, text, "off", opt, "-fno-yasc-facts=nonnull")
+    assert {f for f in plain if plain[f] != asked[f]} == {f for f in plain if f.startswith("t_")}
+    assert [f for f in asked if f.startswith("t_") and "hit" in asked[f]] == []
+    assert _source_functions(tmp_path, text, "o0", "-O0") == _source_functions(tmp_path, text, "o0f", "-O0",
+                                                                              "-fyasc-facts=nonnull")
+
+
+def test_null_tests_stay_in_regular_c(tmp_path):
+    text = "void hit(void); void f(const int *p) { if (!p) hit(); }"
+    for flags in (["-std=gnu11"], ["-ccompat"]):
+        assert _source_functions(tmp_path, text, "c", "-O2", *flags) == _source_functions(
+            tmp_path, text, "cf", "-O2", "-fyasc-facts=nonnull", *flags)
