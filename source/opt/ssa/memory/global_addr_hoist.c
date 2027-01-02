@@ -85,6 +85,23 @@ enum { GAH_SLOT_SRC1 = 0, GAH_SLOT_SRC2 = 1, GAH_SLOT_ACCUM = 2, GAH_SLOT_DEST =
  * the constant half of each variant for bisection and A/B measurement. */
 static int gah_consts_on;
 
+/* The loop variant also parks the constant an indexed or post-increment store
+ * writes: neither store takes an immediate, so `p[i] = 0` built its zero on
+ * every turn.  Unlike a pool constant it may be of any size. */
+static int gah_store_consts_on;
+
+static int gah_store_const(TccIrOp irop, uint8_t slot, IROperand op, int32_t *out_val)
+{
+  if (slot != GAH_SLOT_SRC1 || (irop != TCCIR_OP_STORE_INDEXED && irop != TCCIR_OP_STORE_POSTINC))
+    return 0;
+  if (irop_get_tag(op) != IROP_TAG_IMM32 || op.is_lval || op.is_complex)
+    return 0;
+  if (op.btype != IROP_BTYPE_INT32 && op.btype != IROP_BTYPE_INT16 && op.btype != IROP_BTYPE_INT8)
+    return 0;
+  *out_val = irop_get_imm32(op);
+  return 1;
+}
+
 static int gah_operand_hoistable_const(TccIrOp irop, uint8_t slot, IROperand op, int32_t *out_val)
 {
   int32_t v;
@@ -148,6 +165,10 @@ static int gah_slot_classify(const TCCIRState *ir, TccIrOp irop, uint8_t slot,
     return 1;
   if (gah_consts_on && gah_const_slot_ok(irop, slot) &&
       gah_operand_hoistable_const(irop, slot, op, out_addend)) {
+    *out_sym = NULL;
+    return 1;
+  }
+  if (gah_store_consts_on && gah_store_const(irop, slot, op, out_addend)) {
     *out_sym = NULL;
     return 1;
   }
@@ -689,6 +710,7 @@ typedef struct {
   int first_idx;
   int32_t tbase;
   int weight;     /* loop variant: uses weighted by nesting depth */
+  int every_turn; /* loop variant: one of the uses runs in every turn */
 } LacClass;
 
 typedef struct {
@@ -1052,6 +1074,23 @@ static int lah_body_has_call(TCCIRState *ir, IRCFG *cfg, const char *in_loop)
   return 0;
 }
 
+/* Drop the constants the loop has no room for, those a MOV builds first.  Only
+ * a store asks for those, and only one that runs in every turn is worth the
+ * register: the others may take it from a division's scratch. */
+static int lah_drop_consts(LacClass *classes, int n, int room)
+{
+  for (int pool = 0; pool <= 1; pool++) {
+    int fits = n <= room, kept = 0;
+    for (int c = 0; c < n; c++) {
+      int is_pool = tcc_gen_machine_const_needs_pool(classes[c].addend);
+      if (classes[c].sym || (is_pool ? fits || !pool : fits && classes[c].every_turn))
+        classes[kept++] = classes[c];
+    }
+    n = kept;
+  }
+  return n;
+}
+
 int tcc_ir_ssa_opt_loop_addr_hoist(TCCIRState *ir)
 {
   IRCFG *cfg;
@@ -1135,6 +1174,7 @@ int tcc_ir_ssa_opt_loop_addr_hoist(TCCIRState *ir)
       depth[b] += in_loop[b];
   }
 
+  gah_store_consts_on = gah_consts_on;
   for (int l = 0; l < nloops; l++) {
     LacClass classes[LAC_MAX_CLASSES];
     int nclasses = 0, picked = 0, pos, max_hoists, has_call;
@@ -1176,6 +1216,7 @@ int tcc_ir_ssa_opt_loop_addr_hoist(TCCIRState *ir)
             classes[nclasses].first_idx = i;
             classes[nclasses].tbase = -1;
             classes[nclasses].weight = 0;
+            classes[nclasses].every_turn = 0;
             nclasses++;
           }
           classes[c].nuses++;
@@ -1183,6 +1224,7 @@ int tcc_ir_ssa_opt_loop_addr_hoist(TCCIRState *ir)
             /* a use in a loop nested k deep inside this one runs ~16^k times as often */
             int d = depth[b] - depth[loops[l].header];
             classes[c].weight += 1 << (4 * (d < 0 ? 0 : d > 3 ? 3 : d));
+            classes[c].every_turn |= tcc_ir_cfg_dominates(cfg, b, loops[l].latch);
           }
         }
       }
@@ -1213,19 +1255,7 @@ int tcc_ir_ssa_opt_loop_addr_hoist(TCCIRState *ir)
      * via the all-or-nothing rule (+4), and once prioritized in it consumed
      * the budget's last register, forcing a push/pop plus spill slots (+7)
      * to save a single in-loop reload. */
-    {
-      int nconst = 0;
-      for (int c = 0; c < nclasses; c++)
-        if (!classes[c].sym)
-          nconst++;
-      if (nconst && nclasses > max_hoists - 2) {
-        int kept = 0;
-        for (int c = 0; c < nclasses; c++)
-          if (classes[c].sym)
-            classes[kept++] = classes[c];
-        nclasses = kept;
-      }
-    }
+    nclasses = lah_drop_consts(classes, nclasses, max_hoists - 2);
     TCC_DBG_TRACE(lah_trace, (stderr, "[LAH] %s loop @%d latch @%d live=%d call_live=%d call=%d classes=%d max=%d\n",
                               funcname ? funcname : "?", cfg->blocks[loops[l].header].start_idx,
                               cfg->blocks[loops[l].latch].start_idx, max_live, max_call_live, has_call, nclasses,
@@ -1291,6 +1321,7 @@ int tcc_ir_ssa_opt_loop_addr_hoist(TCCIRState *ir)
     }
   }
 
+  gah_store_consts_on = 0;
   lah_live_free(&live);
   tcc_free(depth);
   tcc_free(in_loop);

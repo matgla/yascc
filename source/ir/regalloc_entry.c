@@ -100,7 +100,7 @@ static int ra_unhoist_one(TCCIRState *ir, const IRHoistedAddr *ha)
         uint32_t sidx = tcc_ir_pool_add_symref(ir, ha->sym, ha->addend, 0);
         nw = irop_make_symref(-1, sidx, o.is_lval, o.is_lval ? o.btype : IROP_BTYPE_PTR);
       } else {
-        nw = irop_make_imm32(-1, ha->addend, IROP_BTYPE_INT32);
+        nw = irop_make_imm32(-1, ha->addend, o.btype); /* a store's width is its value's */
       }
       nw.is_unsigned = o.is_unsigned;
       if (slot == 0) tcc_ir_op_set_dest(ir, q, nw);

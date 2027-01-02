@@ -62,7 +62,7 @@ at a time, each with its own measurement.
 - [div-const](../tasks/o2-div-const.md): multiply instead of `sdiv`/`udiv`. Speed only, the code gets larger, and the board has to say first whether it pays.
 - [sat-clamp](../tasks/o2-sat-clamp.md): `usat` / `ssat`.
 - [nested-select](../tasks/o2-nested-select.md): nested `?:` without branches.
-- [fill-loop](../tasks/o2-fill-loop.md): the constant of a fill loop is loaded in every turn.
+- fill-loop: done. `loop_addr_hoist` takes the constant of an indexed or post-increment store, one that runs in every turn, when the loop has two registers to spare. A store behind a branch is left alone: it cost `mibench_dijkstra` the scratch registers of its divisions. No `memset` call: it pays only from some length on.
 - [range-test](../tasks/o2-range-test.md): `c >= A && c <= B` in one compare ([finding](perf/perf-range-test-two-compares.md)).
 - [slice-half-load](../tasks/o2-slice-half-load.md): `ldrd` for a value of which one half is read ([finding](perf/perf-yasc-slice-member-copies.md)).
 
