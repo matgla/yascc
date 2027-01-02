@@ -59,11 +59,6 @@ static int emit_return_value(TCCIRState *ir, int32_t val)
   return utb_emit(ir, TCCIR_OP_RETURNVALUE, UTB_NONE, utb_imm(val, I32), UTB_NONE);
 }
 
-static uint32_t read_le32(const unsigned char *p)
-{
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
 /* ---------------------------------------------------------------- basic rewrite */
 
 UT_TEST(test_switch_to_data_basic_rewrite)
@@ -103,15 +98,17 @@ UT_TEST(test_switch_to_data_basic_rewrite)
   UT_ASSERT_EQ(ir->num_switch_value_tables, 1);
   UT_ASSERT_EQ(ir->switch_value_tables[0].num_entries, 2);
 
-  /* Exact bytes materialized into .rodata, little-endian. */
-  UT_ASSERT_EQ(read_le32(rodata_section->data + 0), 100u);
-  UT_ASSERT_EQ(read_le32(rodata_section->data + 4), 200u);
+  /* 100 and 200 both fit in an unsigned byte. */
+  UT_ASSERT_EQ(ir->switch_value_tables[0].entry_size, 1);
+  UT_ASSERT_EQ(ir->switch_value_tables[0].entry_signed, 0);
+  UT_ASSERT_EQ(rodata_section->data[0], 100);
+  UT_ASSERT_EQ(rodata_section->data[1], 200);
 
   UT_ASSERT_EQ(elfsec_sym_ref_call_count(), 1);
   const ElfSecSymRefCall *sc = elfsec_nth_sym_ref_call(0);
   UT_ASSERT(sc != NULL);
   UT_ASSERT_EQ((long long)sc->offset, 0);
-  UT_ASSERT_EQ((long long)sc->size, 8);
+  UT_ASSERT_EQ((long long)sc->size, 2);
   UT_ASSERT_EQ(sc->sec == rodata_section, 1);
   UT_ASSERT_EQ(elfsec_reloc_call_count(), 0);
 
