@@ -2739,6 +2739,17 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
   }
   tcc_ir_dump_after_pass(ir, "ra:setif_fuse");
 
+  /* A range test becomes one compare: once the conditions are branches, and
+   * after every pass that learns a value's range from the two compares. */
+  RA_FLAT_PASS(ra_ch, "ra:range_test", TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:range_test"),
+               tcc_ir_opt_range_test(ir));
+  if (ra_ch > 0) {
+    if (TCC_OPT(tcc_state, opt_dce))
+      tcc_ir_opt_dce(ir);
+    tcc_ir_opt_compact_nops(ir);
+    ra_rebuild_cfg(ir, &cfg, ssa);
+  }
+
   /* Promotion exposes new invariants; phis are explicit copies now. */
   RA_FLAT_PASS(ra_ch, "ra:licm", TCC_OPT(tcc_state, opt_licm) && !tcc_ir_opt_pass_disabled("ssa:licm"),
                ssa_opt_licm_late(ir));

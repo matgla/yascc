@@ -4,3 +4,4 @@
 #include "../frontend/gen/stmt/defer.c"
 #include "../frontend/gen/stmt/ret.c"
 #include "../frontend/gen/stmt/switch.c"
+#undef SWITCH_TABLE_GROWTH

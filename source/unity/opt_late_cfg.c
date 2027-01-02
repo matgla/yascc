@@ -13,6 +13,8 @@
 #undef USING_GLOBALS
 #include "../opt/late/cfg/jumpif_invert.c"
 #undef USING_GLOBALS
+#include "../opt/late/cfg/range_test.c"
+#undef USING_GLOBALS
 #include "../opt/late/cfg/returnvalue_merge.c"
 #undef USING_GLOBALS
 #include "../opt/late/cfg/switch_to_data.c"

@@ -15,6 +15,7 @@ LATE_OPT_SRC = \
 	source/opt/late/cfg/if_convert.c \
 	source/opt/late/cfg/jump_thread.c \
 	source/opt/late/cfg/jumpif_invert.c \
+	source/opt/late/cfg/range_test.c \
 	source/opt/late/cfg/returnvalue_merge.c \
 	source/opt/late/cfg/switch_to_data.c \
 	source/opt/late/dce/body_essential.c \

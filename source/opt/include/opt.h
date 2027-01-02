@@ -213,6 +213,7 @@ int tcc_ir_opt_jump_threading(struct TCCIRState *ir);
 /* Post-regalloc form: may also retarget a JUMPIF backward (see jump_thread.c). */
 int tcc_ir_opt_jump_threading_post_ra(struct TCCIRState *ir);
 int tcc_ir_opt_bool_diamond_branch(struct TCCIRState *ir);
+int tcc_ir_opt_range_test(struct TCCIRState *ir);
 int tcc_ir_opt_orphan_cmp_elim(struct TCCIRState *ir);
 int tcc_ir_opt_orphan_cmp_elim_ex(struct TCCIRState *ir, void (*nop)(void *, int), void *opaque);
 

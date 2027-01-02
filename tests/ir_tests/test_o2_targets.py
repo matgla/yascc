@@ -269,6 +269,7 @@ DONE = {
     "o2-fill-loop",
     "o2-mul64-moves",
     "o2-neg64",
+    "o2-range-test",
     "o2-switch-admission",
     "o2-switch-data-width",
     "o2-switch-int64",
