@@ -13,8 +13,14 @@
 #undef USING_GLOBALS
 #include "../opt/late/cfg/jumpif_invert.c"
 #undef USING_GLOBALS
+#include "../opt/late/cfg/range_test.c"
+#undef USING_GLOBALS
 #include "../opt/late/cfg/returnvalue_merge.c"
 #undef USING_GLOBALS
 #include "../opt/late/cfg/switch_to_data.c"
 #undef SWITCHDATA_MAX_BODY_OPS
+#undef USING_GLOBALS
+#include "../opt/late/cfg/twin_arms.c"
+#undef TWIN_MAX_OPS
+#undef TWIN_MAX_PATH
 #undef USING_GLOBALS

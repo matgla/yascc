@@ -1061,6 +1061,32 @@ static void epilogue_return_over_pushed_args(uint32_t saved_with_lr)
                       ENFORCE_ENCODING_32BIT));
 }
 
+/* Return from the middle of the body when the whole epilogue is one 16-bit instruction, as short as the narrowest branch to it
+ * (rehearsal_max_shrink_between counts on no less).  Returns its size, or 0. */
+ST_FUNC int tcc_machine_has_cold_tail(void)
+{
+  return 1;
+}
+
+ST_FUNC int tcc_gen_machine_return_in_place(int max_size)
+{
+  const uint32_t lr = 1u << R_LR;
+  const int dynamic_sp = tcc_state->need_frame_pointer && (tcc_state->func_dynamic_sp || tcc_state->force_frame_pointer);
+  const int dealloc = epilogue_stack_dealloc > 0;
+  const int pop = pushed_registers & ~(lr | 0xffu) ? 4 : 2; /* POP, or POP.W for the high registers */
+  const int size = pop + 2 * dealloc;
+  if (dynamic_sp || ssp_canary_off >= 0 || epilogue_stack_dealloc > 508 || vararg_push_size > 0 || size > max_size ||
+      (pushed_registers && !(pushed_registers & lr)))
+    return 0;
+  if (dealloc)
+    gadd_sp_ex(epilogue_stack_dealloc, R3);
+  if (pushed_registers == 0)
+    ot_check(th_bx_reg(R_LR));
+  else
+    ot_check(th_pop((pushed_registers & ~lr) | 1u << R_PC));
+  return size;
+}
+
 ST_FUNC void tcc_gen_machine_epilog(int leaffunc)
 {
   TRACE("'tcc_gen_machine_epilog'");

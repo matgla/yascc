@@ -281,6 +281,14 @@ typedef enum TccIrOp
   TCCIR_OP_SMLABT,
   TCCIR_OP_SMLATB,
   TCCIR_OP_SMLATT,
+  /* dest = src1 cut off at the ends of a range (USAT / SSAT), src2 = its width
+   * in bits: 0 .. 2^n - 1, with SAT_SIGNED -2^(n-1) .. 2^(n-1) - 1.  Written
+   * only by ra:sat (opt/ra/sat_fusion.c), like SMUL<x><y>. */
+  TCCIR_OP_SAT,
+  /* dest = the high 32 bits of src1 * src2, unsigned or signed (UMULL / SMULL).
+   * Written only by div_const (opt/late/scalar/div_const.c). */
+  TCCIR_OP_MULHU,
+  TCCIR_OP_MULHS,
   /* Number of opcodes -- not an op.  Sizes ir_op_props[] (op_props.h), whose
    * selftest fails for any op below it that the table does not classify. */
   TCCIR_OP_COUNT
@@ -510,6 +518,7 @@ typedef struct TCCIRSwitchTable
   int *targets;        /* Array of IR indices [max-min+1] */
   int num_entries;     /* Size of targets array */
   int table_code_addr; /* Code address of start of table data (set during codegen) */
+  int entry_size;      /* Bytes an emitted entry: 4 a signed byte offset, 2 and 1 half an unsigned one (set during codegen) */
 } TCCIRSwitchTable;
 
 /* Switch value table: emitted when SWITCH_TABLE is rewritten to a data-table
@@ -527,6 +536,8 @@ typedef struct TCCIRSwitchValueTable
   IROperand *values;     /* Per-case values (IMM32, SYMREF, etc.) */
   IROperand default_val; /* Out-of-range fallback value */
   Sym *rodata_sym;       /* Symbol pointing to table base in .rodata */
+  uint8_t entry_size;    /* Bytes an entry: 1, 2 or 4 */
+  uint8_t entry_signed;  /* Entries of 1 and 2 bytes: sign- or zero-extended */
 } TCCIRSwitchValueTable;
 
 typedef struct TCCMachineScratchRegs
@@ -887,6 +898,9 @@ typedef struct TCCIRState
    * NOT suppress the prologue or debug info — the collapsed function is
    * still a normal callee from the linker's perspective. */
   uint8_t noreturn : 1;
+  /* Behind the last return are only calls that do not return, for branches to
+   * reach (abort_tail_merge.c). */
+  uint8_t cold_tail : 1;
   uint8_t processing_if : 1;
   uint8_t check_for_backwards_jumps : 1;
   uint8_t basic_block_start : 1;
@@ -1881,6 +1895,9 @@ uint8_t tcc_ir_barrel_shift_at(const TCCIRState *ir, const IRQuadCompact *q);
 uint8_t tcc_ir_shift64_dead_half_at(const TCCIRState *ir, const IRQuadCompact *q);
 
 uint8_t tcc_ir_zero_half64_at(const TCCIRState *ir, const IRQuadCompact *q);
+
+/* SAT parameter word: the width in bits 0-5 and this. */
+#define SAT_SIGNED 0x40
 
 /* UBFX/SBFX parameter word: lsb in bits 0-4, width in bits 5-9.  Bit 12 says
  * the field lives in the HIGH word of a 64-bit src1 -- `(v64 >> 52) & 0x7FF`

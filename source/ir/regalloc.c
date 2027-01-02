@@ -162,16 +162,17 @@ static int ra_has_call_in_range(const int *prefix, const int *noret_prefix, int 
   return calls != 0;
 }
 
-/* Prefix sum of SWITCH_TABLE / SWITCH_LOAD dispatches.  The Thumb lowering of
- * both ops (tcc_gen_machine_switch_table_mop / _switch_load_mop in
- * arm-thumb-gen.c) uses R_IP (R12) as a fixed scratch for the jump-table base
- * and clobbers it.  R12 is caller-saved, so a value that is merely live across
- * the dispatch is not otherwise forced off it — see ra_has_switch_in_range. */
+/* Prefix sum of SWITCH_TABLE / SWITCH_LOAD dispatches, for targets where they
+ * overwrite an allocatable register (RegAllocTarget.switch_scratch_reg: r12 on
+ * Thumb, see tcc_gen_machine_switch_table_mop / _switch_load_mop).  A value that
+ * is merely live across the dispatch has to be kept off it. */
 static int *ra_build_switch_prefix(TCCIRState *ir)
 {
   int n = ir->next_instruction_index;
   /* No dispatch, no table: a NULL prefix answers "none in range" (see
    * ra_has_switch_in_range), and saves n+1 ints in the common case. */
+  if (tcc_gen_machine_regalloc_target()->switch_scratch_reg < 0)
+    return NULL;
   int any = 0;
   for (int i = 0; i < n && !any; i++)
     any = ir->compact_instructions[i].op == TCCIR_OP_SWITCH_TABLE ||
@@ -1228,15 +1229,10 @@ void ra_build_intervals(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
         }
       }
 
-      /* Switch crossing: a SWITCH_TABLE/SWITCH_LOAD dispatch clobbers R_IP
-       * (R12) as its jump-table scratch (tcc_gen_machine_switch_table_mop).
-       * A value live across the dispatch must therefore not occupy R12.  R12
-       * is caller-saved, so reuse crosses_call to force the value into a
-       * callee-saved register — exactly what the -O1 allocator already does.
-       * (fuzz seed 102: at -O2 the loop-carried checksum `cs` was placed in
-       * R12 and clobbered by the switch dispatch, corrupting the result.) */
-      if (!iv->crosses_call)
-        iv->crosses_call = ra_has_switch_in_range(switch_prefix, xstart, iv->end, n);
+      /* Switch crossing: the dispatch writes one register and no other, so the
+       * value may stay in an argument register.  (fuzz seed 102: at -O2 the
+       * loop-carried checksum `cs` was placed in r12 and overwritten.) */
+      iv->crosses_ip = ra_has_switch_in_range(switch_prefix, xstart, iv->end, n);
 
       /* Asm crossing: see ra_build_asm_prefix.  Same inclusive-end range test
        * as the switch case, since a back-edge extension can end an interval

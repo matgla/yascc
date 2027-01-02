@@ -451,12 +451,17 @@ def test_vector_xor_eq_self_avoids_long_cmp_forwarding():
 def test_control_switch_uses_table():
     obj = _compile("control_switch")
     funcs = _disassemble(obj)
-    fn = funcs["switch_small"]
 
-    # A dense switch should emit a jump table (ADD PC) and a bounds check.
-    assert _count_mnem_regex(fn, r"^add.*pc") >= 1, "switch_small missing pc-indexed table lookup"
+    # Cases that only return constants: a bounds check and a load from a table of bytes, no dispatch.
+    fn = funcs["switch_small"]
     assert _count_mnem(fn, "cmp") >= 1, "switch_small missing bounds comparison"
-    assert _count_mnem_regex(fn, r"^ldr\.w.*\[ip,") >= 1, "switch_small missing table entry load"
+    assert _count_mnem_regex(fn, r"^ldrb.*\[") == 1, "switch_small missing table entry load"
+    assert _count_mnem_regex(fn, r"^(tb[bh]|add.*pc|bx ip)") == 0, "switch_small still dispatches"
+
+    # Cases with code of their own, all near: a bounds check and a byte jump table.
+    fn = funcs["switch_calls"]
+    assert _count_mnem(fn, "cmp") >= 1, "switch_calls missing bounds comparison"
+    assert _count_mnem(fn, "tbb") == 1, "switch_calls missing its jump table"
 
 
 def test_control_branch_conditional_and_loop():
@@ -474,7 +479,7 @@ def test_control_branch_conditional_and_loop():
     ifte = funcs["if_then_else"]
     # Chained if/else should use conditional execution or branches, not UDF.
     assert _count_mnem(ifte, "cmp") >= 1, "if_then_else missing comparison"
-    cond_branches = sum(_count_mnem(ifte, m) for m in ("bgt.w", "bge.w", "blt.w", "ble.w", "beq.w", "bne.w", "b.w", "b.n", "ite"))
+    cond_branches = _count_mnem_regex(ifte, r"^(b(gt|ge|lt|le|eq|ne)?\.[wn]|ite)")
     assert cond_branches >= 1, "if_then_else missing any branch/conditional execution"
     udf_count = _count_mnem(ifte, "udf") + _count_mnem(ifte, "bkpt")
     assert udf_count == 0, f"if_then_else has unexpected undefined/breakpoint instructions ({udf_count})"
@@ -716,9 +721,7 @@ def test_switch_const_selector_folds():
     assert _count_mnem_regex(loop, r"^ldr") == 0, "const_switch_in_loop still reads a table"
 
     var = funcs["variable_selector"]
-    assert _count_mnem_regex(var, r"^bx (ip|r)") >= 1, (
-        "variable_selector lost its indirect dispatch"
-    )
+    assert _count_mnem_regex(var, r"^ldrb.*\[") == 1, "variable_selector lost its table"
 
 
 def test_loop_rotate_keeps_iv_init_visible():

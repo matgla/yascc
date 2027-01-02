@@ -1175,6 +1175,9 @@ static int ra_rp_def_is_retargetable(int op)
   case TCCIR_OP_SAR:
   case TCCIR_OP_SHR:
   case TCCIR_OP_UBFX:
+  case TCCIR_OP_SAT:
+  case TCCIR_OP_MULHU:
+  case TCCIR_OP_MULHS:
   case TCCIR_OP_SBFX:
   case TCCIR_OP_ZEXT:
   case TCCIR_OP_SETIF:
@@ -2000,7 +2003,7 @@ int tcc_ir_move_coalescing(TCCIRState *ir)
      * Requires src to die at this ASSIGN. */
     if (src_iv->end == (uint32_t)i) {
       int src_reg = src_iv->r0;
-      if (dst_iv->crosses_call && !ra_int_reg_callee_saved(src_reg))
+      if (!ra_reg_survives(src_reg, dst_iv->crosses_call, dst_iv->crosses_ip))
         goto try_reverse;
 
       int conflict = 0;
@@ -2082,7 +2085,7 @@ try_reverse:;
       if (already) continue;
     }
     int dest_reg = dst_iv->r0;
-    if (src_iv->crosses_call && !ra_int_reg_callee_saved(dest_reg))
+    if (!ra_reg_survives(dest_reg, src_iv->crosses_call, src_iv->crosses_ip))
       continue;
 
     int conflict = 0;

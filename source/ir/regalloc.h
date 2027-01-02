@@ -46,6 +46,7 @@ typedef struct RegAllocTarget {
                             that address shared .rodata often enough that
                             parking its runtime base there for the whole body
                             beats reloading it per reference */
+  int switch_scratch_reg; /* allocatable register a SWITCH_TABLE/SWITCH_LOAD dispatch overwrites; -1 if none */
   int (*rodata_anchor_sites)(const struct TCCIRState *ir, int stop_at); /* references the anchor would serve, counted no further than stop_at; NULL = never withhold */
   int (*op_narrow_capable)(int op, int src2_is_imm, int scale); /* op has a 16-bit encoding when operands land in low regs; NULL = no narrow forms */
 } RegAllocTarget;
@@ -71,6 +72,15 @@ static inline int ra_int_reg_callee_saved(int r)
   return 0;
 }
 
+/* Does a value in core register r survive what it lives across: a call, a switch
+ * dispatch? */
+static inline int ra_reg_survives(int r, int crosses_call, int crosses_ip)
+{
+  if (crosses_call && !ra_int_reg_callee_saved(r))
+    return 0;
+  return !crosses_ip || r != tcc_gen_machine_regalloc_target()->switch_scratch_reg;
+}
+
 void tcc_ir_ssa_regalloc(struct TCCIRState *ir, const RegAllocTarget *target, int spill_base);
 void tcc_ir_ssa_regalloc_ssa(struct TCCIRState *ir, struct IRCFG *cfg, struct IRSSAState *ssa,
                              const RegAllocTarget *target, int spill_base);
@@ -85,6 +95,8 @@ int ra_fold_phi_const_chain(struct TCCIRState *ir);
 int ra_fuse_umaal(struct TCCIRState *ir);
 int ra_fuse_fma(struct TCCIRState *ir);
 int ra_fuse_smulxy(struct TCCIRState *ir);
+int ra_fuse_sat(struct TCCIRState *ir);
+int ra_half_load(struct TCCIRState *ir);
 int ra_exit_sink(struct TCCIRState *ir);
 int ra_load_sink(struct TCCIRState *ir);
 int ra_tmp_into_var(struct TCCIRState *ir);

@@ -818,7 +818,8 @@ static int bt_live_at(BTState *st, int from, int32_t vr)
         {
           int whole = !tcc_ir_op_dest_is_lval(ir, q) && (q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_LOAD ||
                                      q->op == TCCIR_OP_FUNCCALLVAL || q->op == TCCIR_OP_ADD ||
-                                     q->op == TCCIR_OP_SUB || q->op == TCCIR_OP_AND || q->op == TCCIR_OP_OR);
+                                     q->op == TCCIR_OP_SUB || q->op == TCCIR_OP_AND || q->op == TCCIR_OP_OR ||
+                                     q->op == TCCIR_OP_SETIF || q->op == TCCIR_OP_SELECT);
           if (!whole)
             return 1;
           break; /* killed on this path */

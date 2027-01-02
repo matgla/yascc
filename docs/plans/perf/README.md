@@ -25,9 +25,6 @@ that closes it. Moved here from `docs/bugs` on 2026-12-24.
 Each has a task with tests in [docs/tasks](../../tasks/README.md).
 
 - [yasc slice member copies](perf-yasc-slice-member-copies.md)
-- [A range test is two compares](perf-range-test-two-compares.md)
-- [The bool of an inlined predicate is not threaded](perf-inlined-bool-not-threaded.md)
-- [A loop with a call or an inlined search is not rotated](perf-loop-with-call-or-inlined-search-not-rotated.md)
 
 ## Other
 

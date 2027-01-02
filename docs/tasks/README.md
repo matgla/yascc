@@ -9,47 +9,25 @@ command a screen of all of it.
 
 ## Open tasks
 
-All planned work that is concrete enough to start, 139 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
+All planned work that is concrete enough to start, 118 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
 are in [docs/bugs](../bugs/README.md). `scripts/bugdesk_tasks.py list` prints them in an order in which they can be done.
 
-Good first ones: `o2-switch-operand-reg` (small, its cause is confirmed, and every switch gains), `kernel-gvn-param-pointee` (small, one
-function) and `ir-check-fold-phi` (eight alarms that may be wrong code).
+Good first ones: `kernel-gvn-param-pointee` (small, one function) and `ir-check-fold-phi` (eight alarms that may be wrong code).
 
 The first four groups are the open steps of [o2_size_and_speed_levers.md](../plans/o2_size_and_speed_levers.md) and the yasvi findings in
 [perf/](../plans/perf/README.md). Their tests are in the tree already, see [Target tests](#target-tests).
 
 ### Switch
 
-- [o2-switch-operand-reg](o2-switch-operand-reg.md): a switch does not force its operand into a callee-saved register
-- [o2-switch-return-data](o2-switch-return-data.md): `return K` in every case becomes a load from a table
-- [o2-switch-data-width](o2-switch-data-width.md): the data table of a switch uses 1 or 2 bytes an entry when the values fit
-- [o2-switch-tbb](o2-switch-tbb.md): jump tables use `tbb` and `tbh`
-- [o2-switch-admission](o2-switch-admission.md): more switches become tables: case ranges, and density by entry width
-- [o2-switch-int64](o2-switch-int64.md): a `long long` switch whose cases fit in 32 bits uses a table
-- [o2-switch-return-dup](o2-switch-return-dup.md): a case that ends in `return` returns by itself
 
 ### 64-bit integers
 
-- [o2-cmp64-scratch](o2-cmp64-scratch.md): a 64-bit compare does not save a register for its scratch
-- [o2-neg64](o2-neg64.md): `-a` on a `long long` needs no zero in a register
-- [o2-mul64-moves](o2-mul64-moves.md): a 64-bit multiplication does not copy its operands
 
 ### Idioms
 
-- [o2-div-const](o2-div-const.md): division by a constant without a divide
-- [o2-sat-clamp](o2-sat-clamp.md): a clamp to a power of two becomes `usat` or `ssat`
-- [o2-nested-select](o2-nested-select.md): `a > b ? (a > c ? a : c) : (b > c ? b : c)` has no branches
-- [o2-fill-loop](o2-fill-loop.md): a fill loop does not load its constant in every turn
 
 ### Branches, loops and frames
 
-- [o2-abort-tail-last](o2-abort-tail-last.md): merged `abort()` calls go to the end of the function
-- [o2-unused-frame](o2-unused-frame.md): a function does not allocate a frame it never uses
-- [o2-rotate-multi-carried](o2-rotate-multi-carried.md): a loop with two values summed from one array is tested at the bottom
-- [o2-rotate-with-call](o2-rotate-with-call.md): a loop with a call is tested at the bottom
-- [o2-range-test](o2-range-test.md): `c >= A && c <= B` is one compare
-- [o2-thread-inlined-bool](o2-thread-inlined-bool.md): the 0/1 of an inlined predicate is not built and tested again
-- [o2-slice-half-load](o2-slice-half-load.md): half of a 64-bit value in memory is loaded as 32 bits
 
 ### Kernel and stack performance
 

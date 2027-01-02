@@ -3182,6 +3182,8 @@ thumb_opcode thumb_process_generic_data_op(th_generic_op_data data, int token, t
 {
   thumb_flags_behaviour setflags = thumb_determine_flags_behaviour(token, data.flags_variant_token, true);
   thumb_enforce_encoding encoding = asm_imm_fixup_enc;
+  if (thumb_operand_is_immediate(ops[2].type) && THUMB_HAS_WIDE_QUALIFIER_FROM_STATE())
+    encoding = ENFORCE_ENCODING_32BIT;
   if (thumb_operand_is_immediate(ops[2].type))
     return thumb_data_proc_imm(data.generate_imm_opcode, data.generate_imm_alias_opcode,
                                data.generate_imm_alias_complement, ops[0].reg, ops[1].reg, (uint32_t)ops[2].e.v, setflags,

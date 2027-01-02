@@ -39,6 +39,7 @@
  * addresses into registers. */
 
 #include "arm-thumb-gen.h"
+#include "thop_tbb.h"
 
 static int unalias_ldbl(int btype);
 static int is_hgen_float_aggr(CType *type);
@@ -845,7 +846,8 @@ ST_FUNC void tcc_gen_machine_indirect_jump_mop(MachineOperand src, TccIrOp op)
 ST_FUNC int tcc_gen_machine_switch_table_dry_run_size(int num_entries)
 {
   /* Layout: LSL.W(4) + ADD(2) + LDR.W(4) + ADD(2) + BX(2) = 14 bytes preamble
-   * + 4 bytes per table entry (32-bit signed PC-relative offsets). */
+   * + 4 bytes per table entry (32-bit signed PC-relative offsets).  The
+   * largest form: switch_table_entry_size picks narrower entries for real. */
   return 14 + num_entries * 4;
 }
 
@@ -869,8 +871,6 @@ ST_FUNC void tcc_gen_machine_reserve_pool_bytes(int upcoming_bytes)
 /* MOP variant: accepts a MachineOperand for the index register. */
 ST_FUNC void tcc_gen_machine_switch_table_mop(MachineOperand src, TCCIRSwitchTable *table, TCCIRState *ir, int ir_idx)
 {
-  (void)ir_idx;
-
   TRACE("'tcc_gen_machine_switch_table_mop' table_id=%d entries=%d\n", table - ir->switch_tables, table->num_entries);
 
   MachineCodegenContext ctx = {0};
@@ -878,6 +878,21 @@ ST_FUNC void tcc_gen_machine_switch_table_mop(MachineOperand src, TCCIRSwitchTab
   int index_reg = mach_ensure_in_reg(&ctx, &src, 0);
   if (!thumb_is_hw_reg(index_reg))
     tcc_error("internal error: SWITCH_TABLE index not in a hardware register (mop)");
+
+  table->entry_size = switch_table_entry_size(ir, table, ir_idx);
+  if (table->entry_size < 4)
+  {
+    /* tbb [pc, index] / tbh [pc, index, lsl #1]: pc is the table's address */
+    const int bytes = (table->num_entries * table->entry_size + 1) & ~1;
+    ot_check(th_tbb(R_PC, (uint32_t)index_reg, table->entry_size == 2));
+    table->table_code_addr = ind;
+    map_sym_d();
+    for (int i = 0; i < bytes; i++)
+      g(0);
+    map_sym_t();
+    mach_release_all(&ctx);
+    return;
+  }
 
   /* Use R_IP as scratch to avoid clobbering index_reg, which may still be
      live at the switch targets (SSA can place the loop counter directly here). */
@@ -965,9 +980,17 @@ ST_FUNC void tcc_gen_machine_switch_load_mop(MachineOperand src, MachineOperand 
   _lfc_sym = vtab->rodata_sym;
   load_full_const(R_IP, PREG_NONE, 0, 0);
 
-  /* dest = table[index] via LDR.W dest, [ip, index, LSL #2]. */
-  thumb_shift shift = {THUMB_SHIFT_LSL, 2, THUMB_SHIFT_IMMEDIATE};
-  ot_check(th_ldr_reg((uint32_t)dest_reg, (uint32_t)R_IP, (uint32_t)index_reg, shift, ENFORCE_ENCODING_32BIT));
+  /* dest = table[index] via LDR{,H,SH,B,SB}.W dest, [ip, index, LSL #n]. */
+  const uint32_t rt = (uint32_t)dest_reg, rm = (uint32_t)index_reg;
+  thumb_shift shift = {THUMB_SHIFT_LSL, vtab->entry_size >> 1, THUMB_SHIFT_IMMEDIATE};
+  if (vtab->entry_size == 4)
+    ot_check(th_ldr_reg(rt, R_IP, rm, shift, ENFORCE_ENCODING_32BIT));
+  else if (vtab->entry_size == 2)
+    ot_check(vtab->entry_signed ? th_ldrsh_reg(rt, R_IP, rm, shift, ENFORCE_ENCODING_32BIT)
+                                : th_ldrh_reg(rt, R_IP, rm, shift, ENFORCE_ENCODING_32BIT));
+  else
+    ot_check(vtab->entry_signed ? th_ldrsb_reg(rt, R_IP, rm, shift, ENFORCE_ENCODING_32BIT)
+                                : th_ldrb_reg(rt, R_IP, rm, shift, ENFORCE_ENCODING_32BIT));
 
   /* If the dest was a spill slot or lvalue, write the loaded value back. */
   mach_writeback_dest(&dest, dest_reg);

@@ -1802,6 +1802,20 @@ static int ir_codegen_lone_jump_dest(TCCIRState *ir, int k)
   return irop_is_none(dest) ? -1 : (int)dest.u.imm32;
 }
 
+/* The last op is one of the calls abort_tail_merge.c put there, which does not
+ * return: only a branch reaches the epilogue. */
+static int ir_codegen_ends_cold(TCCIRState *ir)
+{
+  int k = ir->next_instruction_index - 1;
+  if (!ir->cold_tail || ir->func_has_label_addr || ir->func_has_asm_goto)
+    return 0;
+  while (k >= 0 && ir->compact_instructions[k].op == TCCIR_OP_NOP)
+    k--;
+  if (k < 0 || !ir_op_has(ir->compact_instructions[k].op, IR_HZ_CALL))
+    return 0;
+  return tcc_ir_callee_is_noreturn(tcc_ir_op_src1_sym(ir, &ir->compact_instructions[k]));
+}
+
 /* The JUMPIF at i hops over one unconditional JUMP or lone return jump (see
  * above): `B<c> L; B D; L:` with only code-free ops (in the rehearsal's
  * layout) and orphaned JUMPs (ir_codegen_mark_orphaned_jumps) around the B.
@@ -2184,7 +2198,8 @@ static void tcc_ir_codegen_backpatch_jumps(TCCIRState *ir, uint32_t *ir_to_code_
   }
 
   /* Backpatch switch table entries.
-   * Table entries are 32-bit signed offsets relative to table_start, with the
+   * tbb/tbh entries are half the distance from table_start.  The others are
+   * 32-bit signed offsets relative to table_start, with the
    * Thumb bit on ARM (the PC at the 16-bit ADD Rt,PC instruction; x86_64's
    * dispatch adds them to the table's address).
    * Formula: table[i] = (target_addr | TCC_FUNC_ADDR_BIAS) - table_start
@@ -2199,12 +2214,23 @@ static void tcc_ir_codegen_backpatch_jumps(TCCIRState *ir, uint32_t *ir_to_code_
     for (int j = 0; j < table->num_entries; j++)
     {
       int target_ir = table->targets[j];
-      int entry_addr = table_start + j * 4; /* 4 bytes per entry */
+      int entry_addr = table_start + j * table->entry_size;
       int target_addr;
       if (target_ir >= 0 && target_ir < (int)ir->ir_to_code_mapping_size)
         target_addr = ir_to_code_mapping[target_ir];
       else
         target_addr = ir_to_code_mapping[ir->next_instruction_index]; /* epilogue */
+      if (table->entry_size < 4)
+      {
+        const int half = (target_addr - table_start) / 2;
+        if (target_addr < table_start || half > (table->entry_size == 1 ? 0xff : 0xffff))
+          tcc_error("internal error: a case is %d bytes from its jump table, too far for its %d-byte entries",
+                    target_addr - table_start, table->entry_size);
+        cur_text_section->data[entry_addr] = (unsigned char)half;
+        if (table->entry_size == 2)
+          cur_text_section->data[entry_addr + 1] = (unsigned char)(half >> 8);
+        continue;
+      }
       int32_t offset = (int32_t)((target_addr | TCC_FUNC_ADDR_BIAS) - ref_point);
       write32le(cur_text_section->data + entry_addr, (uint32_t)offset);
     }
@@ -4557,6 +4583,10 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
   int *return_jump_addrs = tcc_malloc(sizeof(int) * ir->next_instruction_index);
   ir->codegen_return_jump_addrs = return_jump_addrs;
   int num_return_jumps = 0;
+  const int returns_in_place = TCC_OPT(tcc_state, opt_peephole) && !ir->naked && !ir->noreturn;
+  /* A jump is 4 bytes in the rehearsal.  With code behind the last return that
+   * one cannot run into the epilogue, so a longer one is worth it. */
+  const int return_max = ir->cold_tail ? 4 : 2;
   int epilogue_branches = 0; /* real pass: JUMP/JUMPIF emitted to the epilogue */
 
   /* Clear spill cache at function start */
@@ -5240,6 +5270,8 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
         case TCCIR_OP_IMOD:
         case TCCIR_OP_UMULL:
         case TCCIR_OP_SMULL:
+        case TCCIR_OP_MULHU:
+        case TCCIR_OP_MULHS:
         case TCCIR_OP_UMAAL:
         case TCCIR_OP_BLOCK_COPY:
         case TCCIR_OP_VLA_ALLOC:
@@ -5365,7 +5397,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
   uint16_t *dry_pool_entries = NULL;
   /* Bit 0: the rehearsal laid the op out as zero bytes.  Bit 1: the real pass
    * dropped this JUMP/return jump (tcc_ir_codegen_jump_elidable, or hopped by
-   * an inverted JUMPIF).  Bit 2: the real pass emitted this JUMPIF inverted
+   * an inverted JUMPIF) or returned instead of a JUMP to the epilogue.  Bit 2: the real pass emitted this JUMPIF inverted
    * over the JUMP after it (ir_codegen_jumpif_hops_jump).  Bit 3: a return
    * whose only code in the rehearsal was its jump to the epilogue.  Bit 4: a
    * JUMP nothing reaches once branches are threaded, which the real pass
@@ -5943,6 +5975,19 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
         MachineOperand none = {0};
         none.kind = MACH_OP_NONE;
         SCRATCH_WRAP(tcc_gen_machine_smulxy_mop(a.src1, a.src2, none, a.dest, tcc_ir_smulxy_halves(cq->op)));
+        break;
+      }
+      case TCCIR_OP_MULHU:
+      case TCCIR_OP_MULHS:
+      {
+        MopArgs a = DECODE(.dest = 1, .src1 = 1, .src2 = 1);
+        SCRATCH_WRAP(tcc_gen_machine_mulhi_mop(a.src1, a.src2, a.dest, cq->op == TCCIR_OP_MULHS));
+        break;
+      }
+      case TCCIR_OP_SAT:
+      {
+        MopArgs a = DECODE(.dest = 1, .src1 = 1, .src2 = 1);
+        SCRATCH_WRAP(tcc_gen_machine_sat_mop(a.src1, a.src2, a.dest));
         break;
       }
       case TCCIR_OP_SMLABB:
@@ -7026,6 +7071,8 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
           {
             /* Target -1 means "the epilogue", which is not an IR index.  The
              * emitter sizes it from the rehearsal's end-of-body address. */
+            if (!is_dry_run && returns_in_place && tcc_gen_machine_return_in_place(return_max))
+              break;
             int ret_branch_size = tcc_gen_machine_jump_mop(cq->op, -1, i);
             if (!is_dry_run)
               return_jump_addrs[num_return_jumps++] = ind - ret_branch_size;
@@ -7187,6 +7234,18 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
           int threaded = ir_codegen_thread_target(ir, jump_target);
           if (threaded != jump_target)
             jump_retarget[i] = jump_target = threaded;
+        }
+        if (!is_dry_run && returns_in_place && rehearsal_empty && jump_target == ir->next_instruction_index)
+        {
+          const int size = tcc_gen_machine_return_in_place(return_max);
+          if (size)
+          {
+            /* no branch is left here for tcc_ir_codegen_backpatch_jumps */
+            ir_to_code_mapping[i] = ind - size;
+            rehearsal_empty[i] |= 2;
+            tcc_ir_spill_cache_clear(&ir->spill_cache);
+            break;
+          }
         }
         int branch_size = tcc_gen_machine_jump_mop(cq->op, jump_target, i);
         if (!is_dry_run)
@@ -7733,35 +7792,6 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
           if (all_fixed)
             dry_insn_scratch[i] = 0;
         }
-        /* An instruction the fixup left enough free registers at needs no
-         * save slot: the real run finds a free register for every scratch it
-         * allocates there.  Counted are only the caller-saved registers the
-         * real run's picker takes outright -- not live by its own union of the
-         * bitmap and the interval scan, and not excluded at the instruction
-         * (an operand, a value some lowering holds by hand) -- and against
-         * ALL its scratch allocations, not just the saves: a reassigned
-         * blocker can land in the callee-saved register the dry run took as
-         * its other scratch (pr53645-2), or the dry run's other scratch was
-         * LR and the real run's leaf frame does not push it (20041011-1 t1).
-         * Short of that the real run PUSHes around the instruction in a frame
-         * with no FP (471_deref_cse_nop_join span).  A demoted vreg makes its
-         * uses load it into a scratch the dry run never allocated: no trim
-         * then.  A vacated callee-saved register does not count (the prologue
-         * may no longer push it). */
-        if (orig_live && demoted_count == 0)
-          for (int i = 0; i < ir->next_instruction_index && i < orig_live_n; i++)
-          {
-            if (!dry_insn_saves[i] || i >= ir->ls.live_regs_by_instruction_size)
-              continue;
-            const uint32_t info = dry_insn_save_info[i];
-            const uint32_t now_live = ir->ls.live_regs_by_instruction[i] | tcc_ls_compute_live_regs(&ir->ls, i);
-            const uint32_t free_now = ~now_live & ~IR_SAVE_INFO_EXCL(info) & 0x100Fu;
-            int need = IR_SAVE_INFO_ALLOCS(info);
-            if (need < __builtin_popcount(dry_insn_saves[i]))
-              need = __builtin_popcount(dry_insn_saves[i]);
-            if (__builtin_popcount(free_now) >= need)
-              saves_freed[i] = 1;
-          }
         /* Where nothing could be freed -- every low register an ABI-pinned
          * parameter, say -- the instruction still saves and restores its
          * scratch around itself, in a loop on every iteration.  Hand it a
@@ -7790,6 +7820,35 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
             any_fixup = 1;
           }
         }
+        /* An instruction the fixup left enough free registers at needs no
+         * save slot: the real run finds a free register for every scratch it
+         * allocates there.  Counted are only the caller-saved registers the
+         * real run's picker takes outright -- not live by its own union of the
+         * bitmap and the interval scan, and not excluded at the instruction
+         * (an operand, a value some lowering holds by hand) -- and against
+         * ALL its scratch allocations, not just the saves: a reassigned
+         * blocker can land in the callee-saved register the dry run took as
+         * its other scratch (pr53645-2), or the dry run's other scratch was
+         * LR and the real run's leaf frame does not push it (20041011-1 t1).
+         * Short of that the real run PUSHes around the instruction in a frame
+         * with no FP (471_deref_cse_nop_join span).  A demoted vreg makes its
+         * uses load it into a scratch the dry run never allocated: no trim
+         * then.  A vacated callee-saved register does not count (the prologue
+         * may no longer push it), a spare one from above does. */
+        if (orig_live && demoted_count == 0)
+          for (int i = 0; i < ir->next_instruction_index && i < orig_live_n; i++)
+          {
+            if (!dry_insn_saves[i] || i >= ir->ls.live_regs_by_instruction_size)
+              continue;
+            const uint32_t info = dry_insn_save_info[i];
+            const uint32_t now_live = ir->ls.live_regs_by_instruction[i] | tcc_ls_compute_live_regs(&ir->ls, i);
+            const uint32_t free_now = ~now_live & ~IR_SAVE_INFO_EXCL(info) & (0x100Fu | (uint32_t)ir->ls.spare_scratch_regs);
+            int need = IR_SAVE_INFO_ALLOCS(info);
+            if (need < __builtin_popcount(dry_insn_saves[i]))
+              need = __builtin_popcount(dry_insn_saves[i]);
+            if (__builtin_popcount(free_now) >= need)
+              saves_freed[i] = 1;
+          }
         if (orig_live)
           tcc_free(orig_live);
         if (demote_ref_cache)
@@ -7989,7 +8048,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
      * earlier `return` still jumps to the epilogue, or a branch inverted
      * over its jump: without one it ran into the next function
      * (`if (a == 63) return b; return f(a, b);`). */
-    if (!ir->noreturn && (!ir->tail_call_only || num_return_jumps > 0 || epilogue_branches > 0))
+    if (!ir->noreturn && (!(ir->tail_call_only || ir_codegen_ends_cold(ir)) || num_return_jumps > 0 || epilogue_branches > 0))
       tcc_gen_machine_epilog(ir->leaffunc);
     else
       tcc_gen_machine_finish_noreturn();

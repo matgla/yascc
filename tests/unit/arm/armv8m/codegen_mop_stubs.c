@@ -317,6 +317,33 @@ void tcc_gen_machine_smull_mop(MachineOperand src1, MachineOperand src2, Machine
   cgstub_record("smull_mop", (TccIrOp)-1, dest, src1, src2);
 }
 
+int tcc_machine_has_cold_tail(void)
+{
+  return 0;
+}
+
+/* 0: nor the high half of a product. */
+int tcc_machine_has_mulhi(void)
+{
+  return 0;
+}
+
+void tcc_gen_machine_mulhi_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest, int is_signed)
+{
+  cgstub_record("mulhi_mop", (TccIrOp)-1, dest, src1, src2);
+}
+
+/* 0: the unit build never selects SAT either. */
+int tcc_machine_has_sat(void)
+{
+  return 0;
+}
+
+void tcc_gen_machine_sat_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest)
+{
+  cgstub_record("sat_mop", (TccIrOp)-1, dest, src1, src2);
+}
+
 /* 0: the unit build never selects SMUL<x><y>, so its IR expectations stay put. */
 int tcc_machine_has_smulxy(void)
 {
@@ -835,6 +862,12 @@ void th_literal_pool_reserve_upcoming_bytes(int upcoming_bytes)
 void tcc_gen_machine_epilog(int leaffunc)
 {
   cgstub_push("epilog", (TccIrOp)-1, MACH_OP_NONE, -1, MACH_OP_NONE, -1, MACH_OP_NONE, -1, leaffunc, 0);
+}
+
+int tcc_gen_machine_return_in_place(int max_size)
+{
+  (void)max_size;
+  return 0;
 }
 
 void tcc_gen_machine_finish_noreturn(void)

@@ -398,6 +398,7 @@ static const RegAllocTarget x86_64_target = {
     .static_chain_reg = TREG_R10,
     .frame_pointer_reg = TREG_RBP,
     .rodata_anchor_reg = -1,
+    .switch_scratch_reg = -1, /* r10, r11: not allocatable */
 };
 
 /* Can this function's frame be addressed from rsp?  rsp must stay where the

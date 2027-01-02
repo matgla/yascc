@@ -256,8 +256,10 @@ UNITY_MEMBERS_opt_late_cfg = \
 	source/opt/late/cfg/if_convert.c \
 	source/opt/late/cfg/jump_thread.c \
 	source/opt/late/cfg/jumpif_invert.c \
+	source/opt/late/cfg/range_test.c \
 	source/opt/late/cfg/returnvalue_merge.c \
-	source/opt/late/cfg/switch_to_data.c
+	source/opt/late/cfg/switch_to_data.c \
+	source/opt/late/cfg/twin_arms.c
 UNITY_MEMBERS_opt_late_dce = \
 	source/opt/late/dce/body_essential.c \
 	source/opt/late/dce/compact_nops.c \
@@ -308,6 +310,7 @@ UNITY_MEMBERS_opt_late_scalar = \
 	source/opt/late/scalar/bitfield.c \
 	source/opt/late/scalar/bool.c \
 	source/opt/late/scalar/branch.c \
+	source/opt/late/scalar/div_const.c \
 	source/opt/late/scalar/narrow_store.c \
 	source/opt/late/scalar/var_tmp_fwd.c
 UNITY_MEMBERS_opt_pre_ssa_dce = \
@@ -336,11 +339,13 @@ UNITY_MEMBERS_opt_ra = \
 	source/opt/ra/const_branch_fold.c \
 	source/opt/ra/exit_sink.c \
 	source/opt/ra/fma_fusion.c \
+	source/opt/ra/half_load.c \
 	source/opt/ra/incomplete_calls.c \
 	source/opt/ra/licm_late.c \
 	source/opt/ra/load_sink.c \
 	source/opt/ra/phi_const_chain.c \
 	source/opt/ra/return_sink.c \
+	source/opt/ra/sat_fusion.c \
 	source/opt/ra/smulxy_fusion.c \
 	source/opt/ra/stack_param_promote.c \
 	source/opt/ra/umaal_fusion.c

@@ -214,6 +214,7 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/engine/ctx.c \
 	$(TOP)/source/opt/engine/run_gens.c \
 	$(TOP)/source/opt/late/scalar/branch.c \
+	$(TOP)/source/opt/late/scalar/div_const.c \
 	$(TOP)/source/opt/late/cfg/returnvalue_merge.c \
 	$(TOP)/source/opt/ra/backedge_phi_hoist.c \
 	$(TOP)/source/opt/late/cfg/abort_tail_merge.c \
@@ -259,7 +260,11 @@ UT_MODULE_SRCS := \
 		$(TOP)/source/opt/ra/load_sink.c \
 		$(TOP)/source/opt/ra/phi_const_chain.c \
 		$(TOP)/source/opt/ra/return_sink.c \
+		$(TOP)/source/opt/ra/half_load.c \
+		$(TOP)/source/opt/ra/sat_fusion.c \
 		$(TOP)/source/opt/ra/smulxy_fusion.c \
+		$(TOP)/source/opt/late/cfg/range_test.c \
+		$(TOP)/source/opt/late/cfg/twin_arms.c \
 		$(TOP)/source/opt/ra/umaal_fusion.c \
 		$(TOP)/source/opt/ra/fma_fusion.c \
 		$(TOP)/source/ir/codegen.c \
@@ -484,6 +489,7 @@ UT_LOCAL_SRCS := \
 	test_opt_jump_thread.c \
 	test_opt_pack64.c \
 	test_opt_bitfield.c \
+	test_opt_div_const.c \
 	test_opt_memory.c \
 	test_opt_memory_extra.c \
 	test_opt_dce.c \

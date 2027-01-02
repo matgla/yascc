@@ -166,8 +166,13 @@ class LinkEnv:
         returns the same constant and every test reports 0 cycles.
         """
         obj = self.workdir / "cyc_shim.o"
-        cflags = [f for f in self.argv[1:] if f.startswith(("-I", "-m", "-f", "-B"))
-                  and not f.startswith("-fvisibility")]
+        args = self.argv[1:]
+        cflags = []
+        for i, f in enumerate(args):
+            if f == "-isystem":
+                cflags += args[i:i + 2]
+            elif f.startswith(("-I", "-isystem", "-nostdinc", "-m", "-f", "-B")) and not f.startswith("-fvisibility"):
+                cflags.append(f)
         r = subprocess.run([str(self.tcc), "-O0", "-ccompat", *cflags, "-c", str(SHIM_SRC),
                             "-o", str(obj)], capture_output=True, text=True)
         if r.returncode != 0 or not obj.exists():

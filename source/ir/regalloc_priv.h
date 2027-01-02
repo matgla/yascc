@@ -155,8 +155,16 @@ typedef struct SSAInterval {
   uint8_t cs_ok;       /* crosses only plain calls: may live in a caller-saved register saved around them */
   uint8_t caller_save; /* got one: the call lowering saves/reloads it around every call strictly inside [start,end] */
   uint8_t remat_cand;  /* a constant or frame address ra_remat_census accepts: spilled, it is recomputed (no store) */
+  uint8_t crosses_ip;  /* lives across a switch dispatch: not in the target's switch_scratch_reg */
   uint16_t cs_cost;    /* loop-weighted saves + reloads that costs (2 * 4^depth per crossed call) */
 } SSAInterval;
+
+/* May iv live in core register r, given what it lives across?  A call destroys the
+ * caller-saved registers, a switch dispatch its one scratch register. */
+static inline int ra_iv_may_use_reg(const SSAInterval *iv, int r)
+{
+  return ra_reg_survives(r, iv->crosses_call, iv->crosses_ip);
+}
 
 /* Decoded coalesce-class partner (graph coalescing), or -1 when the interval
  * is not part of a class.  For the trace lines only. */

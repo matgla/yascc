@@ -124,6 +124,7 @@ void tcc_ls_add_live_interval(LSLiveIntervalState *ls, int vreg, int start, int 
   interval->r1 = -1;
   interval->stack_location = 0;
   interval->crosses_call = crosses_call;
+  interval->crosses_ip = 0;
   interval->addrtaken = addrtaken;
   interval->reg_type = reg_type;
   interval->lvalue = lvalue;

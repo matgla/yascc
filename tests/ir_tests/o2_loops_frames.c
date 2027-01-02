@@ -1,4 +1,4 @@
-/* Guards o2-fill-loop, o2-rotate-multi-carried, o2-rotate-with-call, o2-abort-tail-last, o2-unused-frame and o2-slice-half-load
+/* Guards loop rotation, o2-fill-loop, o2-abort-tail-last, o2-unused-frame and o2-slice-half-load
  * (docs/tasks).  -DMUTANT=k: see test_o2_mutants.py. */
 #include <setjmp.h>
 #include <stdio.h>

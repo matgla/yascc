@@ -112,8 +112,6 @@ static int sh_shape_ok(TCCIRState *ir, int b, int d, int e)
       int t = sh_target(ir, i);
       if (t > d && t < e && (i < d || i >= e))
         return 0;
-      if (t == b && i != b)
-        return 0;
     }
     else if (q->op == TCCIR_OP_IJUMP)
       return 0;

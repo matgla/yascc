@@ -107,10 +107,40 @@ static int ir_abort_guard_site(TCCIRState *ir, int i, int n, int *call_idx, int 
   return i + 1;
 }
 
-/* Per noreturn callee, keep ONE site inline as the shared sink; invert + retarget the rest and NOP their param+call. */
+/* Per noreturn callee, one shared sink: a copy behind the function's last return where the target can return in place,
+ * else ONE site kept inline.  Invert + retarget the rest and NOP their param+call. */
 /* Sink choice prefers a cbz/cbnz-eligible site: inverting it would cost cmp+bne (cbz/cbnz are forward-only), saving nothing. */
 /* TCC_NO_ABORT_MERGE: attribution knob -- the pass has no -f flag of its own. */
 TCC_DBG_ENV_FLAG(atm_disabled, "TCC_NO_ABORT_MERGE")
+
+/* Put the call of the site entered at `entry` behind the last instruction,
+ * where every check reaches it by a forward branch (cbz/cbnz have no other)
+ * and no check jumps over it.  Returns where it starts. */
+static int ir_abort_move_last(TCCIRState *ir, int entry)
+{
+  int n = ir->next_instruction_index, last = n - 1;
+  const IROperand none = irop_make_none();
+  while (last >= 0 && ir->compact_instructions[last].op == TCCIR_OP_NOP)
+    last--;
+  TccIrOp op = ir->compact_instructions[last].op;
+  if (!ir->cold_tail && op != TCCIR_OP_RETURNVALUE && op != TCCIR_OP_RETURNVOID && op != TCCIR_OP_JUMP)
+  {
+    /* the insertions below move its target along with the end */
+    insert_instr_at(ir, n, TCCIR_OP_JUMP, irop_make_imm32(-1, n, IROP_BTYPE_INT32), none, none);
+    tcc_ir_op_set_dest(ir, &ir->compact_instructions[n], irop_make_imm32(-1, n + 1, IROP_BTYPE_INT32));
+    n++;
+  }
+  int sink = n, call;
+  do
+  {
+    call = ir->compact_instructions[entry].op != TCCIR_OP_FUNCPARAMVOID;
+    insert_instr_at(ir, n, TCCIR_OP_NOP, none, none, none);
+    ir->compact_instructions[n++] = ir->compact_instructions[entry++];
+  } while (!call);
+  ir->compact_instructions[sink].is_jump_target = 0;
+  ir->cold_tail = 1;
+  return sink;
+}
 
 /* A kept-inline site is a safe sink: it keeps its fall-through-into-call layout, and argc==0 means no arg setup differs per edge. */
 /* Runs post-regalloc, before the jump-thread / fallthrough / DCE cleanup; deliberately no compact_nops (renumbering breaks index-keyed peepholes). */
@@ -131,6 +161,7 @@ int tcc_ir_opt_abort_tail_merge(TCCIRState *ir)
   Sym *cal[MAX_SINKS];
   int first_entry[MAX_SINKS]; /* fallback sink */
   int zero_entry[MAX_SINKS];  /* first cbz-eligible site, or -1 */
+  int sites[MAX_SINKS];
   int num = 0;
 
   int j, cond, is_zero;
@@ -155,12 +186,20 @@ int tcc_ir_opt_abort_tail_merge(TCCIRState *ir)
       cal[s] = callee;
       first_entry[s] = i + 1;
       zero_entry[s] = -1;
+      sites[s] = 0;
     }
+    sites[s]++;
     if (is_zero && zero_entry[s] < 0)
       zero_entry[s] = i + 1;
   }
   if (num == 0)
     return 0;
+
+  /* For size a branch over the call is less than a second way out. */
+  if (tcc_machine_has_cold_tail() && !tcc_state->optimize_size && !ir->naked && !ir->noreturn)
+    for (int s = 0; s < num; s++)
+      if (sites[s] > 1)
+        zero_entry[s] = ir_abort_move_last(ir, first_entry[s]);
 
   int sink_used[MAX_SINKS] = {0};
   int changes = 0;

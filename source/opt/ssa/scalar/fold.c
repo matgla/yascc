@@ -2149,6 +2149,53 @@ static int fold_known_bits64(IRSSAOptCtx *ctx, int i)
   return 1;
 }
 
+#if PTR_SIZE == 4
+/* A 64 by 64 bit product needs no cross term for a factor whose high word is known zero: name its low word alone.  With two of
+ * them it is a UMULL, which the multiply-accumulate fusions understand. */
+static int fold_mul64_words(IRSSAOptCtx *ctx, int i)
+{
+  TCCIRState *ir = ctx->ir;
+  IRQuadCompact *q = &ir->compact_instructions[i];
+  if (q->op != TCCIR_OP_MUL || irop_get_btype(tcc_ir_op_get_dest(ir, q)) != IROP_BTYPE_INT64)
+    return 0;
+  int words = 0, changes = 0;
+  for (int k = 0; k < 2; k++)
+  {
+    IROperand s = tcc_ir_op_get_src1_or_2(ir, q, k), w;
+    if (s.is_lval || irop_is_immediate(s))
+      continue;
+    if (irop_get_btype(s) == IROP_BTYPE_INT64)
+    {
+      int budget = 48;
+      if ((fold_kb64(ctx, s, i, 8, &budget).kz >> 32) != 0xFFFFFFFFu)
+        continue;
+      if (!fold_low32_word(ctx, s, i, &w) || !fold_word_stable(ctx, w) || irop_is_immediate(w))
+      {
+        w = s; /* a word operand naming a pair is its low register */
+        w.btype = IROP_BTYPE_INT32;
+      }
+      w.is_unsigned = 1;
+      opt_dsl_drop_use(ctx, &s, i);
+      if (k)
+        tcc_ir_set_src2(ir, i, w);
+      else
+        tcc_ir_set_src1(ir, i, w);
+      opt_dsl_add_use(ctx, &w, i);
+      changes = 1;
+    }
+    else if (irop_get_btype(s) != IROP_BTYPE_INT32 || !s.is_unsigned)
+      continue;
+    words++;
+  }
+  if (words == 2)
+  {
+    q->op = TCCIR_OP_UMULL;
+    changes = 1;
+  }
+  return changes;
+}
+#endif
+
 /* Direct switch dispatch over binary fold rules — preserves fold_binary_rules
  * precedence while skipping rules whose opcode cannot match `q->op` and
  * avoiding indirect function calls. */
@@ -2641,8 +2688,16 @@ int ssa_opt_fold(IRSSAOptCtx *ctx)
       _comb_changes += c ? c : opt_dsl_dispatch_fold_or_zero_arm(ctx, i);
       break;
     }
+    case TCCIR_OP_MUL: {
+      int c = fold_binary(ctx, i);
+#if PTR_SIZE == 4
+      c = c ? c : fold_mul64_words(ctx, i);
+#endif
+      _comb_changes += c;
+      break;
+    }
     case TCCIR_OP_ADD: case TCCIR_OP_SUB:
-    case TCCIR_OP_MUL: case TCCIR_OP_UMULL: case TCCIR_OP_SMULL:
+    case TCCIR_OP_UMULL: case TCCIR_OP_SMULL:
     case TCCIR_OP_DIV: case TCCIR_OP_UDIV: case TCCIR_OP_IMOD: case TCCIR_OP_UMOD:
     case TCCIR_OP_XOR:
     case TCCIR_OP_SHL: case TCCIR_OP_SAR: case TCCIR_OP_ROR:

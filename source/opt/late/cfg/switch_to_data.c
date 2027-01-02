@@ -40,10 +40,19 @@ static int sd_imm_fits(IROperand imm, int bt, int is_unsigned)
                      : k >= -((int64_t)1 << (bits - 1)) && k < ((int64_t)1 << (bits - 1));
 }
 
-/* Matches `[NOP..] ASSIGN dst<-const [NOP..] JMP merge` with no intervening jump_target; returns 0 on match. */
+/* How the cases hand over their constant; one switch has one form. */
+enum
+{
+  SD_ASSIGN, /* ASSIGN dst <- const; JMP merge */
+  SD_STORE,  /* STORE const -> slot; JMP merge */
+  SD_RETURN, /* RETURNVALUE const: no dst, no merge (-1) */
+};
+
+/* Matches `[NOP..] ASSIGN dst<-const [NOP..] JMP merge` with no intervening jump_target, or one of the other forms; returns 0
+ * on match.  A RETURNVALUE is the whole body: it is both *out_assign_idx and *out_jump_idx. */
 static int sd_check_case_body(TCCIRState *ir, int target,
                               IROperand *out_dest, IROperand *out_val, int *out_merge,
-                              int *out_assign_idx, int *out_jump_idx)
+                              int *out_assign_idx, int *out_jump_idx, int *out_form)
 {
   int n = ir->next_instruction_index;
   if (target < 0 || target >= n)
@@ -62,10 +71,16 @@ static int sd_check_case_body(TCCIRState *ir, int target,
   if (idx >= n)
     return 1;
   qi = &ir->compact_instructions[idx];
-  if (qi->op != TCCIR_OP_ASSIGN && qi->op != TCCIR_OP_STORE)
+  if (qi->op == TCCIR_OP_ASSIGN)
+    *out_form = SD_ASSIGN;
+  else if (qi->op == TCCIR_OP_STORE)
+    *out_form = SD_STORE;
+  else if (qi->op == TCCIR_OP_RETURNVALUE)
+    *out_form = SD_RETURN;
+  else
     return 1;
 
-  IROperand dest = tcc_ir_op_get_dest(ir, qi);
+  IROperand dest = *out_form == SD_RETURN ? irop_make_imm32(-1, 0, IROP_BTYPE_INT32) : tcc_ir_op_get_dest(ir, qi);
   IROperand src = tcc_ir_op_get_src1(ir, qi);
   /* The memory-resolved form of the same phi: each arm stores its constant
    * into the merge temp's home slot (`STORE #k -> V' + JMP merge) and the
@@ -73,10 +88,10 @@ static int sd_check_case_body(TCCIRState *ir, int target,
    * SWITCH_LOAD dest, so the arms and the slot both go away.  Only the
    * not-is_lval ASSIGN dest and this STORE-to-a-vreg-home form are shapes
    * the rewrite understands. */
-  if (qi->op == TCCIR_OP_ASSIGN) {
+  if (*out_form == SD_ASSIGN) {
     if (dest.is_lval)
       return 1;
-  } else {
+  } else if (*out_form == SD_STORE) {
     if (!dest.is_lval || irop_get_vreg(dest) < 0 || irop_is_llocal(dest) ||
         (irop_get_tag(dest) != IROP_TAG_STACKOFF && irop_get_tag(dest) != IROP_TAG_VREG))
       return 1;
@@ -99,7 +114,7 @@ static int sd_check_case_body(TCCIRState *ir, int target,
    * the table's.  A STORE arm's slot may be narrower than a word (a byte
    * enum, say); the value table still holds whole-word constants and the
    * join read keeps its own type. */
-  if (qi->op == TCCIR_OP_ASSIGN) {
+  if (*out_form != SD_STORE) {
     /* A narrow dest or constant (a byte enum's promoted phi) takes the
      * constant as the word it is when every type involved holds the value
      * as is: that word is what the ASSIGN would have put in the register. */
@@ -108,6 +123,13 @@ static int sd_check_case_body(TCCIRState *ir, int target,
     if (!narrow_ok && ((dbt != IROP_BTYPE_INT32 && dbt != IROP_BTYPE_FUNC) ||
                        (sbt != IROP_BTYPE_INT32 && sbt != IROP_BTYPE_FUNC)))
       return 1;
+  }
+  if (*out_form == SD_RETURN) {
+    *out_dest = dest;
+    *out_val = src;
+    *out_merge = -1;
+    *out_assign_idx = *out_jump_idx = idx;
+    return 0;
   }
 
   int jidx = idx + 1;
@@ -162,6 +184,26 @@ static int sd_alloc_value_table(TCCIRState *ir, int num_entries)
   return id;
 }
 
+/* The narrowest entry that holds every value: symbol addresses need a word. */
+static void sd_choose_entry(TCCIRSwitchValueTable *t)
+{
+  int32_t lo = 0, hi = 0;
+  t->entry_size = 4;
+  t->entry_signed = 0;
+  for (int k = 0; k < t->num_entries; k++) {
+    if (t->values[k].tag != IROP_TAG_IMM32)
+      return;
+    int32_t v = (int32_t)t->values[k].u.imm32;
+    lo = v < lo ? v : lo;
+    hi = v > hi ? v : hi;
+  }
+  t->entry_signed = lo < 0;
+  if (lo < 0 ? lo >= -128 && hi <= 127 : hi <= 255)
+    t->entry_size = 1;
+  else if (lo < 0 ? lo >= -32768 && hi <= 32767 : hi <= 65535)
+    t->entry_size = 2;
+}
+
 /* Does the rewrite NOP case k's body?  Not when it is shared with the
  * default: the out-of-range JUMPIF still branches there. */
 static int sd_body_removed(const TCCIRSwitchTable *table, const int *probe_assign, const int *probe_jump, int k)
@@ -173,7 +215,7 @@ static int sd_body_removed(const TCCIRSwitchTable *table, const int *probe_assig
   return 1;
 }
 
-/* How many JUMP/JUMPIF and switch table edges enter each instruction, the
+/* How many JUMP/JUMPIF, asm goto and switch table edges enter each instruction, the
  * entries of every SWITCH_TABLE included.  Returns 0 when an IJUMP makes every
  * label a possible target. */
 static int sd_count_refs(TCCIRState *ir, int *refs)
@@ -184,6 +226,9 @@ static int sd_count_refs(TCCIRState *ir, int *refs)
     IRQuadCompact *jq = &ir->compact_instructions[j];
     if (jq->op == TCCIR_OP_IJUMP)
       return 0;
+    for (int k = 0, t; (t = tcc_ir_asm_goto_target(ir, jq, k)) >= 0; k++)
+      if (t < n)
+        refs[t]++;
     if (jq->op == TCCIR_OP_JUMP || jq->op == TCCIR_OP_JUMPIF) {
       int64_t t = irop_get_imm64_ex(ir, tcc_ir_op_get_dest(ir, jq));
       if (t >= 0 && t < n)
@@ -238,6 +283,26 @@ static int sd_body_has_outside_pred(TCCIRState *ir, const int *refs, int target,
   if (p >= 0 && !ir_op_has(ir->compact_instructions[p].op, IROP_A_NO_FALLTHROUGH))
     return 1;
   return 0;
+}
+
+/* Move the one-instruction body at `from` into the free slot `to`, with every branch and table entry that leads there. */
+static void sd_move_target(TCCIRState *ir, int from, int to)
+{
+  ir->compact_instructions[to] = ir->compact_instructions[from];
+  ir->compact_instructions[to].is_jump_target = 1;
+  for (int j = 0; j < ir->next_instruction_index; j++) {
+    IRQuadCompact *jq = &ir->compact_instructions[j];
+    if ((jq->op == TCCIR_OP_JUMP || jq->op == TCCIR_OP_JUMPIF) && (int)tcc_ir_op_dest_imm(ir, jq) == from)
+      tcc_ir_set_dest(ir, j, irop_make_imm32(-1, to, IROP_BTYPE_INT32));
+  }
+  for (int t = 0; t < ir->num_switch_tables; t++) {
+    TCCIRSwitchTable *o = &ir->switch_tables[t];
+    if (o->default_target == from)
+      o->default_target = to;
+    for (int m = 0; m < o->num_entries; m++)
+      if (o->targets[m] == from)
+        o->targets[m] = to;
+  }
 }
 
 int tcc_ir_opt_switch_to_data(TCCIRState *ir)
@@ -295,21 +360,16 @@ int tcc_ir_opt_switch_to_data(TCCIRState *ir)
     if (!refs_ok)
       continue;
     sd_adjust_refs(ir, refs, table_id, -1);
-    int arm_store_form = -1; /* all arms ASSIGN (0) / all STORE (1); -1 unset */
+    int form = -1;
     for (int k = 0; k < table->num_entries; k++) {
       IROperand d, v;
-      int merge, aidx, jidx;
-      if (sd_check_case_body(ir, table->targets[k], &d, &v, &merge, &aidx, &jidx)) {
+      int merge, aidx, jidx, body_form;
+      if (sd_check_case_body(ir, table->targets[k], &d, &v, &merge, &aidx, &jidx, &body_form) ||
+          (k > 0 && body_form != form)) {
         ok = 0;
         break;
       }
-      int arm_is_store = ir->compact_instructions[aidx].op == TCCIR_OP_STORE;
-      if (arm_store_form < 0)
-        arm_store_form = arm_is_store;
-      else if (arm_store_form != arm_is_store) {
-        ok = 0;
-        break;
-      }
+      form = body_form;
       int32_t dvr = irop_get_vreg(d);
       if (k == 0) {
         common_dest_vr = dvr;
@@ -322,7 +382,9 @@ int tcc_ir_opt_switch_to_data(TCCIRState *ir)
           break;
         }
       }
-      if (sd_body_has_outside_pred(ir, refs, table->targets[k], jidx)) {
+      /* A hole runs the default's body, which stays for the range check: who else gets there does not matter. */
+      if (!(form != SD_STORE && table->targets[k] == table->default_target) &&
+          sd_body_has_outside_pred(ir, refs, table->targets[k], jidx)) {
         ok = 0;
         break;
       }
@@ -339,7 +401,7 @@ int tcc_ir_opt_switch_to_data(TCCIRState *ir)
     sd_adjust_refs(ir, refs, table_id, 1);
     if (!ok)
       continue;
-    if (common_dest_vr < 0)
+    if (common_dest_vr < 0 && form != SD_RETURN)
       continue;
 
     /* STORE-form arms park their constant in the merge temp's home slot; the
@@ -351,7 +413,7 @@ int tcc_ir_opt_switch_to_data(TCCIRState *ir)
      * check, refs 0 above) is dropped along with the arms. */
     int join_load_idx = -1;
     int default_store_idx = -1;
-    if (arm_store_form == 1)
+    if (form == SD_STORE)
     {
       int slot_vr = common_dest_vr;
       if (table->default_target >= 0)
@@ -437,7 +499,7 @@ int tcc_ir_opt_switch_to_data(TCCIRState *ir)
      * the merge: a jump to the merge takes the slot after the dispatch, which
      * must be a NOP or a case ASSIGN this rewrite removes, entered by nothing
      * but the table. */
-    int merge_first = common_merge;
+    int merge_first = form == SD_RETURN ? n : common_merge; /* RETURN: a RETURNVALUE takes the slot instead */
     while (merge_first < n && ir->compact_instructions[merge_first].op == TCCIR_OP_NOP)
       merge_first++;
     /* what follows once the case bodies below are gone */
@@ -454,7 +516,19 @@ int tcc_ir_opt_switch_to_data(TCCIRState *ir)
         break;
     }
     int jump_slot = -1;
-    if (after != merge_first)
+    int default_moves_to = -1;
+    if (form == SD_RETURN && i + 1 == table->default_target &&
+        ir->compact_instructions[i + 1].op == TCCIR_OP_RETURNVALUE)
+    {
+      /* `default: return x;` comes first: it moves to the slot of a case, and what branched to it follows. */
+      for (int k = 0; k < table->num_entries && default_moves_to < 0; k++)
+        if (sd_body_removed(table, probe_assign, probe_jump, k))
+          default_moves_to = probe_assign[k];
+      if (default_moves_to < 0)
+        continue;
+      jump_slot = i + 1;
+    }
+    else if (form == SD_RETURN || after != merge_first)
     {
       int s = i + 1;
       if (s >= n)
@@ -474,6 +548,11 @@ int tcc_ir_opt_switch_to_data(TCCIRState *ir)
       if (!removable)
         continue;
       jump_slot = s;
+    }
+
+    if (form == SD_RETURN) {
+      common_dest_vr = tcc_ir_get_vreg_temp(ir);
+      tcc_ir_vreg_live_interval(ir, common_dest_vr)->incoming_reg0 = 0; /* computed in r0 if that is free */
     }
 
     /* default_val is never read: the range-check JMP covers the out-of-range path. */
@@ -509,7 +588,9 @@ int tcc_ir_opt_switch_to_data(TCCIRState *ir)
     q->operand_base = new_base;
 
     {
-      int tbl_bytes = vtab->num_entries * 4;
+      sd_choose_entry(vtab);
+      const int esz = vtab->entry_size;
+      int tbl_bytes = vtab->num_entries * esz;
       /* A table with a SYMREF entry needs relocations, so it cannot live in shared .rodata. */
       int tbl_has_symref = 0;
       for (int k = 0; k < vtab->num_entries; k++) {
@@ -520,7 +601,7 @@ int tcc_ir_opt_switch_to_data(TCCIRState *ir)
       }
       Section *tbl_sec =
           (tbl_has_symref && tcc_state->share_rodata) ? data_section : rodata_section;
-      size_t tbl_off = section_add(tbl_sec, tbl_bytes, 4);
+      size_t tbl_off = section_add(tbl_sec, tbl_bytes, esz);
       unsigned char *tbl = (unsigned char *)(tbl_sec->data + tbl_off);
       for (int k = 0; k < vtab->num_entries; k++) {
         IROperand v = vtab->values[k];
@@ -534,10 +615,8 @@ int tcc_ir_opt_switch_to_data(TCCIRState *ir)
         } else {
           tcc_error("internal error: SWITCH_LOAD table entry has unsupported tag %d", (int)v.tag);
         }
-        tbl[k * 4 + 0] = (unsigned char)(val & 0xff);
-        tbl[k * 4 + 1] = (unsigned char)((val >> 8) & 0xff);
-        tbl[k * 4 + 2] = (unsigned char)((val >> 16) & 0xff);
-        tbl[k * 4 + 3] = (unsigned char)((val >> 24) & 0xff);
+        for (int b = 0; b < esz; b++)
+          tbl[k * esz + b] = (unsigned char)(val >> (8 * b));
       }
       vtab->rodata_sym = get_sym_ref(&int_type, tbl_sec, tbl_off, tbl_bytes);
     }
@@ -565,11 +644,16 @@ int tcc_ir_opt_switch_to_data(TCCIRState *ir)
     if (default_store_idx >= 0)
       ir->compact_instructions[default_store_idx].op = TCCIR_OP_NOP;
 
+    if (default_moves_to >= 0)
+      sd_move_target(ir, jump_slot, default_moves_to);
     if (jump_slot >= 0)
     {
       ir->compact_instructions[jump_slot].op = TCCIR_OP_NOP;
-      write_instr_at_nop(ir, jump_slot, TCCIR_OP_JUMP, irop_make_imm32(-1, common_merge, IROP_BTYPE_INT32),
-                         IROP_NONE, IROP_NONE);
+      if (form == SD_RETURN)
+        write_instr_at_nop(ir, jump_slot, TCCIR_OP_RETURNVALUE, IROP_NONE, dest_op, IROP_NONE);
+      else
+        write_instr_at_nop(ir, jump_slot, TCCIR_OP_JUMP, irop_make_imm32(-1, common_merge, IROP_BTYPE_INT32),
+                           IROP_NONE, IROP_NONE);
     }
 
     /* The old jump table's slot is kept (num_switch_tables intact) so existing indices stay valid. */

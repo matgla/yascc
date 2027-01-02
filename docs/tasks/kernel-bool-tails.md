@@ -1,6 +1,6 @@
 # kernel-bool-tails: a bool from an inlined predicate goes straight to its use
 
-**Status:** open · **Fix complexity:** M · **Depends on:** o2-thread-inlined-bool, kernel-battery-rerun · **Board:** no
+**Status:** open · **Fix complexity:** M · **Depends on:** kernel-battery-rerun · **Board:** no
 **Plan:** [the report](../plans/perf/kernel-uaccess-access-ok-outlined-bool-tail.md)
 **Hidden tests:** 0 files
 

@@ -17,6 +17,8 @@
 #undef USING_GLOBALS
 #include "../opt/ra/fma_fusion.c"
 #undef USING_GLOBALS
+#include "../opt/ra/half_load.c"
+#undef USING_GLOBALS
 #include "../opt/ra/incomplete_calls.c"
 #undef USING_GLOBALS
 #include "../opt/ra/licm_late.c"
@@ -30,6 +32,11 @@
 #include "../opt/ra/phi_const_chain.c"
 #undef USING_GLOBALS
 #include "../opt/ra/return_sink.c"
+#undef USING_GLOBALS
+#include "../opt/ra/sat_fusion.c"
+#undef SAT_MAX_CONSTS
+#undef SAT_MAX_LEN
+#undef SAT_MAX_VARS
 #undef USING_GLOBALS
 #include "../opt/ra/smulxy_fusion.c"
 #undef USING_GLOBALS

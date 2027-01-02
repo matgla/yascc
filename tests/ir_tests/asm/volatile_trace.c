@@ -492,7 +492,7 @@ int flow_if(volatile int *p) { if (*p) return 1; return 0; }
 /*@ expect: L4 C:ext L4 C:ext */
 void flow_no_jump_threading(volatile int *p) { if (*p == 3) ext(); if (*p == 3) ext(); }
 /* the switch operand is read once (the second load is the jump table) */
-/*@ expect: L4 | L4 L4 */
+/*@ expect: L4 | L4 L4 | L4 L1 */
 int flow_switch_sparse(volatile int *p)
 {
   switch (*p)
@@ -504,7 +504,7 @@ int flow_switch_sparse(volatile int *p)
   default: return 0;
   }
 }
-/*@ expect: L4 | L4 L4 */
+/*@ expect: L4 | L4 L4 | L4 L1 */
 int flow_switch_dense(volatile int *p)
 {
   switch (*p)

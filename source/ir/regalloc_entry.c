@@ -100,7 +100,7 @@ static int ra_unhoist_one(TCCIRState *ir, const IRHoistedAddr *ha)
         uint32_t sidx = tcc_ir_pool_add_symref(ir, ha->sym, ha->addend, 0);
         nw = irop_make_symref(-1, sidx, o.is_lval, o.is_lval ? o.btype : IROP_BTYPE_PTR);
       } else {
-        nw = irop_make_imm32(-1, ha->addend, IROP_BTYPE_INT32);
+        nw = irop_make_imm32(-1, ha->addend, o.btype); /* a store's width is its value's */
       }
       nw.is_unsigned = o.is_unsigned;
       if (slot == 0) tcc_ir_op_set_dest(ir, q, nw);
@@ -2738,6 +2738,44 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
     tcc_ir_opt_setif_branch_fuse(ir);
   }
   tcc_ir_dump_after_pass(ir, "ra:setif_fuse");
+
+  /* Clamps into USAT / SSAT, before their compares are taken apart. */
+  RA_FLAT_PASS(ra_ch, "ra:sat", TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:sat"),
+               ra_fuse_sat(ir));
+  if (ra_ch > 0) {
+    tcc_ir_opt_compact_nops(ir);
+    ra_rebuild_cfg(ir, &cfg, ssa);
+  }
+
+  /* a > b ? max(a, c) : max(b, c) chooses between a and b first. */
+  RA_FLAT_PASS(ra_ch, "ra:twin_arms", TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:twin_arms"),
+               tcc_ir_opt_twin_arms(ir));
+  if (ra_ch > 0) {
+    if (TCC_OPT(tcc_state, opt_dce))
+      tcc_ir_opt_dce(ir);
+    tcc_ir_opt_eliminate_fallthrough(ir);
+    tcc_ir_opt_compact_nops(ir);
+    ra_rebuild_cfg(ir, &cfg, ssa);
+  }
+
+  /* A range test becomes one compare: once the conditions are branches, and
+   * after every pass that learns a value's range from the two compares. */
+  RA_FLAT_PASS(ra_ch, "ra:range_test", TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:range_test"),
+               tcc_ir_opt_range_test(ir));
+  if (ra_ch > 0) {
+    if (TCC_OPT(tcc_state, opt_dce))
+      tcc_ir_opt_dce(ir);
+    tcc_ir_opt_compact_nops(ir);
+    ra_rebuild_cfg(ir, &cfg, ssa);
+  }
+
+  /* One half of a 64-bit value in memory is a 32-bit load. */
+  RA_FLAT_PASS(ra_ch, "ra:half_load", TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:half_load"),
+               ra_half_load(ir));
+  if (ra_ch > 0) {
+    tcc_ir_opt_compact_nops(ir);
+    ra_rebuild_cfg(ir, &cfg, ssa);
+  }
 
   /* Promotion exposes new invariants; phis are explicit copies now. */
   RA_FLAT_PASS(ra_ch, "ra:licm", TCC_OPT(tcc_state, opt_licm) && !tcc_ir_opt_pass_disabled("ssa:licm"),

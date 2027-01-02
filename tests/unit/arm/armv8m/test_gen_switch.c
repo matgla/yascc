@@ -234,6 +234,7 @@ UT_TEST(test_switch_load_mop_emits_exactly_eight_bytes)
   TCCIRSwitchValueTable vtab;
   memset(&vtab, 0, sizeof(vtab));
   vtab.num_entries = 4;
+  vtab.entry_size = 4;
   vtab.rodata_sym = utsw_new_rodata_sym();
 
   int start = ind;
@@ -253,6 +254,7 @@ UT_TEST(test_switch_load_mop_second_word_is_ldr_w_dest_ip_index_lsl2)
   TCCIRSwitchValueTable vtab;
   memset(&vtab, 0, sizeof(vtab));
   vtab.num_entries = 2;
+  vtab.entry_size = 4;
   vtab.rodata_sym = utsw_new_rodata_sym();
 
   /* dest = R0, index = R1.  R_IP (R12) is reserved internally for the
@@ -273,5 +275,27 @@ UT_TEST(test_switch_load_mop_second_word_is_ldr_w_dest_ip_index_lsl2)
   UT_ASSERT_EQ(hw0, 0xf85c);
   UT_ASSERT_EQ(hw1, 0x0021);
 
+  return 0;
+}
+
+UT_TEST(test_switch_load_mop_narrow_entries)
+{
+  static const struct { int size, is_signed; uint16_t hw0, hw1; } want[] = {
+      {1, 0, 0xf81c, 0x0001}, {1, 1, 0xf91c, 0x0001}, {2, 0, 0xf83c, 0x0011}, {2, 1, 0xf93c, 0x0011}};
+  for (int i = 0; i < 4; i++)
+  {
+    setup_gen();
+    TCCIRState *ir = utsw_new_ir();
+    TCCIRSwitchValueTable vtab;
+    memset(&vtab, 0, sizeof(vtab));
+    vtab.num_entries = 2;
+    vtab.entry_size = want[i].size;
+    vtab.entry_signed = want[i].is_signed;
+    vtab.rodata_sym = utsw_new_rodata_sym();
+    tcc_gen_machine_switch_load_mop(mop_reg(R1, IROP_BTYPE_INT32), mop_reg(R0, IROP_BTYPE_INT32), &vtab, ir, 0);
+    UT_ASSERT_EQ(ind, 8);
+    UT_ASSERT_EQ((uint16_t)(cur_text_section->data[4] | (cur_text_section->data[5] << 8)), want[i].hw0);
+    UT_ASSERT_EQ((uint16_t)(cur_text_section->data[6] | (cur_text_section->data[7] << 8)), want[i].hw1);
+  }
   return 0;
 }

@@ -35,22 +35,22 @@ Each step below is a task with its tests already in the tree: a guard for the re
 
 The largest gap left. In the order of the work:
 
-1. [switch-operand-reg](../tasks/o2-switch-operand-reg.md): every dispatch saves a register for its operand, for nothing. Small, and every switch gains.
-2. [switch-return-data](../tasks/o2-switch-return-data.md): with `return K` in the cases there is no data table; 25 instructions against 11 with `break`.
-3. [switch-data-width](../tasks/o2-switch-data-width.md): data tables always have 4 bytes an entry.
-4. [switch-tbb](../tasks/o2-switch-tbb.md): jump tables have 4 bytes an entry after 14 bytes of dispatch; `tbb` needs 1 and 4.
-5. [switch-admission](../tasks/o2-switch-admission.md), after 4: case ranges are refused, and the density limit is made for narrower entries than ours.
-6. [switch-int64](../tasks/o2-switch-int64.md): no table for any `long long` switch.
-7. [switch-return-dup](../tasks/o2-switch-return-dup.md), after 1: every case branches to one shared return.
+1. switch-operand-reg: done. A dispatch writes one register (r12), so a value living across it is kept off that one only; it used to be treated as living across a call.
+2. switch-return-data: done. A hole runs the default's body, which stays anyway, so it no longer keeps a switch from becoming a table.
+3. switch-data-width: done. The entry is 1, 2 or 4 bytes, by the smallest and largest value; symbols stay at 4.
+4. switch-tbb: done. The width comes from the rehearsal with the bound of the narrow forward branches; tables that reach backwards or over inline asm keep 4 bytes. switch_head had to learn that a branch may lead to the switch: an `if` before it left the dispatch behind the cases.
+5. switch-admission: done. A table may have 5 entries for each compare it replaces, and a range counts as two compares, so runs of labels for one body are tables as well. Corpus: +772 bytes, of which 648 in one program that was evaluated at compile time before.
+6. switch-int64: done. The dispatch is by the low word after a check that the high word extends it; x86_64 subtracts and compares in 64 bits instead. Corpus: -242 bytes, 3 objects better, none worse.
+7. switch-return-dup: done. Not for switches alone: the real pass emits any jump to the epilogue as the `bx lr` or `pop {..., pc}` itself when that is all the epilogue is. It is as short as the narrowest branch, which the bounds count on already. Corpus: -154 bytes, no object worse.
 
 **Risk:** low for 1, 3 and 5, medium for 2, 6 and 7, highest for 4: the entry width depends on distances, so it needs a bound that holds for the
 real pass, as narrow branches have. Signed and unsigned edge cases in the case compares are where this area broke before.
 
 ## 2. 64-bit integers
 
-- [cmp64-scratch](../tasks/o2-cmp64-scratch.md): `push {r0}` / `pop {r0}` around a compare.
-- [neg64](../tasks/o2-neg64.md): negation loads two zeros.
-- [mul64-moves](../tasks/o2-mul64-moves.md): 7 `mov` and 3 callee-saved registers in one multiplication.
+- cmp64-scratch: done. A compare asked for two result registers and got a pushed one for the second; it needs one, and a constant that does not fit the instruction goes there too. Corpus: -700 bytes.
+- neg64: done. `C - x` for any C that RSB can name, and `sbc r, r, r` where the high word of x is zero. `rsb #0` had no 16-bit form at all: `negs` is used for 32 bits now too. Corpus: -1000 bytes.
+- mul64-moves: done. The copies came from the front end, which split every 64-bit product into halves; it is one MUL now, as on x86_64, and `fold` names the low word of a factor whose high word is zero. Executed instructions: -435,000 at -O1 and -426,000 at -O2 over the corpus (with the two above), 14 programs slower by at most 0.6%.
 
 Soft doubles are a dead end for the coalescer, see below.
 
@@ -59,22 +59,21 @@ at a time, each with its own measurement.
 
 ## 3. Idioms
 
-- [div-const](../tasks/o2-div-const.md): multiply instead of `sdiv`/`udiv`. Speed only, the code gets larger, and the board has to say first whether it pays.
-- [sat-clamp](../tasks/o2-sat-clamp.md): `usat` / `ssat`.
-- [nested-select](../tasks/o2-nested-select.md): nested `?:` without branches.
-- [fill-loop](../tasks/o2-fill-loop.md): the constant of a fill loop is loaded in every turn.
-- [range-test](../tasks/o2-range-test.md): `c >= A && c <= B` in one compare ([finding](perf/perf-range-test-two-compares.md)).
-- [slice-half-load](../tasks/o2-slice-half-load.md): `ldrd` for a value of which one half is read ([finding](perf/perf-yasc-slice-member-copies.md)).
+- div-const: done. `div_const` (`source/opt/late/scalar/div_const.c`): the high half of a product (`MULHU`, `MULHS`) and shifts, not at `-Os` and not on x86_64. It runs late, after `ssa:vrp` has read the range off the division. Cycles per element on the RP2350 at `-O2`, loop included, dividends below 1000 / any: `udiv` and `sdiv` stop early on small quotients, so the two differ. `x / 10` unsigned 12.5 / 17.8 before, 8.3 / 8.3 after; signed 12.5 / 17.4, now 11.4; `x % 7` unsigned (33-bit multiplier) 15.5 / 21.3, now 15.3; `x / 8` signed 12.5 / 17.4, now 9.3; `x % 8` 15.5 / 20.4, now 11.3. The low half of the product goes over the constant: a register more for it cost `mibench_dijkstra` 6.4% (now +1.0% at `-O2`, -1.0% at `-O1`).
+- sat-clamp: done. `ra:sat` (`source/opt/ra/sat_fusion.c`) matches no shape: it runs the code for every constant in it and its neighbours, which proves the clamp for all values, in any order and with branches or selects. `max(x, 0)` is `usat #31`.
+- nested-select: done. `ra:twin_arms` (`source/opt/late/cfg/twin_arms.c`) does not convert the arms: when they do the same with two different values, the value is chosen first and one arm is left. So loads and stores may be in it, as nothing runs that did not run before. Instructions executed stay the same over the corpus; `max3` runs without a branch, 2 bytes shorter.
+- fill-loop: done. `loop_addr_hoist` takes the constant of an indexed or post-increment store, one that runs in every turn, when the loop has two registers to spare. A store behind a branch is left alone: it cost `mibench_dijkstra` the scratch registers of its divisions. No `memset` call: it pays only from some length on.
+- range-test: done. `ra:range_test` (`source/opt/late/cfg/range_test.c`) runs once the conditions are branches and the phis copies, so `ssa:vrp` has read both compares by then. A bound the target cannot encode is left alone. A value below the range costs one instruction more than before, one in or above it one less.
+- slice-half-load: done. `ra:half_load` (`source/opt/ra/half_load.c`), for loads and for shifts that read memory themselves. The word at offset 4 of `p[i]` is `[p + 4, i, lsl #3]`, so a loop needs one `add` in front of it.
 
 Not a task: `memcpy` of part of a scalar in a register goes through memory instead of `lsrs` + `bfi`. Rare (`pr98853-1`).
 
 ## 4. Branches, loops and frames
 
-- [abort-tail-last](../tasks/o2-abort-tail-last.md): the shared `abort()` call sits in the middle of the function.
-- [unused-frame](../tasks/o2-unused-frame.md): 43 functions that call nothing allocate a frame they never touch.
-- [rotate-multi-carried](../tasks/o2-rotate-multi-carried.md): `s += p[i]; t ^= p[i]` is tested at the top.
-- [rotate-with-call](../tasks/o2-rotate-with-call.md): so is every loop with a call ([finding](perf/perf-loop-with-call-or-inlined-search-not-rotated.md)).
-- [thread-inlined-bool](../tasks/o2-thread-inlined-bool.md): an inlined predicate's 0/1 is built and tested again ([finding](perf/perf-inlined-bool-not-threaded.md)).
+- abort-tail-last: done, not at -Os, where a branch over the call is smaller. The return before the call is made in place, up to 4 bytes long (`add sp` and `pop`, or `pop.w`), and the epilogue goes when no branch is left to it. Only on ARM: an x86_64 return is longer than a jump to it. 130,000 instructions fewer over the corpus, `memclr.c` 8 KiB smaller.
+- unused-frame: done. The room was for a register the first pass had to save, in functions that then got a spare callee-saved register for it. `tests/ir_tests` at -O2: 39 such functions instead of 70 (counted from the disassembly, `push {lr}` around one instruction not included). What is left is computed `goto` (16; its scratch is a pushed register only the real pass knows to be dead) and structs built in place in the result.
+- rotate-multi-carried, rotate-with-call: refuted on the RP2350 (2027-01-02), do not try again. A test at the bottom saves the `b` of every turn and is still slower. The same hand-written loop, 64 turns, cycles per turn with the test at the top / at the bottom: two sums 7.4 / 8.3, a call 11.7 / 12.6. A loop that starts at 2 mod 4 costs one cycle a turn more in either form. With the gates in `rot_try_one` taken out the corpus runs 1.35 M fewer instructions at `-O1`, and on the board `s += p[i]; t ^= p[i]` is 14% slower, a loop with a call 6 to 14%, `binary_search` 5%, `indirect_calls` 8%. Only `*p++ = b` (19%) and `matrix_mul` (3.5%, `-O2`) gained. So instructions executed in QEMU say nothing about a rotation.
+- thread-inlined-bool: done. The pass was right and its liveness walk was not: a `SETIF` writes its whole register, and not knowing that it held its own result for live.
 
 ## 5. Inlining
 

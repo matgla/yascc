@@ -2593,6 +2593,22 @@ static void xv_step(IRQuadCompact *q, XPend **pend, int *npend, int *pcap, int *
     nsw = 0;
     break;
   }
+  case TCCIR_OP_MULHU:
+    r.v = (uint64_t)(uint32_t)ua * (uint32_t)ub >> 32;
+    nsw = 0;
+    break;
+  case TCCIR_OP_MULHS:
+    r.v = (uint32_t)((int64_t)(int32_t)ua * (int32_t)ub >> 32);
+    nsw = 0;
+    break;
+  case TCCIR_OP_SAT:
+  {
+    const int w = ub & 63, sg = (ub & SAT_SIGNED) != 0;
+    const int64_t x = (int32_t)ua, hi = ((int64_t)1 << (w - sg)) - 1, lo = sg ? -hi - 1 : 0;
+    r.v = (uint32_t)(x < lo ? lo : x > hi ? hi : x);
+    nsw = 0;
+    break;
+  }
   case TCCIR_OP_UBFX: case TCCIR_OP_SBFX:
   {
     uint32_t e = ub, lsb = e & 31, w = e >> 5 & 31, x = ua;

@@ -3703,6 +3703,7 @@ static int ir_call_is_inline_cas(TCCIRState *ir, int k)
  *   - a CMP+B.W pair fused into a single CBZ/CBNZ          (6 -> 2, saves 4;
  *     an inline CAS's `cmp status, #0; beq.w`: up to 8 -> 2)
  *   - a word-alignment pad the rehearsal needed and the real pass does not
+ *   - a jump table that gets narrower entries
  * Only a JUMPIF right after its CMP or TEST_ZERO can be fused, which is the
  * shape the codegen.c peepholes look for (NOPs between are skipped there too);
  * every other branch, a return's jump to the epilogue included, can at most
@@ -3726,7 +3727,13 @@ static int rehearsal_max_shrink_between(TCCIRState *ir, int from_ir, int to_ir)
   for (int k = from_ir + 1; k < to_ir; k++)
   {
     TccIrOp op = (TccIrOp)ir->compact_instructions[k].op;
-    if (op == TCCIR_OP_JUMPIF)
+    if (op == TCCIR_OP_SWITCH_TABLE)
+    {
+      /* 4-byte entries in the rehearsal, a tbb at best for real */
+      const int n = ir->switch_tables[irop_get_imm64_ex(ir, tcc_ir_op_get_src2(ir, &ir->compact_instructions[k]))].num_entries;
+      shrink += tcc_gen_machine_switch_table_dry_run_size(n) - (4 + ((n + 1) & ~1));
+    }
+    else if (op == TCCIR_OP_JUMPIF)
     {
       /* An inline CAS's fused test (thumb_inline_atomic_call) sheds its
        * whole `cmp status, #0; beq.w` for a CBZ: 6 bytes when that CMP is
@@ -3954,6 +3961,42 @@ static int can_narrow_forward_branch(int32_t target_ir, int is_conditional, int 
     return 0;
 
   return 1;
+}
+
+/* The width of the entries of the jump table that instruction ir_idx is about to emit: 1 (tbb), 2 (tbh) or 4 bytes.  tbb and
+ * tbh hold half the distance from the table to the case, unsigned, and the width is final once emitted, so it comes from the
+ * same bound as a narrow forward branch: the rehearsal's distance, which the real pass only shortens, plus the alignment pads
+ * and -- where the pool could be flushed on the way -- everything that flush can add. */
+int switch_table_entry_size(TCCIRState *ir, const TCCIRSwitchTable *table, int ir_idx)
+{
+  const int n = ir->next_instruction_index;
+  if (!ir->codegen_cbz_dry_mapping || !ir->codegen_dry_pool_entries || ir->codegen_rehearsal_end == 0)
+    return 4;
+  int last = ir_idx;
+  for (int j = 0; j < table->num_entries; j++)
+  {
+    const int t = table->targets[j] < 0 || table->targets[j] > n ? n : table->targets[j];
+    if (t <= ir_idx)
+      return 4;
+    last = t > last ? t : last;
+  }
+  if (rehearsal_range_has_asm(ir, ir_idx, last))
+    return 4;
+  const int end = last == n;
+  const int dry_dist =
+      (int)(end ? ir->codegen_rehearsal_end : ir->codegen_cbz_dry_mapping[last]) - (int)ir->codegen_cbz_dry_mapping[ir_idx];
+  const int entries_in_range = (int)(end ? ir->codegen_rehearsal_end_pool_entries : ir->codegen_dry_pool_entries[last]) -
+                               (int)ir->codegen_dry_pool_entries[ir_idx];
+  if (dry_dist < 0 || entries_in_range < 0)
+    return 4;
+  /* from the end of the table, whatever its width */
+  int dist = dry_dist - tcc_gen_machine_switch_table_dry_run_size(table->num_entries) +
+             rehearsal_max_growth_between(ir, ir_idx, last);
+  if (th_pool_span_after(8) + dry_dist + entries_in_range * 4 >= THUMB_POOL_RANGE_LIMIT - THUMB_POOL_FLUSH_SLACK)
+    dist += pool_flush_growth_bound(entries_in_range);
+  if (dist + ((table->num_entries + 1) & ~1) <= 2 * 255)
+    return 1;
+  return dist + 2 * table->num_entries <= 2 * 65535 ? 2 : 4;
 }
 
 ST_FUNC int tcc_gen_machine_jump_mop(TccIrOp op, int32_t target_ir, int ir_idx)

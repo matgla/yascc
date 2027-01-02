@@ -101,57 +101,40 @@ void case_sort(struct switch_t *sw)
 /* ============================================================================
  * Jump Table Switch Optimization
  * ============================================================================
- * For dense switch statements, use a jump table with TBB/TBH instructions
+ * For dense switch statements, use a jump table (TBB/TBH where the cases are near)
  * instead of linear/binary search for O(1) dispatch.
  */
 
-/* Check if switch is suitable for jump table optimization.
- * Criteria:
- *   - Optimization enabled (-O1 or higher)
- *   - At least 4 cases
- *   - At least 50% density (num_cases / range >= 0.5)
- *   - Range fits in TBH (<= 65535) for TBB/TBH
- *   - No case ranges (v1 == v2 for all cases)
- *   - Not long long type (to simplify initial implementation)
- */
+/* Largest table, in entries for each compare it replaces.  Measured with 4 to 32 cases that call: at 5 the function changes by
+ * -26% (582 -> 428 bytes) to +16% (50 -> 58), at 7 by up to +61% (436 -> 704, where the entries outgrow a byte).  The dispatch
+ * takes 4 instructions, the compares two for each case they pass. */
+#define SWITCH_TABLE_GROWTH 5
+
+/* Whether every case of a 64-bit switch has a high word that extends its low one, by the signedness of the operand. */
+static int switch_cases_fit_word(const struct switch_t *sw)
+{
+  const int64_t lo = sw->p[0]->v1, hi = sw->p[sw->n - 1]->v2; /* sorted */
+  if (sw->sv.type.t & VT_UNSIGNED)
+    return (uint64_t)hi <= UINT32_MAX;
+  return lo >= INT32_MIN && hi <= INT32_MAX;
+}
+
+/* Whether a jump table beats the compares gcase() would make: one for a single value, two for a range. */
 int switch_can_use_jump_table(struct switch_t *sw)
 {
-  /* Only use jump tables when optimization is enabled */
   if (!TCC_OPT(tcc_state, optimize))
     return 0;
-
   if (sw->n < 4)
-    return 0; /* Too few cases to justify overhead */
-
-  int64_t min_val = sw->p[0]->v1;
-  int64_t max_val = sw->p[sw->n - 1]->v2;
-  /* 64-bit case values can span more than int64_t holds: subtract unsigned
-   * and give up on anything wider than a TBH table can index anyway. */
-  uint64_t span = (uint64_t)max_val - (uint64_t)min_val;
-  if (span >= 65536)
-    return 0;
-  int64_t range = (int64_t)span + 1;
-
-  /* Check density: must be at least 50% filled */
-  if (sw->n * 2 < range)
+    return 0; /* the dispatch costs as much as a few compares */
+  if ((sw->sv.type.t & VT_BTYPE) == VT_LLONG && !switch_cases_fit_word(sw))
     return 0;
 
-  /* Check range fits in TBH (halfword indexing, max 65536 entries) */
-  if (range > 65536)
-    return 0;
-
-  /* Check for case ranges (v1 != v2) - not supported initially */
+  int64_t compares = 0;
   for (int i = 0; i < sw->n; i++)
-  {
-    if (sw->p[i]->v1 != sw->p[i]->v2)
-      return 0;
-  }
-
-  /* Check integer type (not long long for simplicity) */
-  if ((sw->sv.type.t & VT_BTYPE) == VT_LLONG)
-    return 0;
-
-  return 1;
+    compares += sw->p[i]->v1 == sw->p[i]->v2 ? 1 : 2;
+  /* 64-bit case values can span more than int64_t holds: subtract unsigned. */
+  uint64_t span = (uint64_t)sw->p[sw->n - 1]->v2 - (uint64_t)sw->p[0]->v1;
+  return span < 65536 && (int64_t)span < SWITCH_TABLE_GROWTH * compares;
 }
 
 /* Allocate and populate a switch table for jump table generation.
@@ -176,6 +159,7 @@ static int tcc_ir_add_switch_table(TCCIRState *ir, int64_t min_val, int64_t max_
   table->num_entries = (int)(max_val - min_val + 1);
   table->targets = tcc_mallocz(table->num_entries * sizeof(int));
   table->table_code_addr = 0;
+  table->entry_size = 4;
 
   /* Fill with default target initially */
   for (int i = 0; i < table->num_entries; i++)
@@ -186,8 +170,7 @@ static int tcc_ir_add_switch_table(TCCIRState *ir, int64_t min_val, int64_t max_
   /* Fill in actual case targets */
   for (int i = 0; i < sw->n; i++)
   {
-    int idx = (int)(sw->p[i]->v1 - min_val);
-    if (idx >= 0 && idx < table->num_entries)
+    for (int idx = (int)(sw->p[i]->v1 - min_val); idx <= (int)(sw->p[i]->v2 - min_val); idx++)
       table->targets[idx] = sw->p[i]->ind;
   }
 
@@ -215,10 +198,38 @@ int gcase_jump_table(struct switch_t *sw, int dsym)
   /* Duplicate the switch value for our manipulation */
   vdup();
 
+  int miss = dsym, t = VT_INT;
+  if ((vtop->type.t & VT_BTYPE) == VT_LLONG && PTR_SIZE == 8)
+  {
+    t = VT_LLONG | VT_UNSIGNED;
+    gen_cast_s(t);
+  }
+  else if ((vtop->type.t & VT_BTYPE) == VT_LLONG)
+  {
+    /* No case matches a value whose high word does not extend the low one; the others are dispatched by the low word. */
+    const int uns = vtop->type.t & VT_UNSIGNED;
+    vdup();
+    vpushi(32);
+    gen_op(uns ? TOK_SHR : TOK_SAR);
+    gen_cast_s(VT_INT);
+    if (uns)
+      vpushi(0);
+    else
+    {
+      vpushv(vtop - 1);
+      gen_cast_s(VT_INT);
+      vpushi(31);
+      gen_op(TOK_SAR);
+    }
+    gen_op(TOK_NE);
+    miss = tcc_ir_codegen_test_gen(ir, 0, miss);
+    gen_cast_s(VT_INT);
+  }
+
   /* Adjust index: index = index - min_val (if min_val != 0) */
   if (min_val != 0)
   {
-    vpush64(VT_INT, min_val);
+    vpush64(t, min_val);
     gen_op('-');
   }
 
@@ -227,11 +238,13 @@ int gcase_jump_table(struct switch_t *sw, int dsym)
 
   /* Compare: if (index > range) goto default
    * Use unsigned comparison since we just subtracted min */
-  vpush64(VT_INT, range);
+  vpush64(t, range);
   gen_op(TOK_UGT); /* Unsigned greater than */
 
   /* Jump to default if out of bounds */
-  int bounds_fail = tcc_ir_codegen_test_gen(ir, 0, dsym);
+  int bounds_fail = tcc_ir_codegen_test_gen(ir, 0, miss);
+  if (t != VT_INT)
+    gen_cast_s(VT_INT);
 
   /* Allocate switch table */
   int table_id = tcc_ir_add_switch_table(ir, min_val, max_val, dsym, sw);
