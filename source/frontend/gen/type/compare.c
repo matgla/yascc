@@ -794,6 +794,12 @@ int combine_types(CType *dest, SValue *op1, SValue *op2, int op)
     /* NOTE: as an extension, we accept void on only one side */
     type.t = VT_VOID;
   }
+  else if ((MAYBE_SLICE(type1) && type_is_slice(type1)) || (MAYBE_SLICE(type2) && type_is_slice(type2)))
+  {
+    if (op != '?' || !compare_types(type1, type2, 1))
+      ret = 0;
+    type = *type1;
+  }
   else if (bt1 == VT_PTR || bt2 == VT_PTR)
   {
     if (op == '+')
