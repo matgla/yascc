@@ -527,6 +527,8 @@ typedef struct TCCIRSwitchValueTable
   IROperand *values;     /* Per-case values (IMM32, SYMREF, etc.) */
   IROperand default_val; /* Out-of-range fallback value */
   Sym *rodata_sym;       /* Symbol pointing to table base in .rodata */
+  uint8_t entry_size;    /* Bytes an entry: 1, 2 or 4 */
+  uint8_t entry_signed;  /* Entries of 1 and 2 bytes: sign- or zero-extended */
 } TCCIRSwitchValueTable;
 
 typedef struct TCCMachineScratchRegs

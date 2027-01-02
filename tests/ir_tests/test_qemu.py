@@ -64,6 +64,7 @@ CURRENT_DIR = Path(__file__).parent
 TEST_FILES = [
     # guards of the open -O2 tasks (docs/tasks/o2-*.md); their mutants: test_o2_mutants.py
     ("o2_switch_cases.c", 0),
+    ("bug_switch_data_asm_goto.c", 0),
     ("o2_int64_ops.c", 0),
     ("o2_div_const.c", 0),
     ("o2_select.c", 0),

@@ -3214,7 +3214,7 @@ ST_FUNC void tcc_gen_machine_switch_table_mop(MachineOperand src, TCCIRSwitchTab
 }
 
 /* SWITCH_LOAD: dest = values[index] from the table switch_to_data put in
- * .rodata (32-bit words; that pass keeps 64-bit values and symbol addresses
+ * .rodata (entries of entry_size bytes; that pass keeps 64-bit values and symbol addresses
  * out of it on LP64). */
 ST_FUNC int tcc_gen_machine_switch_load_dry_run_size(int num_entries)
 {
@@ -3231,12 +3231,20 @@ ST_FUNC void tcc_gen_machine_switch_load_mop(MachineOperand src, MachineOperand 
     tcc_error("internal error: SWITCH_LOAD table has no rodata symbol");
   load_value(SCR0, &src);
   emit_lea_rip(SCR1, vtab->rodata_sym, 0);
-  /* movsxd r11, [r10 + r11*4]  /  mov r11d, [r10 + r11*4] (zero-extends) */
-  if (dest.is_unsigned)
-    ob(0x47), ob(0x8B);
-  else
-    ob(0x4F), ob(0x63);
-  ob(0x1C), ob(0x9A);
+  if (vtab->entry_size == 4) {
+    /* movsxd r11, [r10 + r11*4]  /  mov r11d, [r10 + r11*4] (zero-extends) */
+    if (dest.is_unsigned)
+      ob(0x47), ob(0x8B);
+    else
+      ob(0x4F), ob(0x63);
+    ob(0x1C), ob(0x9A);
+  } else {
+    /* movzx r11d / movsx r11d / movsx r11, byte [r10 + r11] or word [r10 + r11*2] */
+    const int two = vtab->entry_size == 2;
+    ob(vtab->entry_signed && !dest.is_unsigned ? 0x4F : 0x47), ob(0x0F);
+    ob((vtab->entry_signed ? 0xBE : 0xB6) + two);
+    ob(0x1C), ob(two ? 0x5A : 0x1A);
+  }
   store_value(&dest, SCR0);
 }
 

@@ -36,8 +36,8 @@ Each step below is a task with its tests already in the tree: a guard for the re
 The largest gap left. In the order of the work:
 
 1. switch-operand-reg: done. A dispatch writes one register (r12), so a value living across it is kept off that one only; it used to be treated as living across a call.
-2. [switch-return-data](../tasks/o2-switch-return-data.md): with `return K` in the cases there is no data table; 25 instructions against 11 with `break`.
-3. [switch-data-width](../tasks/o2-switch-data-width.md): data tables always have 4 bytes an entry.
+2. switch-return-data: done. A hole runs the default's body, which stays anyway, so it no longer keeps a switch from becoming a table.
+3. switch-data-width: done. The entry is 1, 2 or 4 bytes, by the smallest and largest value; symbols stay at 4.
 4. [switch-tbb](../tasks/o2-switch-tbb.md): jump tables have 4 bytes an entry after 14 bytes of dispatch; `tbb` needs 1 and 4.
 5. [switch-admission](../tasks/o2-switch-admission.md), after 4: case ranges are refused, and the density limit is made for narrower entries than ours.
 6. [switch-int64](../tasks/o2-switch-int64.md): no table for any `long long` switch.

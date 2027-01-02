@@ -965,9 +965,17 @@ ST_FUNC void tcc_gen_machine_switch_load_mop(MachineOperand src, MachineOperand 
   _lfc_sym = vtab->rodata_sym;
   load_full_const(R_IP, PREG_NONE, 0, 0);
 
-  /* dest = table[index] via LDR.W dest, [ip, index, LSL #2]. */
-  thumb_shift shift = {THUMB_SHIFT_LSL, 2, THUMB_SHIFT_IMMEDIATE};
-  ot_check(th_ldr_reg((uint32_t)dest_reg, (uint32_t)R_IP, (uint32_t)index_reg, shift, ENFORCE_ENCODING_32BIT));
+  /* dest = table[index] via LDR{,H,SH,B,SB}.W dest, [ip, index, LSL #n]. */
+  const uint32_t rt = (uint32_t)dest_reg, rm = (uint32_t)index_reg;
+  thumb_shift shift = {THUMB_SHIFT_LSL, vtab->entry_size >> 1, THUMB_SHIFT_IMMEDIATE};
+  if (vtab->entry_size == 4)
+    ot_check(th_ldr_reg(rt, R_IP, rm, shift, ENFORCE_ENCODING_32BIT));
+  else if (vtab->entry_size == 2)
+    ot_check(vtab->entry_signed ? th_ldrsh_reg(rt, R_IP, rm, shift, ENFORCE_ENCODING_32BIT)
+                                : th_ldrh_reg(rt, R_IP, rm, shift, ENFORCE_ENCODING_32BIT));
+  else
+    ot_check(vtab->entry_signed ? th_ldrsb_reg(rt, R_IP, rm, shift, ENFORCE_ENCODING_32BIT)
+                                : th_ldrb_reg(rt, R_IP, rm, shift, ENFORCE_ENCODING_32BIT));
 
   /* If the dest was a spill slot or lvalue, write the loaded value back. */
   mach_writeback_dest(&dest, dest_reg);
