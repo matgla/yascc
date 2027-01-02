@@ -70,7 +70,7 @@ Not a task: `memcpy` of part of a scalar in a register goes through memory inste
 
 ## 4. Branches, loops and frames
 
-- [abort-tail-last](../tasks/o2-abort-tail-last.md): the shared `abort()` call sits in the middle of the function.
+- abort-tail-last: done, not at -Os, where a branch over the call is smaller. The return before the call is made in place, up to 4 bytes long (`add sp` and `pop`, or `pop.w`), and the epilogue goes when no branch is left to it. Only on ARM: an x86_64 return is longer than a jump to it. 130,000 instructions fewer over the corpus, `memclr.c` 8 KiB smaller.
 - unused-frame: done. The room was for a register the first pass had to save, in functions that then got a spare callee-saved register for it. `tests/ir_tests` at -O2: 39 such functions instead of 70 (counted from the disassembly, `push {lr}` around one instruction not included). What is left is computed `goto` (16; its scratch is a pushed register only the real pass knows to be dead) and structs built in place in the result.
 - [rotate-multi-carried](../tasks/o2-rotate-multi-carried.md): `s += p[i]; t ^= p[i]` is tested at the top.
 - [rotate-with-call](../tasks/o2-rotate-with-call.md): so is every loop with a call ([finding](perf/perf-loop-with-call-or-inlined-search-not-rotated.md)).

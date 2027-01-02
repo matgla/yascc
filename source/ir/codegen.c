@@ -1802,6 +1802,20 @@ static int ir_codegen_lone_jump_dest(TCCIRState *ir, int k)
   return irop_is_none(dest) ? -1 : (int)dest.u.imm32;
 }
 
+/* The last op is one of the calls abort_tail_merge.c put there, which does not
+ * return: only a branch reaches the epilogue. */
+static int ir_codegen_ends_cold(TCCIRState *ir)
+{
+  int k = ir->next_instruction_index - 1;
+  if (!ir->cold_tail || ir->func_has_label_addr || ir->func_has_asm_goto)
+    return 0;
+  while (k >= 0 && ir->compact_instructions[k].op == TCCIR_OP_NOP)
+    k--;
+  if (k < 0 || !ir_op_has(ir->compact_instructions[k].op, IR_HZ_CALL))
+    return 0;
+  return tcc_ir_callee_is_noreturn(tcc_ir_op_src1_sym(ir, &ir->compact_instructions[k]));
+}
+
 /* The JUMPIF at i hops over one unconditional JUMP or lone return jump (see
  * above): `B<c> L; B D; L:` with only code-free ops (in the rehearsal's
  * layout) and orphaned JUMPs (ir_codegen_mark_orphaned_jumps) around the B.
@@ -4570,6 +4584,9 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
   ir->codegen_return_jump_addrs = return_jump_addrs;
   int num_return_jumps = 0;
   const int returns_in_place = TCC_OPT(tcc_state, opt_peephole) && !ir->naked && !ir->noreturn;
+  /* A jump is 4 bytes in the rehearsal.  With code behind the last return that
+   * one cannot run into the epilogue, so a longer one is worth it. */
+  const int return_max = ir->cold_tail ? 4 : 2;
   int epilogue_branches = 0; /* real pass: JUMP/JUMPIF emitted to the epilogue */
 
   /* Clear spill cache at function start */
@@ -7045,7 +7062,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
           {
             /* Target -1 means "the epilogue", which is not an IR index.  The
              * emitter sizes it from the rehearsal's end-of-body address. */
-            if (!is_dry_run && returns_in_place && tcc_gen_machine_return_in_place())
+            if (!is_dry_run && returns_in_place && tcc_gen_machine_return_in_place(return_max))
               break;
             int ret_branch_size = tcc_gen_machine_jump_mop(cq->op, -1, i);
             if (!is_dry_run)
@@ -7211,7 +7228,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
         }
         if (!is_dry_run && returns_in_place && rehearsal_empty && jump_target == ir->next_instruction_index)
         {
-          const int size = tcc_gen_machine_return_in_place();
+          const int size = tcc_gen_machine_return_in_place(return_max);
           if (size)
           {
             /* no branch is left here for tcc_ir_codegen_backpatch_jumps */
@@ -8022,7 +8039,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
      * earlier `return` still jumps to the epilogue, or a branch inverted
      * over its jump: without one it ran into the next function
      * (`if (a == 63) return b; return f(a, b);`). */
-    if (!ir->noreturn && (!ir->tail_call_only || num_return_jumps > 0 || epilogue_branches > 0))
+    if (!ir->noreturn && (!(ir->tail_call_only || ir_codegen_ends_cold(ir)) || num_return_jumps > 0 || epilogue_branches > 0))
       tcc_gen_machine_epilog(ir->leaffunc);
     else
       tcc_gen_machine_finish_noreturn();

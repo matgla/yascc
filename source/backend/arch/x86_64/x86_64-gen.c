@@ -913,6 +913,11 @@ ST_FUNC int tcc_machine_has_ffma(void)
   return 0;
 }
 
+ST_FUNC int tcc_machine_has_cold_tail(void)
+{
+  return 0;
+}
+
 ST_FUNC int tcc_machine_has_sat(void)
 {
   return 0;
@@ -1513,8 +1518,9 @@ ST_FUNC void tcc_gen_machine_epilog(int leaffunc)
 }
 
 /* Return from the middle of the body when the epilogue is [leave;] ret, shorter than a jump to it.  Returns its size, or 0. */
-ST_FUNC int tcc_gen_machine_return_in_place(void)
+ST_FUNC int tcc_gen_machine_return_in_place(int max_size)
 {
+  (void)max_size;
   if (x86_saved || (x86_no_fp && x86_frame_size + 8 != 0))
     return 0;
   const int start = ind;

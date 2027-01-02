@@ -265,6 +265,7 @@ TARGETS = [
 
 # Slugs whose task is done: the marker is gone and the check holds from now on.
 DONE = {
+    "o2-abort-tail-last",
     "o2-cmp64-scratch",
     "o2-fill-loop",
     "o2-mul64-moves",

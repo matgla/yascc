@@ -894,6 +894,9 @@ typedef struct TCCIRState
    * NOT suppress the prologue or debug info — the collapsed function is
    * still a normal callee from the linker's perspective. */
   uint8_t noreturn : 1;
+  /* Behind the last return are only calls that do not return, for branches to
+   * reach (abort_tail_merge.c). */
+  uint8_t cold_tail : 1;
   uint8_t processing_if : 1;
   uint8_t check_for_backwards_jumps : 1;
   uint8_t basic_block_start : 1;
