@@ -10,6 +10,8 @@ tests/ir_tests/x86_64_baseline.txt:
   * a test that fails and never passed fails the gate too, unless
     tests/ir_tests/x86_64_known_failures.txt names the open report
     (docs/tasks, docs/bugs) about it;
+  * a test of the baseline that is skipped because the host has no gcc -m32,
+    ctags, gdb or valgrind is counted and not judged; any other skip fails the gate;
   * tests about ARM code are not run: tests/ir_tests/x86_64_exclusions.txt.  A
     test of the baseline cannot be put there;
   * new passes are listed -- `--update` records them as the new floor.
@@ -71,6 +73,10 @@ def run_pytest(junit, jobs, extra):
 
 
 SLOW_SKIPS = set()
+# A skip for a tool of the host, by its reason: says nothing about x86_64-yasc.
+TOOL_REASONS = ("no gcc that builds 32-bit programs", "needs universal-ctags", "no gdb",
+                "needs valgrind and a tcc without ASan")
+TOOL_SKIPS = {}
 
 
 def parse_junit(junit):
@@ -82,9 +88,14 @@ def parse_junit(junit):
         tid = f"{mod}::{tc.get('name')}"
         skipped = tc.find("skipped")
         if skipped is not None:
-            # A sanitized build leaves its slowest tests out: not judged.
-            if "ASan/valgrind" in (skipped.get("message") or "") + (skipped.text or ""):
+            # A sanitized build leaves out its slowest tests and those that
+            # measure the compiler's stack frames: not judged.
+            why = (skipped.get("message") or "") + (skipped.text or "")
+            if "ASan/valgrind" in why or "sanitizer build" in why:
                 SLOW_SKIPS.add(tid)
+            tool = next((r for r in TOOL_REASONS if r in why), None)
+            if tool:
+                TOOL_SKIPS[tid] = tool
             out[tid] = "skip"
         elif tc.find("failure") is not None or tc.find("error") is not None:
             out[tid] = "fail"
@@ -167,7 +178,7 @@ def main():
     subset = os.environ.get("TCC_TEST_LEVELS", "all").strip() not in ("", "all")
     partial = bool(a.pytest_args) or subset
     # A partial run (-k ..., some levels) only judges the tests it ran.
-    judged = (base & set(results) if partial else base) - SLOW_SKIPS
+    judged = (base & set(results) if partial else base) - SLOW_SKIPS - set(TOOL_SKIPS)
     regressed = sorted(t for t in judged if t not in passing)
     new = sorted(passing - base)
     reports, unexplained = defaultdict(int), []
@@ -199,10 +210,16 @@ def main():
 
     if SLOW_SKIPS:
         print(f"  {len(SLOW_SKIPS)} tests skipped under ASan/valgrind, not judged")
+    for reason in TOOL_REASONS:
+        n = sum(r == reason for t, r in TOOL_SKIPS.items() if t in base)
+        if n:
+            print(f"  {n} tests skipped, not judged: {reason}")
 
     if a.update:
         if SLOW_SKIPS:
             sys.exit("--update needs a build without ASan/valgrind")
+        if base & set(TOOL_SKIPS):
+            sys.exit("--update would drop the tests skipped for a missing tool: install it")
         if partial:
             sys.exit("--update needs a full run (no extra pytest arguments, TCC_TEST_LEVELS=all)")
         if regressed and not a.accept_regressions:
