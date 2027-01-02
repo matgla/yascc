@@ -1,6 +1,6 @@
 # yasc-facts-valid-pointee: a parameter that cannot be null can be read early
 
-**Status:** open · **Fix complexity:** L · **Depends on:** yasc-facts-subflags · **Board:** no
+**Status:** open · **Fix complexity:** L · **Depends on:** none · **Board:** no
 **Plan:** [the plan](../static_analysis_todo.md)
 **Hidden tests:** 0 files
 

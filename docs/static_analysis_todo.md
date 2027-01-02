@@ -151,8 +151,11 @@ a `view` does not escape; O2, a fresh `owned` result; O4, exclusive pointers,
 in load_cse and LICM.  The facts are the declared contract: a callee compiled
 under -ccompat is not held to it.
 
-- [ ] One sub-flag per group, so a suspected miscompile is ruled in or out by
-  switching one off, and a counter of how often each fired on `examples/yasc`.
+`-fno-yasc-facts=<group>` turns one group off (`no-escape` O1, `fresh` O2, `exclusive` O4), so a suspected
+miscompile is ruled in or out.  `TCC_YF_STATS=1` with `-fno-yasc-facts -fyasc-facts=<group>` counts one
+group.  On `examples/yasc` at -O1 and -O2 no-escape fires once (a scalar in `02_ownership.c`), fresh and
+exclusive never: the examples are too small to price a fact.
+
 - [ ] **O3 valid for the pointee.**  A non-`?` yasc parameter can be
   loaded from for `sizeof(*p)` bytes at any point of the function where it is
   still live (not moved, not dropped): invariant load hoisting out of

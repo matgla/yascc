@@ -298,7 +298,7 @@ void tcc_ir_lt_add_var(TCCIRState *ir, int32_t vreg, Sym *sym)
   v->dealloc = type_dealloc(&sym->type);
   v->no_leak = 0;
   /* -fyasc-facts: an exclusive parameter (O4) */
-  if (TCCIR_DECODE_VREG_TYPE(vreg) == TCCIR_VREG_TYPE_PARAM && !v->silent && tcc_state->yasc_facts &&
+  if (TCCIR_DECODE_VREG_TYPE(vreg) == TCCIR_VREG_TYPE_PARAM && !v->silent && (tcc_state->yasc_facts & YF_EXCLUSIVE) &&
       tcc_state->strict_lifetime && tcc_state->optimize && ir->yf_nb_excl < 8 &&
       (sym->type.t & (VT_BTYPE | VT_ARRAY)) == VT_PTR && !(type_yasc(&sym->type) & YASC_UNCHECKED) &&
       ((type_yasc(&sym->type) & (YASC_RESTRICT | YASC_VIEW)) == (YASC_RESTRICT | YASC_VIEW) ||
@@ -649,7 +649,7 @@ void tcc_ir_yf_note_call(TCCIRState *ir, int call_id, Sym *ftype)
   ir->yf_calls[call_id].noted = 1;
 }
 
-int tcc_ir_yf_param(const TCCIRState *ir, int call_id, int pidx, int *readonly)
+int tcc_ir_yf_param_declared(const TCCIRState *ir, int call_id, int pidx, int *readonly)
 {
   const IRYfCall *y = yf_lookup(ir, call_id);
   if (!y)
@@ -662,6 +662,11 @@ int tcc_ir_yf_param(const TCCIRState *ir, int call_id, int pidx, int *readonly)
   if (readonly)
     *readonly = (y->readonly >> pidx) & 1;
   return 1;
+}
+
+int tcc_ir_yf_param(const TCCIRState *ir, int call_id, int pidx, int *readonly)
+{
+  return (tcc_state->yasc_facts & YF_NO_ESCAPE) && tcc_ir_yf_param_declared(ir, call_id, pidx, readonly);
 }
 
 int tcc_ir_yf_param_drop(const TCCIRState *ir, int call_id, int pidx)
@@ -677,7 +682,7 @@ int tcc_ir_yf_param_drop(const TCCIRState *ir, int call_id, int pidx)
 int tcc_ir_yf_result_fresh(const TCCIRState *ir, int call_id)
 {
   const IRYfCall *y = yf_lookup(ir, call_id);
-  return y && y->fresh;
+  return y && y->fresh && (tcc_state->yasc_facts & YF_FRESH);
 }
 
 /* ---- -fyasc-facts (S4, O4 and O2): exclusive parameters, fresh results -----
@@ -847,7 +852,7 @@ static void yfa_build(TCCIRState *ir, struct IRSSAState *ssa, YfAlias *a)
         {
           /* a parameter that does not escape it, or one that destroys it */
           uint32_t enc = (uint32_t)tcc_ir_op_src2_imm(ir, q);
-          if (tcc_ir_yf_param(ir, TCCIR_DECODE_CALL_ID(enc), TCCIR_DECODE_PARAM_IDX(enc), &ro) ||
+          if (tcc_ir_yf_param_declared(ir, TCCIR_DECODE_CALL_ID(enc), TCCIR_DECODE_PARAM_IDX(enc), &ro) ||
               tcc_ir_yf_param_drop(ir, TCCIR_DECODE_CALL_ID(enc), TCCIR_DECODE_PARAM_IDX(enc)))
             continue;
         }

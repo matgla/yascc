@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from qemu_run import CompileConfig, build_qemu_command, compile_testcase
-from tcc_target import TARGET_COMPILER
+from tcc_target import BINUTILS, TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
 TCC = TARGET_COMPILER
@@ -30,6 +30,7 @@ MACHINE = "mps2-an505"
 
 pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
+QUIET = ["-Wno-missing-prototypes", "-Wno-cross-tu", "-Wno-tainted-format"]
 OBJ_FLAGS = ["-nostdlib", "-fvisibility=hidden", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft",
              "-ffunction-sections"]
 
@@ -38,10 +39,34 @@ def _cases_obj(tmp_path, opt, facts, name):
     (tmp_path / "objs").mkdir(exist_ok=True)  # the harness cleans its own output directory
     obj = tmp_path / "objs" / f"{name}.o"
     flags = [opt] + (["-fyasc-facts"] if facts else ["-fno-yasc-facts"])
-    proc = subprocess.run([str(TCC), "-Wno-missing-prototypes", "-Wno-cross-tu", "-Wno-tainted-format", *OBJ_FLAGS, *flags, "-c", str(CURRENT_DIR / "yasc_facts_cases.c"), "-o",
+    proc = subprocess.run([str(TCC), *QUIET, *OBJ_FLAGS, *flags, "-c", str(CURRENT_DIR / "yasc_facts_cases.c"), "-o",
                            str(obj)], capture_output=True, text=True, env=dict(os.environ, TCC_YF_STATS="1"))
     assert proc.returncode == 0, proc.stderr
     return obj, proc.stderr
+
+
+# the groups of -fyasc-facts=<group>: the functions of yasc_facts_cases.c whose code each changes at -O2
+GROUPS = {
+    "no-escape": {"const_in_loop", "dead_after", "offset", "read_then_call", "scalar_ll", "scalar_loop", "scalar_out",
+                  "scalar_path", "scalar_read", "scalar_twice", "two"},
+    "fresh": {"fresh", "licm_fresh", "licm_fresh_handed", "licm_fresh_self"},
+    "exclusive": {"licm_derived", "licm_field", "licm_handed", "licm_self", "restrict_array", "restrict_reload"},
+}
+
+
+def _functions(tmp_path, name, *flags):
+    """The code of each function of yasc_facts_cases.c at -O2, by name (-ffunction-sections), and the counters."""
+    (tmp_path / "objs").mkdir(exist_ok=True)
+    obj = tmp_path / "objs" / f"{name}.o"
+    proc = subprocess.run([str(TCC), *QUIET, *OBJ_FLAGS, "-O2", *flags, "-c", str(CURRENT_DIR / "yasc_facts_cases.c"),
+                           "-o", str(obj)], capture_output=True, text=True, env=dict(os.environ, TCC_YF_STATS="1"))
+    assert proc.returncode == 0, proc.stderr
+    dump = subprocess.run([f"{BINUTILS}objdump", "-dr", str(obj)], capture_output=True, text=True, check=True).stdout
+    code = {}
+    for part in dump.split("Disassembly of section ")[1:]:
+        head, body = part.split("\n", 1)
+        code[head.rstrip(":").removeprefix(".text.")] = body
+    return code, proc.stderr
 
 
 def _run(tmp_path, opt, facts):
@@ -87,7 +112,7 @@ def test_on_by_default(tmp_path):
     """The safe default at -O1+ takes the facts without being asked."""
     a, stats = _cases_obj(tmp_path, "-O2", True, "explicit")
     out = tmp_path / "objs" / "default.o"
-    proc = subprocess.run([str(TCC), "-Wno-missing-prototypes", "-Wno-cross-tu", "-Wno-tainted-format", *OBJ_FLAGS, "-O2", "-c",
+    proc = subprocess.run([str(TCC), *QUIET, *OBJ_FLAGS, "-O2", "-c",
                            str(CURRENT_DIR / "yasc_facts_cases.c"), "-o", str(out)], capture_output=True, text=True,
                           env=dict(os.environ, TCC_YF_STATS="1"))
     assert proc.returncode == 0, proc.stderr
@@ -102,7 +127,7 @@ def test_off_without_the_flag_or_strict_mode(tmp_path):
 
     def obj(name, *flags):
         out = tmp_path / f"{name}.o"
-        proc = subprocess.run([str(TCC), "-Wno-missing-prototypes", "-Wno-cross-tu", "-Wno-tainted-format", *OBJ_FLAGS, *flags, "-c", str(src), "-o", str(out)], capture_output=True,
+        proc = subprocess.run([str(TCC), *QUIET, *OBJ_FLAGS, *flags, "-c", str(src), "-o", str(out)], capture_output=True,
                               text=True, env=dict(os.environ, TCC_YF_STATS="1"))
         assert proc.returncode == 0, proc.stderr
         assert "yasc-facts" not in proc.stderr, proc.stderr
@@ -113,3 +138,24 @@ def test_off_without_the_flag_or_strict_mode(tmp_path):
                                                                           "-std=yasc")
     assert obj("cc_default", "-O2", "-ccompat", "-std=yasc") == obj("ccp2", "-O2", "-fno-yasc-facts", "-ccompat",
                                                                     "-std=yasc")
+
+
+@pytest.mark.parametrize("group", sorted(GROUPS))
+def test_a_group_off_alone(tmp_path, group):
+    """-fno-yasc-facts=<group>: its cases compile as without facts, the others as with all of them."""
+    on, _ = _functions(tmp_path, "on")
+    off, _ = _functions(tmp_path, "off", "-fno-yasc-facts")
+    without, _ = _functions(tmp_path, "without", f"-fno-yasc-facts={group}")
+    only, _ = _functions(tmp_path, "only", "-fno-yasc-facts", f"-fyasc-facts={group}")
+    mine = {f"case_{c}" for c in GROUPS[group]}
+    assert {f for f in on if without[f] != on[f]} == mine
+    assert {f for f in mine if without[f] != off[f]} == set()
+    assert {f for f in on if only[f] != off[f]} == mine
+
+
+def test_groups_by_list_and_by_wrong_name(tmp_path):
+    every = ",".join(GROUPS)
+    assert _functions(tmp_path, "none", f"-fno-yasc-facts={every}")[0] == _functions(tmp_path, "off", "-fno-yasc-facts")[0]
+    proc = subprocess.run([str(TCC), "-fyasc-facts=fresh,nothing", "-c", "x.c"], capture_output=True, text=True)
+    assert proc.returncode != 0
+    assert "-fyasc-facts=nothing: no such group of facts" in proc.stderr

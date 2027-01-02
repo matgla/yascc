@@ -1614,6 +1614,14 @@ void tcc_ir_view_escape_check(TCCIRState *ir, struct Sym *func);
 void tcc_ir_lt_note_pointer(TCCIRState *ir, int vreg);
 void tcc_ir_dealloc_check(TCCIRState *ir);
 void tcc_ir_restrict_check(TCCIRState *ir);
+/* the groups of -fyasc-facts=<group>, by name in tcc_yasc_facts_option() */
+enum
+{
+  YF_NO_ESCAPE = 1, /* O1: a `view` parameter does not escape */
+  YF_FRESH = 2,     /* O2: an `owned` result is new memory */
+  YF_EXCLUSIVE = 4, /* O4: nobody else reaches a `restrict` or `owned` parameter's object */
+  YF_DEFAULT = YF_NO_ESCAPE | YF_FRESH | YF_EXCLUSIVE
+};
 /* -fyasc-facts (S4): per call, by declared parameter (bit i) */
 typedef struct IRYfCall
 {
@@ -1627,6 +1635,8 @@ void tcc_ir_yf_note_call(TCCIRState *ir, int call_id, struct Sym *ftype);
 /* the parameter at IR index PIDX of call CALL_ID (a struct-return buffer
    counted): 1 when it does not escape, *readonly set */
 int tcc_ir_yf_param(const TCCIRState *ir, int call_id, int pidx, int *readonly);
+/* the same with the no-escape group off too: for the other groups' own proofs */
+int tcc_ir_yf_param_declared(const TCCIRState *ir, int call_id, int pidx, int *readonly);
 int tcc_ir_yf_param_drop(const TCCIRState *ir, int call_id, int pidx);
 int tcc_ir_yf_result_fresh(const TCCIRState *ir, int call_id);
 void tcc_ir_lt_note_slot(TCCIRState *ir, int addr, struct CType *type, int tok, int obj_dealloc);

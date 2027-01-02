@@ -1,6 +1,6 @@
 # yasc-facts-exclusive-rest: exclusive pointers help store forwarding and `memmove`
 
-**Status:** open · **Fix complexity:** M · **Depends on:** yasc-facts-subflags · **Board:** no
+**Status:** open · **Fix complexity:** M · **Depends on:** none · **Board:** no
 **Plan:** [the plan](../static_analysis_todo.md)
 **Hidden tests:** 0 files
 

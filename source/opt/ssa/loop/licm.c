@@ -940,7 +940,7 @@ static int slicm_fph_yf_call_args(TCCIRState *ir, int call_idx, int32_t *w)
     int ro = 0;
     if (vr < 0)
       continue;
-    if (tcc_ir_yf_param(ir, cid, TCCIR_DECODE_PARAM_IDX(enc), &ro) && ro)
+    if (tcc_ir_yf_param_declared(ir, cid, TCCIR_DECODE_PARAM_IDX(enc), &ro) && ro)
       continue;
     if (nw == FPH_YF_ARGS)
       return -1;
