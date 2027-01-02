@@ -155,6 +155,10 @@ def test_a_group_off_alone(tmp_path, group):
     without, _ = _functions(tmp_path, "without", f"-fno-yasc-facts={group}")
     only, _ = _functions(tmp_path, "only", "-fno-yasc-facts", f"-fyasc-facts={group}")
     mine = {f"case_{c}" for c in GROUPS[group]}
+    if IS_X86_64:
+        # the address b + 4 is an instruction of its own there, so the arm is
+        # more than a load and stays a branch
+        mine -= {"case_early_then"}
     assert {f for f in on if without[f] != on[f]} - SHARED == mine - SHARED
     assert {f for f in mine if without[f] != off[f]} - SHARED == set()
     assert {f for f in on if only[f] != off[f]} - SHARED == mine - SHARED
