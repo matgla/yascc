@@ -134,7 +134,8 @@ carried into the IR: what leaves the block is trusted like any other.
 
 ### S3: `restrict` is the exclusive borrow
 
-Done (test_yasc_restrict.py).  Not followed: a pointer derived from a restrict
+Done (test_yasc_restrict.py).  `borrow(p)` is as exclusive as `p`: a regular-C parameter wants it written, so
+one source passes with a header that says `restrict` and with one that is regular C.  Not followed: a pointer derived from a restrict
 local and kept past its last use, a restrict local assigned from different
 sources.
 

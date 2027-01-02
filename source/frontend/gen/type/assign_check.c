@@ -207,6 +207,16 @@ int yasc_cond_borrowed(const SValue *sv)
   return yasc_cond_borrow_at && sv->vr != -1 && !(sv->r & VT_LVAL) && sv->vr == yasc_cond_borrow_value.vr;
 }
 
+/* the value the last borrow(p) left: p's own, which restrict takes as it
+   takes p (yasc_verify_restrict) */
+static SValue yasc_borrow_value;
+static const SValue *yasc_borrow_at;
+
+static int yasc_borrowed(const SValue *sv)
+{
+  return yasc_borrow_at && sv->vr != -1 && !(sv->r & VT_LVAL) && sv->vr == yasc_borrow_value.vr;
+}
+
 /* a statement begins at LINE (block.c): on the line of the last unsafe(expr)
    of this file it is an error; past it the line is forgotten */
 __attribute__((noinline)) void yasc_unsafe_line_check(int line)
@@ -214,7 +224,7 @@ __attribute__((noinline)) void yasc_unsafe_line_check(int line)
   int same = file == yasc_unsafe_expr_file && line == yasc_unsafe_expr_line;
   yasc_unsafe_expr_line = 0;
   yasc_unsafe_value_at = NULL;
-  yasc_cond_borrow_at = NULL;
+  yasc_cond_borrow_at = yasc_borrow_at = NULL;
   if (same)
     tcc_error_noabort("unsafe(...) takes its whole line: put this statement on a line of its own");
 }
@@ -385,12 +395,17 @@ int yasc_move_borrow(void)
       t.ref = sym_pointer_node_q(&t.ref->type, (q & ~(YASC_OWNED | YASC_FRESH | YASC_DROP | YASC_TAKEN)) | YASC_VIEW);
   }
   vtop->type = t;
+  if (kw == TOK_borrow)
+  {
+    yasc_borrow_value = *vtop;
+    yasc_borrow_at = vtop;
+  }
   return 1;
 }
 
 /* yasc `restrict` (S3): an exclusive borrow is made from what nothing else
-   reaches -- an owned pointer, another restrict pointer, a local's address or
-   a local array.  A view may be shared (as Rust's &T never becomes &mut T);
+   reaches -- an owned pointer, written p or borrow(p), another restrict pointer,
+   a local's address or a local array.  A view may be shared (as Rust's &T never becomes &mut T);
    a global's address is reachable by name from anywhere.  -Wlifetime. */
 static __attribute__((noinline)) void yasc_verify_restrict(int sq)
 {
@@ -400,7 +415,7 @@ static __attribute__((noinline)) void yasc_verify_restrict(int sq)
   if ((vtop->r & VT_SYM) && !(vtop->r & VT_LVAL) && (vtop->r & VT_VALMASK) == VT_CONST)
     tcc_warning_once(warn_lifetime,
                      "a restrict pointer to a global or static: the code can reach it by name too: write unsafe(...)");
-  else if (sq & YASC_VIEW)
+  else if ((sq & YASC_VIEW) && !yasc_borrowed(vtop))
     tcc_warning_once(warn_lifetime, "a view may be shared: a restrict pointer needs an owned pointer, a local's "
                                     "address or another restrict pointer");
 }

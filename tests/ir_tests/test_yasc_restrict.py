@@ -82,6 +82,25 @@ BAD = {
         6,
         "argument 1 of 'cpy' is restrict, but argument 2 points into 'p' too",
     ),
+    "same_owned_borrowed": (
+        "void f(void)\n{\n  char *?owned p = malloc(8);\n  if (!p)\n    return;\n  cpy(borrow(p), borrow(p), 4);\n"
+        "  free(p);\n}\n",
+        6,
+        "argument 1 of 'cpy' is restrict, but argument 2 points into 'p' too",
+    ),
+    # what borrow(p) was stored in is a view like any other
+    "view_of_a_borrow": (
+        "void f(char *s)\n{\n  char *?owned p = malloc(8);\n  if (!p)\n    return;\n  char *v = borrow(p);\n"
+        "  cpy(v, s, 4);\n  free(p);\n}\n",
+        7,
+        SHARED,
+    ),
+    "view_beside_a_borrow": (
+        "void f(char *v, char *s)\n{\n  char *?owned p = malloc(8);\n  if (!p)\n    return;\n  two(borrow(p), v);\n"
+        "  free(p);\n}\n",
+        6,
+        SHARED,
+    ),
     "same_restrict_param": (
         "void f(char *restrict r)\n{\n  cpy(r, r, 1);\n}\n",
         3,
@@ -99,6 +118,9 @@ CLEAN = {
     "local_scalar": "void f(char *s)\n{\n  char c = 0;\n  cpy(&c, s, 1);\n}\n",
     "owned": "void f(char *s)\n{\n  char *?owned p = malloc(8);\n  if (!p)\n    return;\n"
     "  cpy(p, s, 8);\n  free(p);\n}\n",
+    # a regular-C parameter wants borrow(p) written: a restrict one takes it too
+    "owned_borrowed": "void f(char *s)\n{\n  char *?owned p = malloc(8);\n  if (!p)\n    return;\n"
+    "  cpy(borrow(p), s, 4);\n  free(p);\n}\n",
     "two_owned": "void f(void)\n{\n  char *?owned p = malloc(8);\n  char *?owned q = malloc(8);\n"
     "  if (p && q)\n    cpy(p, q, 8);\n  free(p);\n  free(q);\n}\n",
     "restrict_param_on": "void f(char *restrict r, char *s)\n{\n  cpy(r, s, 1);\n"
@@ -181,6 +203,12 @@ LOCAL_BAD = {
     "owned": (
         "int f(void)\n{\n  char *?owned p = malloc(4);\n  if (!p)\n    return 0;\n"
         "  char *@(restrict, view) r = p;\n  p[0] = 1;\n  int v = r[1];\n  free(p);\n  return v;\n}\n",
+        7,
+        "'p' is reached directly while 'r', a restrict borrow of it, is still in use",
+    ),
+    "owned_borrowed": (
+        "int f(void)\n{\n  char *?owned p = malloc(4);\n  if (!p)\n    return 0;\n"
+        "  char *@(restrict, view) r = borrow(p);\n  p[0] = 1;\n  int v = r[1];\n  free(p);\n  return v;\n}\n",
         7,
         "'p' is reached directly while 'r', a restrict borrow of it, is still in use",
     ),
