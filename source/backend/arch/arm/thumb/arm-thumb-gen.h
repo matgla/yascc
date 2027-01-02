@@ -601,6 +601,8 @@ uint32_t mapcc(int cc);
 void o(unsigned int i);
 void th_literal_pool_generate(void);
 int th_pool_span_after(int upcoming_bytes);
+/* arm-thumb-call.c */
+int switch_table_entry_size(TCCIRState *ir, const TCCIRSwitchTable *table, int ir_idx);
 void th_literal_pool_note_entry(const ThumbLiteralPoolEntry *entry);
 void th_literal_pool_reserve_upcoming_bytes(int upcoming_bytes);
 int th_literal_pool_would_flush_for(int upcoming_bytes);

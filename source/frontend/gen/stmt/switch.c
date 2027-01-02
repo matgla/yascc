@@ -101,7 +101,7 @@ void case_sort(struct switch_t *sw)
 /* ============================================================================
  * Jump Table Switch Optimization
  * ============================================================================
- * For dense switch statements, use a jump table with TBB/TBH instructions
+ * For dense switch statements, use a jump table (TBB/TBH where the cases are near)
  * instead of linear/binary search for O(1) dispatch.
  */
 
@@ -176,6 +176,7 @@ static int tcc_ir_add_switch_table(TCCIRState *ir, int64_t min_val, int64_t max_
   table->num_entries = (int)(max_val - min_val + 1);
   table->targets = tcc_mallocz(table->num_entries * sizeof(int));
   table->table_code_addr = 0;
+  table->entry_size = 4;
 
   /* Fill with default target initially */
   for (int i = 0; i < table->num_entries; i++)

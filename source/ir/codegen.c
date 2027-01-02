@@ -2184,7 +2184,8 @@ static void tcc_ir_codegen_backpatch_jumps(TCCIRState *ir, uint32_t *ir_to_code_
   }
 
   /* Backpatch switch table entries.
-   * Table entries are 32-bit signed offsets relative to table_start, with the
+   * tbb/tbh entries are half the distance from table_start.  The others are
+   * 32-bit signed offsets relative to table_start, with the
    * Thumb bit on ARM (the PC at the 16-bit ADD Rt,PC instruction; x86_64's
    * dispatch adds them to the table's address).
    * Formula: table[i] = (target_addr | TCC_FUNC_ADDR_BIAS) - table_start
@@ -2199,12 +2200,23 @@ static void tcc_ir_codegen_backpatch_jumps(TCCIRState *ir, uint32_t *ir_to_code_
     for (int j = 0; j < table->num_entries; j++)
     {
       int target_ir = table->targets[j];
-      int entry_addr = table_start + j * 4; /* 4 bytes per entry */
+      int entry_addr = table_start + j * table->entry_size;
       int target_addr;
       if (target_ir >= 0 && target_ir < (int)ir->ir_to_code_mapping_size)
         target_addr = ir_to_code_mapping[target_ir];
       else
         target_addr = ir_to_code_mapping[ir->next_instruction_index]; /* epilogue */
+      if (table->entry_size < 4)
+      {
+        const int half = (target_addr - table_start) / 2;
+        if (target_addr < table_start || half > (table->entry_size == 1 ? 0xff : 0xffff))
+          tcc_error("internal error: a case is %d bytes from its jump table, too far for its %d-byte entries",
+                    target_addr - table_start, table->entry_size);
+        cur_text_section->data[entry_addr] = (unsigned char)half;
+        if (table->entry_size == 2)
+          cur_text_section->data[entry_addr + 1] = (unsigned char)(half >> 8);
+        continue;
+      }
       int32_t offset = (int32_t)((target_addr | TCC_FUNC_ADDR_BIAS) - ref_point);
       write32le(cur_text_section->data + entry_addr, (uint32_t)offset);
     }

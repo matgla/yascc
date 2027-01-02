@@ -510,6 +510,7 @@ typedef struct TCCIRSwitchTable
   int *targets;        /* Array of IR indices [max-min+1] */
   int num_entries;     /* Size of targets array */
   int table_code_addr; /* Code address of start of table data (set during codegen) */
+  int entry_size;      /* Bytes an emitted entry: 4 a signed byte offset, 2 and 1 half an unsigned one (set during codegen) */
 } TCCIRSwitchTable;
 
 /* Switch value table: emitted when SWITCH_TABLE is rewritten to a data-table

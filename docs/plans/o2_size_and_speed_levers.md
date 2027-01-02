@@ -38,7 +38,7 @@ The largest gap left. In the order of the work:
 1. switch-operand-reg: done. A dispatch writes one register (r12), so a value living across it is kept off that one only; it used to be treated as living across a call.
 2. switch-return-data: done. A hole runs the default's body, which stays anyway, so it no longer keeps a switch from becoming a table.
 3. switch-data-width: done. The entry is 1, 2 or 4 bytes, by the smallest and largest value; symbols stay at 4.
-4. [switch-tbb](../tasks/o2-switch-tbb.md): jump tables have 4 bytes an entry after 14 bytes of dispatch; `tbb` needs 1 and 4.
+4. switch-tbb: done. The width comes from the rehearsal with the bound of the narrow forward branches; tables that reach backwards or over inline asm keep 4 bytes. switch_head had to learn that a branch may lead to the switch: an `if` before it left the dispatch behind the cases.
 5. [switch-admission](../tasks/o2-switch-admission.md), after 4: case ranges are refused, and the density limit is made for narrower entries than ours.
 6. [switch-int64](../tasks/o2-switch-int64.md): no table for any `long long` switch.
 7. [switch-return-dup](../tasks/o2-switch-return-dup.md), after 1: every case branches to one shared return.

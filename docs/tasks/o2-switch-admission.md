@@ -1,6 +1,6 @@
 # o2-switch-admission: more switches become tables: case ranges, and density by entry width
 
-**Status:** open · **Fix complexity:** M · **Depends on:** o2-switch-tbb · **Board:** no
+**Status:** open · **Fix complexity:** M · **Depends on:** none · **Board:** no
 **Plan:** [1. Switch lowering](../plans/o2_size_and_speed_levers.md#1-switch-lowering)
 **Hidden tests:** 0 files
 
