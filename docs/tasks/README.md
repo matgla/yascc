@@ -9,7 +9,7 @@ command a screen of all of it.
 
 ## Open tasks
 
-All planned work that is concrete enough to start, 118 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
+All planned work that is concrete enough to start, 119 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
 are in [docs/bugs](../bugs/README.md). `scripts/bugdesk_tasks.py list` prints them in an order in which they can be done.
 
 Good first ones: `kernel-gvn-param-pointee` (small, one function) and `ir-check-fold-phi` (eight alarms that may be wrong code).
@@ -100,6 +100,7 @@ The list "Open items" of [static_analysis_todo.md](../static_analysis_todo.md).
 - [diag-missing-prototypes-default](diag-missing-prototypes-default.md): `-Wmissing-prototypes` can be on by default
 - [diag-tainted-format](diag-tainted-format.md): `-Wtainted-format` follows three more ways data travels
 - [diag-mmap-ownership](diag-mmap-ownership.md): an owned pointer can have another "none" than null
+- [diag-bounds-any-size](diag-bounds-any-size.md): the bounds checks follow arrays and indexes of any size
 - [sanitizer-bounds-members](sanitizer-bounds-members.md): `-b` sees more accesses past an object
 - [yasos-stack-margins](yasos-stack-margins.md): the stack margins of YasOS come from the tool
 

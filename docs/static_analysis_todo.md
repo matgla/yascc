@@ -62,6 +62,8 @@ Rules for every item:
   struct copy made by a helper call, a summary's write through a parameter
   past the seventh.
 - [ ] `mmap` ownership: a `?` with another sentinel than null.
+- [ ] `-Warray-bounds` on x86_64: sizes and indexes past 32 bits are not
+  followed, and an array over 2 GB gets false warnings.
 
 ## What the flow checks do not follow
 
