@@ -2277,8 +2277,11 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
          *   ASSIGN             : a copy onto itself; both movs become
          *     mov rX, rX and are elided.
          *
-         * MUL/UMULL/MLA are excluded: UMULL requires its destination pair not
-         * to overlap the sources at all.  Calls are excluded because the
+         *   MUL                : thumb_emit_mul64_mop forms the cross products
+         *     first when dest aliases a source, so its UMULL reads last.
+         *
+         * UMULL/MLA are excluded: a UMULL with free registers keeps its aligned
+         * pairs (see the in-place inheritance above).  Calls are excluded because the
          * result lands in fixed registers.  This is the pair analogue of the
          * single-INT phi-hint boundary case further below, whose comment
          * blanket-excluded pairs; the shift emitter turned out to be safe. */
@@ -2290,7 +2293,8 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
                          ? dq->op : -1;
         int op_ok = (def_op == TCCIR_OP_ADD || def_op == TCCIR_OP_SUB || def_op == TCCIR_OP_AND ||
                      def_op == TCCIR_OP_OR || def_op == TCCIR_OP_XOR || def_op == TCCIR_OP_SHL ||
-                     def_op == TCCIR_OP_SHR || def_op == TCCIR_OP_SAR || def_op == TCCIR_OP_ASSIGN);
+                     def_op == TCCIR_OP_SHR || def_op == TCCIR_OP_SAR || def_op == TCCIR_OP_ASSIGN ||
+                     def_op == TCCIR_OP_MUL);
         int reused = 0;
         if (op_ok && cur->reg_type == LS_REG_TYPE_LLONG) {
           for (int k = 0; k < active_count; k++) {

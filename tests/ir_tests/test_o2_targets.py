@@ -266,6 +266,7 @@ TARGETS = [
 # Slugs whose task is done: the marker is gone and the check holds from now on.
 DONE = {
     "o2-cmp64-scratch",
+    "o2-mul64-moves",
     "o2-neg64",
     "o2-switch-admission",
     "o2-switch-data-width",

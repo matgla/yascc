@@ -2129,7 +2129,27 @@ static void thumb_emit_mul64_mop(MachineCodegenContext *ctx, const MachineOperan
         excl |= (1u << (uint32_t)r_b_hi);
     }
 
-    /* Allocate 64-bit destination pair — must not overlap sources for UMULL. */
+    /* Cross products into a scratch first when the destination shares a register with a source: UMULL then is the last
+     * reader, and it may write its own operands. */
+    int r_t = PREG_REG_NONE;
+    const uint32_t dest_regs = dest->kind == MACH_OP_REG && !dest->needs_deref && dest->u.reg.r0 != (int)PREG_REG_NONE &&
+                                       dest->u.reg.r1 >= 0
+                                   ? 1u << dest->u.reg.r0 | 1u << dest->u.reg.r1
+                                   : 0;
+    if (dest_regs & excl)
+    {
+      if (r_a_hi != PREG_REG_NONE || r_b_hi != PREG_REG_NONE)
+        r_t = mach_alloc_scratch(ctx, excl | dest_regs);
+      if (r_a_hi != PREG_REG_NONE)
+        ot_check(thumb_mul_regonly((uint32_t)r_t, (uint32_t)r_a_hi, (uint32_t)r_b_lo));
+      if (r_b_hi != PREG_REG_NONE && r_a_hi != PREG_REG_NONE)
+        ot_check(th_mla((uint32_t)r_t, (uint32_t)r_a_lo, (uint32_t)r_b_hi, (uint32_t)r_t));
+      else if (r_b_hi != PREG_REG_NONE)
+        ot_check(thumb_mul_regonly((uint32_t)r_t, (uint32_t)r_a_lo, (uint32_t)r_b_hi));
+      r_a_hi = r_b_hi = PREG_REG_NONE;
+      excl = 0; /* mach_get_dest_reg keeps a register destination */
+    }
+
     MachineOperand dst_lo_op = mach_make_lo_half(dest);
     dst_lo_op.btype = IROP_BTYPE_INT32;
     MachineOperand dst_hi_op = mach_make_hi_half(dest);
@@ -2148,6 +2168,9 @@ static void thumb_emit_mul64_mop(MachineCodegenContext *ctx, const MachineOperan
       ot_check(th_mla((uint32_t)r_c_hi, (uint32_t)r_a_hi, (uint32_t)r_b_lo, (uint32_t)r_c_hi));
     if (thumb_is_hw_reg(r_b_hi))
       ot_check(th_mla((uint32_t)r_c_hi, (uint32_t)r_a_lo, (uint32_t)r_b_hi, (uint32_t)r_c_hi));
+    if (thumb_is_hw_reg(r_t))
+      ot_check(th_add_reg((uint32_t)r_c_hi, (uint32_t)r_c_hi, (uint32_t)r_t, flags_safe(), THUMB_SHIFT_DEFAULT,
+                          ENFORCE_ENCODING_NONE));
 
     mach_writeback_dest(&dst_lo_op, r_c_lo);
     mach_writeback_dest(&dst_hi_op, r_c_hi);

@@ -481,6 +481,28 @@ static int detect_ll_ext_provenance(int vr, int *out_low_vr)
   return 0;
 }
 
+static int ll_is_const(const SValue *sv)
+{
+  return (sv->r & (VT_VALMASK | VT_LVAL | VT_SYM)) == VT_CONST;
+}
+
+/* Replace the two 64-bit operands on the vstack with the result of one IR operation. */
+static void ll_emit_op(TccIrOp ir_op)
+{
+  const int type = VT_LLONG | (vtop->type.t & VT_UNSIGNED);
+  SValue dest;
+  svalue_init(&dest);
+  dest.vr = tcc_ir_get_vreg_temp(tcc_state->ir);
+  dest.type.t = type;
+  dest.r = 0;
+  tcc_ir_set_llong_type(tcc_state->ir, dest.vr);
+  tcc_ir_put(tcc_state->ir, ir_op, &vtop[-1], &vtop[0], &dest);
+  vtop--;
+  vtop->vr = dest.vr;
+  vtop->type.t = type;
+  vtop->r = 0;
+}
+
 /* If both 64-bit operands on the vstack are 32->64 extensions, emit a single
  * SMULL/UMULL (32x32->64) and replace the two operands with the 64-bit result.
  * Returns 1 if it handled the multiply, 0 to fall back to the generic 64x64
@@ -494,9 +516,7 @@ static int try_emit_widening_mul64(int t)
   if (vtop->vr < 0 || vtop[-1].vr < 0)
     return 0;
   /* Constants don't have a defining IR op; skip them. */
-  if ((vtop->r & (VT_VALMASK | VT_LVAL | VT_SYM)) == VT_CONST)
-    return 0;
-  if ((vtop[-1].r & (VT_VALMASK | VT_LVAL | VT_SYM)) == VT_CONST)
+  if (ll_is_const(vtop) || ll_is_const(vtop - 1))
     return 0;
   /* Both operands must be 64-bit. */
   if ((vtop->type.t & VT_BTYPE) != VT_LLONG)
@@ -802,54 +822,11 @@ void gen_opl(int op)
     /* For IR mode: generate 64-bit operations directly without lexpand/lbuild */
     if (tcc_state->ir)
     {
-      t = vtop->type.t;
-      int dest_type = VT_LLONG | (t & VT_UNSIGNED);
-      if (op == '+' || op == '-')
-      {
-        /* 64-bit add/sub - generate single IR operation */
-        SValue dest;
-        svalue_init(&dest);
-        dest.vr = tcc_ir_get_vreg_temp(tcc_state->ir);
-        dest.type.t = dest_type;
-        dest.r = 0;
-        if ((dest_type & VT_BTYPE) == VT_LLONG)
-          tcc_ir_set_llong_type(tcc_state->ir, dest.vr);
-        TccIrOp ir_op = (op == '+') ? TCCIR_OP_ADD : TCCIR_OP_SUB;
-        tcc_ir_put(tcc_state->ir, ir_op, &vtop[-1], &vtop[0], &dest);
-        vtop--;
-        vtop->vr = dest.vr;
-        vtop->type.t = dest_type;
-        vtop->r = 0;
-      }
-      else
-      {
-        /* 64-bit bitwise ops (^, &, |) - generate single IR operation */
-        SValue dest;
-        svalue_init(&dest);
-        dest.vr = tcc_ir_get_vreg_temp(tcc_state->ir);
-        dest.type.t = dest_type;
-        dest.r = 0;
-        if ((dest_type & VT_BTYPE) == VT_LLONG)
-          tcc_ir_set_llong_type(tcc_state->ir, dest.vr);
-        TccIrOp ir_op = TCCIR_OP_NOP;
-        switch (op)
-        {
-        case '^':
-          ir_op = TCCIR_OP_XOR;
-          break;
-        case '&':
-          ir_op = TCCIR_OP_AND;
-          break;
-        case '|':
-          ir_op = TCCIR_OP_OR;
-          break;
-        }
-        tcc_ir_put(tcc_state->ir, ir_op, &vtop[-1], &vtop[0], &dest);
-        vtop--;
-        vtop->vr = dest.vr;
-        vtop->type.t = dest_type;
-        vtop->r = 0;
-      }
+      ll_emit_op(op == '+'   ? TCCIR_OP_ADD
+                 : op == '-' ? TCCIR_OP_SUB
+                 : op == '^' ? TCCIR_OP_XOR
+                 : op == '&' ? TCCIR_OP_AND
+                             : TCCIR_OP_OR);
       break;
     }
     /* Fall through for non-IR mode */
@@ -884,6 +861,13 @@ void gen_opl(int op)
      * instead of the generic 64x64 expansion. */
     if (op == '*' && tcc_state->ir && try_emit_widening_mul64(t))
       break;
+    /* One operation, so that the back end decides where the partial products go.  A constant factor is split below: its halves
+     * fold. */
+    if (op == '*' && tcc_state->ir && TCC_OPT(tcc_state, optimize) && !ll_is_const(vtop) && !ll_is_const(vtop - 1))
+    {
+      ll_emit_op(TCCIR_OP_MUL);
+      break;
+    }
     vswap();
     lexpand();
     vrotb(3);

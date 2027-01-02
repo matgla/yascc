@@ -9,7 +9,7 @@ command a screen of all of it.
 
 ## Open tasks
 
-All planned work that is concrete enough to start, 130 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
+All planned work that is concrete enough to start, 129 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
 are in [docs/bugs](../bugs/README.md). `scripts/bugdesk_tasks.py list` prints them in an order in which they can be done.
 
 Good first ones: `kernel-gvn-param-pointee` (small, one function) and `ir-check-fold-phi` (eight alarms that may be wrong code).
@@ -22,7 +22,6 @@ The first four groups are the open steps of [o2_size_and_speed_levers.md](../pla
 
 ### 64-bit integers
 
-- [o2-mul64-moves](o2-mul64-moves.md): a 64-bit multiplication does not copy its operands
 
 ### Idioms
 

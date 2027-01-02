@@ -303,6 +303,8 @@ static int ir_gen_mla_fusion(IROptCtx *ctx, int i)
   IROperand ms1 = tcc_ir_op_get_src1(ir, mul_q);
   IROperand ms2 = tcc_ir_op_get_src2(ir, mul_q);
   const int long_mla = ir_gen_is_long_mla_mul_op(old_mul_op);
+  if (!long_mla && tcc_ir_op_dest_needs_pair(ir, mul_q))
+    return 0; /* a 64 by 64 bit product: no such MLA */
 
   int dup_mul = 0;
   if (!long_mla && !ms1.is_lval && !ms2.is_lval && !irop_is_immediate(ms1) && !irop_is_immediate(ms2)) {

@@ -50,7 +50,7 @@ real pass, as narrow branches have. Signed and unsigned edge cases in the case c
 
 - cmp64-scratch: done. A compare asked for two result registers and got a pushed one for the second; it needs one, and a constant that does not fit the instruction goes there too. Corpus: -700 bytes.
 - neg64: done. `C - x` for any C that RSB can name, and `sbc r, r, r` where the high word of x is zero. `rsb #0` had no 16-bit form at all: `negs` is used for 32 bits now too. Corpus: -1000 bytes.
-- [mul64-moves](../tasks/o2-mul64-moves.md): 7 `mov` and 3 callee-saved registers in one multiplication.
+- mul64-moves: done. The copies came from the front end, which split every 64-bit product into halves; it is one MUL now, as on x86_64, and `fold` names the low word of a factor whose high word is zero. Executed instructions: -435,000 at -O1 and -426,000 at -O2 over the corpus (with the two above), 14 programs slower by at most 0.6%.
 
 Soft doubles are a dead end for the coalescer, see below.
 
