@@ -48,8 +48,8 @@ real pass, as narrow branches have. Signed and unsigned edge cases in the case c
 
 ## 2. 64-bit integers
 
-- [cmp64-scratch](../tasks/o2-cmp64-scratch.md): `push {r0}` / `pop {r0}` around a compare.
-- [neg64](../tasks/o2-neg64.md): negation loads two zeros.
+- cmp64-scratch: done. A compare asked for two result registers and got a pushed one for the second; it needs one, and a constant that does not fit the instruction goes there too. Corpus: -700 bytes.
+- neg64: done. `C - x` for any C that RSB can name, and `sbc r, r, r` where the high word of x is zero. `rsb #0` had no 16-bit form at all: `negs` is used for 32 bits now too. Corpus: -1000 bytes.
 - [mul64-moves](../tasks/o2-mul64-moves.md): 7 `mov` and 3 callee-saved registers in one multiplication.
 
 Soft doubles are a dead end for the coalescer, see below.

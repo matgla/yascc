@@ -212,12 +212,21 @@ UT_TEST(test_rsb_imm_t32_mod_imm)
 {
   setup_armv7m();
 
-  /* RSBS r0, r1, #0 (modified imm 0 -> packed=0)
-   * base 0xF1C00000 | S=1<<20 | rd=0 | rn=1<<16 | imm=0
-   * = 0xF1D10000 */
-  thumb_opcode op = th_rsb_imm(0, 1, 0, FLAGS_BEHAVIOUR_SET, ENFORCE_ENCODING_NONE);
+  /* RSBS r0, r1, #1: base 0xF1C00000 | S=1<<20 | rn=1<<16 | imm=1 */
+  thumb_opcode op = th_rsb_imm(0, 1, 1, FLAGS_BEHAVIOUR_SET, ENFORCE_ENCODING_NONE);
   UT_ASSERT_EQ(op.size, 4);
-  UT_ASSERT_EQ(op.opcode, 0xF1D10000);
+  UT_ASSERT_EQ(op.opcode, 0xF1D10001);
+
+  /* #0 is NEGS r0, r1 (0x4240 | rn << 3 | rd) where that may set the flags and the registers are low */
+  op = th_rsb_imm(0, 1, 0, FLAGS_BEHAVIOUR_SET, ENFORCE_ENCODING_NONE);
+  UT_ASSERT_EQ(op.size, 2);
+  UT_ASSERT_EQ(op.opcode, 0x4248);
+  op = th_rsb_imm(0, 1, 0, FLAGS_BEHAVIOUR_BLOCK, ENFORCE_ENCODING_NONE);
+  UT_ASSERT_EQ(op.size, 4);
+  UT_ASSERT_EQ(op.opcode, 0xF1C10000);
+  op = th_rsb_imm(8, 1, 0, FLAGS_BEHAVIOUR_SET, ENFORCE_ENCODING_NONE);
+  UT_ASSERT_EQ(op.size, 4);
+  UT_ASSERT_EQ(op.opcode, 0xF1D10800);
 
   return 0;
 }

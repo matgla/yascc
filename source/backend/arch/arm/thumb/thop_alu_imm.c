@@ -73,7 +73,13 @@ THOP_ALU_WIDE_FN(th_subw, 0xF2A00000)
  * ═══════════════════════════════════════════════════════════════════ */
 
 TH_TABLE(TH_RSB_IMM, "rsb", V_MOD_IMM(0xF1C00000));
-THOP_ALU_IMM_FN(th_rsb_imm, TH_RSB_IMM)
+/* NEGS: the T16 add/sub shape with no bits for the immediate */
+TH_TABLE(TH_NEG, "rsb", V_IMM3(0x4240), V_MOD_IMM(0xF1C00000));
+thumb_opcode th_rsb_imm(uint32_t rd, uint32_t rn, uint32_t imm, thumb_flags_behaviour flags, thumb_enforce_encoding enc)
+{
+  return thop_emit_table(imm == 0 ? &TH_NEG : &TH_RSB_IMM,
+                         (thop_args){.rd = rd, .rn = rn, .imm = imm, .flags = flags, .enc = enc});
+}
 
 TH_TABLE(TH_ADC_IMM, "adc", V_MOD_IMM(0xF1400000));
 THOP_ALU_IMM_FN(th_adc_imm, TH_ADC_IMM)

@@ -151,20 +151,21 @@ static int thumb_try_orrs_zero64(int rn_lo, int rn_hi)
   return 1;
 }
 
+/* `rd` is written by this op alone, so unless it is the operand it can hold a constant that does not fit the instruction. */
 static void thumb_emit_op_imm_fallback(int rd, int rn, uint32_t imm, thumb_flags_behaviour flags,
                                        ThumbDataProcessingHandler handler)
 {
   thumb_opcode sub_low = thumb_call_imm_handler(handler.imm_handler, rd, rn, imm, flags, ENFORCE_ENCODING_NONE);
   if (sub_low.size == 0)
     sub_low = thumb_call_imm_handler_alt(handler.imm_handler, rd, rn, imm, flags, ENFORCE_ENCODING_NONE);
-  if (sub_low.size == 0)
+  if (sub_low.size == 0 && rd != rn)
   {
-    uint32_t exclude = 0;
-    if (rd >= 0 && rd <= 15)
-      exclude |= (1u << rd);
-    if (rn >= 0 && rn <= 15)
-      exclude |= (1u << rn);
-    ScratchRegAlloc scratch = get_scratch_reg_with_save(exclude);
+    tcc_machine_load_constant(rd, PREG_NONE, (int32_t)imm, 0, NULL);
+    ot_check(thumb_call_reg_handler(handler.reg_handler, rd, rn, rd, flags, THUMB_SHIFT_DEFAULT, ENFORCE_ENCODING_NONE));
+  }
+  else if (sub_low.size == 0)
+  {
+    ScratchRegAlloc scratch = get_scratch_reg_with_save(1u << rn);
     tcc_machine_load_constant(scratch.reg, PREG_NONE, (int32_t)imm, 0, NULL);
     ot_check(thumb_call_reg_handler(handler.reg_handler, rd, rn, scratch.reg, flags, THUMB_SHIFT_DEFAULT,
                                     ENFORCE_ENCODING_NONE));
@@ -403,6 +404,30 @@ void mach_ensure_pair_in_regs(MachineCodegenContext *ctx, const MachineOperand *
   *out_hi = rhi;
 }
 
+/* rd_hi:rd_lo = imm - src, or 0 when RSB cannot encode imm. */
+static int thumb_emit_rsb64(MachineCodegenContext *mctx, uint32_t imm, const MachineOperand *src, bool hi_zero, int rd_lo,
+                            int rd_hi, uint32_t *excl)
+{
+  if (th_rsb_imm((uint32_t)rd_lo, (uint32_t)rd_lo, imm, FLAGS_BEHAVIOUR_SET, ENFORCE_ENCODING_NONE).size == 0)
+    return 0;
+  int rm_lo, rm_hi = rd_hi; /* x - x - borrow for a high word of 0, whatever x is */
+  if (hi_zero)
+  {
+    const MachineOperand lo = mach_make_lo_half(src);
+    rm_lo = mach_ensure_in_reg(mctx, &lo, *excl);
+  }
+  else
+    mach_ensure_pair_in_regs(mctx, src, excl, &rm_lo, &rm_hi);
+  const int lo = rd_lo == rm_hi && !hi_zero ? mach_alloc_scratch(mctx, *excl) : rd_lo;
+  ot_check(th_rsb_imm((uint32_t)lo, (uint32_t)rm_lo, imm, FLAGS_BEHAVIOUR_SET, ENFORCE_ENCODING_NONE));
+  const thumb_shift twice = {THUMB_SHIFT_LSL, 1, THUMB_SHIFT_IMMEDIATE};
+  ot_check(th_sbc_reg((uint32_t)rd_hi, (uint32_t)rm_hi, (uint32_t)rm_hi, flags_safe(), hi_zero ? THUMB_SHIFT_DEFAULT : twice,
+                      ENFORCE_ENCODING_NONE));
+  if (lo != rd_lo)
+    ot_check_mov_reg((uint32_t)rd_lo, (uint32_t)lo, flags_safe(), THUMB_SHIFT_DEFAULT, ENFORCE_ENCODING_NONE, false);
+  return 1;
+}
+
 /* ============================================================
  * thumb_emit_data_processing_mop64
  * ============================================================
@@ -442,9 +467,10 @@ static void thumb_emit_data_processing_mop64(const MachineOperand *src1, const M
   }
   else
   {
+    /* A compare has no result: only the SBCS of its high half writes a register, so one will do. */
     rd_lo = mach_alloc_scratch(&mctx, excl);
     excl |= (1u << (uint32_t)rd_lo);
-    rd_hi = mach_alloc_scratch(&mctx, excl);
+    rd_hi = op == TCCIR_OP_CMP ? rd_lo : mach_alloc_scratch(&mctx, excl);
     excl |= (1u << (uint32_t)rd_hi);
     store_lo = store_hi = (dest->kind != MACH_OP_NONE);
   }
@@ -568,6 +594,13 @@ static void thumb_emit_data_processing_mop64(const MachineOperand *src1, const M
     lo_plan = HALF_DEAD;
   if ((zh & ZH64_D_HI) && !uses_carry && op != TCCIR_OP_CMP)
     hi_plan = HALF_DEAD;
+
+  /* C - x with a C whose high word is 0 and whose low one RSB can name needs no constant in a register: -hi - borrow is
+   * hi - 2 * hi - borrow. */
+  if (op == TCCIR_OP_SUB && src1->kind == MACH_OP_IMM && !((uint64_t)src1->u.imm.val >> 32) && src2->kind != MACH_OP_IMM &&
+      thumb_emit_rsb64(&mctx, (uint32_t)src1->u.imm.val, src2, s2_hi_zero, rd_lo, rd_hi, &excl))
+    goto write_back;
+
   const bool need_rn_lo = (lo_plan == HALF_NORMAL || lo_plan == HALF_COPY_S1 || lo_plan == HALF_CARRY_IMM0);
   const bool need_rn_hi = (hi_plan == HALF_NORMAL || hi_plan == HALF_COPY_S1 || hi_plan == HALF_CARRY_IMM0);
   const bool need_rm_lo = (lo_plan == HALF_NORMAL || lo_plan == HALF_COPY_S1 || lo_plan == HALF_COPY_S2 ||
@@ -726,6 +759,7 @@ static void thumb_emit_data_processing_mop64(const MachineOperand *src1, const M
     }
   }
 
+write_back:
   /* 4. Write results back to spill/param slots if dest was not pre-allocated.
    *    A half nothing reads is not written back either -- the slot keeps
    *    whatever it held, which is exactly what "dead" asserts. */
