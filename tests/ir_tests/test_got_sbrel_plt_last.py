@@ -17,9 +17,11 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import TARGET_COMPILER
+
 CURRENT_DIR = Path(__file__).parent
 TCC_TOP = CURRENT_DIR.parent.parent
-TCC = TCC_TOP / "armv8m-yasc"
+TCC = TARGET_COMPILER
 
 IMPORTS = 120  # 120 PLT slots: 960 bytes
 GLOBALS = 450  # 450 slots: 3600 bytes, + 6 reserved: under 4096 on their own

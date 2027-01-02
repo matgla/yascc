@@ -19,10 +19,12 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 TERMINATED = "compilation terminated due to -fmax-errors="
 
@@ -864,7 +866,7 @@ def test_valid_code_the_new_checks_accept(tmp_path):
 
 
 CALL_ARGS = """\
-typedef unsigned int size_t;
+typedef __SIZE_TYPE__ size_t;
 void *memcpy(void *d, const void *s, size_t n);
 int printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void f(char *d, const char *s)
@@ -879,7 +881,7 @@ int g = 1, h = nope5, k = 2;
 """
 
 CALL_ARGS_INLINE = """\
-typedef unsigned int size_t;
+typedef __SIZE_TYPE__ size_t;
 void *memcpy(void *d, const void *s, size_t n);
 int printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static inline int bad(int x) { return x + nope1; }

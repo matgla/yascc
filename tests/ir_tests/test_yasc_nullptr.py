@@ -14,11 +14,13 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import TARGET_COMPILER
+
 CURRENT_DIR = Path(__file__).parent
 REPO = CURRENT_DIR.parent.parent
-TCC = REPO / "armv8m-yasc"
+TCC = TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 C_H = """\
 #include <stddef.h>

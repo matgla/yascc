@@ -15,15 +15,17 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
 YASC_DECLS = """\
-typedef unsigned size_t;
+typedef __SIZE_TYPE__ size_t;
 char *?view strchr(const char *s, int c);
 char *?view strrchr(const char *s, int c);
 char *?view strstr(const char *s, const char *n);
@@ -81,7 +83,7 @@ def test_yasc_qualifiers_survive_the_redirect(tmp_path, level, builtins):
 
 # regular C: the declared result, not the type of the converted argument
 C_DECLS = """\
-typedef unsigned size_t;
+typedef __SIZE_TYPE__ size_t;
 char *strchr(const char *s, int c);
 char *strrchr(const char *s, int c);
 char *index(const char *s, int c);

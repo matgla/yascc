@@ -17,10 +17,12 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PRELUDE = """\
 int a[10];
@@ -174,3 +176,25 @@ GIVEUP_EXPECT = [(n, "array subscript 4 is above array bounds of 'int[4]'") for 
 def test_gives_up_when_unsure(tmp_path, opt):
     proc = _run(tmp_path, GIVEUP_BODY, "-Warray-bounds", opt)
     assert [d for d in _diags(proc) if "array subscript" in d[1]] == GIVEUP_EXPECT, proc.stderr
+
+
+# a struct result copied in after the body was parsed moved the loop's recorded subscript
+RESULT_BODY = """\
+typedef struct __attribute__((packed)) { int a, b; unsigned char c; } P9;
+P9 ret(const P9 *s);
+void f(void)
+{
+  for (unsigned k = 0; k < 4; k++) { unsigned char s[48]; P9 *d = (P9 *)(s + k); *d = ret(d); }
+  unsigned char b[48];
+  for (unsigned i = 0; i < sizeof b; i++) b[i] = (unsigned char)i;
+  for (unsigned k = 0; k < 4; k++) { unsigned char s[48]; P9 *d = (P9 *)(s + k); *d = ret(d); }
+  unsigned char c[48];
+  for (unsigned i = 0; i < sizeof c; i++) c[i] = (unsigned char)i;
+}
+"""
+
+
+@pytest.mark.parametrize("opt", ["-O0", "-O2"])
+def test_after_a_copied_struct_result(tmp_path, opt):
+    proc = _run(tmp_path, RESULT_BODY, "-Warray-bounds=2", opt)
+    assert proc.returncode == 0 and "array subscript" not in proc.stderr, proc.stderr

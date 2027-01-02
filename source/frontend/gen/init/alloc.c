@@ -398,7 +398,8 @@ void decl_initializer(init_params *p, CType *type, unsigned long c, int flags, i
 
     decl_initializer(p, &arr_type, c, flags, vreg);
   }
-  else if ((type->t & VT_BTYPE) == VT_STRUCT && !IS_BITINT_WIDE(type->t))
+  else if ((type->t & VT_BTYPE) == VT_STRUCT && !IS_BITINT_WIDE(type->t) &&
+           !(MAYBE_SLICE(type) && type_is_slice(type)))
   {
     no_oblock = 1;
     if ((flags & DIF_FIRST) || tok == '{')
@@ -516,7 +517,7 @@ static int type_contains_pointer(CType *type)
     return 1;
   }
   /* a yasc slice: its low word is a pointer */
-  if (MAYBE_ERRUNION(tp) && type_is_slice(tp))
+  if (MAYBE_SLICE(tp) && type_is_slice(tp))
   {
     return 1;
   }
@@ -542,6 +543,22 @@ static int type_contains_pointer(CType *type)
    are parsed. If 'v' is zero, then a reference to the new object
    is put in the value stack. If 'has_init' is 2, a special parsing
    is done to handle string constants. */
+#ifdef TCC_TARGET_X86_64
+// -mcmodel=medium, as gcc: more than 64 KB may end up out of a 32-bit offset's reach
+ST_FUNC int x86_large_object(TCCState *s1, const CType *type)
+{
+  int align;
+  return s1->mcmodel_medium && (type->t & VT_BTYPE) != VT_FUNC && type_size(type, &align) > 65536;
+}
+
+// .lbss: linkers place it after everything that is addressed with 32 bits
+static Section *large_bss_section(TCCState *s1)
+{
+  Section *s = have_section(s1, ".lbss");
+  return s ? s : new_section(s1, ".lbss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE | SHF_X86_64_LARGE);
+}
+#endif
+
 /* A definition's storage: the bytes its tentative declaration already took,
  * when they fit -- same section, same size, suitably aligned.  Zig's C
  * declares every static first and defines it further down, so without this
@@ -614,6 +631,10 @@ ST_FUNC void finalize_tentative_definitions(TCCState *s1)
     else
       continue;
     Section *sec = bss_section;
+#ifdef TCC_TARGET_X86_64
+    if (x86_large_object(s1, &sym->type))
+      sec = large_bss_section(s1);
+#endif
 #ifdef TCC_TARGET_ARM
     /* Const tentative objects reached by __rodata_relative pointers
        (R_ARM_RODATA_OFF) must live in zero-filled .rodata, not .bss. */
@@ -940,6 +961,7 @@ void decl_initializer_alloc(CType *type, AttributeDef *ad, int r, int has_init, 
 {
   tcc_size_t size; /* 64-bit on LP64 */
   int align, addr;
+  addr_t sec_off; // addr of an object in a section, which may be past 2 GB
   TokenString *init_str = NULL;
   int vreg = -1;
   Section *sec;
@@ -1431,6 +1453,10 @@ void decl_initializer_alloc(CType *type, AttributeDef *ad, int r, int has_init, 
        * .data, leaving the .bss bytes it took unused. */
       else if (tcc_state->nocommon && !tentative)
         sec = bss_section;
+#ifdef TCC_TARGET_X86_64
+      if (!has_init && (!sec || sec == bss_section) && !tentative && x86_large_object(tcc_state, type))
+        sec = large_bss_section(tcc_state);
+#endif
     }
 
     /* A static object of a function parsed for its diagnostics only. */
@@ -1438,8 +1464,10 @@ void decl_initializer_alloc(CType *type, AttributeDef *ad, int r, int has_init, 
       sec = tcc_state->check_scratch;
     if (sec)
     {
-      if (!tentative_storage_reuse(sym, has_init, sec, size, align, &addr))
-        addr = section_add(sec, size, align);
+      if (tentative_storage_reuse(sym, has_init, sec, size, align, &addr))
+        sec_off = addr;
+      else
+        addr = sec_off = section_add(sec, size, align);
 #ifdef CONFIG_TCC_BCHECK
       /* add padding if bound check */
       if (bcheck)
@@ -1448,7 +1476,7 @@ void decl_initializer_alloc(CType *type, AttributeDef *ad, int r, int has_init, 
     }
     else
     {
-      addr = align; /* SHN_COMMON is special, symbol value is align */
+      addr = sec_off = align; /* SHN_COMMON is special, symbol value is align */
       sec = common_section;
     }
 
@@ -1463,7 +1491,7 @@ void decl_initializer_alloc(CType *type, AttributeDef *ad, int r, int has_init, 
           check_shadow(sym);
       }
       /* update symbol definition */
-      put_extern_sym(sym, sec, addr, size);
+      put_extern_sym(sym, sec, sec_off, size);
       if (sym->a.used && local_stack && sym->c > 0)
       {
         TCCState *s1 = tcc_state;

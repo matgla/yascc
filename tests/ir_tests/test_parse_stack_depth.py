@@ -23,9 +23,11 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import TARGET_COMPILER
+
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 
 
 def _host_build_plain():
@@ -38,7 +40,7 @@ def _host_build_plain():
 
 
 pytestmark = [
-    pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc"),
+    pytest.mark.skipif(not TCC.exists(), reason="needs the compiler"),
     pytest.mark.skipif(not _host_build_plain(), reason="sanitizer build: frames differ"),
 ]
 

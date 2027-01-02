@@ -19,11 +19,12 @@ import re
 import pytest
 
 from cross_includes import INCLUDE_FLAGS
+from tcc_target import TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+TCC = TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 NOT_OWNING = "a pointer that owns nothing is stored in an owned pointer"
 # ... when it is a parameter (a view unless it says owned)
@@ -327,7 +328,7 @@ def test_plain_c_unit_unaffected(tmp_path):
 # argument owned (and drop), nonnull is checked at calls (-Wnonnull, in -Wall).
 
 ATTR_H = """\
-typedef unsigned size_t;
+typedef __SIZE_TYPE__ size_t;
 void my_free(void *p);
 __attribute__((malloc, malloc(my_free, 1))) void *my_alloc(size_t n);
 char *my_dup(const char *s) __attribute__((__malloc__)) __attribute__((__nonnull__(1)));

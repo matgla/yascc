@@ -19,14 +19,15 @@ import pytest
 from cross_includes import INCLUDE_FLAGS
 
 from qemu_run import CompileConfig, build_qemu_command, compile_testcase
+from tcc_target import BINUTILS, TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 OK_CASES = ["char_ok", "int_ok", "addr_ok", "alloca_ok", "vla_ok", "ret64_ok", "setjmp_ok", "explicit_ok"]
 # the overruns each level catches (the others would wreck the frame: not run);
@@ -75,13 +76,13 @@ def _disasm(tmp_path, body, *flags):
     proc = subprocess.run([str(TCC), "-Wno-missing-prototypes", "-ccompat", "-c", *flags, str(src), "-o", str(obj)], capture_output=True,
                           text=True)
     assert proc.returncode == 0, proc.stderr
-    nm = subprocess.run(["arm-none-eabi-nm", "-S", "--defined-only", str(obj)], capture_output=True, text=True).stdout
+    nm = subprocess.run([BINUTILS + "nm", "-S", "--defined-only", str(obj)], capture_output=True, text=True).stdout
     funcs = {}
     for line in nm.splitlines():
         parts = line.split()
         if len(parts) == 4 and parts[2] in "tT":
             funcs[parts[3]] = [int(parts[0], 16) & ~1, int(parts[1], 16), set()]
-    rel = subprocess.run(["arm-none-eabi-readelf", "-rW", str(obj)], capture_output=True, text=True).stdout
+    rel = subprocess.run([BINUTILS + "readelf", "-rW", str(obj)], capture_output=True, text=True).stdout
     section = None
     for line in rel.splitlines():
         m = re.match(r"Relocation section '\.rel(\S+)'", line)

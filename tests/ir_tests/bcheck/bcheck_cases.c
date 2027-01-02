@@ -51,7 +51,7 @@ static int heap_write(int i)
 {
   int *p = malloc(4 * sizeof(int));
   int r;
-  p[i] = 9;
+  p[0] = 0, p[i] = 9;
   r = p[0];
   free(p);
   return r;

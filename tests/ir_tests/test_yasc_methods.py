@@ -11,10 +11,12 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import BINUTILS, TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PRELUDE = "#pragma yasc\n"
 
@@ -72,7 +74,7 @@ def test_methods_compile_clean(tmp_path, opt):
 def test_method_symbols(tmp_path):
     proc = _yasc(tmp_path, VEC)
     assert proc.returncode == 0, proc.stderr
-    nm = subprocess.run(["arm-none-eabi-nm", str(tmp_path / "t.o")], capture_output=True, text=True)
+    nm = subprocess.run([BINUTILS + "nm", str(tmp_path / "t.o")], capture_output=True, text=True)
     if nm.returncode != 0:
         pytest.skip("needs arm-none-eabi-nm")
     names = {line.split()[-1] for line in nm.stdout.splitlines()}

@@ -14,11 +14,12 @@ from pathlib import Path
 import pytest
 
 from cross_includes import INCLUDE_FLAGS
+from tcc_target import BINUTILS, TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+TCC = TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 # regular C that yasc refuses: a plain pointer result
 PLAIN = "int *pick(int *p);\nint *pick(int *p) { return p; }\n"
@@ -81,7 +82,7 @@ def test_yc_object_name_and_modules(tmp_path):
     assert proc.stdout.split("\n")[:4] == ["file geom.yc", "module geom", "file main.yc", "import geom"], proc.stdout
 
 
-@pytest.mark.skipif(not shutil.which("arm-none-eabi-nm"), reason="needs arm-none-eabi-nm")
+@pytest.mark.skipif(not shutil.which(BINUTILS + "nm"), reason="needs arm-none-eabi-nm")
 def test_yc_and_c_objects_are_the_same(tmp_path):
     # the extension changes the checks, not the code
     body = "int add(int a, int b);\nint add(int a, int b) { return a + b; }\n"
@@ -90,7 +91,7 @@ def test_yc_and_c_objects_are_the_same(tmp_path):
     assert _tcc(tmp_path, "-O1", "-c", "a.yc").returncode == 0
     assert _tcc(tmp_path, "-O1", "-c", "b.c").returncode == 0
     dis = [
-        subprocess.run(["arm-none-eabi-objdump", "-d", str(tmp_path / o)], capture_output=True, text=True).stdout
+        subprocess.run([BINUTILS + "objdump", "-d", str(tmp_path / o)], capture_output=True, text=True).stdout
         for o in ("a.o", "b.o")
     ]
     strip = lambda d: [line for line in d.splitlines() if "\t" in line]

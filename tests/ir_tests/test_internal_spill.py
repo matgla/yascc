@@ -12,9 +12,10 @@ import concurrent.futures
 from pathlib import Path
 
 from cross_includes import INCLUDE_FLAGS
+from tcc_target import TARGET_COMPILER
 
 ROOT = Path(__file__).parent.parent.parent  # apps/yascc
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 BUILD_DIR = Path(__file__).parent / "build" / "internal_spill"
 
 CFLAGS = ["-O2", "-nostdlib", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft", "-fno-pic", "-c"]

@@ -126,7 +126,8 @@ ST_FUNC void vpush_return_address(void)
  * of type RET_CTYPE that receives the result; without it the call is void.  Returns the call's id. */
 static int emit_helper_call(SValue *args, int argc, int func_tok, const CType *ret_ctype, SValue *dest)
 {
-  const int call_id = tcc_state->ir->next_call_id++;
+  /* No function in a static initializer: nothing is emitted, its caller says "not constant". */
+  const int call_id = tcc_state->ir ? tcc_state->ir->next_call_id++ : 0;
   SValue param_num;
   svalue_init(&param_num);
   param_num.vr = -1;
@@ -143,7 +144,7 @@ static int emit_helper_call(SValue *args, int argc, int func_tok, const CType *r
   if (dest)
   {
     /* -Wtainted-format: a builtin's helper copies what the builtin copies */
-    if (tcc_state->ir->taint_on && !NOEVAL_WANTED)
+    if (tcc_state->ir && tcc_state->ir->taint_on && !NOEVAL_WANTED)
       tcc_ir_taint_note_call(tcc_state->ir, call_id, vtop->sym, NULL);
     svalue_init(dest);
     dest->type = *ret_ctype;

@@ -12,10 +12,12 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 BIG = "char x[8192] = {1};\nint f(void);\nint _start(void);\nint f(void) { return 1; }\nint _start(void) { return f(); }\n"
 

@@ -6,8 +6,8 @@ The working tree is bind-mounted at /workspace and bash history is persisted
 under $XDG_STATE_HOME so it survives across --rm runs.
 
 Usage:
-  scripts/run_container.py -v 0.2.0 -i              # interactive shell
-  scripts/run_container.py -v 0.2.0 -c "make cross" # one-shot command
+  scripts/run_container.py -v 0.3.0 -i              # interactive shell
+  scripts/run_container.py -v 0.3.0 -c "make cross" # one-shot command
 
 Env knobs:
   CONTAINER_RUNTIME     podman (default) or docker

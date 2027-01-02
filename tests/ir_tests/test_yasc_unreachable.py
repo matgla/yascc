@@ -22,15 +22,16 @@ from pathlib import Path
 import pytest
 
 from qemu_run import CompileConfig, build_qemu_command, compile_testcase
+from tcc_target import BINUTILS, TARGET_COMPILER, TRAP
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+TCC = TARGET_COMPILER
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 CASES = CURRENT_DIR / "yasc_unreachable_cases.c"
 CASES_SRC = CASES.read_text().splitlines()
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PRELUDE = "#pragma yasc\nvoid note(int);\nvoid stop(void) __attribute__((noreturn));\n"
 
@@ -67,7 +68,7 @@ def _disasm(tmp_path, body, *flags):
     # decode (it exits 1).  The code checked is the same either way.
     proc = _yasc(tmp_path, body, "-fno-pic", "-mno-sb-relative-got", *flags)
     assert proc.returncode == 0, proc.stderr
-    dis = subprocess.run(["arm-none-eabi-objdump", "-d", str(tmp_path / "t.o")], capture_output=True, text=True)
+    dis = subprocess.run([BINUTILS + "objdump", "-d", str(tmp_path / "t.o")], capture_output=True, text=True)
     assert dis.returncode == 0, dis.stderr
     return dis.stdout
 
@@ -104,29 +105,29 @@ void plain(int x) { if (x) unreachable; note(x); }
 def test_traps_at_every_level(tmp_path, opt):
     # the branch to the trap is the check: no level folds it away
     dis = _disasm(tmp_path, "int half(int x) { if (x % 2 == 0) return x / 2; unreachable; }\n", opt)
-    assert dis.count("udf\t#254") == 1, dis
+    assert dis.count(TRAP) == 1, dis
 
 
 def test_builtin_unreachable_stays_unchecked(tmp_path):
     body = "int f(int x) { if (x > 1) return x; __builtin_unreachable(); }\n"
     for opt in LEVELS:
         dis = _disasm(tmp_path, body, opt)
-        assert "udf" not in dis, (opt, dis)
+        assert TRAP not in dis, (opt, dis)
         dis = _disasm(tmp_path, body, opt, "-fsanitize=unreachable")
-        assert dis.count("udf\t#254") == 1, (opt, dis)
+        assert dis.count(TRAP) == 1, (opt, dis)
         dis = _disasm(tmp_path, body, opt, "-fsanitize=undefined")
-        assert dis.count("udf\t#254") == 1, (opt, dis)
+        assert dis.count(TRAP) == 1, (opt, dis)
 
 
 def test_handler_mode_calls_the_runtime(tmp_path):
     dis = _disasm(tmp_path, "int f(int x) { if (x) return x; unreachable; }\n", "-fsanitize=unreachable",
                   "-fno-sanitize-trap")
     assert "__ubsan_handle_builtin_unreachable" in subprocess.run(
-        ["arm-none-eabi-nm", str(tmp_path / "t.o")], capture_output=True, text=True).stdout
-    assert dis.count("udf\t#254") == 1, dis
+        [BINUTILS + "nm", str(tmp_path / "t.o")], capture_output=True, text=True).stdout
+    assert dis.count(TRAP) == 1, dis
     # without -fsanitize=unreachable it is a plain trap, no runtime needed
     _disasm(tmp_path, "int f(int x) { if (x) return x; unreachable; }\n", "-fno-sanitize-trap")
-    nm = subprocess.run(["arm-none-eabi-nm", str(tmp_path / "t.o")], capture_output=True, text=True).stdout
+    nm = subprocess.run([BINUTILS + "nm", str(tmp_path / "t.o")], capture_output=True, text=True).stdout
     assert "__ubsan" not in nm, nm
 
 
@@ -206,7 +207,7 @@ def test_every_path_returns(tmp_path, name, opt):
 def test_code_after_an_infinite_loop_is_not_generated(tmp_path):
     # the frontend's reachability, not a pass: the dead call never reaches the IR
     dis = _disasm(tmp_path, "void f(int x) { while (1) { if (x) return; } note(1); }\n", "-O0")
-    assert "note" not in subprocess.run(["arm-none-eabi-nm", str(tmp_path / "t.o")], capture_output=True,
+    assert "note" not in subprocess.run([BINUTILS + "nm", str(tmp_path / "t.o")], capture_output=True,
                                         text=True).stdout, dis
 
 

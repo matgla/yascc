@@ -17,13 +17,14 @@ from pathlib import Path
 import pytest
 
 from cross_includes import INCLUDE_FLAGS
+from tcc_target import BINUTILS, TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
-OBJDUMP = shutil.which("arm-none-eabi-objdump")
+TCC = TARGET_COMPILER
+OBJDUMP = shutil.which(BINUTILS + "objdump")
 
 pytestmark = [
-    pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc"),
+    pytest.mark.skipif(not TCC.exists(), reason="needs the compiler"),
     pytest.mark.skipif(OBJDUMP is None, reason="needs arm-none-eabi-objdump"),
 ]
 

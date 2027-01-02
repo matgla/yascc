@@ -7,7 +7,7 @@ import pytest
 
 from fe_check_cases import TCC
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 
 def diagnostics(tmp_path, source):

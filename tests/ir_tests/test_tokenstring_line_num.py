@@ -6,8 +6,10 @@ from pathlib import Path
 
 import pytest
 
-TCC = Path(__file__).parent.parent.parent / "armv8m-yasc"
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+from tcc_target import TARGET_COMPILER
+
+TCC = TARGET_COMPILER
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PAD = 70000
 SOURCE = ("#define M(x) x\n" + "\n" * PAD +

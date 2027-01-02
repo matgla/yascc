@@ -19,7 +19,6 @@
 #undef ERRNAME_ERRNO
 #undef ERRNAME_EXPLICIT
 #undef ERRNAME_HASHED
-#undef EU_ERR_SHIFT
 #undef EU_PAYLOAD_MASK
 #undef MISUSE
 #include "../frontend/gen/expr/yasc_slices.c"

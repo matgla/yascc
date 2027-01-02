@@ -8,6 +8,7 @@ import subprocess
 
 import pytest
 
+from tcc_target import BINUTILS
 from test_codegen_asm import ROOT, TCC
 
 SRC = ROOT / "tests/ir_tests/bug_func_after_odd_text_data.c"
@@ -17,7 +18,7 @@ SRC = ROOT / "tests/ir_tests/bug_func_after_odd_text_data.c"
 def test_function_starts_on_a_halfword(opt, tmp_path):
     obj = tmp_path / "a.o"
     subprocess.run([str(TCC), opt, "-w", "-c", str(SRC), "-o", str(obj)], check=True)
-    syms = subprocess.run(["arm-none-eabi-readelf", "-sW", str(obj)], check=True,
+    syms = subprocess.run([BINUTILS + "readelf", "-sW", str(obj)], check=True,
                           capture_output=True, text=True).stdout
     values = {f[7]: int(f[1], 16) for f in (line.split() for line in syms.splitlines())
               if len(f) == 8 and f[3] == "FUNC" and f[6] != "UND"}

@@ -26,7 +26,7 @@ import pytest
 
 from fe_check_cases import ALL_CHECKS, TCC, Case, matches, run
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 CASES = {
     "shift-count-overflow": Case(

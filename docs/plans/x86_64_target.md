@@ -22,10 +22,13 @@ emulation. The ARM cross and the device `tcc` must not change.
 The target works: IR programs, the GCC torture suite, SysV interop with gcc and linking against glibc. How it was built, step by step
 with the bugs on the way, is in this file's history: `git show e4dedc88:docs/plans/x86_64_target.md`.
 
-Open, each with a task: [yasc slices](../tasks/x86-yasc-slices.md), [wide `_BitInt`](../tasks/x86-bitint-runtime.md), [C23's
-`va_start`](../tasks/x86-c23-va-start.md), [the yasc tests on this
-target](../tasks/x86-yasc-pytests.md), [globals past 2 GB](../tasks/x86-objects-past-2gb.md), [`-run`](../tasks/x86-run-option.md), and the two under "Code quality". `__int128` is
-[step 6 of the arm64 plan](arm64/06_int128.md).
+Open: `__int128`, [step 6 of the arm64 plan](arm64/06_int128.md).
+
+`-mcmodel=medium` puts zero-filled objects over 64 KB into `.lbss`, which the linker places last, and the code takes their address from the
+GOT. gcc uses `movabs`; the GOT needs no relocation in the code, and our programs are position-independent. Initialised objects stay in
+`.data`. The default is the small model.
+
+There is no `-run`: the option and `tcc_run`/`tcc_relocate` were removed on 2027-01-01, as nothing had implemented them since the fork.
 
 ## Steps
 
@@ -42,6 +45,8 @@ the mibench and newlib submodules.
 
 Tests about ARM code are listed in `tests/ir_tests/x86_64_exclusions.txt` and are not collected. A test that fails because of our compiler
 is in `x86_64_known_failures.txt` with its report. Any other failure stops the gate, so a new ARM test has to be sorted when it is added.
+Since 2027-01-02 the gate runs every test file, the yasc and diagnostic ones too: the compiler, its flags and the binutils come from
+`tests/ir_tests/tcc_target.py`, and `pytest --compiler PATH` tests another build of the compiler.
 Until 2027-01-01 the gate accepted such failures without a word: 403 had gathered over all levels, and seven compiler bugs were among them.
 
 ### 3. IR width
@@ -92,11 +97,53 @@ yasc -O2 runs in 0.57x of yasc -O0's time.  memcpy and array_sum now beat gcc
 call to an SSE2 helper (psadbw / pmaddwd / paddd), a loop idiom rather than a
 vectorizer -- other loop shapes stay scalar.  The string builtins go to
 libtcc1's __tcc_* (that also keeps a program's own strlen out of them, which
-the gcc builtins tests check): __tcc_strlen is SSE2 on x86_64.  Left: `rbp` is
-always the frame pointer, one callee-saved register fewer
-([task](../tasks/x86-omit-frame-pointer.md)), and ~14% of the instructions are
-`mov reg, reg` ([task](../tasks/x86-register-moves.md)).  Single runs vary by
+the gcc builtins tests check): __tcc_strlen is SSE2 on x86_64.  Single runs vary by
 ~3% (qsort by 30%), so compare binaries back to back.
+
+#### The frame (2027-01-02)
+
+At -O1 and up a function addresses its frame from rsp and `rbp` is the last
+callee-saved register (`x86_64_may_omit_frame_pointer`, x86_64.c).  It keeps
+the frame pointer when rsp moves during the body or something needs rbp: a VLA
+or alloca, an aggregate, `_Complex` or `long double` argument, x87, setjmp, a
+nested function, inline asm, `va_start`; and with -fno-omit-frame-pointer.
+
+- Frame offsets do not depend on the choice: the emitters take `X86_FRAME` as
+  the base and `modrm_sib` turns it into rbp or rsp, with what the instruction
+  sequence has pushed (`x86_sp_moved`) added.  A new push must go through
+  `emit_push` / `emit_rsp_adjust`.
+- The calls' stack arguments have their place at the bottom of the frame, so
+  rsp is constant from the prologue to the epilogue.  A leaf function without
+  spills has no prologue at all.
+- The unwind table is read from the prologue's bytes (`x86_64_fde`), because
+  bodies move after they are emitted; it has the callee-saved registers too.
+
+`tests/benchmarks` back to back with the frame-pointer code: 0.976x over 29
+benchmarks (dijkstra 0.74x, array_sum 0.89x, qsort 0.96x; stringsearch 0.99x,
+which partial unrolling had already brought level with gcc).
+
+The table above no longer holds: no loop is vectorized
+([bug](../bugs/x86-vectorizer-takes-no-loop.md)), and the mean against gcc
+is 1.16.
+
+#### Register copies (2027-01-02)
+
+`mov reg, reg` over `tests/benchmarks` at -O2: 23.9% of the instructions before,
+8.8% after (gcc 10.2%), with 19% fewer instructions in all (6998 -> 5691).
+
+- `x86:mask_wide` (`x86_64-narrow.c`): `table[(unsigned char)(x >> 8)]` of a
+  64-bit x is one `movzx`, where narrowing, mask and widening each had a copy.
+  721 of the 1307 instructions, 704 of them in rijndael's tables.
+- A store, a stack argument, a comparison with memory, a shift count and a
+  division use the register their operand is in (`value_reg`), not r10/r11.
+- A division saves rax and rdx only when they do not get the result.
+
+What is left is the two-address form of a value that stays live (216 of 498),
+zero extensions (107) and parameters moved out of their argument register (48).
+
+Time: 0.998x (geomean, 29 benchmarks back to back; bubble_sort 0.92x,
+linked_list 0.96x), since a register copy costs next to nothing.  qsort varies
+by 30% from run to run.
 
 #### Vectorizer (2026-11-26)
 

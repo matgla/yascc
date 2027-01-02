@@ -23,6 +23,7 @@
 #include "../frontend/gen/op/op.c"
 #undef FE_NARROW_N
 #include "../frontend/gen/op/ubsan.c"
+#undef UBSAN_LOC_SIZE
 #undef UBSAN_PARAM_BOUNDS
 #undef UBSAN_PENDING
 #include "../frontend/gen/op/vector.c"

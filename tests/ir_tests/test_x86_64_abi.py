@@ -10,7 +10,7 @@ x86_64_abi/: callee.c/caller.c, rcallee.c/rcaller.c and the headers were
 generated (21 struct shapes); vs.c/vsmain.c and va2.c/va2main.c are varargs;
 asmfn.c/asmmain.c are inline asm (AT&T) functions and their caller; cx.c/cxmain.c
 _Complex arguments and results (float/double/integer, past the registers);
-half.c/halfmain.c _Float16 and __bf16.
+half.c/halfmain.c _Float16 and __bf16; bi.c/bimain.c _BitInt wider than 64 bits.
 Runs only with --target=x86_64.
 """
 import shutil
@@ -24,7 +24,7 @@ from tcc_target import IS_X86_64, TARGET_COMPILER, TARGET_RUNTIME, X86_64_FLAGS
 ABI = Path(__file__).resolve().parent / "x86_64_abi"
 PAIRS = [("callee", "caller"), ("rcallee", "rcaller"), ("vs", "vsmain"), ("va2", "va2main"), ("asmfn", "asmmain"),
          ("cx", "cxmain"), ("ld", "ldmain"), ("al", "almain"), ("x87asm", "x87asmmain"), ("vla", "vlamain"),
-         ("half", "halfmain")]
+         ("half", "halfmain"), ("bi", "bimain")]
 LEVELS = ["-O0", "-O1", "-O2"]
 MODES = ["tcc-callee", "tcc-caller", "tcc-both"]
 

@@ -9,7 +9,7 @@ command a screen of all of it.
 
 ## Open tasks
 
-All planned work that is concrete enough to start, 146 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
+All planned work that is concrete enough to start, 139 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
 are in [docs/bugs](../bugs/README.md). `scripts/bugdesk_tasks.py list` prints them in an order in which they can be done.
 
 Good first ones: `o2-switch-operand-reg` (small, its cause is confirmed, and every switch gains), `kernel-gvn-param-pointee` (small, one
@@ -129,6 +129,7 @@ The list "Open items" of [static_analysis_todo.md](../static_analysis_todo.md).
 
 The plan "strict lifetimes" in [static_analysis_todo.md](../static_analysis_todo.md), steps S1 to S4 and O1 to O7.
 
+- [yasc-slice-conditional](yasc-slice-conditional.md): `c ? a : b` of two slices works on ARM as on x86_64
 - [yasc-safe-ratchet](yasc-safe-ratchet.md): the ratchet counts the strict errors, and the examples have none
 - [yasc-libc-annotations](yasc-libc-annotations.md): libc's yasc headers say `restrict` and `deprecated`
 - [yasc-facts-subflags](yasc-facts-subflags.md): each group of yasc facts can be turned off alone
@@ -142,14 +143,6 @@ The plan "strict lifetimes" in [static_analysis_todo.md](../static_analysis_todo
 
 What is left of [x86_64_target.md](../plans/x86_64_target.md).
 
-- [x86-yasc-slices](x86-yasc-slices.md): a yasc slice holds a whole pointer on x86_64
-- [x86-bitint-runtime](x86-bitint-runtime.md): `_BitInt` wider than 64 bits links on x86_64
-- [x86-c23-va-start](x86-c23-va-start.md): `va_start(ap)` with one argument on x86_64
-- [x86-yasc-pytests](x86-yasc-pytests.md): the yasc and diagnostic tests run with any target's compiler
-- [x86-objects-past-2gb](x86-objects-past-2gb.md): code can address a global beyond 2 GB
-- [x86-run-option](x86-run-option.md): `-run` runs the program, or is refused
-- [x86-omit-frame-pointer](x86-omit-frame-pointer.md): `rbp` holds a value in functions that need no frame pointer
-- [x86-register-moves](x86-register-moves.md): fewer register copies in x86_64 code
 
 ### Unit tests of the backend
 

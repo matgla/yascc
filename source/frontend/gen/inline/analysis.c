@@ -39,7 +39,7 @@ static int struct_has_pointer_member(const CType *type)
   for (f = sym_first(type->ref); f; f = f->next)
   {
     int bt = f->type.t & VT_BTYPE;
-    if (bt == VT_PTR || (MAYBE_ERRUNION(&f->type) && type_is_slice(&f->type)))
+    if (bt == VT_PTR || (MAYBE_SLICE(&f->type) && type_is_slice(&f->type)))
       return 1;
     if (bt == VT_STRUCT && struct_has_pointer_member(&f->type))
       return 1;

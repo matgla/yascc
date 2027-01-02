@@ -14,14 +14,15 @@ from pathlib import Path
 import pytest
 
 from qemu_run import ASAN_ENABLED, CompileConfig, build_qemu_command, compile_testcase
+from tcc_target import BINUTILS, TARGET_COMPILER, TRAP
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 RUNS = {
     "sum": 15,
@@ -160,7 +161,7 @@ int f(void)
 }
 """)
     assert proc.returncode == 0, proc.stderr
-    syms = subprocess.run(["arm-none-eabi-nm", str(obj)], capture_output=True, text=True).stdout
+    syms = subprocess.run([BINUTILS + "nm", str(obj)], capture_output=True, text=True).stdout
     kinds = {l.split()[-1]: l.split()[-2] for l in syms.splitlines()}
     assert kinds["elsewhere"] == "U", syms
     assert kinds["kw"].islower() and kinds.get("none", "b").islower(), syms  # local
@@ -227,7 +228,7 @@ unsigned f(unsigned i) { return kw[i].len + st.w[i].len + (three[i] == 2); }
     obj = tmp_path / "t.o"
     proc = subprocess.run([str(TCC), "-c", "-O1", "-w", share, str(src), "-o", str(obj)], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
-    syms = subprocess.run(["arm-none-eabi-nm", str(obj)], capture_output=True, text=True).stdout
+    syms = subprocess.run([BINUTILS + "nm", str(obj)], capture_output=True, text=True).stdout
     for name, want in (("kw", sec), ("st", sec), ("three", "r")):
         assert re.search(rf" {want} {name}$", syms, re.M), syms
 
@@ -274,7 +275,7 @@ const int *borrows(s) at([]const int s, int *q, unsigned i) { (void)q; return &s
 
 
 def _disasm(obj):
-    return subprocess.run(["arm-none-eabi-objdump", "-d", str(obj)], capture_output=True, text=True).stdout
+    return subprocess.run([BINUTILS + "objdump", "-d", str(obj)], capture_output=True, text=True).stdout
 
 
 @pytest.mark.parametrize("opt", ["-O1", "-O2", "-Os"])
@@ -288,7 +289,7 @@ unsigned len([]const char s) { return s.len; }
 """, opt)
     assert proc.returncode == 0, proc.stderr
     dis = _disasm(obj)
-    assert "udf" not in dis, dis
+    assert TRAP not in dis, dis
     body = dis.split("<len>:")[1]
     assert re.search(r"\tmov\s+r0, r1\b|\tmovs?\s+r0, r1\b", body) or "r1" in body.split("bx")[0], body
 
@@ -309,7 +310,7 @@ int word([]const [:0]const char w, unsigned n)
 """, opt)
     assert proc.returncode == 0, proc.stderr
     dis = _disasm(obj)
-    assert "udf" not in dis, dis
+    assert TRAP not in dis, dis
 
 
 @pytest.mark.parametrize("opt", ["-O1", "-O2", "-Os"])
@@ -323,7 +324,7 @@ int ne([]const int s) { int r = 0; unsigned i = s.len; while (i-- != 0) r += use
 """, opt)
     assert proc.returncode == 0, proc.stderr
     dis = _disasm(obj)
-    assert "udf" not in dis, dis
+    assert TRAP not in dis, dis
 
 
 DOWN_KEPT = {
@@ -347,7 +348,7 @@ DOWN_KEPT = {
 def test_downward_loops_keep_what_is_not_proven(tmp_path, case, opt):
     proc, obj = _compile(tmp_path, "int use(int a);\n" + DOWN_KEPT[case], opt, name=case)
     assert proc.returncode == 0, proc.stderr
-    assert "udf" in _disasm(obj)
+    assert TRAP in _disasm(obj)
 
 
 # `*&v`: v stays in memory, a VAR with stores (ssa:vrp's sv_write_is_current)
@@ -365,7 +366,7 @@ def test_stored_index_of_another_trip_is_checked(tmp_path, case, opt):
                          "unsigned f(unsigned n, const unsigned p[n]) { []const unsigned s = tab; unsigned v, r = 0; *&v = 0;\n"
                          "for (unsigned k = 0; k < n; k++) " + STORED_KEPT[case] + " return r; }\n", opt, name=case)
     assert proc.returncode == 0, proc.stderr
-    assert "udf" in _disasm(obj)
+    assert TRAP in _disasm(obj)
 
 
 # A yasc word glued to its '*' or '?' wherever the input buffer ends
@@ -389,7 +390,7 @@ def test_unproven_index_keeps_one_compare(tmp_path):
     proc, obj = _compile(tmp_path, "int at([]const int s, unsigned i) { return s[i]; }\n", "-O2")
     assert proc.returncode == 0, proc.stderr
     dis = _disasm(obj)
-    assert dis.count("udf") == 1, dis
+    assert dis.count(TRAP) == 1, dis
 
 
 def test_sentinel_costs(tmp_path):
@@ -403,12 +404,12 @@ void put([:0]char s, unsigned i, char c) { s[i] = c; }
     assert proc.returncode == 0, proc.stderr
     dis = _disasm(obj)
     fn = lambda name: dis.split(f"<{name}>:")[1].split(">:")[0]
-    assert fn("cut").count("udf") == 1, dis
-    assert fn("put").count("udf") == 2, dis
-    assert fn("mk").count("udf") == 1 and fn("mk").count("ldrb") == 1, dis
+    assert fn("cut").count(TRAP) == 1, dis
+    assert fn("put").count(TRAP) == 2, dis
+    assert fn("mk").count(TRAP) == 1 and fn("mk").count("ldrb") == 1, dis
 
 
-STRNLEN_DECL = "typedef unsigned size_t;\nsize_t strnlen(char *s, size_t max);\n"
+STRNLEN_DECL = "typedef __SIZE_TYPE__ size_t;\nsize_t strnlen(char *s, size_t max);\n"
 STRNLEN_PROVEN = STRNLEN_DECL + """
 unsigned len(char *p, unsigned m)
 {
@@ -455,7 +456,7 @@ def test_vrp_proves_strnlen_zero_and_end(tmp_path, opt):
     proc, obj = _compile(tmp_path, STRNLEN_PROVEN, opt)
     assert proc.returncode == 0, proc.stderr
     dis = _disasm(obj)
-    assert "udf" not in dis, dis
+    assert TRAP not in dis, dis
 
 
 STRNLEN_KEPT = {
@@ -476,10 +477,10 @@ def test_vrp_keeps_strnlen_checks_it_cannot_prove(tmp_path, case):
     src = STRNLEN_DECL + "void use([:0]char s);\nvoid touch(inout char *p);\n" + STRNLEN_KEPT[case]
     proc, obj = _compile(tmp_path, src, "-O2", name=case)
     assert proc.returncode == 0, proc.stderr
-    assert "udf" in _disasm(obj)
+    assert TRAP in _disasm(obj)
 
 
-STRLEN_DECL = "typedef unsigned size_t;\nsize_t strlen(char *s);\nvoid use([:0]char s);\nvoid touch(char *p);\n"
+STRLEN_DECL = "typedef __SIZE_TYPE__ size_t;\nsize_t strlen(char *s);\nvoid use([:0]char s);\nvoid touch(char *p);\n"
 STRLEN_PROVEN = STRLEN_DECL + """
 unsigned len(char *p)
 {
@@ -503,7 +504,7 @@ def test_vrp_proves_strlen_zero(tmp_path, opt):
     proc, obj = _compile(tmp_path, STRLEN_PROVEN, opt)
     assert proc.returncode == 0, proc.stderr
     dis = _disasm(obj)
-    assert "udf" not in dis, dis
+    assert TRAP not in dis, dis
 
 
 STRLEN_KEPT = {
@@ -519,7 +520,7 @@ def test_vrp_keeps_strlen_checks_it_cannot_prove(tmp_path, case):
     """the zero is gone, is another string's, or is not at the index read: the check stays"""
     proc, obj = _compile(tmp_path, STRLEN_DECL + STRLEN_KEPT[case], "-O2", name=case)
     assert proc.returncode == 0, proc.stderr
-    assert "udf" in _disasm(obj)
+    assert TRAP in _disasm(obj)
 
 
 # The interned slice nodes live in the Sym pools, freed at the end of a unit:

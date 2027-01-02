@@ -357,13 +357,16 @@ static int ab_slot(AbCtx *c, int32_t v)
   return c->map[t][p];
 }
 
-/* an integer operand of 32 bits or less */
+/* an integer operand of 32 bits or less; on LP64 a 64-bit one (a pointer, an
+   index) too, whose interval ends at INT32_MIN or INT32_MAX when it may go past */
 static int ab_int_op(IROperand op)
 {
   int bt;
   if (irop_is_none(op) || op.is_complex)
     return 0;
   bt = irop_get_btype(op);
+  if (PTR_SIZE == 8 && bt == IROP_BTYPE_INT64)
+    return 1;
   return bt == IROP_BTYPE_INT32 || bt == IROP_BTYPE_INT8 || bt == IROP_BTYPE_INT16;
 }
 
@@ -418,6 +421,9 @@ static int32_t ab_copy_of(AbCtx *c, int from, int at, int32_t t)
     if (q->op != TCCIR_OP_ASSIGN && q->op != TCCIR_OP_LOAD)
       return -1;
     int32_t v = ab_value_vreg(tcc_ir_op_get_src1(ir, q));
+    /* LP64: `i < sizeof a` tests a widened copy of the copy */
+    if (PTR_SIZE == 8 && v >= 0 && TCCIR_DECODE_VREG_TYPE(v) == TCCIR_VREG_TYPE_TEMP)
+      v = ab_copy_of(c, from, j, v);
     if (v < 0 || TCCIR_DECODE_VREG_TYPE(v) == TCCIR_VREG_TYPE_TEMP)
       return -1;
     for (int k = j + 1; k < at; k++)
@@ -620,6 +626,11 @@ static AbIv ab_fit(int64_t lo, int64_t hi)
   return AB_IV((int32_t)lo, (int32_t)hi);
 }
 
+static int ab_wide(IROperand op)
+{
+  return PTR_SIZE == 8 && irop_get_btype(op) == IROP_BTYPE_INT64;
+}
+
 /* what an operand holds, in state st */
 static AbIv ab_val(AbCtx *c, const AbIv *st, IROperand op)
 {
@@ -627,7 +638,10 @@ static AbIv ab_val(AbCtx *c, const AbIv *st, IROperand op)
     return AB_TOP;
   if (irop_is_immediate(op) && !op.is_lval)
   {
-    int32_t k = (int32_t)(uint32_t)irop_get_imm64_ex(c->ir, op);
+    int64_t v = irop_get_imm64_ex(c->ir, op);
+    int32_t k = (int32_t)(uint32_t)v;
+    if (ab_wide(op) && v != k)
+      return AB_TOP;
     return AB_IV(k, k);
   }
   int s = ab_slot(c, ab_value_vreg(op));
@@ -914,7 +928,11 @@ static AbIv ab_eval(AbCtx *c, IRQuadCompact *q, IROperand d)
   case TCCIR_OP_ASSIGN:
   case TCCIR_OP_LOAD:
   case TCCIR_OP_STORE: /* into a vreg: a parameter's new value */
-    return ab_pval(c, s1);
+    a = ab_pval(c, s1);
+    /* cut to 32 bits: what may be past them is unknown */
+    if (ab_wide(s1) && !ab_wide(d) && !a.obj && (a.lo == INT32_MIN || a.hi == INT32_MAX))
+      return AB_TOP;
+    return a;
   case TCCIR_OP_LEA:
     return ab_lea(c, s1, &a) ? a : AB_TOP;
   case TCCIR_OP_ZEXT:
@@ -977,6 +995,11 @@ static AbIv ab_eval(AbCtx *c, IRQuadCompact *q, IROperand d)
   {
     a = ab_val(c, c->cur, s1), b = ab_val(c, c->cur, s2);
     if (a.obj || b.obj)
+      return AB_TOP;
+    /* a 64-bit value that may be past 32 bits still is after / and >> */
+    if (ab_wide(s1) && (a.lo == INT32_MIN || a.hi == INT32_MAX) &&
+        (q->op == TCCIR_OP_SAR || q->op == TCCIR_OP_SHR || q->op == TCCIR_OP_DIV || q->op == TCCIR_OP_PDIV ||
+         q->op == TCCIR_OP_UDIV))
       return AB_TOP;
   }
   switch (q->op)

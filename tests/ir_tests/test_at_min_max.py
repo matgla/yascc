@@ -16,12 +16,13 @@ from pathlib import Path
 import pytest
 
 from cross_includes import INCLUDE_FLAGS
+from tcc_target import BINUTILS, TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
-OBJDUMP = "arm-none-eabi-objdump"
+TCC = TARGET_COMPILER
+OBJDUMP = BINUTILS + "objdump"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
@@ -84,7 +85,7 @@ def test_rejected(tmp_path, body, err):
     "body",
     [
         # a non-negative constant meets an unsigned operand
-        "typedef unsigned size_t; size_t f(size_t n) { return @min(n, 4096); }",
+        "typedef __SIZE_TYPE__ size_t; size_t f(size_t n) { return @min(n, 4096); }",
         "unsigned f(unsigned u) { return @max(u, 0); }",
         # unsigned char / short promote to int: the comparison is signed and exact
         "int f(unsigned short s, int i) { return @min(s, i); }",
@@ -119,7 +120,7 @@ def test_constant_fold(tmp_path):
 @pytest.mark.parametrize(
     "body,func",
     [
-        ("typedef unsigned size_t; size_t f(size_t n) { return @min(n, 4096); }", "f"),
+        ("typedef __SIZE_TYPE__ size_t; size_t f(size_t n) { return @min(n, 4096); }", "f"),
         ("int f(int a, int b) { return @max(a, b); }", "f"),
         ("int f(int a, int b) { return @min(a, b); }", "f"),
         ("unsigned f(unsigned a, unsigned b) { return @max(a, b); }", "f"),

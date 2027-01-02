@@ -68,6 +68,16 @@ RUN set -eux; \
     rm /tmp/arm-toolchain.tar.xz
 ENV PATH="/opt/arm-gnu-toolchain/bin:${PATH}"
 
+# Tools that some tests of tests/ir_tests skip without: ctags for the review
+# cards (scripts/review_list.py), gcc -m32 for the guards of the -O2 tasks
+# (test_o2_mutants.py). Only an x86 gcc has -m32. A layer of its own, so that
+# a change here does not download the toolchain again.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y universal-ctags; \
+    if [ "$(dpkg --print-architecture)" = "amd64" ]; then apt-get install -y gcc-multilib; fi; \
+    rm -rf /var/lib/apt/lists/*
+
 # Set working directory
 WORKDIR /workspace
 

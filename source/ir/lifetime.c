@@ -94,6 +94,19 @@ static void *lt_grow(void *p, int n, int size)
   return tcc_realloc(p, (n ? 2 * n : 4) * size);
 }
 
+// an integer constant that fits 32 bits: LP64 keeps the ones added to an address in the 64-bit pool
+static int lt_imm32(const TCCIRState *ir, IROperand op)
+{
+#if PTR_SIZE == 8
+  if (irop_get_tag(op) == IROP_TAG_I64 && !op.is_lval)
+  {
+    int64_t v = irop_get_imm64_ex(ir, op);
+    return v == (int32_t)v;
+  }
+#endif
+  return irop_get_tag(op) == IROP_TAG_IMM32;
+}
+
 /* position of V among the N first of A, or -1 */
 static int lt_index_of(const int32_t *a, int n, int32_t v)
 {
@@ -2371,6 +2384,11 @@ static int32_t ix_var_delta(TCCIRState *ir, int from, int at, IROperand op, int 
       TCCIR_DECODE_VREG_TYPE(t) == TCCIR_VREG_TYPE_TEMP && (j = ix_def(ir, from, at, t)) >= 0)
   {
     IRQuadCompact *q = &ir->compact_instructions[j];
+#if PTR_SIZE == 8
+    // an int sum widened to 64 bits: copies here (lt_widen_as_copy)
+    if (q->op == TCCIR_OP_ASSIGN && !tcc_ir_op_get_src1(ir, q).is_lval)
+      return ix_var_delta(ir, from, j, tcc_ir_op_get_src1(ir, q), delta);
+#endif
     if (q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB)
     {
       IROperand a = tcc_ir_op_get_src1(ir, q), b = tcc_ir_op_get_src2(ir, q);
@@ -5309,7 +5327,7 @@ static void lt_instr(LtCtx *c, int i)
         IROperand s2 = tcc_ir_op_get_src2(ir, q);
         int tc = s1p >= 0 ? lt_tcall(c, s1p) : -1;
         if (q->op == TCCIR_OP_SHR && tc >= 0 && tc < ir->lt_nb_calls && ir->lt_calls[tc].ret_err &&
-            irop_is_immediate(s2) && !s2.is_lval && irop_get_imm64_ex(ir, s2) == 32)
+            irop_is_immediate(s2) && !s2.is_lval && irop_get_imm64_ex(ir, s2) == EU_ERR_SHIFT)
           c->terr[pos] = tc, c->terr_gen[pos] = c->gen;
         else if (is_copy && s1p >= 0 && irop_is_vreg_value(src1) && lt_terr(c, s1p) >= 0)
           c->terr[pos] = c->terr[s1p], c->terr_gen[pos] = c->gen;
@@ -11916,7 +11934,7 @@ static void ve_block(VeCtx *c, int b)
                 VE_DEAD(c) &= ~(1ull << j), VE_SURE(c) &= ~(1ull << j), VE_ALIAS(c) &= ~(1ull << j);
           }
           if (!((VE_DEAD(c) >> it) & 1) &&
-              (irop_is_none(src1) || irop_get_tag(src1) == IROP_TAG_IMM32 ||
+              (irop_is_none(src1) || lt_imm32(ir, src1) ||
                (irop_get_tag(src1) == IROP_TAG_SYMREF && !src1.is_lval)))
             VE_DET(c) |= 1ull << it;
           else
@@ -12118,7 +12136,7 @@ static void ve_block(VeCtx *c, int b)
       if (q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB)
       {
         int32_t xv, xa, xs;
-        if (irop_get_tag(src2) == IROP_TAG_IMM32)
+        if (lt_imm32(ir, src2))
         {
           int64_t imm = irop_get_imm64_ex(ir, src2);
           ffo = q->op == TCCIR_OP_ADD ? (int32_t)imm : -(int32_t)imm;
@@ -12149,19 +12167,19 @@ static void ve_block(VeCtx *c, int b)
       ve_addr(c, s1, &ab, &ao);
       ve_addr_ix(c, s1, &pix, &pic);
       /* an element at a variable index: base + constant + var * scale */
-      if (pix != -1 && irop_get_tag(src2) == IROP_TAG_IMM32)
+      if (pix != -1 && lt_imm32(ir, src2))
       {
         int64_t imm = irop_get_imm64_ex(ir, src2);
         aix = pix, aic = pic + (q->op == TCCIR_OP_ADD ? (int32_t)imm : -(int32_t)imm);
       }
       else if (pix != -1)
         aix = -2;
-      else if (q->op == TCCIR_OP_ADD && ao != VE_OFF_ANY && irop_get_tag(src2) != IROP_TAG_IMM32 &&
+      else if (q->op == TCCIR_OP_ADD && ao != VE_OFF_ANY && !lt_imm32(ir, src2) &&
                ve_index(c, src2, &xv, &xa, &xs))
         aix = xv, aic = ao + xa * xs;
-      else if (irop_get_tag(src2) != IROP_TAG_IMM32)
+      else if (!lt_imm32(ir, src2))
         aix = -2;
-      if (irop_get_tag(src2) == IROP_TAG_IMM32 && ao != VE_OFF_ANY)
+      if (lt_imm32(ir, src2) && ao != VE_OFF_ANY)
       {
         int64_t imm = irop_get_imm64_ex(ir, src2);
         ao += q->op == TCCIR_OP_ADD ? (int32_t)imm : -(int32_t)imm;
@@ -12169,7 +12187,7 @@ static void ve_block(VeCtx *c, int b)
       else
         ao = VE_OFF_ANY;
       if (s1temp)
-        lb = c->tlb[sp], lo = c->tlo[sp] != VE_OFF_ANY && irop_get_tag(src2) == IROP_TAG_IMM32 ? c->tlo[sp] : VE_OFF_ANY;
+        lb = c->tlb[sp], lo = c->tlo[sp] != VE_OFF_ANY && lt_imm32(ir, src2) ? c->tlo[sp] : VE_OFF_ANY;
     }
     else if ((q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_LOAD) && s1 >= 0 && irop_is_vreg_value(src1) &&
              !ve_joined(c, s1))
@@ -12190,13 +12208,13 @@ static void ve_block(VeCtx *c, int b)
         /* an index value: var, var + k, (var + k) << n, (var + k) * m */
         if ((q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_LOAD) && ve_index(c, src1, &xv, &xa, &xs))
           ;
-        else if ((q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB) && irop_get_tag(src2) == IROP_TAG_IMM32 &&
+        else if ((q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB) && lt_imm32(ir, src2) &&
                  ve_index(c, src1, &xv, &xa, &xs) && xs == 1)
           k2 = (int32_t)irop_get_imm64_ex(ir, src2), xa += q->op == TCCIR_OP_ADD ? k2 : -k2;
-        else if (q->op == TCCIR_OP_SHL && irop_get_tag(src2) == IROP_TAG_IMM32 && ve_index(c, src1, &xv, &xa, &xs) &&
+        else if (q->op == TCCIR_OP_SHL && lt_imm32(ir, src2) && ve_index(c, src1, &xv, &xa, &xs) &&
                  (k2 = (int32_t)irop_get_imm64_ex(ir, src2)) >= 0 && k2 < 24)
           xs <<= k2;
-        else if (q->op == TCCIR_OP_MUL && irop_get_tag(src2) == IROP_TAG_IMM32 && ve_index(c, src1, &xv, &xa, &xs))
+        else if (q->op == TCCIR_OP_MUL && lt_imm32(ir, src2) && ve_index(c, src1, &xv, &xa, &xs))
           xs *= (int32_t)irop_get_imm64_ex(ir, src2);
         else
           xv = -1;
@@ -13327,7 +13345,7 @@ static int sc_ptr_followed(ScCtx *c, int32_t vr, int32_t a)
     }
     if (from != SC_NOADDR && defs && lt_temp_dest(ops[0], c->ntemps) >= 0)
     {
-      if ((q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB) && irop_get_tag(ops[2]) == IROP_TAG_IMM32)
+      if ((q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB) && lt_imm32(ir, ops[2]))
         from += (q->op == TCCIR_OP_ADD ? 1 : -1) * (int32_t)irop_get_imm64_ex(ir, ops[2]);
       else if (q->op != TCCIR_OP_ASSIGN)
       {
@@ -14185,13 +14203,13 @@ static void sc_block(ScCtx *c, int b, uint8_t *out)
         if ((q->op == TCCIR_OP_ASSIGN || q->op == TCCIR_OP_LEA) && sc_addr(c, src1, &off))
           fa = off;
         else if ((q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB) && sc_addr(c, src1, &off) &&
-                 irop_get_tag(src2) == IROP_TAG_IMM32)
+                 lt_imm32(ir, src2))
           fa = off + (q->op == TCCIR_OP_ADD ? 1 : -1) * (int32_t)irop_get_imm64_ex(ir, src2);
         else if (q->op == TCCIR_OP_ADD && c->nvit && sc_addr(c, src1, &off) &&
                  (ix = ix_scaled_d(ir, bb->start_idx, i, src2, &isc, &dl)) >= 0)
           fa = off;
         else if ((q->op == TCCIR_OP_ASSIGN ||
-                  ((q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB) && irop_get_tag(src2) == IROP_TAG_IMM32)) &&
+                  ((q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB) && lt_imm32(ir, src2))) &&
                  !src1.is_lval && (sp = sc_temp(c, src1)) >= 0 && c->tfa[sp] != SC_NOADDR && c->tix[sp] >= 0)
         {
           int32_t d = q->op == TCCIR_OP_ASSIGN ? 0 : (int32_t)irop_get_imm64_ex(ir, src2);
@@ -14784,7 +14802,7 @@ void tcc_ir_slot_check(TCCIRState *ir, Sym *func)
         {
           int32_t iv;
           int sc, dl;
-          if (irop_get_tag(ops[2]) == IROP_TAG_IMM32)
+          if (lt_imm32(ir, ops[2]))
           {
             pfa[dpos] = a + (q->op == TCCIR_OP_ADD ? 1 : -1) * (int32_t)irop_get_imm64_ex(ir, ops[2]), escape = 0;
             if (ixsrc)
@@ -16279,7 +16297,7 @@ static int gb_index(GbCtx *c, IROperand op, GbIdx *x)
 
 static int gb_imm(GbCtx *c, IROperand op, int32_t *k)
 {
-  if (irop_is_none(op) || irop_get_tag(op) != IROP_TAG_IMM32)
+  if (irop_is_none(op) || !lt_imm32(c->ir, op))
     return 0;
   *k = (int32_t)irop_get_imm64_ex(c->ir, op);
   return 1;
@@ -16891,6 +16909,54 @@ out:
   tcc_free(c.onm);
 }
 
+#if PTR_SIZE == 8
+// LP64 widens an index to 64 bits: `a <- ZEXT i`, and for a signed one `b <- a SHL #32; c <- b SAR #32`.
+// The checks follow copies, so these read as copies while they run.
+// Returns how many (instruction, operation) pairs SAVED (to free) holds.
+static int lt_widen_as_copy(TCCIRState *ir, int **saved)
+{
+  int n = 0, zext = -1; // the temp the instruction before widened
+  *saved = NULL;
+  for (int i = 0; i < ir->next_instruction_index; i++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    int nq = 0, from = zext;
+    zext = -1;
+    if (q->op == TCCIR_OP_ZEXT)
+    {
+      if (irop_get_btype(tcc_ir_op_get_src1(ir, q)) == IROP_BTYPE_INT64)
+        continue;
+      zext = irop_get_vreg(tcc_ir_op_get_dest(ir, q));
+      nq = 1;
+    }
+    else if (q->op == TCCIR_OP_SHL && from >= 0 && i + 1 < ir->next_instruction_index && q[1].op == TCCIR_OP_SAR)
+    {
+      IROperand x = tcc_ir_op_get_src1(ir, q), y = tcc_ir_op_get_src1(ir, q + 1);
+      if (irop_is_vreg_value(x) && irop_get_vreg(x) == from && irop_is_vreg_value(y) &&
+          irop_get_vreg(y) == irop_get_vreg(tcc_ir_op_get_dest(ir, q)) &&
+          lt_imm32(ir, tcc_ir_op_get_src2(ir, q)) && tcc_ir_op_src2_imm(ir, q) == 32 &&
+          lt_imm32(ir, tcc_ir_op_get_src2(ir, q + 1)) && tcc_ir_op_src2_imm(ir, q + 1) == 32)
+        nq = 2;
+    }
+    for (int k = 0; k < nq; k++)
+    {
+      *saved = lt_grow(*saved, n, 2 * sizeof(int));
+      (*saved)[2 * n] = i + k;
+      (*saved)[2 * n++ + 1] = q[k].op;
+      q[k].op = TCCIR_OP_ASSIGN;
+    }
+  }
+  return n;
+}
+
+static void lt_widen_restore(TCCIRState *ir, int *saved, int n)
+{
+  for (int k = 0; k < n; k++)
+    ir->compact_instructions[saved[2 * k]].op = saved[2 * k + 1];
+  tcc_free(saved);
+}
+#endif
+
 void tcc_ir_flow_checks(TCCIRState *ir, Sym *func)
 {
   /* once per function: a body compiled again (late re-optimisation at the
@@ -16905,6 +16971,9 @@ void tcc_ir_flow_checks(TCCIRState *ir, Sym *func)
   /* the checks hold their scratch until they return: -fmax-errors stops
      the compile after them */
   tcc_max_errors_defer(tcc_state);
+#if PTR_SIZE == 8
+  int *widened, nwidened = lt_widen_as_copy(ir, &widened);
+#endif
   if (ir->ab_on || ir->ab_uaf)
     tcc_ir_ab_check(ir);
   if (ir->taint_on)
@@ -16945,6 +17014,9 @@ void tcc_ir_flow_checks(TCCIRState *ir, Sym *func)
     lt_block_scope_check(ir, &calls);
   lt_selfwd_check(ir, &calls);
   tcc_free(calls.v);
+#if PTR_SIZE == 8
+  lt_widen_restore(ir, widened, nwidened);
+#endif
   tcc_max_errors_stop(tcc_state);
 }
 

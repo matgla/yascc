@@ -1467,9 +1467,10 @@ void init_putv(init_params *p, CType *type, unsigned long c, int vreg)
 
     /* a slice of a symbol's address (make_slice); one that make_slice had to
        compute is not constant */
-    const int is_slice = MAYBE_ERRUNION(type) && type_is_slice(type) &&
-                         (vtop->r & (VT_VALMASK | VT_LVAL | VT_SYM)) == (VT_CONST | VT_SYM);
-    if (MAYBE_ERRUNION(type) && type_is_slice(type) && (vtop->r & (VT_VALMASK | VT_LVAL)) != VT_CONST &&
+    const int is_slice = MAYBE_SLICE(type) && type_is_slice(type) &&
+                         (vtop->r & (VT_VALMASK | VT_LVAL | (PTR_SIZE == 8 ? 0 : VT_SYM))) ==
+                             (VT_CONST | (PTR_SIZE == 8 ? 0 : VT_SYM));
+    if (MAYBE_SLICE(type) && type_is_slice(type) && (vtop->r & (VT_VALMASK | VT_LVAL)) != VT_CONST &&
         (vtop->r & (VT_SYM | VT_LVAL)) != (VT_SYM | VT_LVAL))
       tcc_error("initializer element is not constant");
 
@@ -1493,8 +1494,16 @@ void init_putv(init_params *p, CType *type, unsigned long c, int vreg)
 
     if (is_slice)
     {
+#if PTR_SIZE == 8
+      if (vtop->r & VT_SYM)
+        greloca(sec, vtop->sym, c, R_DATA_PTR, (uint32_t)val);
+      else
+        write64le(ptr, (uint32_t)val);
+      write64le((unsigned char *)ptr + PTR_SIZE, val >> 32);
+#else
       greloc(sec, gfunc_regpair_address_sym(vtop->sym), c, R_DATA_PTR);
       write64le(ptr, val);
+#endif
       vtop--;
       return;
     }

@@ -2062,6 +2062,38 @@ static void split_text_by_function(TCCState *s1)
   tcc_free(starts);
 }
 
+#ifdef TCC_TARGET_X86_64
+/* tccdbg.c writes an address as a relocation against its section and the
+ * offset in the field, and what moves code later adjusts the field.  In a
+ * RELA object the offset is the addend: GNU ld ignores the field, and every
+ * function of a unit was at the start of its section. */
+static void debug_offsets_to_addends(TCCState *s1)
+{
+  for (int i = 1; i < s1->nb_sections; i++)
+  {
+    Section *s = s1->sections[i];
+    ElfW_Rel *rel;
+    if (!s->reloc || !s->data || strncmp(s->name, ".debug_", 7))
+      continue;
+    for_each_elem(s->reloc, 0, rel, ElfW_Rel)
+    {
+      unsigned char *p = s->data + rel->r_offset;
+      const int type = ELFW(R_TYPE)(rel->r_info);
+      if (type == R_X86_64_64)
+      {
+        rel->r_addend += read64le(p);
+        write64le(p, 0);
+      }
+      else if (type == R_X86_64_32)
+      {
+        rel->r_addend += read32le(p);
+        write32le(p, 0);
+      }
+    }
+  }
+}
+#endif
+
 static int elf_output_obj(TCCState *s1, const char *filename)
 {
   Section *s;
@@ -2077,6 +2109,9 @@ static int elf_output_obj(TCCState *s1, const char *filename)
   text_window_unspill_all(s1);
   if (s1->text_split_pending)
     split_text_by_function(s1);
+#ifdef TCC_TARGET_X86_64
+  debug_offsets_to_addends(s1);
+#endif
   /* Allocate strings for section names */
   alloc_sec_names(s1, 1);
   file_offset = (sizeof(ElfW(Ehdr)) + 3) & -4;

@@ -18,13 +18,14 @@ from pathlib import Path
 import pytest
 
 from cross_includes import INCLUDE_FLAGS
+from tcc_target import BINUTILS, TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 SCRIPT = ROOT / "scripts" / "stack_usage.py"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
@@ -125,7 +126,7 @@ def test_frame_includes_pushes_and_outgoing_area(tmp_path):
         proc = _cc(tmp_path, body, opt, "-fstack-usage")
         assert proc.returncode == 0, proc.stderr
         size = int((tmp_path / "t.su").read_text().split("\t")[1])
-        dis = subprocess.run(["arm-none-eabi-objdump", "-d", str(tmp_path / "t.o")], capture_output=True, text=True)
+        dis = subprocess.run([BINUTILS + "objdump", "-d", str(tmp_path / "t.o")], capture_output=True, text=True)
         if dis.returncode != 0 and not dis.stdout:
             pytest.skip("no arm-none-eabi-objdump")
         drop = 0

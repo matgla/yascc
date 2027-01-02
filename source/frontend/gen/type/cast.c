@@ -622,7 +622,7 @@ void gen_cast(CType *type)
 
   /* a slice is only ever cast to itself, or to void (yasc_slice_assign
      converted what an assignment may) */
-  if ((MAYBE_ERRUNION(&vtop->type) || MAYBE_ERRUNION(type)) && (type_is_slice(&vtop->type) || type_is_slice(type)) &&
+  if ((MAYBE_SLICE(&vtop->type) || MAYBE_SLICE(type)) && (type_is_slice(&vtop->type) || type_is_slice(type)) &&
       vtop->type.ref != type->ref && (type->t & VT_BTYPE) != VT_VOID)
   {
     if (!type_is_slice(&vtop->type))

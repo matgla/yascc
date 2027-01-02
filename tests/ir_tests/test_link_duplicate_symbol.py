@@ -10,10 +10,12 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import IS_X86_64, TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 SOURCES = {
     "a": "void f(void) {}\n",
@@ -21,7 +23,7 @@ SOURCES = {
     "b": "void f(void) {}\nvoid g(void) {}\n",
     "m": "void f(void);\nvoid g(void);\nvoid _start(void) {\n  f();\n  g();\n}\n",
 }
-LINK = ["-nostdlib", "-static", "-Wl,-oformat=elf32-littlearm"]
+LINK = ["-nostdlib", "-static", *([] if IS_X86_64 else ["-Wl,-oformat=elf32-littlearm"])]
 
 
 def _tcc(cwd, *args):

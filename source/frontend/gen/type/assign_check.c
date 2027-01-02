@@ -1162,7 +1162,7 @@ static __attribute__((noinline)) void yasc_inner_maybe_check(CType *dt, CType *s
   }
 }
 
-void verify_assign_cast(CType *dt)
+static void assign_cast_check(CType *dt)
 {
   CType *st, *type1, *type2;
   int dbt, sbt, qualwarn, lvl;
@@ -1351,6 +1351,18 @@ void verify_assign_cast(CType *dt)
     }
     break;
   }
+}
+
+void verify_assign_cast(CType *dt)
+{
+  assign_cast_check(dt);
+#if PTR_SIZE == 8
+  // said already: through the integer as wide as a pointer, gen_cast has no "different size" to add
+  // (a char or a short still gets it, as on a 32-bit target)
+  int s = vtop->type.t & VT_BTYPE, d = dt->t & VT_BTYPE;
+  if ((d == VT_PTR && is_integer_btype(s)) || (s == VT_PTR && is_integer_btype(d) && d != VT_BOOL && btype_size(d) >= 4))
+    gen_cast_s(VT_PTRDIFF_T);
+#endif
 }
 
 void gen_assign_cast(CType *dt)

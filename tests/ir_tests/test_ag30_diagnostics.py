@@ -3,15 +3,17 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import TARGET_COMPILER
+
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 INC = ROOT / "include"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 FMT_PRELUDE = """\
-typedef unsigned int size_t;
+typedef __SIZE_TYPE__ size_t;
 typedef int wchar_t;
 int pf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int sf(const char *fmt, ...) __attribute__((format(scanf, 1, 2)));

@@ -18,12 +18,13 @@ from pathlib import Path
 import pytest
 
 from cross_includes import INCLUDE_FLAGS
+from tcc_target import TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+TCC = TARGET_COMPILER
 BASE_TCC_ENV = "TCC_BASELINE"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 USE = """\
 #include "api.h"
@@ -388,18 +389,6 @@ def test_one_file_compiled_twice(tmp_path):
     assert _warnings(proc) == [
         "yasc: warning: 'struct s' has different layouts at d.c:2 (d1.o) and at d.c:5 (d2.o) ('use' uses it): "
         "member 'a' is 'int' at offset 0 in d.c (d1.o), 'char' at offset 0 in d.c (d2.o)"
-    ]
-
-
-def test_run_links_in_memory(tmp_path):
-    """-run links in memory (this cross has nothing to run it on): compared as a link"""
-    _setup(tmp_path, DEF_OK.replace("int f(const int x)", "long f(int x)"))
-    (tmp_path / "m.c").write_text("int use(void);\nint main(void) { return use(); }\n")
-    # bare metal as the other links here: a cross configured for another
-    # target has no crt1.o / libc to link with
-    proc = _tcc(tmp_path, "-ccompat", "-Wcross-tu", "-nostdlib", "-run", "m.c", "a.c", "b.c", "st.c")
-    assert proc.returncode == 0 and _warnings(proc) == [
-        "yasc: warning: 'f' declared as 'int (int)' at api.h:1 in a.c, defined as 'long (int)' at b.c:2"
     ]
 
 

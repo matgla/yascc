@@ -24,13 +24,15 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PRELUDE = """\
-typedef unsigned int size_t;
+typedef __SIZE_TYPE__ size_t;
 void *malloc(size_t);
 void *memcpy(void *, const void *, size_t);
 void *memmove(void *, const void *, size_t);
@@ -48,7 +50,7 @@ struct S { char name[8]; int x; };
 PL = PRELUDE.count("\n")
 
 PRELUDE_YASC = """\
-typedef unsigned int size_t;
+typedef __SIZE_TYPE__ size_t;
 @discard void *view memcpy(out void *d, void *s, size_t n);
 @discard int sprintf(out char *d, char *f, ...);
 """

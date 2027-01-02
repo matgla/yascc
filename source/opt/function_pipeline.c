@@ -570,6 +570,11 @@ void tcc_ir_opt_run_post_ssa_passes(TCCIRState *ir)
   tcc_ir_barrel_shift_fusion(ir);
   tcc_ir_opt_shift_pair_to_ubfx(ir);
   tcc_ir_opt_narrow_store_value_btype(ir);
+#ifdef TCC_TARGET_X86_64
+  int mw_ch = 0;
+  OPT_FLAT_PASS(ir, mw_ch, "x86:mask_wide", 1, tcc_ir_opt_x86_mask_wide(ir));
+  (void)mw_ch;
+#endif
 }
 
 /* ================================================================== */

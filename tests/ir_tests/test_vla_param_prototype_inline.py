@@ -14,11 +14,13 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
-OBJDUMP = shutil.which("arm-none-eabi-objdump")
+from tcc_target import BINUTILS, TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(OBJDUMP is None or not TCC.exists(), reason="needs armv8m-yasc and arm-none-eabi-objdump")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+OBJDUMP = shutil.which(BINUTILS + "objdump")
+
+pytestmark = pytest.mark.skipif(OBJDUMP is None or not TCC.exists(), reason="needs the compiler and objdump")
 
 BODY = """
 static unsigned long len2(unsigned long n) { unsigned long i = n; while (i > 0 && (i & 3)) i--; return i; }

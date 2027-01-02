@@ -3626,6 +3626,7 @@ enum
   TCC_OPTION_mfp_lib,
   TCC_OPTION_march,
   TCC_OPTION_mcpu,
+  TCC_OPTION_mcmodel,
   TCC_OPTION_m,
   TCC_OPTION_f,
   TCC_OPTION_isystem,
@@ -3638,7 +3639,6 @@ enum
   TCC_OPTION_print_search_dirs,
   TCC_OPTION_rdynamic,
   TCC_OPTION_pthread,
-  TCC_OPTION_run,
   TCC_OPTION_w,
   TCC_OPTION_E,
   TCC_OPTION_M,
@@ -3717,7 +3717,6 @@ static const TCCOption tcc_options[] = {
     {"soname", TCC_OPTION_soname, TCC_OPTION_HAS_ARG},
     {"o", TCC_OPTION_o, TCC_OPTION_HAS_ARG},
     {"pthread", TCC_OPTION_pthread, 0},
-    {"run", TCC_OPTION_run, TCC_OPTION_HAS_ARG | TCC_OPTION_NOSEP},
     {"rdynamic", TCC_OPTION_rdynamic, 0},
     {"r", TCC_OPTION_r, 0},
     {"Wl,", TCC_OPTION_Wl, TCC_OPTION_HAS_ARG | TCC_OPTION_NOSEP},
@@ -3751,6 +3750,9 @@ static const TCCOption tcc_options[] = {
     {"no-share-rodata", TCC_OPTION_no_share_rodata, 0},
     {"msb-relative-got", TCC_OPTION_sb_relative_got, 0},
     {"mno-sb-relative-got", TCC_OPTION_no_sb_relative_got, 0},
+#endif
+#ifdef TCC_TARGET_X86_64
+    {"mcmodel=", TCC_OPTION_mcmodel, TCC_OPTION_HAS_ARG | TCC_OPTION_NOSEP},
 #endif
     {"m", TCC_OPTION_m, TCC_OPTION_HAS_ARG | TCC_OPTION_NOSEP},
     {"f", TCC_OPTION_f, TCC_OPTION_HAS_ARG | TCC_OPTION_NOSEP},
@@ -4221,6 +4223,9 @@ static const FlagDef options_f[] = {{offsetof(TCCState, char_is_unsigned), 0, "u
                                     {offsetof(TCCState, reverse_funcargs), 0, "reverse-funcargs"},
                                     {offsetof(TCCState, gnu89_inline), 0, "gnu89-inline"},
                                     {offsetof(TCCState, unwind_tables), 0, "asynchronous-unwind-tables"},
+#ifdef TCC_TARGET_X86_64
+                                    {offsetof(TCCState, no_omit_frame_pointer), FD_INVERT, "omit-frame-pointer"},
+#endif
                                     {offsetof(TCCState, function_sections), 0, "function-sections"},
                                     {offsetof(TCCState, data_sections), 0, "data-sections"},
                                     {offsetof(TCCState, internal_spill), 0, "internal-spill"},
@@ -4794,7 +4799,6 @@ PUB_FUNC int tcc_parse_args(TCCState *s, int *pargc, char ***pargv, int optind)
   TCCState *s1 = s;
   const TCCOption *popt;
   const char *optarg, *r;
-  const char *run = NULL;
   int x;
   int tool = 0, arg_start = 0, noaction = optind;
   char **argv = *pargv;
@@ -4822,20 +4826,8 @@ PUB_FUNC int tcc_parse_args(TCCState *s, int *pargc, char ***pargv, int optind)
     if (r[0] != '-' || r[1] == '\0')
     {
       args_parser_add_file(s, r, s->filetype);
-      if (run)
-      {
-      dorun:
-        if (tcc_set_options(s, run))
-          return -1;
-        arg_start = optind - 1;
-        break;
-      }
       continue;
     }
-
-    /* allow "tcc files... -run -- args ..." */
-    if (r[1] == '-' && r[2] == '\0' && run)
-      goto dorun;
 
     /* find option in table */
     for (popt = tcc_options;; ++popt)
@@ -5307,6 +5299,13 @@ PUB_FUNC int tcc_parse_args(TCCState *s, int *pargc, char ***pargv, int optind)
       break;
     case TCC_OPTION_no_share_rodata:
       s->share_rodata = 0;
+      break;
+#endif
+#ifdef TCC_TARGET_X86_64
+    case TCC_OPTION_mcmodel:
+      if (strcmp(optarg, "small") && strcmp(optarg, "medium"))
+        return tcc_error_noabort("unsupported -mcmodel value '%s' (small, medium)", optarg);
+      s->mcmodel_medium = optarg[0] == 'm';
       break;
 #endif
     case TCC_OPTION_m:

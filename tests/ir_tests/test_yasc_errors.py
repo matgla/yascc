@@ -12,10 +12,12 @@ from pathlib import Path
 
 import pytest
 
-CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+from tcc_target import BINUTILS, TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+CURRENT_DIR = Path(__file__).parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 PRELUDE = """\
 #pragma yasc
@@ -219,5 +221,5 @@ def test_storage_class_before_the_union_stays(tmp_path, decl):
                  "-Wmissing-prototypes", "-Wno-unused-function")
     assert "no previous prototype for 's'" not in proc.stderr, proc.stderr
     assert proc.returncode == 0, proc.stderr
-    nm = subprocess.run(["arm-none-eabi-nm", str(tmp_path / "t.o")], capture_output=True, text=True).stdout
+    nm = subprocess.run([BINUTILS + "nm", str(tmp_path / "t.o")], capture_output=True, text=True).stdout
     assert not re.search(r"(?m) T s$", nm), nm

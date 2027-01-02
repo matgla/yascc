@@ -7,13 +7,14 @@ from pathlib import Path
 import pytest
 
 from qemu_run import CompileConfig, build_qemu_command, compile_testcase
+from tcc_target import TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
-TCC = CURRENT_DIR.parent.parent / "armv8m-yasc"
+TCC = TARGET_COMPILER
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 
 @pytest.mark.parametrize("opt", LEVELS)

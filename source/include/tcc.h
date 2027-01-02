@@ -945,6 +945,9 @@ static inline int sym_may_same_object(const struct Sym *x, const struct Sym *y)
    importers know it as MODULE.tag (tag Syms only: -Wunused-* never marks one) */
 #define YASC_MODULE_TAG 0x08
 #define YASC_SLICE_NODE 0x80  /* a slice type's node (expr/yasc_slices.c): its type the element */
+/* LP64: a slice's node is a struct Sym, marked in Sym.yasc (ymod's bit is a tag's EXPORT_PUBLIC) */
+#define YASC_SLICE_STRUCT 0x80
+#define YASC_SLICE_SENTINEL 0x01
 /* an export of the module's `export public { ... }` (file-scope identifier and
    tag Syms, never slice nodes): its C header is the installed one */
 #define YASC_EXPORT_PUBLIC 0x80
@@ -1012,6 +1015,12 @@ ST_FUNC void yasc_errunion_misuse(void);
 /* cheap pre-test for the checks on hot paths: an error union is an unsigned
  * long long with a type.ref */
 #define MAYBE_ERRUNION(type) (((type)->t & VT_BTYPE) == VT_LLONG && (type)->ref)
+/* the same for a slice: a 64-bit value, or a 16-byte struct where a pointer alone takes 64 bits */
+#if PTR_SIZE == 8
+#define MAYBE_SLICE(type) (((type)->t & VT_BTYPE) == VT_STRUCT && (type)->ref)
+#else
+#define MAYBE_SLICE(type) MAYBE_ERRUNION(type)
+#endif
 /* a macro: the VT_* flags are defined further down */
 /* yasc `int owned(close) maybe fd`: an int handle -- the int type's ref is a
  * handle node (v == SYM_HANDLE, interned by sym_handle_node) with the
@@ -1145,6 +1154,7 @@ ST_FUNC void yasc_struct_result_bind(int name, int code); /* function NAME's res
 ST_FUNC int yasc_struct_result_code(int name);         /* -1: none recorded */
 ST_DATA int yasc_sbind_pending, yasc_sbind_static, yasc_sbind_nb, yasc_sbind_names[4];
 ST_DATA Sym yasc_static_bound; /* SValue.sym of a call result bound to static storage */
+#define EU_ERR_SHIFT (PTR_SIZE == 8 ? 48 : 32) // `!T`: the first bit of its error (yasc_errors.c)
 ST_DATA int yasc_borrows_field_ok, yasc_field_bnb, yasc_field_bstatic, yasc_field_bnames[YASC_BORROWS_MAX_PARAMS];
 /* yasc `static T *?borrows(owner) g;`: a file-scope global whose pointer
  * points into what the global OWNER (an owned pointer) owns.  By the
@@ -2212,6 +2222,9 @@ struct TCCState
   unsigned char nostdlib;          /* if true, no standard libraries are added */
   unsigned char nodefaultlibs;     /* if true, no default libraries at all (incl. compiler-rt) */
   unsigned char nocommon;          /* if true, do not use common symbols for .bss data */
+#ifdef TCC_TARGET_X86_64
+  unsigned char mcmodel_medium;    // -mcmodel=medium: large zero-filled objects may lie past 2 GB
+#endif
   unsigned char no_strict_aliasing; /* -fno-strict-aliasing: no C11 6.5p7 alias-class marks */
   unsigned char default_visibility; /* -fvisibility=: STV_* for definitions with no
                                       visibility attribute or #pragma */
@@ -2740,7 +2753,7 @@ struct TCCState
   int output_type;
   /* output format, see TCC_OUTPUT_FORMAT_xxx */
   int output_format;
-  /* nth test to run with -dt -run */
+  /* nth test to run with -dt */
   int run_test;
 
   /* array of all loaded dlls (including those referenced by loaded dlls) */
@@ -3162,6 +3175,9 @@ struct TCCState
   uint8_t float_registers_for_allocator;
   uint64_t float_registers_map_for_allocator;
   uint8_t omit_frame_pointer;
+#ifdef TCC_TARGET_X86_64
+  uint8_t no_omit_frame_pointer; /* -fno-omit-frame-pointer */
+#endif
   uint8_t need_frame_pointer;
   uint8_t force_frame_pointer;  /* required for VLA/dynamic SP even if omit_frame_pointer */
   uint8_t func_dynamic_sp;      /* function contains VLA_ALLOC: SP moves at runtime, so
@@ -5057,6 +5073,7 @@ ST_FUNC size_t section_add(Section *sec, addr_t size, int align);
 ST_FUNC void *section_ptr_add(Section *sec, addr_t size);
 ST_FUNC void section_prealloc(Section *sec, unsigned long size);
 ST_FUNC Section *find_section(TCCState *s1, const char *name);
+Section *have_section(TCCState *s1, const char *name); // NULL: none
 ST_FUNC void free_section(Section *s);
 ST_FUNC Section *new_symtab(TCCState *s1, const char *symtab_name, int sh_type, int sh_flags, const char *strtab_name,
                             const char *hash_name, int hash_sh_flags);
@@ -5336,6 +5353,10 @@ ST_FUNC void gen_cvt_csti(int t);
 
 #ifdef TCC_TARGET_X86_64
 ST_FUNC void x86_64_init(struct TCCState *s); /* x86_64.c: the allocator's registers */
+ST_FUNC int x86_64_may_omit_frame_pointer(const struct TCCIRState *ir);
+ST_FUNC int tcc_gen_machine_frame_from_rsp(int *off); /* x86_64-gen.c */
+ST_FUNC int x86_large_object(TCCState *s1, const CType *type); // addressed through the GOT
+#define SHF_X86_64_LARGE 0x10000000
 #endif
 /* ------------ arm-gen.c ------------ */
 #if defined(TCC_TARGET_ARM) || defined(TCC_TARGET_ARM_THUMB)

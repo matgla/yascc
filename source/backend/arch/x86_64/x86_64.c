@@ -364,12 +364,13 @@ ST_FUNC const char *tcc_get_abi_softcall_name(SValue *src1, SValue *src2, SValue
 
 /* ---- register allocation -------------------------------------------------- */
 
-/* SysV: rax rcx rdx rsi rdi r8-r11 caller-saved; rbx r12-r15 callee-saved; rbp
- * the frame pointer (allocatable where no frame is needed); rsp never.  All
+/* SysV: rax rcx rdx rsi rdi r8-r11 caller-saved; rbx rbp r12-r15 callee-saved,
+ * rbp last and only in a function that addresses its frame from rsp
+ * (x86_64_may_omit_frame_pointer); rsp never.  All
  * sixteen xmm registers are caller-saved. */
 /* r10 and r11 are the code generator's scratch registers (x86_64-gen.c). */
 static const int x86_64_caller_saved[] = {TREG_RAX, TREG_RCX, TREG_RDX, TREG_RSI, TREG_RDI, TREG_R8, TREG_R9};
-static const int x86_64_callee_saved[] = {TREG_RBX, TREG_R12, TREG_R13, TREG_R14, TREG_R15};
+static const int x86_64_callee_saved[] = {TREG_RBX, TREG_R12, TREG_R13, TREG_R14, TREG_R15, TREG_RBP};
 /* xmm12-xmm15: the code generator's FP scratch (x86_64-gen.c; complex
  * multiplication holds all four components) */
 static const int x86_64_fp_caller_saved[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
@@ -381,7 +382,7 @@ static const RegAllocTarget x86_64_target = {
             .caller_saved = x86_64_caller_saved,
             .num_caller_saved = 7,
             .callee_saved = x86_64_callee_saved,
-            .num_callee_saved = 5,
+            .num_callee_saved = 6,
             .pair_align = 0, /* 64-bit values take one register */
         },
     .fp_class =
@@ -395,9 +396,54 @@ static const RegAllocTarget x86_64_target = {
         },
     .param_regs = 6,
     .static_chain_reg = TREG_R10,
-    .frame_pointer_reg = -1, /* rbp: always the frame pointer, never allocated */
+    .frame_pointer_reg = TREG_RBP,
     .rodata_anchor_reg = -1,
 };
+
+/* Can this function's frame be addressed from rsp?  rsp must stay where the
+ * prologue leaves it between instructions: no VLA or alloca, no argument
+ * pushed for a later call (an aggregate, a _Complex, a long double), and
+ * nothing that needs the frame pointer itself (setjmp, nested functions, asm
+ * operands off rbp, va_start, __builtin_frame_address). */
+ST_FUNC int x86_64_may_omit_frame_pointer(const TCCIRState *ir)
+{
+  if (TCC_OPT(tcc_state, optimize) < 1 || tcc_state->no_omit_frame_pointer || tcc_state->force_frame_pointer ||
+      tcc_state->func_save_apply_args || func_var || ir->is_variadic || ir->naked || ir->has_static_chain ||
+      tcc_state->nb_nested_funcs > 0 || tcc_ir_opt_pass_disabled("x86:omit_fp"))
+    return 0;
+  for (int i = 0; i < ir->next_instruction_index; i++)
+  {
+    const IRQuadCompact *q = &ir->compact_instructions[i];
+    switch (q->op)
+    {
+    case TCCIR_OP_NOP:
+      continue;
+    case TCCIR_OP_VLA_ALLOC:
+    case TCCIR_OP_VLA_SP_SAVE:
+    case TCCIR_OP_VLA_SP_RESTORE:
+    case TCCIR_OP_ASM_INPUT:
+    case TCCIR_OP_INLINE_ASM:
+    case TCCIR_OP_ASM_OUTPUT:
+    case TCCIR_OP_SETJMP:
+    case TCCIR_OP_LONGJMP:
+    case TCCIR_OP_NL_SETJMP:
+    case TCCIR_OP_NL_LONGJMP:
+    case TCCIR_OP_SET_CHAIN:
+    case TCCIR_OP_INIT_CHAIN_SLOT:
+    case TCCIR_OP_BUILTIN_APPLY:
+    case TCCIR_OP_BUILTIN_APPLY_ARGS:
+    case TCCIR_OP_BUILTIN_RETURN:
+      return 0;
+    default:
+      break;
+    }
+    const IROperand a = tcc_ir_op_get_src1(ir, q), d = tcc_ir_op_get_dest(ir, q);
+    if ((!irop_is_none(a) && (a.is_complex || (q->op == TCCIR_OP_FUNCPARAMVAL && a.btype == IROP_BTYPE_STRUCT))) ||
+        (!irop_is_none(d) && d.is_complex)) /* (is_complex: a long double too) */
+      return 0;
+  }
+  return 1;
+}
 
 const RegAllocTarget *tcc_gen_machine_regalloc_target(void)
 {
@@ -415,6 +461,7 @@ ST_FUNC void x86_64_init(TCCState *s)
     map |= 1ull << x86_64_target.int_class.caller_saved[i];
   for (int i = 0; i < x86_64_target.int_class.num_callee_saved; i++)
     map |= 1ull << x86_64_target.int_class.callee_saved[i];
+  map &= ~(1ull << x86_64_target.frame_pointer_reg); /* the allocator adds it per function */
   s->registers_map_for_allocator = map;
   s->registers_for_allocator = 16; /* register numbers below 16 */
   /* xmm0-11 (all caller-saved: an FP value live across a call is spilled);

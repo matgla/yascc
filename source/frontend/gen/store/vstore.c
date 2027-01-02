@@ -346,7 +346,8 @@ ST_FUNC void vstore(void)
      global, or a result that borrows(static) */
   if (tcc_state->yasc && yasc_borrowing_struct(&vtop[-1].type) && (vtop[-1].r & VT_LVAL) &&
       (vtop[-1].r & VT_VALMASK) != VT_LOCAL && (vtop[-1].r & VT_VALMASK) != VT_LLOCAL &&
-      !((vtop->r & (VT_VALMASK | VT_SYM | VT_LVAL)) == (VT_CONST | VT_SYM | VT_LVAL)) && vtop->sym != &yasc_static_bound)
+      !((vtop->r & (VT_VALMASK | VT_SYM | VT_LVAL)) == (VT_CONST | VT_SYM | VT_LVAL)) && vtop->sym != &yasc_static_bound &&
+      vtop[-1].sym != &yasc_static_bound)
     tcc_yasc_rule(
         "a 'struct %s' borrows: stored here it outlives the function (it must borrow static storage)",
         get_tok_str(vtop[-1].type.ref->v & ~SYM_STRUCT, NULL));
@@ -1098,6 +1099,11 @@ static __attribute__((noinline)) void vstore_value_1(void)
     sso_store_reversed();
     return;
   }
+#if PTR_SIZE == 8
+  /* an array stored into a slice becomes a struct: before its kind is looked at */
+  if (MAYBE_SLICE(&vtop[-1].type) && type_is_slice(&vtop[-1].type))
+    yasc_slice_assign(&vtop[-1].type);
+#endif
   SValue orig_src = *vtop;
   SValue orig_dst = vtop[-1];
   /* Either side reached through a packed member (or a misaligned offset) may

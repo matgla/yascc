@@ -12,11 +12,12 @@ from pathlib import Path
 import pytest
 
 from cross_includes import INCLUDE_FLAGS
+from tcc_target import BINUTILS, TARGET_COMPILER
 
-TCC = Path(__file__).parent.parent.parent / "armv8m-yasc"
-NM = shutil.which("arm-none-eabi-nm")
+TCC = TARGET_COMPILER
+NM = shutil.which(BINUTILS + "nm")
 
-pytestmark = pytest.mark.skipif(not TCC.exists() or NM is None, reason="needs armv8m-yasc and arm-none-eabi-nm")
+pytestmark = pytest.mark.skipif(not TCC.exists() or NM is None, reason="needs the compiler and arm-none-eabi-nm")
 
 INCLUDE = "#include <stddef.h>\n"
 IMPORT = "import stddef: size_t;\n"

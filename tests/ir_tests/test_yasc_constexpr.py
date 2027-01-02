@@ -16,12 +16,13 @@ import subprocess
 import pytest
 
 from cross_includes import INCLUDE_FLAGS, ROOT
+from tcc_target import BINUTILS, TARGET_COMPILER
 
-TCC = ROOT / "armv8m-yasc"
-NM = shutil.which("arm-none-eabi-nm")
+TCC = TARGET_COMPILER
+NM = shutil.which(BINUTILS + "nm")
 GCC = shutil.which("gcc")
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 
 def _compile(tmp_path, body, *flags):

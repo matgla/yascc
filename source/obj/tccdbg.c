@@ -1132,10 +1132,32 @@ ST_FUNC void tcc_eh_frame_start(TCCState *s1)
 }
 
 #ifdef TCC_TARGET_X86_64
-/* One FDE: every function has the same rbp frame, so only its place and size
- * vary. */
+/* mov [base + disp8/32], reg of a callee-saved register, base rsp or rbp: its
+ * length, 0 for another instruction. */
+static int x86_64_save_insn(const unsigned char *p, int left, int *reg, int *disp)
+{
+  const int r = left < 4 ? 0 : ((p[0] & 4) << 1) | ((p[2] >> 3) & 7);
+  const int mod = left < 4 ? 3 : p[2] >> 6, sib = left >= 4 && (p[2] & 7) == 4;
+  const int len = 3 + sib + (mod == 1 ? 1 : mod == 2 ? 4 : 0);
+  if (left < len || (p[0] & 0xFB) != 0x48 || p[1] != 0x89 || mod == 3 || !(sib ? p[3] == 0x24 : mod && (p[2] & 7) == 5) ||
+      !(r == 3 || r == 5 || r >= 12))
+    return 0;
+  *reg = r == 5 ? 6 : r; /* the DWARF number of rbp; the others are their own */
+  *disp = mod == 1 ? (signed char)p[len - 1] : mod == 2 ? (int)read32le((unsigned char *)p + len - 4) : 0;
+  return len;
+}
+
+/* One FDE, read from the function's prologue (tcc_gen_machine_prolog): push
+ * rbp; mov rbp, rsp; sub rsp, n -- or the sub alone, or nothing, where rsp
+ * addresses the frame -- and then the stores of the callee-saved registers. */
 static void x86_64_fde(TCCState *s1, Section *sec, addr_t start, int size)
 {
+  static const unsigned char rbp_frame[4] = {0x55, 0x48, 0x89, 0xE5}; /* push rbp; mov rbp, rsp */
+  const unsigned char *p = sec->data + start;
+  const int has_rbp = size >= 5 && !memcmp(p, rbp_frame, 4);
+  const int has_ret = size > 0 && p[size - 1] == 0xC3;
+  int at = has_rbp ? 4 : 0; /* where the last rule holds from */
+  int pos = at, cfa = has_rbp ? 16 : 8, reg, disp, len;
   const unsigned long fde_start = eh_frame_section->data_offset;
   dwarf_data4(eh_frame_section, 0);                             // length
   dwarf_data4(eh_frame_section, fde_start - s1->eh_start + 4); // CIE Pointer
@@ -1145,19 +1167,45 @@ static void x86_64_fde(TCCState *s1, Section *sec, addr_t start, int size)
   dwarf_data4(eh_frame_section, 0);    // PC Begin
   dwarf_data4(eh_frame_section, size); // PC Range
   dwarf_data1(eh_frame_section, 0);    // Augmentation Length
-  dwarf_data1(eh_frame_section, DW_CFA_advance_loc + 1);
-  dwarf_data1(eh_frame_section, DW_CFA_def_cfa_offset);
-  dwarf_uleb128(eh_frame_section, 16);
-  dwarf_data1(eh_frame_section, DW_CFA_offset + 6); // r6 (rbp)
-  dwarf_uleb128(eh_frame_section, 2);               // cfa-16
-  dwarf_data1(eh_frame_section, DW_CFA_advance_loc + 3);
-  dwarf_data1(eh_frame_section, DW_CFA_def_cfa_register);
-  dwarf_uleb128(eh_frame_section, 6); // r6 (rbp)
-  dwarf_data1(eh_frame_section, DW_CFA_advance_loc4);
-  dwarf_data4(eh_frame_section, size - 5);
-  dwarf_data1(eh_frame_section, DW_CFA_def_cfa);
-  dwarf_uleb128(eh_frame_section, 7); // r7 (rsp)
-  dwarf_uleb128(eh_frame_section, 8); // ofs 8
+  if (has_rbp)
+  {
+    dwarf_data1(eh_frame_section, DW_CFA_advance_loc + 1);
+    dwarf_data1(eh_frame_section, DW_CFA_def_cfa_offset);
+    dwarf_uleb128(eh_frame_section, 16);
+    dwarf_data1(eh_frame_section, DW_CFA_offset + 6); // r6 (rbp)
+    dwarf_uleb128(eh_frame_section, 2);               // cfa-16
+    dwarf_data1(eh_frame_section, DW_CFA_advance_loc + 3);
+    dwarf_data1(eh_frame_section, DW_CFA_def_cfa_register);
+    dwarf_uleb128(eh_frame_section, 6); // r6 (rbp)
+  }
+  if (size >= pos + 7 && p[pos] == 0x48 && p[pos + 1] == 0x81 && p[pos + 2] == 0xEC) /* sub rsp, imm32 */
+  {
+    pos += 7;
+    if (!has_rbp)
+    {
+      cfa += (int)read32le((unsigned char *)p + 3);
+      dwarf_data1(eh_frame_section, DW_CFA_advance_loc + pos);
+      dwarf_data1(eh_frame_section, DW_CFA_def_cfa_offset);
+      dwarf_uleb128(eh_frame_section, cfa);
+      at = pos;
+    }
+    while ((len = x86_64_save_insn(p + pos, size - pos, &reg, &disp)) != 0)
+    {
+      pos += len;
+      dwarf_data1(eh_frame_section, DW_CFA_advance_loc + pos - at);
+      dwarf_data1(eh_frame_section, DW_CFA_offset + reg);
+      dwarf_uleb128(eh_frame_section, (cfa - disp) / 8);
+      at = pos;
+    }
+  }
+  if (has_ret && size - 1 > at && (has_rbp || cfa != 8))
+  {
+    dwarf_data1(eh_frame_section, DW_CFA_advance_loc4);
+    dwarf_data4(eh_frame_section, size - 1 - at);
+    dwarf_data1(eh_frame_section, DW_CFA_def_cfa);
+    dwarf_uleb128(eh_frame_section, 7); // r7 (rsp)
+    dwarf_uleb128(eh_frame_section, 8); // ofs 8
+  }
   while ((eh_frame_section->data_offset - fde_start) & 3)
     dwarf_data1(eh_frame_section, DW_CFA_nop);
   write32le(eh_frame_section->data + fde_start, eh_frame_section->data_offset - fde_start - 4);
@@ -2303,8 +2351,22 @@ static void tcc_debug_stabs(TCCState *s1, const char *str, int type, unsigned lo
     put_stabs(s1, str, type, 0, 0, value);
 }
 
+#ifdef TCC_TARGET_X86_64
+/* The psABI numbers rax..rsp in an order of its own, and xmm0 is 17. */
+static int dwarf_regno(int r)
+{
+  static const signed char gpr[8] = {0, 2, 1, 3, 7, 6, 4, 5};
+  if (LS_IS_VFP_REG(r))
+    return 17 + LS_VFP_REG_NUM(r);
+  return r >= 0 && r < 8 ? gpr[r] : r;
+}
+#else
+#define dwarf_regno(r) (r)
+#endif
+
 static int dwarf_loc_reg_op_len(int regno)
 {
+  regno = dwarf_regno(regno);
   /* Negative register numbers are invalid in DWARF.  Treat them as
      contributing no bytes so the length stays consistent with what
      dwarf_emit_reg_op() actually emits for the same input (nothing). */
@@ -2322,6 +2384,7 @@ static int dwarf_loc_reg_op_len(int regno)
 
 static void dwarf_emit_reg_op(Section *sec, int regno)
 {
+  regno = dwarf_regno(regno);
   /* Emit nothing for an invalid (negative) register; see the length helper. */
   if (regno < 0)
   {
@@ -3597,13 +3660,23 @@ ST_FUNC void tcc_debug_funcend(TCCState *s1, int size)
       dwarf_data1(dwarf_info_section, DW_OP_breg13);
       dwarf_sleb128(dwarf_info_section, top);
     }
+#elif defined TCC_TARGET_X86_64
+    int off;
+    const int from_rsp = tcc_gen_machine_frame_from_rsp(&off);
+    dwarf_data1(dwarf_info_section, from_rsp ? 1 + dwarf_sleb128_size(off) : 1);
 #else
     dwarf_data1(dwarf_info_section, 1);
 #endif
 #if defined(TCC_TARGET_I386)
     dwarf_data1(dwarf_info_section, DW_OP_reg5); // ebp
 #elif defined(TCC_TARGET_X86_64)
-    dwarf_data1(dwarf_info_section, DW_OP_reg6); // rbp
+    if (from_rsp)
+    {
+      dwarf_data1(dwarf_info_section, DW_OP_breg7); // rsp + off
+      dwarf_sleb128(dwarf_info_section, off);
+    }
+    else
+      dwarf_data1(dwarf_info_section, DW_OP_reg6); // rbp
 #elif defined TCC_TARGET_ARM_THUMB
 #elif defined TCC_TARGET_ARM
     dwarf_data1(dwarf_info_section, DW_OP_reg13); // sp

@@ -5,7 +5,7 @@ import pytest
 import re
 from pathlib import Path
 from cross_includes import INCLUDE_FLAGS
-from tcc_target import TEST_TARGET
+from tcc_target import TARGET_COMPILER, TEST_TARGET
 from qemu_run import run_test, compile_testcase, CompileConfig, prepare_test, ASAN_ENABLED, VALGRIND_ENABLED
 
 
@@ -3200,6 +3200,7 @@ TEST_FILES = [
     ("1192_cprop_copy_past_own_slot_store.c", 0),  # ssa:cprop: T = n; n = T + 1; use(T): n's slot store redefines n
     ("1193_struct_arg_through_promoted_pointer.c", 0),  # ssa rename: f(*p) of a promoted p keeps the struct type
     ("1194_ifconv_guarded_deref_operand.c", 0),  # if_convert: `p ? p->n & 1 : 0` must not read p first
+    ("1195_yasc_slice_passing.c", 0),
     # docs/bugs third batch (fix/bugfix-100c)
     ("bug_yasc_alias_uses.c", 0),
     ("bug_yasc_cast_reports.c", 0),
@@ -3871,7 +3872,7 @@ YASOS_ONLY_TEST_FILES = {"bug_thread_local_static.c"}
 
 @functools.lru_cache(maxsize=None)
 def _targets_yasos():
-    proc = subprocess.run([str(Path(__file__).parents[2] / "armv8m-yasc"), "-dM", "-E", "-"], input="", capture_output=True, text=True)
+    proc = subprocess.run([str(TARGET_COMPILER), "-dM", "-E", "-"], input="", capture_output=True, text=True)
     return "__YasOS__" in proc.stdout
 
 
@@ -4233,9 +4234,9 @@ def _module_tcc():
     own (a .ymi records the ABI it was built for, so the ARM cross's one is
     refused by x86_64-yasc), with BARE_METAL_FLAGS' includes either way."""
     if TEST_TARGET == "x86_64":
-        from tcc_target import TARGET_COMPILER, X86_64_FLAGS
+        from tcc_target import X86_64_FLAGS
         return str(TARGET_COMPILER), [*X86_64_FLAGS, *INCLUDE_FLAGS]
-    return (str(CURRENT_DIR.parent.parent / "armv8m-yasc"),
+    return (str(TARGET_COMPILER),
             ["-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft", "-nostdlib", "-fvisibility=hidden",
              *BARE_METAL_FLAGS])
 

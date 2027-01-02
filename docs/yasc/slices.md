@@ -31,6 +31,13 @@ Regular C sees `unsigned long long`.  The type is an interned node
 (`YASC_SLICE_NODE` in Sym.ymod) whose type is T and whose `c` is the
 sentinel.
 
+Where a pointer alone takes 64 bits (x86_64, arm64) a slice is a struct
+`{ T *ptr; unsigned long len; }` of 16 bytes instead: SysV passes it in two
+integer registers and returns it in rax:rdx, as gcc does such a struct. `len`
+counts in `unsigned int` on every target, so an index with a high word set is
+past every length. The node is then the struct's Sym (`YASC_SLICE_STRUCT` in
+Sym.yasc).
+
 ## Checks
 
 - `s[i]`: `i <u len`; slicing: `b <=u len` (array, slice) and `a <=u b`.

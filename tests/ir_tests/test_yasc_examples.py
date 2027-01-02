@@ -15,12 +15,14 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import IS_X86_64, TARGET_COMPILER, X86_64_FLAGS
+
 CURRENT_DIR = Path(__file__).parent
 TOP = CURRENT_DIR.parent.parent
-TCC = TOP / "armv8m-yasc"
+TCC = TARGET_COMPILER
 EXAMPLES = TOP / "examples" / "yasc"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 
 def _mistakes(tmp_path, opt):
@@ -54,6 +56,8 @@ def test_mistakes_at_O0(tmp_path):
 
 
 def _newlib_flags():
+    if IS_X86_64:
+        return list(X86_64_FLAGS)
     gcc = shutil.which("arm-none-eabi-gcc")
     if not gcc:
         return None

@@ -23,9 +23,11 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import TARGET_COMPILER
+
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 LIBTCC1 = ROOT / "armv8m-libtcc1.a"
 TO_ELF = ROOT / "scripts" / "yaff_debug_to_elf.py"
 

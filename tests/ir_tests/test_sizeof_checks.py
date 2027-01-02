@@ -15,14 +15,14 @@ import pytest
 
 from fe_check_cases import ALL_CHECKS, TCC, Case
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 # no plain pointers in yasc (the safe default): V is `view` there, and IO
 # `inout` (a view parameter's target is read-only without it)
 IO = "#ifdef __YASC__\n#define IO inout\n#else\n#define IO\n#endif\n"
 PRE = IO + (
     "#ifdef __YASC__\n#define V view\n#else\n#define V\n#endif\n"
-    "typedef unsigned size_t;\n"
+    "typedef __SIZE_TYPE__ size_t;\n"
     "void * V memset(void * V d, int c, size_t n);\n"
     "void * V memcpy(void * V d, const void * V s, size_t n);\n"
     "int memcmp(const void * V a, const void * V b, size_t n);\n"

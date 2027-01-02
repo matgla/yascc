@@ -30,15 +30,16 @@ from pathlib import Path
 import pytest
 
 from qemu_run import CompileConfig, build_qemu_command, compile_testcase
+from tcc_target import BINUTILS, TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
 ROOT = CURRENT_DIR.parent.parent
-TCC = ROOT / "armv8m-yasc"
+TCC = TARGET_COMPILER
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O1", "-O2", "-Os"]
 MSG = "*** buffer overflow detected ***: terminated"
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 # the target's headers as system headers (cross_includes.py): newlib's
 # static helpers are no -Wunused-function of the test's
@@ -57,21 +58,21 @@ def _compile(tmp_path, body, *flags, name="t"):
 
 def _calls(obj):
     """{function: the functions it calls (the relocations of its BLs)}"""
-    nm = subprocess.run(["arm-none-eabi-nm", "-S", "--defined-only", str(obj)], capture_output=True, text=True).stdout
+    nm = subprocess.run([BINUTILS + "nm", "-S", "--defined-only", str(obj)], capture_output=True, text=True).stdout
     funcs = {}
     for line in nm.splitlines():
         parts = line.split()
         if len(parts) == 4 and parts[2] in "tT":
             funcs[parts[3]] = [int(parts[0], 16) & ~1, int(parts[1], 16), set()]
-    rel = subprocess.run(["arm-none-eabi-readelf", "-rW", str(obj)], capture_output=True, text=True).stdout
+    rel = subprocess.run([BINUTILS + "readelf", "-rW", str(obj)], capture_output=True, text=True).stdout
     section = None
     for line in rel.splitlines():
-        m = re.match(r"Relocation section '\.rel(\S+)'", line)
+        m = re.match(r"Relocation section '\.rela?(\.\S+)'", line)
         if m:
             section = m.group(1)
             continue
-        m = re.match(r"\s*([0-9a-f]{8})\s+\S+\s+(\S+)\s+\S+\s+(\S+)", line)
-        if m and section and section.startswith(".text") and ("JUMP24" in m.group(2) or "CALL" in m.group(2)):
+        m = re.match(r"\s*([0-9a-f]{8,16})\s+\S+\s+(\S+)\s+\S+\s+(\S+)", line)
+        if m and section and section.startswith(".text") and ("JUMP24" in m.group(2) or "CALL" in m.group(2) or "PLT32" in m.group(2)):
             off = int(m.group(1), 16)
             for start, size, names in funcs.values():
                 if start <= off < start + size:
@@ -213,7 +214,7 @@ def test_warnings_as_plain(tmp_path, opt):
 
 def test_direct_builtin_size_warns_once(tmp_path):
     # an explicit size under the object's: the size argument's own warning
-    body = ("typedef unsigned int size_t;\nvoid use(void *);\n"
+    body = ("typedef __SIZE_TYPE__ size_t;\nvoid use(void *);\n"
             "void f(void) { char b[16]; __builtin___memcpy_chk(b, \"abcdefgh\", 8, 4); use(b); }\n"
             "void g(void) { char b[4]; __builtin___memcpy_chk(b, \"abcdefgh\", 8, 4); use(b); }\n")
     proc, _ = _compile(tmp_path, body, "-Wall")

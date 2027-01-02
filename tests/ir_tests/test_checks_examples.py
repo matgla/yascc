@@ -24,15 +24,16 @@ import pytest
 from cross_includes import INCLUDE_FLAGS
 
 from qemu_run import CompileConfig, build_qemu_command, compile_testcase
+from tcc_target import IS_X86_64, TARGET_COMPILER, X86_64_FLAGS
 
 CURRENT_DIR = Path(__file__).parent
 TOP = CURRENT_DIR.parent.parent
-TCC = TOP / "armv8m-yasc"
+TCC = TARGET_COMPILER
 EXAMPLES = TOP / "examples" / "checks"
 MACHINE = "mps2-an505"
 LEVELS = ["-O0", "-O2"]
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 # the options 01_find_the_bugs.c's header gives
 BUG_FLAGS = ["-ccompat", "-Wall", "-Wextra", "-Wuninitialized", "-Wmaybe-uninitialized", "-Wdangling-pointer", "-Wnull-dereference",
@@ -42,6 +43,8 @@ STACK_FLAGS = ["-ccompat", "-Wframe-larger-than=1024", "-Wstack-usage=1024", "-W
 
 
 def _libc_flags():
+    if IS_X86_64:
+        return list(X86_64_FLAGS)
     gcc = shutil.which("arm-none-eabi-gcc")
     if not gcc:
         pytest.skip("needs arm-none-eabi-gcc for the newlib headers")

@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
+from tcc_target import BINUTILS, TARGET_COMPILER
+
 ROOT = Path(__file__).resolve().parents[2]
-TCC = os.getenv("TEST_CC") or str(ROOT / "armv8m-yasc")
-if not os.path.exists(TCC):
-    TCC = str(ROOT / "bin" / "armv8m-yasc")
-OBJDUMP = os.getenv("TEST_OBJDUMP") or "arm-none-eabi-objdump"
+TCC = TARGET_COMPILER
+OBJDUMP = os.getenv("TEST_OBJDUMP") or BINUTILS + "objdump"
 
 SRC = """
 void use(int *);

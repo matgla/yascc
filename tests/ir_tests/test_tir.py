@@ -12,10 +12,12 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent.parent
-TCC = ROOT / "armv8m-yasc"
+from tcc_target import BINUTILS, TARGET_COMPILER
 
-pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs armv8m-yasc")
+ROOT = Path(__file__).resolve().parent.parent.parent
+TCC = TARGET_COMPILER
+
+pytestmark = pytest.mark.skipif(not TCC.exists(), reason="needs the compiler")
 
 SRC = """\
 #include <stdarg.h>
@@ -188,5 +190,5 @@ def test_stack_argument_address_is_not_loaded(tmp_path, level):
     src.write_text(STACK_ARG_ADDRESS)
     r = compile_(src, tmp_path, level)
     assert r.returncode == 0, r.stderr
-    dis = subprocess.run(["arm-none-eabi-objdump", "-d", str(tmp_path / "a.o")], capture_output=True, text=True).stdout
+    dis = subprocess.run([BINUTILS + "objdump", "-d", str(tmp_path / "a.o")], capture_output=True, text=True).stdout
     assert len(re.findall(r"\bldr", dis)) == 1 and re.search(r"\badd(\.w|w)?\s+\w+, sp, #", dis), dis

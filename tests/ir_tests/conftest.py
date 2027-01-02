@@ -32,7 +32,7 @@ def pytest_addoption(parser):
             "--compiler",
             action="store",
             default=None,
-            help="Path to the armv8m-yasc cross compiler",
+            help="Path to the compiler to test",
         )
     except ValueError:
         pass
@@ -194,6 +194,11 @@ def pytest_configure(config):
     target = config.getoption("--target", default=None)
     if target:
         os.environ["TCC_TEST_TARGET"] = target
+    compiler = config.getoption("--compiler", default=None)
+    if compiler:
+        if not Path(compiler).is_file():
+            raise pytest.UsageError(f"--compiler {compiler}: no such file")
+        os.environ["TCC_TEST_COMPILER"] = str(Path(compiler).resolve())
     _raise_stack_for_asan()
     config.addinivalue_line("markers", "gcc_torture: GCC torture tests")
     config.addinivalue_line("markers", "gcc_compile: GCC compile-only tests")

@@ -152,35 +152,37 @@ static Sym *ubsan_type_desc(CType *type)
    place already reported): {file, line, column 0}, the type descriptors,
    type_mismatch_v1's {log2(alignment), kind}: 0 = load until the access
    turns out to be a store or a member access (ubsan_access_kind) */
+#define UBSAN_LOC_SIZE (PTR_SIZE + 8)
 static Sym *ubsan_record(UbsanSite *u)
 {
   const char *fname = file ? file->filename : "<unknown>";
   Sym *fsym = ubsan_rodata(fname, strlen(fname) + 1), *ts[2];
-  int size = 12 + 4 * u->nt + (u->mismatch ? 4 : 0), i;
+  int size = UBSAN_LOC_SIZE + PTR_SIZE * u->nt + (u->mismatch ? PTR_SIZE : 0), i;
   size_t off;
   unsigned char *p;
   for (i = 0; i < u->nt; i++)
     ts[i] = ubsan_type_desc(&u->types[i]);
-  off = section_add(data_section, size, 4);
+  off = section_add(data_section, size, PTR_SIZE);
   p = data_section->data + off - data_section->data_base;
   memset(p, 0, size);
-  write32le(p + 4, file ? file->line_num : 0);
+  write32le(p + PTR_SIZE, file ? file->line_num : 0);
   if (u->mismatch)
-    p[12 + 4 * u->nt] = u->mismatch - 1;
+    p[UBSAN_LOC_SIZE + PTR_SIZE * u->nt] = u->mismatch - 1;
   greloc(data_section, fsym, off, R_DATA_PTR);
   for (i = 0; i < u->nt; i++)
-    greloc(data_section, ts[i], off + 12 + 4 * i, R_DATA_PTR);
+    greloc(data_section, ts[i], off + UBSAN_LOC_SIZE + PTR_SIZE * i, R_DATA_PTR);
   if (u->mismatch && u->nrec < 2)
     u->recs[u->nrec++] = off;
   return get_sym_ref(&char_type, data_section, off, size);
 }
 
-/* an operand pushed as a ValueHandle: a 32-bit value in a register, a long
-   long's copy in a frame slot of its own and its address */
+/* an operand pushed as a ValueHandle: a value no wider than a pointer in a
+   register, a long long's copy on a 32-bit target in a frame slot of its own
+   and its address */
 static void ubsan_push_handle(const SValue *sv)
 {
   vpushv((SValue *)sv);
-  if ((vtop->type.t & VT_BTYPE) == VT_LLONG)
+  if (PTR_SIZE == 4 && (vtop->type.t & VT_BTYPE) == VT_LLONG)
   {
     TCCIRState *ir = tcc_state->ir;
     int vr = tcc_ir_get_vreg_var(ir);
@@ -765,7 +767,7 @@ void ubsan_access_kind(const SValue *lv, int kind)
   for (j = 0; j < ubsan_pending[i].nrec; j++)
   {
     /* after {file, line, column}, the type and log2(alignment) */
-    addr_t off = ubsan_pending[i].recs[j] + 12 + 4 + 1;
+    addr_t off = ubsan_pending[i].recs[j] + UBSAN_LOC_SIZE + PTR_SIZE + 1;
     if (off >= data_section->data_base && off < data_section->data_offset)
       data_section->data[off - data_section->data_base] = kind;
   }
@@ -825,15 +827,15 @@ void ubsan_deref(void)
   ubsan_site(&site, "type_mismatch_v1", SAN_NULL, 0);
   ubsan_site_type(&site, pt);
   site.mismatch = lg + 1;
-  /* the handle: the pointer as a 32-bit integer */
+  /* the handle: the pointer as an integer of its size */
   vpushv(&p);
-  ubsan_cast(VT_INT | VT_UNSIGNED);
+  ubsan_cast(VT_SIZE_T);
   ubsan_site_arg(&site, vtop);
   vpop();
   if (ubsan_on(SAN_NULL))
   {
     vpushv(&p);
-    ubsan_cast(VT_INT | VT_UNSIGNED);
+    ubsan_cast(VT_SIZE_T);
     vpushi(0);
     gen_op(TOK_EQ);
     ubsan_trap_if(&site);
@@ -841,7 +843,7 @@ void ubsan_deref(void)
   if (ubsan_on(SAN_ALIGN) && align > 1 && !under && !packed)
   {
     vpushv(&p);
-    ubsan_cast(VT_INT | VT_UNSIGNED);
+    ubsan_cast(VT_SIZE_T);
     vpushi(align - 1);
     gen_op('&');
     vpushi(0);
@@ -1049,7 +1051,7 @@ void yasc_cast_check_align(int n)
   ubsan_fix(VT_PTR);
   v = *vtop;
   vpushv(&v);
-  ubsan_cast(VT_INT | VT_UNSIGNED);
+  ubsan_cast(VT_SIZE_T);
   vpushi(n - 1);
   gen_op('&');
   fe_trap_if();
@@ -1088,16 +1090,20 @@ void ubsan_param_bounds_release(int mark)
     ubsan_nparam_bounds = mark;
 }
 
-/* an anonymous 32-bit local of type T (declared as a C local is, so SSA
+/* an anonymous local of type T, a pointer or a size (declared as a C local is, so SSA
    promotes it), its lvalue in *SV */
 static int ubsan_local(SValue *sv, const CType *t)
 {
   int vr = tcc_ir_get_vreg_var(tcc_state->ir);
   if (vr < 0)
     return 0;
-  loc = tcc_ir_frame_alloc(loc, 4, -4);
+  loc = tcc_ir_frame_alloc(loc, PTR_SIZE, -PTR_SIZE);
   tcc_ir_assign_physical_register(tcc_state->ir, vr, loc, -1, -1);
   tcc_ir_set_original_offset(tcc_state->ir, vr, loc);
+#if PTR_SIZE == 8
+  if ((t->t & VT_BTYPE) != VT_INT)
+    tcc_ir_set_llong_type(tcc_state->ir, vr);
+#endif
   svalue_init(sv);
   sv->type = *t;
   sv->r = VT_LOCAL | VT_LVAL;
@@ -1158,6 +1164,10 @@ void ubsan_param_bound(Sym *arg, int dynamic)
   }
   if (dynamic)
   {
+#if PTR_SIZE == 8
+    if ((vtop->type.t & VT_BTYPE) == VT_LLONG)
+      ut.t = VT_SIZE_T;
+#endif
     gen_cast(&ut);
     if (!ubsan_keep(&pb->n, &ut))
       return;
@@ -1213,7 +1223,7 @@ void ubsan_param_bounds_finish(TCCIRState *ir)
         continue;
       IROperand a = tcc_ir_op_get_src1(ir, q), c = tcc_ir_op_get_src2(ir, q);
       if (irop_get_vreg(a) != pvr || irop_get_vreg(c) != svr || irop_is_llocal(a) || irop_is_llocal(c) ||
-          irop_is_64bit(tcc_ir_op_get_dest(ir, q)) || (a.is_lval && !irop_is_local(a)) ||
+          (PTR_SIZE == 4 && irop_is_64bit(tcc_ir_op_get_dest(ir, q))) || (a.is_lval && !irop_is_local(a)) ||
           (c.is_lval && !irop_is_local(c)))
         continue;
       q->op = TCCIR_OP_ASSIGN;
