@@ -1547,3 +1547,36 @@ def test_macros_of_modules_first_loaded_quietly(tmp_path, own_blocks):
     if own_blocks:
         body += "#if !defined(X_MAC) || X_MAC != 7\n#error no X_MAC\n#endif\n"
     _ok(_cc(tmp_path, "t", body + "int f(void);\nint f(void) { return 0; }\n"))
+
+
+BLOCK_LISTS = {
+    # the lists of one module, in the two blocks
+    "private_first": "export private {{\n  import ty: ss_t;\n  {priv}\n}}\nexport public {{\n  import ty: ino_t, rl_t, ss_t;\n  {pub}\n}}\n",
+    "public_first": "export public {{\n  import ty: ino_t, rl_t, ss_t;\n  {pub}\n}}\nexport private {{\n  import ty: ss_t;\n  {priv}\n}}\n",
+    # two lists in one block are one list
+    "two_imports": "export public {{\n  import ty: ino_t;\n  import ty: rl_t, ss_t;\n  {pub}\n}}\nexport private {{\n  {priv}\n}}\n",
+}
+
+
+@pytest.mark.parametrize("blocks", sorted(BLOCK_LISTS))
+def test_each_block_re_exports_its_own_names(tmp_path, blocks):
+    """A module listed in both export blocks (libc's dirent and sys.types): the
+    installed header had none of the public block's names, or only those of the
+    first list, and C could not compile it."""
+    (tmp_path / "ty.yc").write_text(
+        "module ty;\nexport public { typedef signed long ino_t; typedef unsigned short rl_t; typedef long ss_t; }\n")
+    text = BLOCK_LISTS[blocks].format(priv="ss_t priv(int a);",
+                                      pub="struct ent { ino_t ino; rl_t len; };\n  ss_t pub(int a);")
+    (tmp_path / "two.yc").write_text(f"module two;\n{text}ss_t priv(int a) {{ return a; }}\nss_t pub(int a) {{ return a; }}\n")
+    for name in ("ty", "two"):
+        r = subprocess.run([str(TCC), f"-fmodule-dir={tmp_path / 'm'}", f"-fmodule-header={tmp_path / 'h'}",
+                            "-fmodule-interface", "-c", str(tmp_path / f"{name}.yc"), "-o", str(tmp_path / "x.o")],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+    user = tmp_path / "user.c"
+    for header, body in (("two.h", "struct ent e; ss_t f(void) { return pub(e.len); }"),
+                         ("private/__two.h", "struct ent e; ss_t f(void) { return pub(e.len) + priv(1); }")):
+        user.write_text(f"#include <{header}>\n{body}\n")
+        r = subprocess.run([str(TCC), "-ccompat", "-Wall", "-Werror", f"-I{tmp_path / 'h'}", "-c", str(user), "-o",
+                            str(tmp_path / "u.o")], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr + (tmp_path / "h" / header).read_text()
