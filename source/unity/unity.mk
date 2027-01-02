@@ -258,7 +258,8 @@ UNITY_MEMBERS_opt_late_cfg = \
 	source/opt/late/cfg/jumpif_invert.c \
 	source/opt/late/cfg/range_test.c \
 	source/opt/late/cfg/returnvalue_merge.c \
-	source/opt/late/cfg/switch_to_data.c
+	source/opt/late/cfg/switch_to_data.c \
+	source/opt/late/cfg/twin_arms.c
 UNITY_MEMBERS_opt_late_dce = \
 	source/opt/late/dce/body_essential.c \
 	source/opt/late/dce/compact_nops.c \

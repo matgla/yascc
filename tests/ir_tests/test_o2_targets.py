@@ -269,6 +269,7 @@ DONE = {
     "o2-fill-loop",
     "o2-mul64-moves",
     "o2-neg64",
+    "o2-nested-select",
     "o2-range-test",
     "o2-sat-clamp",
     "o2-switch-admission",

@@ -2747,6 +2747,17 @@ void tcc_ir_ssa_regalloc_ssa(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
     ra_rebuild_cfg(ir, &cfg, ssa);
   }
 
+  /* a > b ? max(a, c) : max(b, c) chooses between a and b first. */
+  RA_FLAT_PASS(ra_ch, "ra:twin_arms", TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:twin_arms"),
+               tcc_ir_opt_twin_arms(ir));
+  if (ra_ch > 0) {
+    if (TCC_OPT(tcc_state, opt_dce))
+      tcc_ir_opt_dce(ir);
+    tcc_ir_opt_eliminate_fallthrough(ir);
+    tcc_ir_opt_compact_nops(ir);
+    ra_rebuild_cfg(ir, &cfg, ssa);
+  }
+
   /* A range test becomes one compare: once the conditions are branches, and
    * after every pass that learns a value's range from the two compares. */
   RA_FLAT_PASS(ra_ch, "ra:range_test", TCC_OPT(tcc_state, optimize) >= 1 && !tcc_ir_opt_pass_disabled("ra:range_test"),

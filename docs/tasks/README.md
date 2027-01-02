@@ -9,7 +9,7 @@ command a screen of all of it.
 
 ## Open tasks
 
-All planned work that is concrete enough to start, 125 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
+All planned work that is concrete enough to start, 124 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
 are in [docs/bugs](../bugs/README.md). `scripts/bugdesk_tasks.py list` prints them in an order in which they can be done.
 
 Good first ones: `kernel-gvn-param-pointee` (small, one function) and `ir-check-fold-phi` (eight alarms that may be wrong code).
@@ -26,7 +26,6 @@ The first four groups are the open steps of [o2_size_and_speed_levers.md](../pla
 ### Idioms
 
 - [o2-div-const](o2-div-const.md): division by a constant without a divide
-- [o2-nested-select](o2-nested-select.md): `a > b ? (a > c ? a : c) : (b > c ? b : c)` has no branches
 
 ### Branches, loops and frames
 

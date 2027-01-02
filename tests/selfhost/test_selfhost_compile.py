@@ -256,6 +256,7 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/late/cfg/bool_diamond_branch.c",
     "source/opt/late/cfg/jumpif_invert.c",
     "source/opt/late/cfg/range_test.c",
+    "source/opt/late/cfg/twin_arms.c",
     "source/opt/pre_ssa/cfg/switch_head.c",
     "source/opt/late/cfg/returnvalue_merge.c",
     "source/opt/late/cfg/switch_to_data.c",
