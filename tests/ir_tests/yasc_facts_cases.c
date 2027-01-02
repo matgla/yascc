@@ -399,3 +399,269 @@ int case_licm_fresh_self(inout int *dst, int n)
   free(p);
   return s;
 }
+
+/* kept: on one path the other pointer is derived from it (a phi) */
+int case_licm_phi(inout int *restrict d, inout int *o, int c, int n)
+{
+  int *q = o;
+  int s = 0;
+  if (c)
+    q = d + 1;
+  for (int i = 0; i < n; i++)
+  {
+    s += d[1];
+    q[0] += 3;
+  }
+  return s;
+}
+
+/* ---- O4: a stored value read back over a store through another pointer ---- */
+int case_fwd_field(inout struct B *restrict b, inout int *o, int n)
+{
+  b->cap = n * 3;
+  o[2] = n;
+  return b->cap;
+}
+
+/* the object's first bytes: the pointer is the parameter itself */
+int case_fwd_first(inout struct B *restrict b, inout int *o, int n)
+{
+  b->len = n * 5;
+  o[0] = n;
+  return b->len;
+}
+
+int case_fwd_index(inout int *restrict d, inout int *o, int i, int n)
+{
+  d[i] = n * 3;
+  o[1] = n;
+  return d[i];
+}
+
+/* not forwarded: the other pointer is derived from it, or nothing is exclusive */
+int case_fwd_derived(inout int *restrict d, int k, int n)
+{
+  int *e = d + k;
+  d[3] = n * 3;
+  e[1] = n;
+  return d[3];
+}
+
+int case_fwd_plain(inout int *d, inout int *o, int n)
+{
+  d[3] = n * 3;
+  o[1] = n;
+  return d[3];
+}
+
+/* ---- O4: memmove between objects that are apart is memcpy ---- */
+void *view memmove(inout void *d, void *s, unsigned n);
+
+void case_move_to(inout char *restrict d, char *s, unsigned n) { (void)memmove(d, s, n); }
+void case_move_from(inout char *d, char *restrict s, unsigned n) { (void)memmove(d, s, n); }
+
+/* stays memmove: both in one object, or nothing exclusive */
+void case_move_derived(inout char *restrict d, unsigned n) { (void)memmove(d + 1, d, n); }
+void case_move_plain(inout char *d, char *s, unsigned n) { (void)memmove(d, s, n); }
+
+/* ---- O6: stores to an object that free() takes ---- */
+struct N
+{
+  int a, b;
+};
+void destroy(drop struct N *owned p); /* reads it */
+void pool_free(int pool, drop void *owned p) __attribute__((access(none, 2)));
+void *view memset_explicit(inout void *d, int c, unsigned n);
+
+/* gone */
+void case_drop_free(drop struct N *owned p)
+{
+  p->a = 0;
+  p->b = 3;
+  free(p);
+}
+
+void case_drop_access_none(drop struct N *owned p)
+{
+  p->a = 0;
+  pool_free(1, p);
+}
+
+/* kept: the callee reads, the store is volatile or explicit, a read follows, it is another object */
+void case_drop_destroy(drop struct N *owned p)
+{
+  p->a = 4;
+  destroy(p);
+}
+
+void case_drop_explicit(drop struct N *owned p)
+{
+  (void)memset_explicit(p, 0, sizeof *p);
+  free(p);
+}
+
+void case_drop_volatile(drop struct N *owned p)
+{
+  *cast<ptr(volatile int *)>(&p->a) = 0;
+  free(p);
+}
+
+int case_drop_read(drop struct N *owned p, int k)
+{
+  p->a = 7;
+  int x = cast<ptr(const int *)>(p)[k];
+  free(p);
+  return x;
+}
+
+void case_drop_other(drop struct N *owned p, out struct N *q)
+{
+  q->a = 9;
+  free(p);
+}
+
+/* ---- O3: a parameter without `?` can be read before it is known that the code reads it ---- */
+
+/* hoisted from a conditional part of the loop */
+int case_early_loop(struct B *b, int *a, int n)
+{
+  int s = 0;
+  for (int i = 0; i < n; i++)
+    if (a[i])
+      s += b->cap;
+  return s;
+}
+
+int case_early_first(int *p, int *a, int n)
+{
+  int s = 0;
+  for (int i = 0; i < n; i++)
+    if (a[i])
+      s += *p;
+  return s;
+}
+
+/* an owned parameter: until free() takes it */
+int case_early_owned(drop struct N *owned p, int *a, int n)
+{
+  int s = 0;
+  for (int i = 0; i < n; i++)
+    if (a[i])
+      s += p->b;
+  free(p);
+  return s;
+}
+
+/* a select */
+int case_early_then(struct B *b, int c, int y) { return 3 * (c > 3 ? b->cap : y); }
+int case_early_else(struct B *b, int c) { return 3 * (c > 3 ? 7 : b->len); }
+
+int case_early_if_owned(drop struct N *owned p, int c, int y)
+{
+  int x = y;
+  if (c > 3)
+    x = p->b;
+  free(p);
+  return x * 3;
+}
+
+/* not read early: these get an unmapped address and do not read it */
+int case_late_maybe(struct B *?b, int *a, int n)
+{
+  int s = 0;
+  for (int i = 0; i < n; i++)
+    if (a[i] && b)
+      s += b->cap;
+  return s;
+}
+
+int case_late_maybe_if(struct B *?b, int y) { return 3 * (b ? b->cap : y); }
+
+int case_late_second(int *p, int *a, int n)
+{
+  int s = 0;
+  for (int i = 0; i < n; i++)
+    if (a[i])
+      s += p[1];
+  return s;
+}
+
+int case_late_second_if(int *p, int c, int y) { return 3 * (c > 3 ? p[1] : y); }
+
+int case_late_moved_on(int *p, int c, int y)
+{
+  p += 4;
+  return 3 * (c > 3 ? *p : y);
+}
+
+int case_late_volatile(volatile int *p, int c, int y) { return 3 * (c > 3 ? *p : y); }
+
+/* freed on one way to the loop: nothing is read before it */
+int case_late_dropped(drop struct N *owned p, int *a, int n, int c)
+{
+  int s = 0, gone = c > 5;
+  if (gone)
+    free(p);
+  unsafe
+  {
+    for (int i = 0; i < n; i++)
+      if (a[i] && !gone)
+        s += p->b;
+    if (!gone)
+      free(p);
+  }
+  return s;
+}
+
+/* ---- O5: an object does not own the memory it lies in ---- */
+struct V
+{
+  int len;
+  int *owned data;
+  int *seen;
+  struct
+  {
+    int n;
+    int *?owned more;
+  } in;
+};
+
+/* the length and the pointer are loaded once */
+void case_member_clear(struct V *b)
+{
+  for (int i = 0; i < b->len; i++)
+    b->data[i] = 0;
+}
+
+int case_member_reload(struct V *b, int i, int x)
+{
+  int n = b->len;
+  b->data[i] = x;
+  return n * 10 + b->len;
+}
+
+int case_member_nested(struct V *b, int x)
+{
+  int n = b->len;
+  if (!b->in.more)
+    return 0;
+  b->in.more[2] = x;
+  return n * 10 + b->len;
+}
+
+/* loaded again: a view may point into *b, and so may a parameter */
+int case_member_view(struct V *b, int x)
+{
+  int n = b->len;
+  b->data[0] = n;
+  *b->seen = x;
+  return n * 10 + b->len;
+}
+
+int case_member_other(struct V *b, inout int *o, int x)
+{
+  int n = b->len;
+  b->data[0] = n;
+  *o = x;
+  return n * 10 + b->len;
+}

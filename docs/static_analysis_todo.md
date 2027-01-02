@@ -41,8 +41,6 @@ Rules for every item:
   in a deferred body.
 - [ ] A void `static inline` whose every call is dropped without a parse says
   nothing at -O1+ under `-ccompat` without -Wall.
-- [ ] `deprecated` on `tmpnam`, `sprintf`, `strcpy`, `strtok`, `atoi` in libc
-  `sys/yasc/`: not there yet.  Once it is, the ratchet counts every call.
 - [ ] `-Wmissing-prototypes` in the safe default: 815 reports over our C, 615
   of them in yasvi's test files; would raise the ratchet floor.
 - [ ] `-Wconversion` against gcc: `-Wfloat-conversion` constants and a
@@ -62,6 +60,8 @@ Rules for every item:
   struct copy made by a helper call, a summary's write through a parameter
   past the seventh.
 - [ ] `mmap` ownership: a `?` with another sentinel than null.
+- [ ] `-Warray-bounds` on x86_64: sizes and indexes past 32 bits are not
+  followed, and an array over 2 GB gets false warnings.
 
 ## What the flow checks do not follow
 
@@ -113,9 +113,9 @@ Done (test_yasc_unsafe.py, test_yasc_init.py); what the checker cannot follow
 it rejects.  `-Wnull-dereference` after optimisation stays a warning: its
 result depends on the -O level, and an error must not.
 
-- [ ] yasos: `scripts/safe_mode_ratchet.py` counts the new errors per directory;
-  the examples (`examples/yasc`) and libc `tests/annotations` are fixed in the
-  same change.
+The ratchet of the YasOS tree (`scripts/safe_mode_ratchet.py`) counts them per
+directory, and the `unsafe` regions next to them, so an error hidden in
+`unsafe` shows.  `examples/yasc` and libc `tests/annotations` have none.
 
 ### S2: `unsafe`
 
@@ -124,21 +124,26 @@ register fields, `-funsafe-report`.  Decided: holding, copying, comparing and
 passing an `unchecked` pointer to regular C is free, and `unsafe` is not
 carried into the IR: what leaves the block is trusted like any other.
 
-- [ ] `sys/yasc/*.h` stays the trusted layer: declarations believed, bodies
-  not checked.  libc `tests/annotations` is the only guard; say so in the
-  header README.
+libc's modules are the trusted layer: declarations believed, those of a
+function written in C checked against nothing.  libc `tests/annotations` is the
+only guard; its README says so.
+
 - [ ] Not in the first version: `unsafe` functions (callers must be in
   `unsafe`).  Add when the debugger shows the need.
 
 ### S3: `restrict` is the exclusive borrow
 
-Done (test_yasc_restrict.py).  Not followed: a pointer derived from a restrict
+Done (test_yasc_restrict.py).  `borrow(p)` is as exclusive as `p`: a regular-C parameter wants it written, so
+one source passes with a header that says `restrict` and with one that is regular C.  Not followed: a pointer derived from a restrict
 local and kept past its last use, a restrict local assigned from different
 sources.
 
-- [ ] libc: `sys/yasc/string.h` and friends repeat the `restrict` of the C
-  prototypes (memcpy, strcpy, snprintf, ...) -- breaks callers passing views
-  (they need an exclusive pointer or unsafe); with the libc branch.
+libc says `restrict` on what its copying and printing functions write, not on
+what they read: nothing overlaps an exclusive destination, and a restrict source
+would refuse every view.
+
+- [ ] An inout parameter given to a `?out` one (`strlcpy`) is told to say `out`,
+  and with `out` that it may not be written: `?out` is the only spelling that passes.
 
 ### S4: optimizations
 
@@ -146,26 +151,25 @@ All under `-fyasc-facts`: on by default in the safe default at -O1+, never at
 -O0 or under -ccompat; `-fno-yasc-facts` turns it off.  Done
 (test_yasc_facts.py): O0, the plumbing (`IRYfCall`, `tcc_ir_yf_alias_*`); O1,
 a `view` does not escape; O2, a fresh `owned` result; O4, exclusive pointers,
-in load_cse and LICM.  The facts are the declared contract: a callee compiled
+in load_cse (loads, and stored values read back), LICM and `memmove` -> `memcpy`;
+O6, stores before a drop; O3, what a parameter without `?` points to (`sizeof(*p)` bytes from it, never `p[i]`, not
+after something took an owned one) is read before a loop that may run zero times or skip it, and before a
+condition that becomes a select; O5, a store through what was loaded from an `owned` member of a parameter's struct
+does not change that struct (not for a local struct pointer, whose members are not recorded).  O5 stands on a rule of
+the checker: an owned pointer is not stored in the object it owns, and a call is not given a pointer into an object
+together with its ownership.  Not caught, as a view of a member is not followed: `c = n->next; c->next = move(n->next)`.
+O7, `p == 0`, `!p` and `if (p)` are folded on a pointer without `?`, only with
+`-fyasc-facts=nonnull`: a boot loader may test corrupted input on purpose, and `cast<as(T *?view)>(p)` is
+how a test is kept with the option on.  The facts are the declared contract: a callee compiled
 under -ccompat is not held to it.
 
-- [ ] One sub-flag per group, so a suspected miscompile is ruled in or out by
-  switching one off, and a counter of how often each fired on `examples/yasc`.
-- [ ] **O3 valid for the pointee.**  A non-`?` yasc parameter can be
-  loaded from for `sizeof(*p)` bytes at any point of the function where it is
-  still live (not moved, not dropped): invariant load hoisting out of
-  zero-trip loops, if-conversion over a load.  Only the pointee at offset 0;
-  yasc checks no bounds, so `p[i]` gets nothing.
-- [ ] **O4, the rest.**  Store-to-load forwarding through pointers, and
-  memmove -> memcpy.
-- [ ] **O5 an owned member's pointee is not its struct.**  A store through
-  `b->data` does not change `*b`.  Needs the rule "an object does not own the
-  storage it lives in" in the checker first.
-- [ ] **O6 stores before a drop are dead.**  `memset_explicit` and volatile
-  exempt.
-- [ ] **O7 non-null.**  Fold `p == 0` on a non-`?` pointer.  Last, and
-  not default: a guard written on purpose (a bootloader checking corrupted
-  input) needs a spelling that keeps it -- a test of `(T *?)p` is kept.
+`-fno-yasc-facts=<group>` turns one group off (`no-escape` O1, `fresh` O2, `exclusive` O4, `dead-drop` O6, `readable` O3,
+`owned-member` O5), so a suspected
+miscompile is ruled in or out.  `TCC_YF_STATS=1` with `-fno-yasc-facts -fyasc-facts=<group>` counts one
+group.  O6 needs a callee that does not read what it takes, and the type does not say that: it is `free`, or a
+function declared `access(none, n)`.  On `examples/yasc` at -O1 and -O2 no-escape fires once (a scalar in `02_ownership.c`), the
+others never: the examples are too small to price a fact.
+
 - Not planned: heap to stack for a non-escaping `owned` local (4-8 KB process
   stacks); call-level purity (does not follow from pointer annotations).
 - `volatile` pointees and everything `unchecked` get none of the above.

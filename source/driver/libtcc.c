@@ -2694,7 +2694,7 @@ LIBTCCAPI TCCState *tcc_new(void)
   s->tcc_ext = 1;
   s->nocommon = 1;
   s->fortify = 2;
-  s->yasc_facts = 1; /* used only in the safe default (strict lifetimes) at -O1+; -fno-yasc-facts */
+  s->yasc_facts = YF_DEFAULT; /* used only in the safe default (strict lifetimes) at -O1+ */
   s->dollars_in_identifiers = 1; /*on by default like in gcc/clang*/
   s->cversion = 201112;          /* default to C11 */
   s->warn_implicit_function_declaration = 1;
@@ -4124,6 +4124,39 @@ static int sanitize_names(TCCState *s1, const char *list, unsigned *bits, int le
   return 0;
 }
 
+/* -f[no-]yasc-facts[=group,...]: 1 handled, 0 another option, -1 an error */
+static int tcc_yasc_facts_option(TCCState *s1, const char *opt)
+{
+  static const struct
+  {
+    const char *name;
+    unsigned char bit;
+  } groups[] = {{"no-escape", YF_NO_ESCAPE}, {"fresh", YF_FRESH}, {"exclusive", YF_EXCLUSIVE}, {"dead-drop", YF_DEAD_DROP},
+                {"nonnull", YF_NONNULL}, {"readable", YF_READABLE}, {"owned-member", YF_OWNED_MEMBER}};
+  const int on = strncmp(opt, "no-", 3) != 0;
+  const char *list = on ? opt : opt + 3;
+  if (strncmp(list, "yasc-facts", 10) || (list[10] && list[10] != '='))
+    return 0;
+  if (!list[10])
+  {
+    s1->yasc_facts = on ? YF_DEFAULT : 0;
+    return 1;
+  }
+  for (list += 11;; list++)
+  {
+    const size_t len = strcspn(list, ",");
+    size_t i = 0;
+    while (i < countof(groups) && (strlen(groups[i].name) != len || strncmp(groups[i].name, list, len)))
+      i++;
+    if (i == countof(groups))
+      return tcc_error_noabort("-fyasc-facts=%.*s: no such group of facts", (int)len, list);
+    s1->yasc_facts = on ? s1->yasc_facts | groups[i].bit : s1->yasc_facts & ~groups[i].bit;
+    list += len;
+    if (!*list)
+      return 1;
+  }
+}
+
 /* 1: a runtime-check option, handled; 0: not one; -1: an error */
 static int tcc_runtime_check_option(TCCState *s, const char *opt)
 {
@@ -4231,7 +4264,6 @@ static const FlagDef options_f[] = {{offsetof(TCCState, char_is_unsigned), 0, "u
                                     {offsetof(TCCState, internal_spill), 0, "internal-spill"},
                                     {offsetof(TCCState, syntax_only), 0, "syntax-only"},
                                     {offsetof(TCCState, unsafe_report), 0, "unsafe-report"},
-                                    {offsetof(TCCState, yasc_facts), 0, "yasc-facts"},
                                     {offsetof(TCCState, decls_dump), 0, "dump-decls"},
                                     {offsetof(TCCState, fortify), 0, "fortify"},
                                     /* IR optimization flags */
@@ -5095,6 +5127,8 @@ PUB_FUNC int tcc_parse_args(TCCState *s, int *pargc, char ***pargv, int optind)
       /* -fsanitize=..., -fsanitize-trap, -ftrapv, -fstack-protector* */
       {
         int r = tcc_runtime_check_option(s, optarg);
+        if (!r)
+          r = tcc_yasc_facts_option(s, optarg);
         if (r < 0)
           return -1;
         if (r)

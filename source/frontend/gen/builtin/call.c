@@ -1776,7 +1776,8 @@ static void unary_funcall_body(void)
       tcc_ir_lt_note_call(tcc_state->ir, call_id, s, regpair_callee);
     /* -fyasc-facts: what the callee's checked parameter types promise */
     if (tcc_state->yasc_facts && tcc_state->strict_lifetime && tcc_state->optimize)
-      tcc_ir_yf_note_call(tcc_state->ir, call_id, s);
+      tcc_ir_yf_note_call(tcc_state->ir, call_id, s,
+                          call_func_sym && call_func_sym->type.ref == s ? call_func_sym : NULL);
     /* -Wtainted-format: the sources and the format arguments */
     if (tcc_state->ir->taint_on)
       tcc_ir_taint_note_call(tcc_state->ir, call_id, call_func_sym && call_func_sym->type.ref == s ? call_func_sym : NULL,

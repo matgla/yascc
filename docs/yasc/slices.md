@@ -75,7 +75,10 @@ Sym.yasc).
   for `static const [:0]const char kw[]`, 4 for an array of pointers.
 - Nothing else: a pointer only by slicing with its end (`p[0:n]`), and a
   slice to nothing but a slice (`.ptr` and `.len` for regular C).
-- Arithmetic, comparisons, casts and tests of a slice are errors.
+- Both arms of `c ? a : b` (and `a ?: b`) have the same slice type, and so has the
+  result; nothing above is converted there.
+- Arithmetic, comparisons, casts and `!s` are errors. As a condition (`if (s)`, `a ?: b`)
+  a slice is true when it points somewhere, an empty one too; ask `.len` for elements.
 
 ## Ownership
 

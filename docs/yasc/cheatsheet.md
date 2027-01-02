@@ -715,6 +715,8 @@ sizeof b)`, `snprintf(b, sizeof b, ...)`).
 | `view` on a local (`*view`, `*?view`) | `a local's pointer is a view unless the function owns it: drop 'view'` (-Wredundant-view) |
 | null into a plain local | `a null pointer is stored in 'p', which is not '?'` (note: `a local's pointer is never null unless it says '?': write '*?p'`) |
 | a plain local freed or given `malloc(n)` | `plain pointer in yasc: 'p' owns what it points at, say owned` (the note says why, fix-it `*owned`) |
+| an object owning itself | `'n' is stored in the object it owns: nothing else owns that, so it is never freed` |
+| ownership and a pointer into it, in one call | `'n' moves into a call that is also given a pointer into what it owns` |
 | a borrow outliving its owner | `'tail' is used after 's', which it borrows from, was freed` |
 | a global borrower read after its owner went | `'ztrans' may be used after 'zfile', which it borrows from, was freed or changed (line N)` |
 | ... left dead at a way out | `'ztrans' borrows from 'zfile', which is freed or changed here: set 'ztrans' again (or to nullptr) before 'f' returns` |

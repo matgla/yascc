@@ -71,6 +71,8 @@ static char **yasc_reexp_whole;
 static int nb_yasc_reexp_whole;
 /* the line of each of those imports, for an error the C header finds later */
 static int *yasc_reexp_lines;
+/* ... and whether it is in the private block: each block has its own list */
+static unsigned char *yasc_reexp_priv;
 /* The names each C-text piece declares, comma-joined, in step with the
    TOK_LINEFEED that ends each export in yasc_cheader / yasc_cheader_pub: an
    umbrella that re-exports a part by a name list picks its pieces by them. */
@@ -525,7 +527,11 @@ static void yasc_import_decl(int reexport)
     int k, n = 0;
     for (k = 0; k < nb_yasc_reexp_lists; k++)
       if (strcmp(yasc_reexp_lists[k], name))
-        yasc_reexp_lines[n] = yasc_reexp_lines[k], yasc_reexp_lists[n++] = yasc_reexp_lists[k];
+      {
+        yasc_reexp_lines[n] = yasc_reexp_lines[k];
+        yasc_reexp_priv[n] = yasc_reexp_priv[k];
+        yasc_reexp_lists[n++] = yasc_reexp_lists[k];
+      }
       else
         tcc_free(yasc_reexp_lists[k]);
     nb_yasc_reexp_lists = n;
@@ -557,6 +563,8 @@ static void yasc_import_decl(int reexport)
       dynarray_add(&yasc_reexp_lists, &nb_yasc_reexp_lists, e);
       yasc_reexp_lines = tcc_realloc(yasc_reexp_lines, nb_yasc_reexp_lists * sizeof(int));
       yasc_reexp_lines[nb_yasc_reexp_lists - 1] = file ? file->line_num : 0;
+      yasc_reexp_priv = tcc_realloc(yasc_reexp_priv, nb_yasc_reexp_lists);
+      yasc_reexp_priv[nb_yasc_reexp_lists - 1] = yasc_export_block == YASC_LVL_PRIVATE;
     }
     cstr_free(&l);
   }
@@ -5151,9 +5159,10 @@ static void yasc_export_piece(void)
       c_qskip = 0, c_drop = 1;
     else if (yasc_cheader && t >= TOK_CONST1 && t <= TOK_CONST3 && yasc_peek(p, stop, NULL) == '?')
       c_qskip = c_qconst = c_drop = 1, c_qpos = yasc_cheader->len;
-    /* `@discard` before a declaration: C asks for no result anyway */
+    /* `@discard` before a declaration: C asks for no result anyway.
+       `@deprecated("why")` is told to yasc code only: its group goes too */
     else if (c_next)
-      c_next = 0, c_drop = 1;
+      c_next = 0, c_drop = 1, c_arm = yasc_peek(p, stop, NULL) == '(';
     else if (c_noret)
     {
       static const int attr[] = {TOK_ATTRIBUTE2, '(', '(', TOK_NORETURN2, ')', ')'};
@@ -5191,6 +5200,8 @@ static void yasc_export_piece(void)
       const int *q;
       int n = yasc_peek(p, stop, &q);
       if (n >= TOK_IDENT && !strcmp(get_tok_str(n, NULL), "discard") && yasc_peek(q, stop, NULL) != '(')
+        c_next = c_drop = 1;
+      else if (n >= TOK_IDENT && !strcmp(get_tok_str(n, NULL), "deprecated"))
         c_next = c_drop = 1;
       else if (n == TOK_NORETURN1)
         c_noret = c_drop = 1;
@@ -6439,7 +6450,15 @@ static int yasc_is_part(TCCState *s1, const char *name)
   return yasc_part_of(s1->yasc_module, name);
 }
 
+/* The C headers a module writes (yasc_header_write): its only one, or with
+   both export blocks the installed one (the public block's) and the internal
+   one (the private block's, which includes the public header) */
+#define YASC_HDR_ONLY 0
+#define YASC_HDR_PUBLIC 1
+#define YASC_HDR_PRIVATE 2
+
 static const char *yasc_reexp_list(const char *name);
+static char *yasc_reexp_names(const char *name, int kind);
 
 /* A module the unit's export block re-exports by a name list without being a
    part of it (`import syscalls: close, write;` in unistd): the header holds
@@ -6474,6 +6493,14 @@ static char *yasc_owner_list(YascLoaded *owner, const char *name)
   return list;
 }
 
+/* NAME's names in the block of C header KIND, else in the other one; NULL:
+   the unit lists none */
+static char *yasc_reexp_lists_for(const char *name, int kind)
+{
+  char *const names = yasc_reexp_names(name, kind);
+  return names ? names : yasc_reexp_names(name, YASC_HDR_ONLY);
+}
+
 /* What a C header holds of other modules: each one's interface, the name
    list it holds of it (NULL: all) and the module whose import brought it,
    which says the export block it lands in */
@@ -6491,8 +6518,10 @@ typedef struct YascHdrParts
    parts they import.  A name list of another module (the unit's,
    yasc_header_selects, or one in a part's export block) takes only those
    names, and of that module's own parts the same names: an umbrella holds
-   them there, never what else it imports.  LIST: OWNER came by that list. */
-static void yasc_header_parts(TCCState *s1, char **imports, int nb, YascHdrParts *p, YascLoaded *owner,
+   them there, never what else it imports.  LIST: OWNER came by that list.
+   KIND: the unit's lists are those of that header's block, or the other's for
+   a module only that one lists (the header does not hold it then). */
+static void yasc_header_parts(TCCState *s1, int kind, char **imports, int nb, YascHdrParts *p, YascLoaded *owner,
                               const char *list, const char *root)
 {
   int i, j;
@@ -6513,7 +6542,7 @@ static void yasc_header_parts(TCCState *s1, char **imports, int nb, YascHdrParts
     else if (!yasc_is_part(s1, name))
     {
       if (!owner && yasc_header_selects(s1, name))
-        sel = tcc_strdup(yasc_reexp_list(name));
+        sel = yasc_reexp_lists_for(name, kind);
       else if (!owner || imports[i][0] != '+' || !(sel = yasc_owner_list(owner, name)))
         continue;
       if (!owner)
@@ -6521,8 +6550,7 @@ static void yasc_header_parts(TCCState *s1, char **imports, int nb, YascHdrParts
     }
     else
     {
-      const char *own = yasc_reexp_list(name);
-      sel = own ? tcc_strdup(own) : NULL;
+      sel = yasc_reexp_lists_for(name, kind);
       r = name;
     }
     for (j = 0; j < p->nb && p->m[j] != m; j++)
@@ -6541,7 +6569,7 @@ static void yasc_header_parts(TCCState *s1, char **imports, int nb, YascHdrParts
       continue;
     }
     /* a part of the unit brings its own parts whole, as it is written */
-    yasc_header_parts(s1, m->imports, m->nb_imports, p, m, yasc_is_part(s1, name) ? NULL : sel, r);
+    yasc_header_parts(s1, kind, m->imports, m->nb_imports, p, m, yasc_is_part(s1, name) ? NULL : sel, r);
     dynarray_add(&p->m, &p->nb, m);
     p->list = tcc_realloc(p->list, p->nb * sizeof(char *));
     p->root = tcc_realloc(p->root, p->nb * sizeof(char *));
@@ -6674,13 +6702,6 @@ static char *yasc_header_path(TCCState *s1, const char *dir, int priv)
   return path;
 }
 
-/* The C headers a module writes (yasc_header_write): its only one, or with
-   both export blocks the installed one (the public block's) and the internal
-   one (the private block's, which includes the public header) */
-#define YASC_HDR_ONLY 0
-#define YASC_HDR_PUBLIC 1
-#define YASC_HDR_PRIVATE 2
-
 /* An importer's `#include` of another module's C header: its name under the
    public directory, plus the private prefix when it is the internal header.
    The internal C header of the importer (WANT_PRIVATE) takes module NAME's
@@ -6737,6 +6758,46 @@ static const char *yasc_reexp_list(const char *name)
     if (!strcmp(yasc_reexp_lists[i], name))
       return yasc_reexp_lists[i] + strlen(yasc_reexp_lists[i]) + 1;
   return NULL;
+}
+
+/* The names the unit re-exports of NAME in the block C header KIND is written
+   from, every list of it joined (a fresh "x,y"), or NULL: none there */
+static char *yasc_reexp_names(const char *name, int kind)
+{
+  CString cs;
+  char *list = NULL;
+  int i;
+  cstr_new(&cs);
+  for (i = 0; i < nb_yasc_reexp_lists; i++)
+  {
+    const char *e = yasc_reexp_lists[i];
+    if (strcmp(e, name) || (kind != YASC_HDR_ONLY && (kind == YASC_HDR_PRIVATE) != yasc_reexp_priv[i]))
+      continue;
+    if (cs.size)
+      cstr_ccat(&cs, ',');
+    cstr_cat(&cs, e + strlen(e) + 1, -1);
+  }
+  if (cs.size)
+  {
+    cstr_ccat(&cs, 0);
+    list = tcc_strdup(cs.data);
+  }
+  cstr_free(&cs);
+  return list;
+}
+
+/* C header KIND holds what the unit's import of NAME brings */
+static int yasc_header_holds(int kind, const char *name)
+{
+  if (kind == YASC_HDR_ONLY)
+    return 1;
+  if (yasc_reexp_list(name))
+  {
+    char *const names = yasc_reexp_names(name, kind);
+    tcc_free(names);
+    return names != NULL;
+  }
+  return (kind == YASC_HDR_PRIVATE) == yasc_priv_reexported(name);
 }
 
 /* The line of the import that re-exports part NAME by a name list, or 0 */
@@ -7189,7 +7250,7 @@ static void yasc_header_write_kind(TCCState *s1, int kind)
                         : kind == YASC_HDR_PUBLIC ? yasc_cinc_pub_used
                                                   : yasc_cinc_used;
 
-  yasc_header_parts(s1, yasc_module_imports, nb_yasc_module_imports, &hp, NULL, NULL, NULL);
+  yasc_header_parts(s1, kind, yasc_module_imports, nb_yasc_module_imports, &hp, NULL, NULL, NULL);
   parts = hp.m;
   nb_parts = hp.nb;
   for (i = 0; i < nb_parts; i++)
@@ -7243,7 +7304,7 @@ static void yasc_header_write_kind(TCCState *s1, int kind)
   {
     YascLoaded *pm = parts[i];
     const char *pt = pm->c_text, *pp = pm->c_text_priv, *list = hp.list[i];
-    const int here = kind == YASC_HDR_ONLY || (kind == YASC_HDR_PRIVATE) == yasc_priv_reexported(hp.root[i]);
+    const int here = yasc_header_holds(kind, hp.root[i]);
     if (list)
     {
       /* where the umbrella's block puts them */
@@ -7551,6 +7612,8 @@ static void yasc_module_reset_keep_ns(void)
   dynarray_reset(&yasc_reexp_whole, &nb_yasc_reexp_whole);
   tcc_free(yasc_reexp_lines);
   yasc_reexp_lines = NULL;
+  tcc_free(yasc_reexp_priv);
+  yasc_reexp_priv = NULL;
   dynarray_reset(&yasc_piece_names, &nb_yasc_piece_names);
   dynarray_reset(&yasc_piece_names_pub, &nb_yasc_piece_names_pub);
   /* the Syms belong to the symbol table: free only the array */

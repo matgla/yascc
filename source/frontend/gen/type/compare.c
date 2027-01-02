@@ -348,6 +348,16 @@ int is_null_pointer(SValue *p)
           0 == (pointed_type(&p->type)->t & (VT_CONSTANT | VT_VOLATILE)));
 }
 
+/* -fyasc-facts=nonnull (O7): a checked yasc pointer without `?`.  `(T *?)p` has one, so its test stays. */
+int yasc_never_null(const SValue *p)
+{
+  if (!(tcc_state->yasc_facts & YF_NONNULL) || !tcc_state->strict_lifetime || !tcc_state->optimize ||
+      (p->type.t & (VT_BTYPE | VT_ARRAY | VT_VOLATILE)) != VT_PTR || p->r == VT_CMP)
+    return 0;
+  const int q = type_yasc(&p->type);
+  return (q & (YASC_OWNED | YASC_VIEW)) && !(q & (YASC_MAYBE | YASC_UNCHECKED));
+}
+
 /* yasc writes the null pointer one way, nullptr: an integer constant zero
    (`0`, `'\0'`, `1 - 1`) used as one -- stored, passed, returned, compared
    or cast to a pointer -- says so (-Wzero-as-null-pointer-constant, on in
@@ -793,6 +803,12 @@ int combine_types(CType *dest, SValue *op1, SValue *op2, int op)
     ret = op == '?' ? 1 : 0;
     /* NOTE: as an extension, we accept void on only one side */
     type.t = VT_VOID;
+  }
+  else if ((MAYBE_SLICE(type1) && type_is_slice(type1)) || (MAYBE_SLICE(type2) && type_is_slice(type2)))
+  {
+    if (op != '?' || !compare_types(type1, type2, 1))
+      ret = 0;
+    type = *type1;
   }
   else if (bt1 == VT_PTR || bt2 == VT_PTR)
   {

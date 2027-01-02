@@ -940,7 +940,7 @@ static int slicm_fph_yf_call_args(TCCIRState *ir, int call_idx, int32_t *w)
     int ro = 0;
     if (vr < 0)
       continue;
-    if (tcc_ir_yf_param(ir, cid, TCCIR_DECODE_PARAM_IDX(enc), &ro) && ro)
+    if (tcc_ir_yf_param_declared(ir, cid, TCCIR_DECODE_PARAM_IDX(enc), &ro) && ro)
       continue;
     if (nw == FPH_YF_ARGS)
       return -1;
@@ -1076,7 +1076,8 @@ static void slicm_fph_note_write(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
   uint8_t saved_alive[FPH_MAX_PER_LOOP];
   for (int c = 0; c < nlocs; c++) {
     int ex = locs[c].alive ? slicm_fph_yf_excl(ya, locs[c].root) : 0;
-    saved_alive[c] = (uint8_t)(ex && wbase >= 0 && !tcc_ir_yf_alias_may(ya, ex, wbase));
+    saved_alive[c] = (uint8_t)((ex && wbase >= 0 && !tcc_ir_yf_alias_may(ya, ex, wbase)) ||
+                               (ya && locs[c].alive && wbase >= 0 && tcc_ir_yf_alias_apart(ya, locs[c].root, wbase)));
     if (saved_alive[c])
       locs[c].alive = 0;
   }
@@ -1296,6 +1297,39 @@ static void slicm_compute_exec_levels(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
   tcc_free(must_pass);
 }
 
+/* -fyasc-facts (O3): the parameter ROOT can be read at OFF before the loop, whatever the loop does.  An owned one
+   only if no instruction that takes it is on a way to the loop's entry. */
+static int slicm_readable_early(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp, int32_t root, int64_t off, int width)
+{
+  IRCFG *cfg = ctx->cfg;
+  const int r = tcc_ir_yf_readable(ctx->ir, root, off, width);
+  if (r != 2)
+    return r;
+  uint8_t *takes = tcc_ir_yf_takes(ctx->ir, ctx->ssa, root), *seen = tcc_mallocz(cfg->num_blocks);
+  int *work = tcc_malloc(sizeof(int) * (cfg->num_blocks + 1)), nwork = 0, ok = 1;
+  for (int b = 0; b < cfg->num_blocks; b++)
+    for (int i = cfg->blocks[b].start_idx; i < cfg->blocks[b].end_idx && !seen[b]; i++)
+      if (takes[i])
+        seen[b] = 1, work[nwork++] = b;
+  while (nwork && ok)
+  {
+    const int b = work[--nwork];
+    const IRBasicBlock *bb = &cfg->blocks[b];
+    for (int s = 0; s < bb->num_succs; s++)
+    {
+      const int to = bb->succs[s];
+      if (to == lp->header && !lp->in_loop[b])
+        ok = 0;
+      if (to >= 0 && to < cfg->num_blocks && !seen[to])
+        seen[to] = 1, work[nwork++] = to;
+    }
+  }
+  tcc_free(work);
+  tcc_free(seen);
+  tcc_free(takes);
+  return ok;
+}
+
 static int slicm_find_field_ptr_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
                                       const SsaLicmVregSet *addr_taken,
                                       const uint8_t *runs_every_trip,
@@ -1488,6 +1522,8 @@ static int slicm_find_field_ptr_loads(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp
       else
         lv = 1;
     }
+    if (lv < 2 && slicm_readable_early(ctx, lp, locs[c].root, locs[c].off, locs[c].width))
+      lv = 2;
     if (lv == 0) {
       locs[c].alive = 0;
       continue;
@@ -2745,7 +2781,7 @@ int ssa_opt_licm(IRSSAOptCtx *ctx)
     SsaLicmVregSet addr_taken = {0};
     uint16_t *def_totals = NULL;
     slicm_build_vreg_facts(ir, &addr_taken, &def_totals);
-    struct YfAlias *ya = tcc_ir_yf_alias_new(ir, NULL);
+    struct YfAlias *ya = tcc_ir_yf_alias_new(ir, ctx->ssa);
 
     const int n_ins = ir->next_instruction_index;
     const int nb = ctx->cfg->num_blocks;

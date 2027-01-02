@@ -868,6 +868,14 @@ void gv_dup(void)
     return;
   }
 
+#if PTR_SIZE == 8
+  /* a yasc slice: `a ?: b` */
+  if ((t & VT_BTYPE) == VT_STRUCT)
+  {
+    gv_dup_multiword();
+    return;
+  }
+#endif
 #if PTR_SIZE == 4
   if ((t & VT_BTYPE) == VT_LLONG)
   {

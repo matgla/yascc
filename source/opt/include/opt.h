@@ -146,6 +146,10 @@ int tcc_ir_yf_alias_may(const struct YfAlias *a, int excl, int32_t vr);
 /* can memory through bases X and Y not be the same (one derived from an
    exclusive parameter or a fresh owned result, the other not)? */
 int tcc_ir_yf_alias_apart(const struct YfAlias *a, int32_t x, int32_t y);
+/* -fyasc-facts (O3): can WIDTH bytes at OFF from what VREG points to be read where the code does not say so?  0 no,
+   1 anywhere in the function, 2 before the instructions tcc_ir_yf_takes marks (by index; tcc_free it) */
+int tcc_ir_yf_readable(struct TCCIRState *ir, int32_t vreg, int64_t off, int width);
+uint8_t *tcc_ir_yf_takes(struct TCCIRState *ir, struct IRSSAState *ssa, int32_t vreg);
 /* -fyasc-facts: an addrtaken scalar whose address only goes to no-escape parameters gets a register VAR. */
 int tcc_ir_opt_yf_promote(struct TCCIRState *ir);
 int tcc_ir_opt_param_copy_alias(struct TCCIRState *ir);

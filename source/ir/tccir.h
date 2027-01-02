@@ -961,6 +961,17 @@ typedef struct TCCIRState
    * what they point to while the call runs (O4) */
   int32_t yf_excl[8];
   int yf_nb_excl;
+  /* -fyasc-facts: this function's checked pointer parameters without `?`, and how many bytes each points to (O3) */
+  struct
+  {
+    int32_t vreg;
+    int size;
+    uint8_t owned; /* until something takes it */
+  } yf_readable[8];
+  int yf_nb_readable;
+  /* -fyasc-facts: the `owned` pointer members of what those parameters point to: (parameter's vreg, offset) (O5) */
+  int32_t yf_members[16][2];
+  int yf_nb_members;
   /* -fyasc-facts: tcc_ir_opt_yf_promote ran on this function (it runs once) */
   int yf_promoted;
   /* By call id: the struct returned is empty (sret_calls says 1 for it). */
@@ -1614,20 +1625,38 @@ void tcc_ir_view_escape_check(TCCIRState *ir, struct Sym *func);
 void tcc_ir_lt_note_pointer(TCCIRState *ir, int vreg);
 void tcc_ir_dealloc_check(TCCIRState *ir);
 void tcc_ir_restrict_check(TCCIRState *ir);
+/* the groups of -fyasc-facts=<group>, by name in tcc_yasc_facts_option() */
+enum
+{
+  YF_NO_ESCAPE = 1, /* O1: a `view` parameter does not escape */
+  YF_FRESH = 2,     /* O2: an `owned` result is new memory */
+  YF_EXCLUSIVE = 4, /* O4: nobody else reaches a `restrict` or `owned` parameter's object */
+  YF_DEAD_DROP = 8, /* O6: what is stored in an object before its `drop` is not read */
+  YF_NONNULL = 16,  /* O7: a pointer without `?` is not null; only if asked for */
+  YF_READABLE = 32, /* O3: what a parameter without `?` points to can be read while it is alive */
+  YF_OWNED_MEMBER = 64, /* O5: what an `owned` member points to is not the struct it is in */
+  YF_DEFAULT = YF_NO_ESCAPE | YF_FRESH | YF_EXCLUSIVE | YF_DEAD_DROP | YF_READABLE | YF_OWNED_MEMBER
+};
 /* -fyasc-facts (S4): per call, by declared parameter (bit i) */
 typedef struct IRYfCall
 {
   uint32_t noescape; /* a `view` parameter not named by the result's borrows(...): the callee keeps no copy */
   uint32_t readonly; /* of them, `const T * view`: the callee does not write through it */
   uint32_t drop;     /* `drop T * owned` parameters: the callee destroys the object, keeps no pointer */
+  uint32_t unread;   /* of them, those the callee does not read: free(), access(none, n) */
   uint8_t fresh;     /* the result is `owned`: new memory nothing older points into (O2) */
   uint8_t noted;
 } IRYfCall;
-void tcc_ir_yf_note_call(TCCIRState *ir, int call_id, struct Sym *ftype);
+/* FSYM: the function called, NULL through a pointer */
+void tcc_ir_yf_note_call(TCCIRState *ir, int call_id, struct Sym *ftype, const struct Sym *fsym);
 /* the parameter at IR index PIDX of call CALL_ID (a struct-return buffer
    counted): 1 when it does not escape, *readonly set */
 int tcc_ir_yf_param(const TCCIRState *ir, int call_id, int pidx, int *readonly);
+/* the same with the no-escape group off too: for the other groups' own proofs */
+int tcc_ir_yf_param_declared(const TCCIRState *ir, int call_id, int pidx, int *readonly);
 int tcc_ir_yf_param_drop(const TCCIRState *ir, int call_id, int pidx);
+/* ... and the callee does not read what it points to */
+int tcc_ir_yf_param_drop_unread(const TCCIRState *ir, int call_id, int pidx);
 int tcc_ir_yf_result_fresh(const TCCIRState *ir, int call_id);
 void tcc_ir_lt_note_slot(TCCIRState *ir, int addr, struct CType *type, int tok, int obj_dealloc);
 void tcc_ir_slot_check(TCCIRState *ir, struct Sym *func);

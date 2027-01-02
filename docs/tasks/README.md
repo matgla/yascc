@@ -9,7 +9,7 @@ command a screen of all of it.
 
 ## Open tasks
 
-All planned work that is concrete enough to start, 118 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
+All planned work that is concrete enough to start, 110 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
 are in [docs/bugs](../bugs/README.md). `scripts/bugdesk_tasks.py list` prints them in an order in which they can be done.
 
 Good first ones: `kernel-gvn-param-pointee` (small, one function) and `ir-check-fold-phi` (eight alarms that may be wrong code).
@@ -100,6 +100,7 @@ The list "Open items" of [static_analysis_todo.md](../static_analysis_todo.md).
 - [diag-missing-prototypes-default](diag-missing-prototypes-default.md): `-Wmissing-prototypes` can be on by default
 - [diag-tainted-format](diag-tainted-format.md): `-Wtainted-format` follows three more ways data travels
 - [diag-mmap-ownership](diag-mmap-ownership.md): an owned pointer can have another "none" than null
+- [diag-bounds-any-size](diag-bounds-any-size.md): the bounds checks follow arrays and indexes of any size
 - [sanitizer-bounds-members](sanitizer-bounds-members.md): `-b` sees more accesses past an object
 - [yasos-stack-margins](yasos-stack-margins.md): the stack margins of YasOS come from the tool
 
@@ -107,15 +108,6 @@ The list "Open items" of [static_analysis_todo.md](../static_analysis_todo.md).
 
 The plan "strict lifetimes" in [static_analysis_todo.md](../static_analysis_todo.md), steps S1 to S4 and O1 to O7.
 
-- [yasc-slice-conditional](yasc-slice-conditional.md): `c ? a : b` of two slices works on ARM as on x86_64
-- [yasc-safe-ratchet](yasc-safe-ratchet.md): the ratchet counts the strict errors, and the examples have none
-- [yasc-libc-annotations](yasc-libc-annotations.md): libc's yasc headers say `restrict` and `deprecated`
-- [yasc-facts-subflags](yasc-facts-subflags.md): each group of yasc facts can be turned off alone
-- [yasc-facts-exclusive-rest](yasc-facts-exclusive-rest.md): exclusive pointers help store forwarding and `memmove`
-- [yasc-facts-valid-pointee](yasc-facts-valid-pointee.md): a parameter that cannot be null can be read early
-- [yasc-facts-owned-member](yasc-facts-owned-member.md): a write through an owned member does not change its struct
-- [yasc-facts-dead-before-drop](yasc-facts-dead-before-drop.md): stores to memory that is about to be freed are removed
-- [yasc-facts-nonnull](yasc-facts-nonnull.md): a test of a pointer that cannot be null is folded, if asked for
 
 ### x86_64
 

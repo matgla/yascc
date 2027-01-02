@@ -168,6 +168,22 @@ static int psd_plain_addrtaken_read(IRSSAOptCtx *ctx, IROperand s)
          tcc_ir_vreg_flag_addrtaken_get(ctx->ir, vr);
 }
 
+/* -fyasc-facts: the FUNCPARAMVAL q hands a pointer to a parameter that ends the object's life and does not read
+ * it (free).  The root it is the start of, or -1. */
+static int32_t psd_dropped_root(IRSSAOptCtx *ctx, const uint8_t *param_redef, int affine, IRQuadCompact *q)
+{
+  TCCIRState *ir = ctx->ir;
+  const uint32_t enc = (uint32_t)tcc_ir_op_src2_imm(ir, q);
+  IROperand a = tcc_ir_op_get_src1(ir, q);
+  int32_t root;
+  int64_t off;
+  if (!tcc_ir_yf_param_drop_unread(ir, TCCIR_DECODE_CALL_ID(enc), TCCIR_DECODE_PARAM_IDX(enc)) ||
+      irop_get_tag(a) != IROP_TAG_VREG || a.is_lval || irop_is_local(a) || irop_is_llocal(a) || irop_is_sym(a) ||
+      !psd_resolve(ctx, param_redef, affine, irop_get_vreg(a), &root, &off) || off)
+    return -1;
+  return root;
+}
+
 int tcc_ir_ssa_opt_ptr_store_dse(IRSSAOptCtx *ctx)
 {
   TCCIRState *ir = ctx->ir;
@@ -176,7 +192,7 @@ int tcc_ir_ssa_opt_ptr_store_dse(IRSSAOptCtx *ctx)
     return 0;
   PSDPend pend[PSD_CAP];
   int np = 0;
-  int changes = 0;
+  int changes = 0, dropped = 0;
   const int affine = !tcc_ir_opt_pass_disabled("ptr_store_dse_affine");
 
   uint8_t *is_target = tcc_mallocz((size_t)(n + 7) / 8);
@@ -272,6 +288,20 @@ int tcc_ir_ssa_opt_ptr_store_dse(IRSSAOptCtx *ctx)
       continue;
     }
 
+    /* -fyasc-facts: nobody reads *p once free(p) has it */
+    if (q->op == TCCIR_OP_FUNCPARAMVAL && ir->yf_calls && np) {
+      const int32_t root = psd_dropped_root(ctx, param_redef, affine, q);
+      for (int k = 0; root >= 0 && k < np;) {
+        if (pend[k].root == root) {
+          ssa_opt_nop_instr(ctx, pend[k].idx);
+          changes++, dropped++;
+          pend[k] = pend[--np];
+        } else
+          k++;
+      }
+      continue; /* the call, not its arguments, ends the run */
+    }
+
     /* Deny by default: any op with a hazard of its own (a call, __builtin_apply,
      * setjmp/longjmp, a branch or return, a memory read, VLA, chain and call-sequence
      * ops, ...) may read *p.  Only flag traffic and prefetch hints are harmless. */
@@ -282,6 +312,9 @@ int tcc_ir_ssa_opt_ptr_store_dse(IRSSAOptCtx *ctx)
   }
   tcc_free(param_redef);
   tcc_free(is_target);
+  if (dropped && getenv("TCC_YF_STATS"))
+    fprintf(stderr, "yasc-facts: dead_drop: %d store%s before a free in '%s'\n", dropped, dropped == 1 ? "" : "s",
+            funcname ? funcname : "?");
   return changes;
 }
 

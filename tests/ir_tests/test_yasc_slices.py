@@ -108,6 +108,13 @@ ERRORS = {
     "cast": ("void f(unsigned long long x) { []int s = ([]int)x; (void)s; }", "a cast to a slice"),
     "terminated_not_zero": ("void f(char *p) { [:0]char s = p[0:2:1]; (void)s; }", "x[a:b:0]"),
     "terminated_pointers": ("void f(int *view *p) { (void)p[0:2:0]; }", "holds integers"),
+    "cond_element": ("[]const int f(int c, []const int a, []const char b) { return c ? a : b; }", "type mismatch in conditional expression (have '[]const int' and '[]const char')"),
+    "cond_const": ("[]const int f(int c, []int a, []const int b) { return c ? a : b; }", "type mismatch in conditional expression (have '[]int' and '[]const int')"),
+    "cond_sentinel": ("[]const char f(int c, [:0]const char a, []const char b) { return c ? a : b; }", "type mismatch in conditional expression (have '[:0]const char' and '[]const char')"),
+    "cond_array": ("static int g[3]; []const int f(int c, []const int a) { return c ? a : g; }", "type mismatch in conditional expression (have '[]const int' and"),
+    "cond_pointer": ("[]int f(int c, []int a, int *b) { return c ? a : b; }", "type mismatch in conditional expression (have '[]int' and 'const int *view')"),
+    "cond_int": ("[]const int f(int c, []const int a) { return c ? 0 : a; }", "type mismatch in conditional expression (have 'int' and '[]const int')"),
+    "cond_omitted": ("[]const int f([]const int a, []int b) { return a ?: b; }", "type mismatch in conditional expression (have '[]const int' and '[]int')"),
     "terminated_drops": ("void f([]char s) { [:0]char t = s; (void)t; }", "does not convert"),
 }
 

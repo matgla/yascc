@@ -1041,6 +1041,15 @@ static HOT void gen_op_impl(int op)
   int op_class = op;
   int bf_trunc_size = 0;
 
+  if ((op == TOK_EQ || op == TOK_NE) && ((yasc_never_null(vtop) && is_null_pointer(vtop - 1)) ||
+                                         (yasc_never_null(vtop - 1) && is_null_pointer(vtop))))
+  {
+    vpop();
+    vpop();
+    vpushi(op == TOK_NE);
+    return;
+  }
+
   if (op == TOK_SHR || op == TOK_SAR || op == TOK_SHL)
     op_class = SHIFT_OP;
   else if (TOK_ISCOND(op)) /* == != > ... */
