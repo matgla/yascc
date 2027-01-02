@@ -208,6 +208,7 @@ void tcc_ir_free(TCCIRState *ir)
   ir->yf_calls = NULL;
   ir->yf_nb_calls = 0;
   ir->yf_nb_excl = 0;
+  ir->yf_nb_readable = 0;
   ir->yf_promoted = 0;
   if (ir->call_dyn_extra)
   {

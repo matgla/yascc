@@ -149,22 +149,19 @@ All under `-fyasc-facts`: on by default in the safe default at -O1+, never at
 (test_yasc_facts.py): O0, the plumbing (`IRYfCall`, `tcc_ir_yf_alias_*`); O1,
 a `view` does not escape; O2, a fresh `owned` result; O4, exclusive pointers,
 in load_cse (loads, and stored values read back), LICM and `memmove` -> `memcpy`;
-O6, stores before a drop.  O7, `p == 0`, `!p` and `if (p)` are folded on a pointer without `?`, only with
+O6, stores before a drop; O3, what a parameter without `?` points to (`sizeof(*p)` bytes from it, never `p[i]`, not
+after something took an owned one) is read before a loop that may run zero times or skip it, and before a
+condition that becomes a select.  O7, `p == 0`, `!p` and `if (p)` are folded on a pointer without `?`, only with
 `-fyasc-facts=nonnull`: a boot loader may test corrupted input on purpose, and `cast<as(T *?view)>(p)` is
 how a test is kept with the option on.  The facts are the declared contract: a callee compiled
 under -ccompat is not held to it.
 
-`-fno-yasc-facts=<group>` turns one group off (`no-escape` O1, `fresh` O2, `exclusive` O4, `dead-drop` O6), so a suspected
+`-fno-yasc-facts=<group>` turns one group off (`no-escape` O1, `fresh` O2, `exclusive` O4, `dead-drop` O6, `readable` O3), so a suspected
 miscompile is ruled in or out.  `TCC_YF_STATS=1` with `-fno-yasc-facts -fyasc-facts=<group>` counts one
 group.  O6 needs a callee that does not read what it takes, and the type does not say that: it is `free`, or a
 function declared `access(none, n)`.  On `examples/yasc` at -O1 and -O2 no-escape fires once (a scalar in `02_ownership.c`), the
 others never: the examples are too small to price a fact.
 
-- [ ] **O3 valid for the pointee.**  A non-`?` yasc parameter can be
-  loaded from for `sizeof(*p)` bytes at any point of the function where it is
-  still live (not moved, not dropped): invariant load hoisting out of
-  zero-trip loops, if-conversion over a load.  Only the pointee at offset 0;
-  yasc checks no bounds, so `p[i]` gets nothing.
 - [ ] **O5 an owned member's pointee is not its struct.**  A store through
   `b->data` does not change `*b`.  Needs the rule "an object does not own the
   storage it lives in" in the checker first.

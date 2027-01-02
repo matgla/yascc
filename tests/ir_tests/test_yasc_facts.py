@@ -54,7 +54,10 @@ GROUPS = {
     "exclusive": {"licm_derived", "licm_field", "licm_handed", "licm_self", "restrict_array", "restrict_derived", "restrict_reload",
                   "fwd_field", "fwd_first", "fwd_index", "move_to", "move_from"},
     "dead-drop": {"drop_free", "drop_access_none"},
+    "readable": {"early_loop", "early_first", "early_owned", "early_then", "early_else", "early_if_owned"},
 }
+# exclusive lets LICM hoist the load, readable without a test of the trip count: each alone changes it in its own way
+SHARED = {"case_licm_field"}
 
 
 def _functions(tmp_path, name, *flags):
@@ -151,8 +154,8 @@ def test_a_group_off_alone(tmp_path, group):
     without, _ = _functions(tmp_path, "without", f"-fno-yasc-facts={group}")
     only, _ = _functions(tmp_path, "only", "-fno-yasc-facts", f"-fyasc-facts={group}")
     mine = {f"case_{c}" for c in GROUPS[group]}
-    assert {f for f in on if without[f] != on[f]} == mine
-    assert {f for f in mine if without[f] != off[f]} == set()
+    assert {f for f in on if without[f] != on[f]} - SHARED == mine - SHARED
+    assert {f for f in mine if without[f] != off[f]} - SHARED == set()
     assert {f for f in on if only[f] != off[f]} == mine
 
 

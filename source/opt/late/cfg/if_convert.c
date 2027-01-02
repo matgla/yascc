@@ -233,6 +233,123 @@ int tcc_ir_ifconv_match_predicated_select(TCCIRState *ir, int i, int *sel_index_
   return 1;
 }
 
+/* A load in an arm that can be done whatever the condition says (-fyasc-facts, O3): `T <- P LOAD_INDEXED #c`, or
+   `T <- P***DEREF***`, T used once, P a parameter that is readable at AT. */
+static int ir_ifconv_early_load(TCCIRState *ir, const IRQuadCompact *q, int at)
+{
+  if (q->op != TCCIR_OP_LOAD && q->op != TCCIR_OP_LOAD_INDEXED)
+    return 0;
+  const IROperand d = tcc_ir_op_get_dest(ir, q), p = tcc_ir_op_get_src1(ir, q);
+  const int32_t pv = irop_get_vreg(p);
+  int64_t off = 0;
+  if (!ir_opt_is_plain_reg(d) || TCCIR_DECODE_VREG_TYPE(irop_get_vreg(d)) != TCCIR_VREG_TYPE_TEMP ||
+      irop_get_tag(p) != IROP_TAG_VREG || pv < 0 || irop_is_local(p) || irop_is_llocal(p) || irop_is_sym(p) ||
+      p.is_lval != (q->op == TCCIR_OP_LOAD) || tcc_ir_access_is_volatile(ir, p) ||
+      tcc_ir_instr_access_is_volatile(ir, q))
+    return 0;
+  if (q->op == TCCIR_OP_LOAD_INDEXED)
+  {
+    const IROperand k = tcc_ir_op_get_src2(ir, q), sc = tcc_ir_op_get_scale(ir, q);
+    if (irop_get_tag(k) != IROP_TAG_IMM32 || irop_is_sym(k) || k.is_lval || irop_get_tag(sc) != IROP_TAG_IMM32)
+      return 0;
+    off = (int64_t)tcc_ir_op_src2_imm(ir, q) << (irop_get_imm32(sc) & 31);
+  }
+  const int width = irop_btype_bytes(irop_get_btype(q->op == TCCIR_OP_LOAD ? p : d));
+  if (!tcc_ir_vreg_has_single_use(ir, irop_get_vreg(d), -1))
+    return 0;
+  const int r = tcc_ir_yf_readable(ir, pv, off, width);
+  if (r != 2)
+    return r;
+  /* an owned one: nothing above AT takes it, and nothing below comes back */
+  uint8_t *takes = tcc_ir_yf_takes(ir, NULL, pv);
+  int ok = 1;
+  for (int j = 0; j < ir->next_instruction_index && ok; j++)
+  {
+    const IRQuadCompact *jq = &ir->compact_instructions[j];
+    if (j < at)
+      ok = !takes[j];
+    else
+      ok = jq->op != TCCIR_OP_SWITCH_TABLE && ((jq->op != TCCIR_OP_JUMP && jq->op != TCCIR_OP_JUMPIF) ||
+                                                 tcc_ir_op_dest_imm(ir, jq) > at);
+  }
+  tcc_free(takes);
+  return ok;
+}
+
+/* The diamond of the JUMPIF at I where one arm loads first:
+ *   CMP; JUMPIF -> else; T <- load; D <- T; JUMP merge; else: D <- v; merge:
+ * (or the load in the else arm) becomes T <- load; CMP; D <- SELECT(T, v).
+ * 1 when done; the caller has checked that nothing jumps into the arms. */
+static int ir_ifconv_load_diamond(TCCIRState *ir, int *jt_cnt, int i, int then_start, int else_target, int then_cond)
+{
+  const int n = ir->next_instruction_index;
+  IRQuadCompact *ins = ir->compact_instructions;
+  int cmp = i - 1, load = -1, at[2] = {then_start, ir_skip_nops_forward(ir, else_target, n)}, jump, merge;
+  while (cmp >= 0 && ins[cmp].op == TCCIR_OP_NOP && !jt_cnt[cmp + 1])
+    cmp--;
+  if (cmp < 0 || (ins[cmp].op != TCCIR_OP_CMP && ins[cmp].op != TCCIR_OP_TEST_ZERO) || jt_cnt[cmp + 1] || jt_cnt[i])
+    return 0;
+  for (int k = 0; k < 2; k++)
+  {
+    if (at[k] < n && ir_ifconv_early_load(ir, &ins[at[k]], cmp))
+    {
+      if (load >= 0)
+        return 0; /* two loads for one value: the branch stays */
+      load = at[k];
+      at[k] = ir_skip_nops_forward(ir, at[k] + 1, n);
+    }
+    if (at[k] >= n || (ins[at[k]].op != TCCIR_OP_ASSIGN && ins[at[k]].op != TCCIR_OP_LOAD) ||
+        !ir_ifconv_arm_value_safe(ir, &ins[at[k]]))
+      return 0;
+  }
+  jump = ir_skip_nops_forward(ir, at[0] + 1, n);
+  if (load < 0 || jump >= n || ins[jump].op != TCCIR_OP_JUMP || jump > at[1])
+    return 0;
+  merge = (int)tcc_ir_op_dest_imm(ir, &ins[jump]);
+  if (merge < 0 || merge > n || ir_skip_nops_forward(ir, merge, n) != ir_skip_nops_forward(ir, at[1] + 1, n))
+    return 0;
+
+  const IROperand dest = tcc_ir_op_get_dest(ir, &ins[at[0]]), loaded = tcc_ir_op_get_dest(ir, &ins[load]);
+  const IROperand val[2] = {tcc_ir_op_get_src1(ir, &ins[at[0]]), tcc_ir_op_get_src1(ir, &ins[at[1]])};
+  const IROperand other = val[load < jump];
+  if (!ir_opt_is_plain_reg(dest) || tcc_ir_op_dest_vreg(ir, &ins[at[1]]) != irop_get_vreg(dest) ||
+      irop_get_vreg(val[load > jump]) != irop_get_vreg(loaded) ||
+      !irop_btype_select_lowerable(irop_get_btype(dest)) || !irop_btype_select_lowerable(irop_get_btype(val[0])) ||
+      !irop_btype_select_lowerable(irop_get_btype(val[1])) ||
+      (irop_get_tag(other) == IROP_TAG_IMM32 && !irop_is_sym(other) &&
+       tcc_gen_machine_const_needs_pool(other.u.imm32)))
+    return 0;
+
+  const int base = tcc_ir_iroperand_pool_add(ir, dest);
+  tcc_ir_iroperand_pool_add(ir, val[0]);
+  tcc_ir_iroperand_pool_add(ir, val[1]);
+  tcc_ir_iroperand_pool_add(ir, irop_make_imm32(-1, then_cond, VT_INT));
+  if (jt_cnt[else_target] > 0)
+    jt_cnt[else_target]--;
+  if (merge < n && jt_cnt[merge] > 0)
+    jt_cnt[merge]--;
+  /* the load takes the compare's place, the compare the jump's, the select the load's */
+  IRQuadCompact sel = ins[i], cq = ins[cmp], lq = ins[load];
+  sel.op = TCCIR_OP_SELECT;
+  sel.operand_base = base;
+  const int slot[3] = {cmp, i, load};
+  const IRQuadCompact seq[3] = {lq, cq, sel};
+  for (int k = 0; k < 3; k++)
+  {
+    const int target = ins[slot[k]].is_jump_target;
+    ins[slot[k]] = seq[k];
+    ins[slot[k]].is_jump_target = target;
+  }
+  ins[at[0]].op = ins[at[1]].op = ins[jump].op = TCCIR_OP_NOP;
+  if (!ir_has_other_jump_to_fast(ir, jt_cnt, else_target, -1))
+    ins[else_target].is_jump_target = 0;
+  if (merge < n && !ir_has_other_jump_to_fast(ir, jt_cnt, merge, -1))
+    ins[merge].is_jump_target = 0;
+  if (getenv("TCC_YF_STATS"))
+    fprintf(stderr, "yasc-facts: select: a load done before its condition in '%s'\n", funcname ? funcname : "?");
+  return 1;
+}
+
 int tcc_ir_opt_select(TCCIRState *ir)
 {
   int n = ir->next_instruction_index;
@@ -369,6 +486,12 @@ int tcc_ir_opt_select(TCCIRState *ir)
           inner = jt_cnt[k] > 0;
       if (inner)
         continue;
+    }
+    if (ir->yf_nb_readable && else_target < n &&
+        ir_ifconv_load_diamond(ir, jt_cnt, i, then_start, else_target, then_cond))
+    {
+      changes++;
+      continue;
     }
 
     /* ----------------------------------------------------------------

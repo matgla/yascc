@@ -51,6 +51,7 @@
 #include "ir.h"
 #include "cfg.h"
 #include "ssa.h"
+#include "opt_alias.h"
 #include "opt_utils.h"
 
 /* per-variable state bits; a join ORs them.  Ownership (owned variables): */
@@ -305,6 +306,22 @@ void tcc_ir_lt_add_var(TCCIRState *ir, int32_t vreg, Sym *sym)
       ((type_yasc(&sym->type) & (YASC_RESTRICT | YASC_VIEW)) == (YASC_RESTRICT | YASC_VIEW) ||
        (type_yasc(&sym->type) & YASC_OWNED)))
     ir->yf_excl[ir->yf_nb_excl++] = vreg;
+  /* ... and one that can be read (O3) */
+  if (TCCIR_DECODE_VREG_TYPE(vreg) == TCCIR_VREG_TYPE_PARAM && !v->silent && (tcc_state->yasc_facts & YF_READABLE) &&
+      tcc_state->strict_lifetime && tcc_state->optimize && ir->yf_nb_readable < countof(ir->yf_readable) &&
+      (sym->type.t & (VT_BTYPE | VT_ARRAY)) == VT_PTR && (type_yasc(&sym->type) & (YASC_OWNED | YASC_VIEW)) &&
+      !(type_yasc(&sym->type) & (YASC_MAYBE | YASC_UNCHECKED)) &&
+      (sym->type.ref->type.t & VT_BTYPE) != VT_VOID && (sym->type.ref->type.t & VT_BTYPE) != VT_FUNC &&
+      !(sym->type.ref->type.t & (VT_VOLATILE | VT_VLA)))
+  {
+    int align, size = type_size(&sym->type.ref->type, &align);
+    if (size > 0)
+    {
+      const int k = ir->yf_nb_readable++;
+      ir->yf_readable[k].vreg = vreg, ir->yf_readable[k].size = size;
+      ir->yf_readable[k].owned = (type_yasc(&sym->type) & YASC_OWNED) != 0;
+    }
+  }
   /* a checked `struct T * view` parameter: its struct's owned members are
      checked where the function returns; `drop`: they must be released.  A
      read-only one (in, the default, or const) too: it cannot give a member
@@ -959,6 +976,85 @@ static void yfa_build(TCCIRState *ir, struct IRSSAState *ssa, YfAlias *a)
     }
     a->m[a->n] = m, a->d[a->n] = d, a->n++;
   }
+}
+
+int tcc_ir_yf_readable(TCCIRState *ir, int32_t vreg, int64_t off, int width)
+{
+  int k = 0;
+  while (k < ir->yf_nb_readable && ir->yf_readable[k].vreg != vreg)
+    k++;
+  if (k == ir->yf_nb_readable || off < 0 || width <= 0 || off + width > ir->yf_readable[k].size ||
+      tcc_ir_vreg_flag_addrtaken_get(ir, vreg))
+    return 0;
+  /* `p++`: no longer what the caller passed */
+  for (int i = 0; i < ir->next_instruction_index; i++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op != TCCIR_OP_NOP && irop_config[q->op].has_dest && tcc_ir_op_dest_vreg(ir, q) == vreg &&
+        irop_dest_defines_vreg(tcc_ir_op_get_dest(ir, q)))
+      return 0;
+  }
+  return ir->yf_readable[k].owned ? 2 : 1;
+}
+
+/* Marks each instruction after which the owned parameter VREG may be gone: one that uses its value, or a
+   temporary's derived from it, for anything but memory through it, a comparison or a parameter that does not
+   escape. */
+uint8_t *tcc_ir_yf_takes(TCCIRState *ir, struct IRSSAState *ssa, int32_t vreg)
+{
+  const int n = ir->next_instruction_index;
+  YfAlias a = {.nvar = ir->next_local_variable, .ntemp = ir->next_temporary_variable, .nparam = ir->next_parameter};
+  if (ssa && (!ssa->cfg || !ssa->block_phis))
+    ssa = NULL;
+  if (ssa && TCCIR_DECODE_VREG_POSITION(ssa->next_ssa_vreg) > a.ntemp)
+    a.ntemp = TCCIR_DECODE_VREG_POSITION(ssa->next_ssa_vreg);
+  uint8_t *takes = tcc_mallocz(n + 1), *m = tcc_mallocz(a.nvar + a.ntemp + a.nparam + 1);
+  const int root = yfa_idx(&a, vreg);
+  if (root >= 0)
+    m[root] = 1;
+  else
+    memset(takes, 1, n);
+  for (int changed = root >= 0; changed;)
+  {
+    changed = 0;
+    for (int i = 0; i < n; i++)
+    {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      IROperand ops[4];
+      const int nops = q->op == TCCIR_OP_NOP || takes[i] ? 0 : ir_opt_quad_operands(ir, i, ops);
+      const int first = nops && irop_config[q->op].has_dest && irop_dest_defines_vreg(ops[0]);
+      for (int k = first; k < nops; k++)
+      {
+        const int vi = yfa_val(&a, ops[k]);
+        if (vi < 0 || !m[vi] || q->op == TCCIR_OP_CMP || q->op == TCCIR_OP_TEST_ZERO ||
+            (q->op == TCCIR_OP_LOAD_INDEXED && k == 1) || (q->op == TCCIR_OP_STORE_INDEXED && k == 0))
+          continue;
+        if (q->op == TCCIR_OP_FUNCPARAMVAL)
+        {
+          const uint32_t enc = (uint32_t)tcc_ir_op_src2_imm(ir, q);
+          if (tcc_ir_yf_param_declared(ir, TCCIR_DECODE_CALL_ID(enc), TCCIR_DECODE_PARAM_IDX(enc), NULL))
+            continue;
+        }
+        const int di = first && yfa_derives(q->op) ? yfa_idx(&a, irop_get_vreg(ops[0])) : -1;
+        if (di >= 0 && TCCIR_DECODE_VREG_TYPE(irop_get_vreg(ops[0])) == TCCIR_VREG_TYPE_TEMP)
+          changed |= !m[di], m[di] = 1;
+        else
+          takes[i] = 1;
+      }
+    }
+    YFA_FOR_PHI(ssa, ph)
+    {
+      const int di = yfa_idx(&a, ph->dest_vreg);
+      for (int k = 0; di >= 0 && !m[di] && k < ph->num_operands; k++)
+      {
+        const int si = yfa_idx(&a, ph->operands[k].vreg);
+        if (si >= 0 && m[si])
+          m[di] = 1, changed = 1;
+      }
+    }
+  }
+  tcc_free(m);
+  return takes;
 }
 
 static void yfa_free(YfAlias *a)

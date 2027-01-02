@@ -519,3 +519,96 @@ void case_drop_other(drop struct N *owned p, out struct N *q)
   q->a = 9;
   free(p);
 }
+
+/* ---- O3: a parameter without `?` can be read before it is known that the code reads it ---- */
+
+/* hoisted from a conditional part of the loop */
+int case_early_loop(struct B *b, int *a, int n)
+{
+  int s = 0;
+  for (int i = 0; i < n; i++)
+    if (a[i])
+      s += b->cap;
+  return s;
+}
+
+int case_early_first(int *p, int *a, int n)
+{
+  int s = 0;
+  for (int i = 0; i < n; i++)
+    if (a[i])
+      s += *p;
+  return s;
+}
+
+/* an owned parameter: until free() takes it */
+int case_early_owned(drop struct N *owned p, int *a, int n)
+{
+  int s = 0;
+  for (int i = 0; i < n; i++)
+    if (a[i])
+      s += p->b;
+  free(p);
+  return s;
+}
+
+/* a select */
+int case_early_then(struct B *b, int c, int y) { return 3 * (c > 3 ? b->cap : y); }
+int case_early_else(struct B *b, int c) { return 3 * (c > 3 ? 7 : b->len); }
+
+int case_early_if_owned(drop struct N *owned p, int c, int y)
+{
+  int x = y;
+  if (c > 3)
+    x = p->b;
+  free(p);
+  return x * 3;
+}
+
+/* not read early: these get an unmapped address and do not read it */
+int case_late_maybe(struct B *?b, int *a, int n)
+{
+  int s = 0;
+  for (int i = 0; i < n; i++)
+    if (a[i] && b)
+      s += b->cap;
+  return s;
+}
+
+int case_late_maybe_if(struct B *?b, int y) { return 3 * (b ? b->cap : y); }
+
+int case_late_second(int *p, int *a, int n)
+{
+  int s = 0;
+  for (int i = 0; i < n; i++)
+    if (a[i])
+      s += p[1];
+  return s;
+}
+
+int case_late_second_if(int *p, int c, int y) { return 3 * (c > 3 ? p[1] : y); }
+
+int case_late_moved_on(int *p, int c, int y)
+{
+  p += 4;
+  return 3 * (c > 3 ? *p : y);
+}
+
+int case_late_volatile(volatile int *p, int c, int y) { return 3 * (c > 3 ? *p : y); }
+
+/* freed on one way to the loop: nothing is read before it */
+int case_late_dropped(drop struct N *owned p, int *a, int n, int c)
+{
+  int s = 0, gone = c > 5;
+  if (gone)
+    free(p);
+  unsafe
+  {
+    for (int i = 0; i < n; i++)
+      if (a[i] && !gone)
+        s += p->b;
+    if (!gone)
+      free(p);
+  }
+  return s;
+}

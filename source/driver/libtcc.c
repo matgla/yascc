@@ -4132,7 +4132,7 @@ static int tcc_yasc_facts_option(TCCState *s1, const char *opt)
     const char *name;
     unsigned char bit;
   } groups[] = {{"no-escape", YF_NO_ESCAPE}, {"fresh", YF_FRESH}, {"exclusive", YF_EXCLUSIVE}, {"dead-drop", YF_DEAD_DROP},
-                {"nonnull", YF_NONNULL}};
+                {"nonnull", YF_NONNULL}, {"readable", YF_READABLE}};
   const int on = strncmp(opt, "no-", 3) != 0;
   const char *list = on ? opt : opt + 3;
   if (strncmp(list, "yasc-facts", 10) || (list[10] && list[10] != '='))

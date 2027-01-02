@@ -80,6 +80,21 @@ void case_drop_explicit(struct N *p);
 void case_drop_volatile(struct N *p);
 int case_drop_read(struct N *p, int k);
 void case_drop_other(struct N *p, struct N *q);
+int case_early_loop(struct B *b, int *a, int n);
+int case_early_first(int *p, int *a, int n);
+int case_early_owned(struct N *p, int *a, int n);
+int case_early_then(struct B *b, int c, int y);
+int case_early_else(struct B *b, int c);
+int case_early_if_owned(struct N *p, int c, int y);
+int case_late_maybe(struct B *b, int *a, int n);
+int case_late_maybe_if(struct B *b, int y);
+int case_late_second(int *p, int *a, int n);
+int case_late_second_if(int *p, int c, int y);
+int case_late_moved_on(int *p, int c, int y);
+int case_late_volatile(volatile int *p, int c, int y);
+int case_late_dropped(struct N *p, int *a, int n, int c);
+/* no memory there: a read faults */
+#define NOWHERE ((void *)0x70000000)
 static int destroyed;
 void destroy(struct N *p) { destroyed += p->a * 10 + p->b; free(p); }
 void pool_free(int pool, void *p) { destroyed += pool * 1000; free(p); }
@@ -159,6 +174,23 @@ int main(void)
     case_drop_volatile(node(1, 2));
     case_drop_other(node(1, 2), &q);
     printf("drop %d %d %d %d\n", destroyed, q.a, case_drop_read(node(1, 2), 0), case_drop_read(node(1, 2), 1));
+  }
+  {
+    struct B b = {5, 6, {0}};
+    int a[4] = {1, 0, 1, 1}, none[4] = {0}, v = 9, *edge = (int *)NOWHERE - 1;
+    printf("early_loop %d %d %d\n", case_early_loop(&b, a, 4), case_early_loop(&b, none, 4), case_early_loop(&b, a, 0));
+    printf("early_first %d %d\n", case_early_first(&v, a, 4), case_early_first(&v, a, 0));
+    printf("early_owned %d %d\n", case_early_owned(node(1, 2), a, 4), case_early_owned(node(1, 2), a, 0));
+    printf("early_if %d %d %d %d\n", case_early_then(&b, 4, 1), case_early_then(&b, 3, 1), case_early_else(&b, 4),
+           case_early_else(&b, 3));
+    printf("early_if_owned %d %d\n", case_early_if_owned(node(1, 2), 4, 1), case_early_if_owned(node(1, 2), 3, 1));
+    printf("late_maybe %d %d %d\n", case_late_maybe(NOWHERE, none, 4), case_late_maybe(&b, a, 4),
+           case_late_maybe_if(NULL, 3));
+    printf("late_second %d %d %d\n", case_late_second(NOWHERE, none, 4), case_late_second_if(NOWHERE, 3, 2),
+           case_late_second(a, a, 4));
+    printf("late_moved_on %d %d\n", case_late_moved_on(edge, 3, 2), case_late_moved_on(a - 1, 4, 2));
+    printf("late_volatile %d %d\n", case_late_volatile(NOWHERE, 3, 2), case_late_volatile(&v, 4, 2));
+    printf("late_dropped %d %d\n", case_late_dropped(node(1, 2), a, 4, 6), case_late_dropped(node(1, 2), a, 4, 5));
   }
   printf("said %d\n", said);
   return 0;

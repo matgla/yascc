@@ -9,7 +9,7 @@ command a screen of all of it.
 
 ## Open tasks
 
-All planned work that is concrete enough to start, 114 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
+All planned work that is concrete enough to start, 113 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
 are in [docs/bugs](../bugs/README.md). `scripts/bugdesk_tasks.py list` prints them in an order in which they can be done.
 
 Good first ones: `kernel-gvn-param-pointee` (small, one function) and `ir-check-fold-phi` (eight alarms that may be wrong code).
@@ -110,7 +110,6 @@ The plan "strict lifetimes" in [static_analysis_todo.md](../static_analysis_todo
 
 - [yasc-safe-ratchet](yasc-safe-ratchet.md): the ratchet counts the strict errors, and the examples have none
 - [yasc-libc-annotations](yasc-libc-annotations.md): libc's yasc headers say `restrict` and `deprecated`
-- [yasc-facts-valid-pointee](yasc-facts-valid-pointee.md): a parameter that cannot be null can be read early
 - [yasc-facts-owned-member](yasc-facts-owned-member.md): a write through an owned member does not change its struct
 
 ### x86_64
