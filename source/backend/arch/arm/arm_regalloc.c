@@ -88,6 +88,7 @@ static const RegAllocTarget arm_target = {
      * .rodata base there.  The backend still prefers a low register when the
      * allocation happens to leave one free. */
     .rodata_anchor_reg = 8,
+    .switch_scratch_reg = 12, /* R_IP */
     .rodata_anchor_sites = tcc_gen_machine_rodata_anchor_ir_sites,
     .op_narrow_capable = arm_op_narrow_capable,
 };

@@ -35,7 +35,7 @@ Each step below is a task with its tests already in the tree: a guard for the re
 
 The largest gap left. In the order of the work:
 
-1. [switch-operand-reg](../tasks/o2-switch-operand-reg.md): every dispatch saves a register for its operand, for nothing. Small, and every switch gains.
+1. switch-operand-reg: done. A dispatch writes one register (r12), so a value living across it is kept off that one only; it used to be treated as living across a call.
 2. [switch-return-data](../tasks/o2-switch-return-data.md): with `return K` in the cases there is no data table; 25 instructions against 11 with `break`.
 3. [switch-data-width](../tasks/o2-switch-data-width.md): data tables always have 4 bytes an entry.
 4. [switch-tbb](../tasks/o2-switch-tbb.md): jump tables have 4 bytes an entry after 14 bytes of dispatch; `tbb` needs 1 and 4.

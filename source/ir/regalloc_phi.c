@@ -2408,7 +2408,7 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
           if (mnext[c] < 0) continue;    /* singleton */
           /* gather members, pick rep */
           int rep_iv = -1; uint32_t lo_s = 0xffffffffu, hi_e = 0;
-          int xcall = 0; uint32_t uc = 0, nuc = 0, sum_len = 0;
+          int xcall = 0, xip = 0; uint32_t uc = 0, nuc = 0, sum_len = 0;
           int cs_all = 1; uint32_t cs_sum = 0;
           uint32_t cov_s = 0xffffffffu, cov_e = 0;
           int pref = -1; uint32_t pref_end = 0;
@@ -2418,6 +2418,7 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
             if (iv->start < lo_s) lo_s = iv->start;
             if (iv->end > hi_e) hi_e = iv->end;
             xcall |= iv->crosses_call;
+            xip |= iv->crosses_ip;
             if (iv->crosses_call) {
               cs_all &= iv->cs_ok;
               /* Do not double-count crossed calls when another member's span
@@ -2465,6 +2466,7 @@ void ra_coalesce_graph(TCCIRState *ir, SSAInterval *intervals, int count,
           intervals[rep_iv].start = lo_s;
           intervals[rep_iv].end = hi_e;
           intervals[rep_iv].crosses_call = xcall ? 1 : 0;
+          intervals[rep_iv].crosses_ip = xip ? 1 : 0;
           intervals[rep_iv].cs_ok = (xcall && cs_all && cs_sum > 0) ? 1 : 0;
           intervals[rep_iv].cs_cost = cs_sum > 65535 ? 65535 : (uint16_t)cs_sum;
           intervals[rep_iv].use_count = (uc > 65535) ? 65535 : (uint16_t)uc;

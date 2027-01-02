@@ -264,7 +264,7 @@ TARGETS = [
 ]
 
 # Slugs whose task is done: the marker is gone and the check holds from now on.
-DONE = set()
+DONE = {"o2-switch-operand-reg"}
 
 CASES = [(c, o) for c in TARGETS for o in c.opts]
 

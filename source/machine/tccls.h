@@ -58,6 +58,7 @@ typedef struct LSLiveInterval
   int8_t r0;
   int8_t r1;
   uint8_t crosses_call;
+  uint8_t crosses_ip; /* lives across a switch dispatch (RegAllocTarget.switch_scratch_reg) */
   uint8_t addrtaken;
   uint8_t reg_type;
   uint8_t lvalue;

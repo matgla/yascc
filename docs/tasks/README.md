@@ -9,18 +9,16 @@ command a screen of all of it.
 
 ## Open tasks
 
-All planned work that is concrete enough to start, 139 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
+All planned work that is concrete enough to start, 138 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
 are in [docs/bugs](../bugs/README.md). `scripts/bugdesk_tasks.py list` prints them in an order in which they can be done.
 
-Good first ones: `o2-switch-operand-reg` (small, its cause is confirmed, and every switch gains), `kernel-gvn-param-pointee` (small, one
-function) and `ir-check-fold-phi` (eight alarms that may be wrong code).
+Good first ones: `kernel-gvn-param-pointee` (small, one function) and `ir-check-fold-phi` (eight alarms that may be wrong code).
 
 The first four groups are the open steps of [o2_size_and_speed_levers.md](../plans/o2_size_and_speed_levers.md) and the yasvi findings in
 [perf/](../plans/perf/README.md). Their tests are in the tree already, see [Target tests](#target-tests).
 
 ### Switch
 
-- [o2-switch-operand-reg](o2-switch-operand-reg.md): a switch does not force its operand into a callee-saved register
 - [o2-switch-return-data](o2-switch-return-data.md): `return K` in every case becomes a load from a table
 - [o2-switch-data-width](o2-switch-data-width.md): the data table of a switch uses 1 or 2 bytes an entry when the values fit
 - [o2-switch-tbb](o2-switch-tbb.md): jump tables use `tbb` and `tbh`

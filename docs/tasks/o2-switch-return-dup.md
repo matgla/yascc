@@ -1,6 +1,6 @@
 # o2-switch-return-dup: a case that ends in `return` returns by itself
 
-**Status:** open · **Fix complexity:** M · **Depends on:** o2-switch-operand-reg · **Board:** no
+**Status:** open · **Fix complexity:** M · **Depends on:** none · **Board:** no
 **Plan:** [1. Switch lowering](../plans/o2_size_and_speed_levers.md#1-switch-lowering)
 **Hidden tests:** 0 files
 

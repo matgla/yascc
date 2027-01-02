@@ -696,7 +696,7 @@ static void run_register_coalescing(TCCIRState *ir)
       blocker = b;
       break;
     }
-    if (!blocker)
+    if (!blocker || !ra_reg_survives(have_reg, blocker->crosses_call, blocker->crosses_ip))
       continue;
 
     int safe = 1;

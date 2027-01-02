@@ -1269,14 +1269,8 @@ static int ra_alive_reg_shareable(const RaAliveInfo *alive, SSAInterval *cur,
     return 0;
   if (r < 0 || r >= tcc_state->registers_for_allocator)
     return 0;
-  if (cur->crosses_call)
-  {
-    int ok = 0;
-    for (int ci = 0; ci < target->int_class.num_callee_saved; ci++)
-      if (target->int_class.callee_saved[ci] == r) { ok = 1; break; }
-    if (!ok)
-      return 0;
-  }
+  if (!ra_iv_may_use_reg(cur, r))
+    return 0;
   int holders = 0;
   for (int j = 0; j < active_count; j++)
   {
@@ -1413,14 +1407,8 @@ static int ra_pair_victim_ok(const SSAInterval *a, const SSAInterval *cur, const
   if (a->reg_type != LS_REG_TYPE_LLONG || a->r0 < 0 || a->r1 < 0 || a->stack_location != 0 ||
       a->alive_shared || a->reg_shared)
     return 0;
-  if (cur->crosses_call) {
-    /* cur takes the low register: it must survive cur's calls */
-    for (int ci = 0; ci < target->int_class.num_callee_saved; ci++)
-      if (target->int_class.callee_saved[ci] == a->r0)
-        return 1;
-    return 0;
-  }
-  return 1;
+  /* cur takes the low register: it must survive what cur lives across */
+  return ra_iv_may_use_reg(cur, a->r0);
 }
 
 /* For ra_o0_direct.  seg[i] counts the block starts at or before instruction i, so
@@ -2038,7 +2026,7 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
         /* Registers the pair searches below could take for cur. */
         uint64_t mul_pool = 0;
         for (int r = 0; r < RA_NUM_INT_REGS && r < tcc_state->registers_for_allocator; r++)
-          if (!cur->crosses_call || ra_int_reg_callee_saved(r))
+          if (ra_iv_may_use_reg(cur, r))
             mul_pool |= 1ull << r;
         if (dq->op == TCCIR_OP_UMAAL) {
           int32_t av = tcc_ir_op_accum_vreg(ir, dq);
@@ -2087,13 +2075,8 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
               ra_reg_has_other_holder(active, active_count, p, p->r0) ||
               (p->r1 >= 0 && ra_reg_has_other_holder(active, active_count, p, p->r1)))
             continue;
-          if (cur->crosses_call) {
-            int cs = 0;
-            for (int ci = 0; ci < target->int_class.num_callee_saved; ci++)
-              if (target->int_class.callee_saved[ci] == hr) cs = 1;
-            if (!cs)
-              continue;
-          }
+          if (!ra_iv_may_use_reg(cur, hr))
+            continue;
           want[w] = hr;
         }
         if (want[0] >= 0 && want[0] == want[1])
@@ -2126,13 +2109,8 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
                 continue;
               if (want[1 - w] >= 0 && (w == 0 ? r > want[1] : r < want[0]))
                 continue;
-              if (cur->crosses_call) {
-                int cs = 0;
-                for (int ci = 0; ci < target->int_class.num_callee_saved; ci++)
-                  if (target->int_class.callee_saved[ci] == r) cs = 1;
-                if (!cs)
-                  continue;
-              }
+              if (!ra_iv_may_use_reg(cur, r))
+                continue;
               want[w] = r;
               break;
             }
@@ -2187,7 +2165,7 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
         /* Fallback: any two registers (only for non-call-crossing) */
         int first = -1;
         for (int r = 0; r < RA_NUM_INT_REGS; r++) {
-          if (int_free & (1ull << r)) {
+          if ((int_free & (1ull << r)) && ra_iv_may_use_reg(cur, r)) {
             if (first < 0) first = r;
             else { r0 = first; r1 = r; break; }
           }
@@ -2338,15 +2316,8 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
             if (p->r0 >= tcc_state->registers_for_allocator ||
                 p->r1 >= tcc_state->registers_for_allocator)
               continue;
-            if (cur->crosses_call) {
-              int c0 = 0, c1 = 0;
-              for (int ci = 0; ci < target->int_class.num_callee_saved; ci++) {
-                if (target->int_class.callee_saved[ci] == p->r0) c0 = 1;
-                if (target->int_class.callee_saved[ci] == p->r1) c1 = 1;
-              }
-              if (!c0 || !c1)
-                continue;
-            }
+            if (!ra_iv_may_use_reg(cur, p->r0) || !ra_iv_may_use_reg(cur, p->r1))
+              continue;
             cur->r0 = p->r0;
             cur->r1 = p->r1;
             ir->ls.dirty_registers |= (1ull << p->r0) | (1ull << p->r1);
@@ -2507,13 +2478,7 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
             !ra_reg_has_other_holder(active, active_count, p, p->r0) &&
             !ra_reg_has_other_holder(active, active_count, p, p->r1)) {
           int hr = high ? p->r1 : p->r0;
-          int ok = (int_allowed & (1ull << hr)) != 0;
-          if (cur->crosses_call) {
-            int callee_saved = 0;
-            for (int ci = 0; ci < target->int_class.num_callee_saved; ci++)
-              if (target->int_class.callee_saved[ci] == hr) callee_saved = 1;
-            ok &= callee_saved;
-          }
+          int ok = (int_allowed & (1ull << hr)) != 0 && ra_iv_may_use_reg(cur, hr);
           if (ok) {
             for (int k = 0; k < active_count; k++) {
               if (active[k] == p) {
@@ -2568,13 +2533,7 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
             boundary = 0;
           if ((hr_free || boundary) &&
               hr < tcc_state->registers_for_allocator) {
-            int ok = 1;
-            if (cur->crosses_call) {
-              ok = 0;
-              for (int ci = 0; ci < target->int_class.num_callee_saved; ci++) {
-                if (target->int_class.callee_saved[ci] == hr) { ok = 1; break; }
-              }
-            }
+            int ok = ra_iv_may_use_reg(cur, hr);
             if (ok) {
               reg = hr;
               if (boundary) {
@@ -2630,13 +2589,7 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
           }
           if (partner_active_idx >= 0 && !(int_free & (1ull << hr)) &&
               hr < tcc_state->registers_for_allocator) {
-            int ok = 1;
-            if (cur->crosses_call) {
-              ok = 0;
-              for (int ci = 0; ci < target->int_class.num_callee_saved; ci++) {
-                if (target->int_class.callee_saved[ci] == hr) { ok = 1; break; }
-              }
-            }
+            int ok = ra_iv_may_use_reg(cur, hr);
             if (ok && (ra_safe_loop_phi_coalesce(ir, cur, partner, 0) ||
                        ra_safe_exit_phi_coalesce(ir, cur, partner))) {
               reg = hr;
@@ -2665,13 +2618,7 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
       int hr = (int)cur->pref_reg;
       if (hr < tcc_state->registers_for_allocator) {
         int hr_free = (int_free & (1ull << hr)) != 0;
-        int ok = 1;
-        if (cur->crosses_call) {
-          ok = 0;
-          for (int ci = 0; ci < target->int_class.num_callee_saved; ci++) {
-            if (target->int_class.callee_saved[ci] == hr) { ok = 1; break; }
-          }
-        }
+        int ok = ra_iv_may_use_reg(cur, hr);
         if (ok) {
           if (hr_free) {
             reg = hr;
@@ -2883,7 +2830,7 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
         for (int oi = 0; oi < (int)(sizeof alloc_order / sizeof alloc_order[0]); oi++) {
           int r = order[oi];
           if (r >= tcc_state->registers_for_allocator) continue;
-          if (!(int_free & (1ull << r))) continue;
+          if (!(int_free & (1ull << r)) || !ra_iv_may_use_reg(cur, r)) continue;
           if (pass == 0 && order == alloc_order_narrow) {
             if (r >= 4 && r <= 7 && !(dirty_int & (1ull << r)) && !has_call &&
                 cur->narrow_uses < 2)
@@ -2948,12 +2895,8 @@ void ra_linear_scan(TCCIRState *ir, SSAInterval *intervals, int count,
         if (a->reg_type != LS_REG_TYPE_INT && !(evict_pair && ra_pair_victim_ok(a, cur, target))) continue;
         int short_active = a->end <= cur->end;
         if (short_active && (!evict_swap || ra_spill_cost(a) >= swap_cost)) continue;
-        if (short_active && cur->crosses_call) {
-          int callee_saved = 0;
-          for (int ci = 0; ci < target->int_class.num_callee_saved; ci++)
-            callee_saved |= target->int_class.callee_saved[ci] == a->r0;
-          if (!callee_saved) continue;
-        }
+        /* one that outlives cur lives across everything cur does */
+        if (short_active && !ra_iv_may_use_reg(cur, a->r0)) continue;
         /* Absorbed loop-phi partners still depend on this register. */
         if (a->loop_phi_locked) continue;
         /* Evicting one co-holder does not free the register. */
@@ -3073,6 +3016,7 @@ void ra_write_results(TCCIRState *ir, SSAInterval *intervals, int count)
                              iv->crosses_call, iv->addrtaken, iv->reg_type,
                              0, iv->precolored);
     LSLiveInterval *lsi = &ir->ls.intervals[ir->ls.next_interval_index - 1];
+    lsi->crosses_ip = iv->crosses_ip;
     lsi->caller_save = iv->caller_save && iv->stack_location == 0;
     ir->ls.caller_save_count += lsi->caller_save;
     lsi->r0 = iv->r0;
