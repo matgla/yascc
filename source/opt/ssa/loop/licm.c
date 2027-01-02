@@ -1076,7 +1076,8 @@ static void slicm_fph_note_write(IRSSAOptCtx *ctx, const SsaNaturalLoop *lp,
   uint8_t saved_alive[FPH_MAX_PER_LOOP];
   for (int c = 0; c < nlocs; c++) {
     int ex = locs[c].alive ? slicm_fph_yf_excl(ya, locs[c].root) : 0;
-    saved_alive[c] = (uint8_t)(ex && wbase >= 0 && !tcc_ir_yf_alias_may(ya, ex, wbase));
+    saved_alive[c] = (uint8_t)((ex && wbase >= 0 && !tcc_ir_yf_alias_may(ya, ex, wbase)) ||
+                               (ya && locs[c].alive && wbase >= 0 && tcc_ir_yf_alias_apart(ya, locs[c].root, wbase)));
     if (saved_alive[c])
       locs[c].alive = 0;
   }

@@ -55,9 +55,10 @@ GROUPS = {
                   "fwd_field", "fwd_first", "fwd_index", "move_to", "move_from"},
     "dead-drop": {"drop_free", "drop_access_none"},
     "readable": {"early_loop", "early_first", "early_owned", "early_then", "early_else", "early_if_owned"},
+    "owned-member": {"member_clear", "member_reload", "member_nested"},
 }
-# exclusive lets LICM hoist the load, readable without a test of the trip count: each alone changes it in its own way
-SHARED = {"case_licm_field"}
+# exclusive or owned-member lets LICM hoist the load, readable without a test of the trip count: each alone changes it
+SHARED = {"case_licm_field", "case_member_clear"}
 
 
 def _functions(tmp_path, name, *flags):
@@ -156,7 +157,7 @@ def test_a_group_off_alone(tmp_path, group):
     mine = {f"case_{c}" for c in GROUPS[group]}
     assert {f for f in on if without[f] != on[f]} - SHARED == mine - SHARED
     assert {f for f in mine if without[f] != off[f]} - SHARED == set()
-    assert {f for f in on if only[f] != off[f]} == mine
+    assert {f for f in on if only[f] != off[f]} - SHARED == mine - SHARED
 
 
 def test_groups_by_list_and_by_wrong_name(tmp_path):
@@ -251,3 +252,13 @@ def test_null_tests_stay_in_regular_c(tmp_path):
     for flags in (["-std=gnu11"], ["-ccompat"]):
         assert _source_functions(tmp_path, text, "c", "-O2", *flags) == _source_functions(
             tmp_path, text, "cf", "-O2", "-fyasc-facts=nonnull", *flags)
+
+
+@pytest.mark.skipif(IS_X86_64, reason="counts ARM instructions")
+def test_an_owned_member_is_not_its_struct(tmp_path):
+    """O5: a store through `b->data` leaves *b alone, so the loop loads b->len and b->data once, before it."""
+    code, _ = _functions(tmp_path, "o5")
+    clear = code["case_member_clear"]
+    assert re.findall(r"\t(ldr\S*)\t", clear) == ["ldrd"] and clear.index("\tldrd") < clear.index("\tstr"), clear
+    want = {"reload": 2, "nested": 2, "view": 4, "other": 3}
+    assert {c: len(re.findall(r"\tldr", code[f"case_member_{c}"])) for c in want} == want

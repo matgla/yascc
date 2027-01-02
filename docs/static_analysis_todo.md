@@ -151,20 +151,22 @@ a `view` does not escape; O2, a fresh `owned` result; O4, exclusive pointers,
 in load_cse (loads, and stored values read back), LICM and `memmove` -> `memcpy`;
 O6, stores before a drop; O3, what a parameter without `?` points to (`sizeof(*p)` bytes from it, never `p[i]`, not
 after something took an owned one) is read before a loop that may run zero times or skip it, and before a
-condition that becomes a select.  O7, `p == 0`, `!p` and `if (p)` are folded on a pointer without `?`, only with
+condition that becomes a select; O5, a store through what was loaded from an `owned` member of a parameter's struct
+does not change that struct (not for a local struct pointer, whose members are not recorded).  O5 stands on a rule of
+the checker: an owned pointer is not stored in the object it owns, and a call is not given a pointer into an object
+together with its ownership.  Not caught, as a view of a member is not followed: `c = n->next; c->next = move(n->next)`.
+O7, `p == 0`, `!p` and `if (p)` are folded on a pointer without `?`, only with
 `-fyasc-facts=nonnull`: a boot loader may test corrupted input on purpose, and `cast<as(T *?view)>(p)` is
 how a test is kept with the option on.  The facts are the declared contract: a callee compiled
 under -ccompat is not held to it.
 
-`-fno-yasc-facts=<group>` turns one group off (`no-escape` O1, `fresh` O2, `exclusive` O4, `dead-drop` O6, `readable` O3), so a suspected
+`-fno-yasc-facts=<group>` turns one group off (`no-escape` O1, `fresh` O2, `exclusive` O4, `dead-drop` O6, `readable` O3,
+`owned-member` O5), so a suspected
 miscompile is ruled in or out.  `TCC_YF_STATS=1` with `-fno-yasc-facts -fyasc-facts=<group>` counts one
 group.  O6 needs a callee that does not read what it takes, and the type does not say that: it is `free`, or a
 function declared `access(none, n)`.  On `examples/yasc` at -O1 and -O2 no-escape fires once (a scalar in `02_ownership.c`), the
 others never: the examples are too small to price a fact.
 
-- [ ] **O5 an owned member's pointee is not its struct.**  A store through
-  `b->data` does not change `*b`.  Needs the rule "an object does not own the
-  storage it lives in" in the checker first.
 - Not planned: heap to stack for a non-escaping `owned` local (4-8 KB process
   stacks); call-level purity (does not follow from pointer annotations).
 - `volatile` pointees and everything `unchecked` get none of the above.

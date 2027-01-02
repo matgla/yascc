@@ -194,6 +194,23 @@ static void lt_add_drop_members(TCCIRState *ir, int32_t vreg, const CType *stype
   }
 }
 
+/* -fyasc-facts (O5): the offsets of the checked `owned` pointers in the struct T at OFF; not in a union */
+static void yf_add_members(TCCIRState *ir, int32_t vreg, const CType *t, int off, int depth)
+{
+  if ((t->t & (VT_BTYPE | VT_ARRAY | VT_VOLATILE)) != VT_STRUCT || IS_UNION(t->t) || !t->ref || depth > 4)
+    return;
+  for (Sym *f = sym_first(t->ref); f && ir->yf_nb_members < countof(ir->yf_members); f = f->next)
+  {
+    const int q = type_yasc(&f->type);
+    yf_add_members(ir, vreg, &f->type, off + f->c, depth + 1);
+    if ((f->type.t & (VT_BTYPE | VT_ARRAY)) == VT_PTR && (q & YASC_OWNED) && !(q & YASC_UNCHECKED))
+    {
+      ir->yf_members[ir->yf_nb_members][0] = vreg;
+      ir->yf_members[ir->yf_nb_members++][1] = off + f->c;
+    }
+  }
+}
+
 /* a struct (*esize 0), or an array of structs (*esize: an element's size) */
 static int lt_struct_or_array(CType *t, int *esize)
 {
@@ -322,6 +339,11 @@ void tcc_ir_lt_add_var(TCCIRState *ir, int32_t vreg, Sym *sym)
       ir->yf_readable[k].owned = (type_yasc(&sym->type) & YASC_OWNED) != 0;
     }
   }
+  /* ... and its struct's owned members (O5) */
+  if (TCCIR_DECODE_VREG_TYPE(vreg) == TCCIR_VREG_TYPE_PARAM && !v->silent && (tcc_state->yasc_facts & YF_OWNED_MEMBER) &&
+      tcc_state->strict_lifetime && tcc_state->optimize && (sym->type.t & (VT_BTYPE | VT_ARRAY)) == VT_PTR &&
+      (type_yasc(&sym->type) & (YASC_OWNED | YASC_VIEW)) && !(type_yasc(&sym->type) & YASC_UNCHECKED))
+    yf_add_members(ir, vreg, &sym->type.ref->type, 0, 0);
   /* a checked `struct T * view` parameter: its struct's owned members are
      checked where the function returns; `drop`: they must be released.  A
      read-only one (in, the default, or const) too: it cannot give a member
@@ -752,6 +774,10 @@ typedef struct YfAlias
 {
   int n;          /* exclusive parameters kept */
   uint8_t *m[8], *d[8];
+  /* O5, per parameter with `owned` members: the values that point into its object, and those that point into what
+     such a member owns */
+  int nmem;
+  uint8_t *in[4], *own[4];
   int nvar, ntemp, nparam;
 } YfAlias;
 
@@ -819,6 +845,192 @@ static int yfa_mem_arg(TCCIRState *ir, struct IRSSAState *ssa, int i, uint32_t e
   return 0;
 }
 
+/* M grows to every value that may be derived from one in it, by copies and arithmetic */
+static void yfa_may(TCCIRState *ir, struct IRSSAState *ssa, const YfAlias *a, uint8_t *m)
+{
+  const int n = ir->next_instruction_index;
+  for (int changed = 1; changed;)
+  {
+    changed = 0;
+    for (int i = 0; i < n; i++)
+    {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (!yfa_derives(q->op) || !irop_config[q->op].has_dest)
+        continue;
+      IROperand dst = tcc_ir_op_get_dest(ir, q);
+      int di = irop_dest_defines_vreg(dst) ? yfa_idx(a, irop_get_vreg(dst)) : -1, s1, s2;
+      if (di < 0 || m[di])
+        continue;
+      s1 = yfa_val(a, tcc_ir_op_get_src1(ir, q));
+      s2 = irop_config[q->op].has_src2 ? yfa_val(a, tcc_ir_op_get_src2(ir, q)) : -1;
+      if ((s1 >= 0 && m[s1]) || (s2 >= 0 && m[s2]))
+        m[di] = 1, changed = 1;
+    }
+    /* a phi with an operand in m may be that operand */
+    YFA_FOR_PHI(ssa, ph)
+    {
+      int di = yfa_idx(a, ph->dest_vreg);
+      if (di < 0 || m[di])
+        continue;
+      for (int k = 0; k < ph->num_operands; k++)
+      {
+        int si = yfa_idx(a, ph->operands[k].vreg);
+        if (si >= 0 && m[si])
+        {
+          m[di] = 1, changed = 1;
+          break;
+        }
+      }
+    }
+  }
+}
+
+/* D, such a closure, shrinks to the values every definition of which derives from D; the instruction ROOT_DEF and
+   those in SEED define a root */
+static void yfa_must(TCCIRState *ir, struct IRSSAState *ssa, const YfAlias *a, uint8_t *d, const uint8_t *seed, int root_def)
+{
+  const int n = ir->next_instruction_index;
+  for (int changed = 1; changed;)
+  {
+    changed = 0;
+    for (int i = 0; i < n; i++)
+    {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (!irop_config[q->op].has_dest || q->op == TCCIR_OP_NOP)
+        continue;
+      IROperand dst = tcc_ir_op_get_dest(ir, q);
+      int di = irop_dest_defines_vreg(dst) ? yfa_idx(a, irop_get_vreg(dst)) : -1, s1, s2;
+      if (di < 0 || !d[di] || i == root_def || (seed && seed[i]))
+        continue; /* (the root's own call or load defines it) */
+      s1 = irop_config[q->op].has_src1 ? yfa_val(a, tcc_ir_op_get_src1(ir, q)) : -1;
+      s2 = irop_config[q->op].has_src2 ? yfa_val(a, tcc_ir_op_get_src2(ir, q)) : -1;
+      if (!yfa_derives(q->op) || !((s1 >= 0 && d[s1]) || (s2 >= 0 && d[s2])))
+        d[di] = 0, changed = 1;
+    }
+    /* a phi is in d when every operand is */
+    YFA_FOR_PHI(ssa, ph)
+    {
+      int di = yfa_idx(a, ph->dest_vreg);
+      if (di < 0 || !d[di])
+        continue;
+      for (int k = 0; k < ph->num_operands; k++)
+      {
+        int si = yfa_idx(a, ph->operands[k].vreg);
+        if (si < 0 || !d[si])
+        {
+          d[di] = 0, changed = 1;
+          break;
+        }
+      }
+    }
+  }
+}
+
+/* memory operand O is an `owned` member of parameter P's object; OFF: constant offsets from P, by value */
+static int yfa_member(const TCCIRState *ir, const YfAlias *a, const int32_t *off, int32_t p, IROperand o, int64_t add)
+{
+  const int i = irop_is_none(o) || irop_get_tag(o) != IROP_TAG_VREG ? -1 : yfa_idx(a, irop_get_vreg(o));
+  for (int k = 0; i >= 0 && off[i] >= 0 && k < ir->yf_nb_members; k++)
+    if (ir->yf_members[k][0] == p && ir->yf_members[k][1] == off[i] + add)
+      return 1;
+  return 0;
+}
+
+/* O5: the values loaded from an `owned` member of parameter P's object, and the ones that point into that object */
+static void yfa_members(TCCIRState *ir, struct IRSSAState *ssa, YfAlias *a, int nv, int32_t p)
+{
+  const int n = ir->next_instruction_index, pi = yfa_idx(a, p);
+  if (pi < 0 || tcc_ir_vreg_flag_addrtaken_get(ir, p))
+    return;
+  int32_t *off = tcc_malloc(nv * sizeof *off);
+  uint8_t *ndef = tcc_mallocz(nv), *seed = tcc_mallocz(n + 1), *in = tcc_mallocz(nv), *own = tcc_mallocz(nv);
+  int nseed = 0;
+  for (int i = 0; i < nv; i++)
+    off[i] = -1;
+  for (int i = 0; i < n; i++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    const IROperand d = q->op != TCCIR_OP_NOP && irop_config[q->op].has_dest ? tcc_ir_op_get_dest(ir, q) : irop_make_none();
+    const int di = !irop_is_none(d) && irop_dest_defines_vreg(d) ? yfa_idx(a, irop_get_vreg(d)) : -1;
+    if (di >= 0 && ndef[di] < 2)
+      ndef[di]++;
+  }
+  YFA_FOR_PHI(ssa, ph)
+    if (yfa_idx(a, ph->dest_vreg) >= 0)
+      ndef[yfa_idx(a, ph->dest_vreg)] = 2;
+  if (!ndef[pi])
+    off[pi] = 0;
+  for (int changed = 1; changed;)
+  {
+    changed = 0;
+    for (int i = 0; i < n; i++)
+    {
+      IRQuadCompact *q = &ir->compact_instructions[i];
+      if (!yfa_derives(q->op))
+        continue;
+      const IROperand d = tcc_ir_op_get_dest(ir, q);
+      const int di = irop_dest_defines_vreg(d) ? yfa_idx(a, irop_get_vreg(d)) : -1, si = yfa_val(a, tcc_ir_op_get_src1(ir, q));
+      int64_t to;
+      if (di < 0 || ndef[di] != 1 || off[di] >= 0 || si < 0 || off[si] < 0)
+        continue;
+      to = off[si];
+      if (q->op == TCCIR_OP_ADD || q->op == TCCIR_OP_SUB)
+      {
+        const IROperand s2 = tcc_ir_op_get_src2(ir, q);
+        if (!irop_is_immediate(s2) || s2.is_lval || irop_is_sym(s2))
+          continue;
+        to += q->op == TCCIR_OP_ADD ? irop_get_imm64_ex(ir, s2) : -irop_get_imm64_ex(ir, s2);
+      }
+      else if (q->op != TCCIR_OP_ASSIGN)
+        continue;
+      if (to >= 0 && to <= INT32_MAX)
+        off[di] = (int32_t)to, changed = 1;
+    }
+  }
+  for (int i = 0; i < n; i++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    if (q->op != TCCIR_OP_LOAD && q->op != TCCIR_OP_LOAD_INDEXED && !yfa_derives(q->op))
+      continue;
+    const IROperand d = tcc_ir_op_get_dest(ir, q), s1 = tcc_ir_op_get_src1(ir, q);
+    const int di = irop_dest_defines_vreg(d) ? yfa_idx(a, irop_get_vreg(d)) : -1;
+    int hit = 0;
+    if (di < 0)
+      continue;
+    if (q->op == TCCIR_OP_LOAD_INDEXED)
+    {
+      const IROperand k = tcc_ir_op_get_src2(ir, q), sc = tcc_ir_op_get_scale(ir, q);
+      hit = irop_is_vreg_value(s1) && irop_get_tag(k) == IROP_TAG_IMM32 && !k.is_lval && !irop_is_sym(k) &&
+            irop_get_tag(sc) == IROP_TAG_IMM32 && irop_btype_bytes(irop_get_btype(d)) == PTR_SIZE &&
+            yfa_member(ir, a, off, p, s1, (int64_t)irop_get_imm64_ex(ir, k) << (irop_get_imm32(sc) & 31));
+    }
+    else
+    {
+      const IROperand s2 = q->op == TCCIR_OP_ADD ? tcc_ir_op_get_src2(ir, q) : irop_make_none();
+      hit = (s1.is_lval && !irop_is_vreg_value(s1) && irop_btype_bytes(irop_get_btype(s1)) == PTR_SIZE &&
+             yfa_member(ir, a, off, p, s1, 0)) ||
+            (!irop_is_none(s2) && s2.is_lval && !irop_is_vreg_value(s2) &&
+             irop_btype_bytes(irop_get_btype(s2)) == PTR_SIZE && yfa_member(ir, a, off, p, s2, 0));
+    }
+    if (hit)
+      seed[i] = own[di] = 1, nseed++;
+  }
+  if (nseed)
+  {
+    in[pi] = 1;
+    yfa_may(ir, ssa, a, in);
+    yfa_must(ir, ssa, a, in, NULL, -1);
+    yfa_may(ir, ssa, a, own);
+    yfa_must(ir, ssa, a, own, seed, -1);
+    a->in[a->nmem] = in, a->own[a->nmem++] = own;
+  }
+  else
+    tcc_free(in), tcc_free(own);
+  tcc_free(off);
+  tcc_free(ndef);
+  tcc_free(seed);
+}
+
 static void yfa_build(TCCIRState *ir, struct IRSSAState *ssa, YfAlias *a)
 {
   int n = ir->next_instruction_index;
@@ -852,41 +1064,7 @@ static void yfa_build(TCCIRState *ir, struct IRSSAState *ssa, YfAlias *a)
       continue;
     uint8_t *m = tcc_mallocz(nv), *d;
     m[pi] = 1;
-    /* m: closure over copies and arithmetic */
-    for (int changed = 1; changed;)
-    {
-      changed = 0;
-      for (int i = 0; i < n; i++)
-      {
-        IRQuadCompact *q = &ir->compact_instructions[i];
-        if (!yfa_derives(q->op) || !irop_config[q->op].has_dest)
-          continue;
-        IROperand dst = tcc_ir_op_get_dest(ir, q);
-        int di = irop_dest_defines_vreg(dst) ? yfa_idx(a, irop_get_vreg(dst)) : -1, s1, s2;
-        if (di < 0 || m[di])
-          continue;
-        s1 = yfa_val(a, tcc_ir_op_get_src1(ir, q));
-        s2 = irop_config[q->op].has_src2 ? yfa_val(a, tcc_ir_op_get_src2(ir, q)) : -1;
-        if ((s1 >= 0 && m[s1]) || (s2 >= 0 && m[s2]))
-          m[di] = 1, changed = 1;
-      }
-      /* a phi with an operand in m may be that operand */
-      YFA_FOR_PHI(ssa, ph)
-      {
-        int di = yfa_idx(a, ph->dest_vreg);
-        if (di < 0 || m[di])
-          continue;
-        for (int k = 0; k < ph->num_operands; k++)
-        {
-          int si = yfa_idx(a, ph->operands[k].vreg);
-          if (si >= 0 && m[si])
-          {
-            m[di] = 1, changed = 1;
-            break;
-          }
-        }
-      }
-    }
+    yfa_may(ir, ssa, a, m);
     /* every use of a value in m keeps it in */
     for (int i = 0; i < n && ok; i++)
     {
@@ -937,45 +1115,14 @@ static void yfa_build(TCCIRState *ir, struct IRSSAState *ssa, YfAlias *a)
       tcc_free(m);
       continue;
     }
-    /* d: the members of m every def of which derives from d */
     d = tcc_malloc(nv);
     memcpy(d, m, nv);
-    for (int changed = 1; changed;)
-    {
-      changed = 0;
-      for (int i = 0; i < n; i++)
-      {
-        IRQuadCompact *q = &ir->compact_instructions[i];
-        if (!irop_config[q->op].has_dest || q->op == TCCIR_OP_NOP)
-          continue;
-        IROperand dst = tcc_ir_op_get_dest(ir, q);
-        int di = irop_dest_defines_vreg(dst) ? yfa_idx(a, irop_get_vreg(dst)) : -1, s1, s2;
-        if (di < 0 || !d[di] || i == root_def[e])
-          continue; /* (the root's own call defines it) */
-        s1 = irop_config[q->op].has_src1 ? yfa_val(a, tcc_ir_op_get_src1(ir, q)) : -1;
-        s2 = irop_config[q->op].has_src2 ? yfa_val(a, tcc_ir_op_get_src2(ir, q)) : -1;
-        if (!yfa_derives(q->op) || !((s1 >= 0 && d[s1]) || (s2 >= 0 && d[s2])))
-          d[di] = 0, changed = 1;
-      }
-      /* a phi is in d when every operand is */
-      YFA_FOR_PHI(ssa, ph)
-      {
-        int di = yfa_idx(a, ph->dest_vreg);
-        if (di < 0 || !d[di])
-          continue;
-        for (int k = 0; k < ph->num_operands; k++)
-        {
-          int si = yfa_idx(a, ph->operands[k].vreg);
-          if (si < 0 || !d[si])
-          {
-            d[di] = 0, changed = 1;
-            break;
-          }
-        }
-      }
-    }
+    yfa_must(ir, ssa, a, d, NULL, root_def[e]);
     a->m[a->n] = m, a->d[a->n] = d, a->n++;
   }
+  for (int k = 0; k < ir->yf_nb_members && a->nmem < countof(a->in); k++)
+    if (!k || ir->yf_members[k][0] != ir->yf_members[k - 1][0])
+      yfa_members(ir, ssa, a, nv, ir->yf_members[k][0]);
 }
 
 int tcc_ir_yf_readable(TCCIRState *ir, int32_t vreg, int64_t off, int width)
@@ -1061,7 +1208,9 @@ static void yfa_free(YfAlias *a)
 {
   for (int k = 0; k < a->n; k++)
     tcc_free(a->m[k]), tcc_free(a->d[k]);
-  a->n = 0;
+  for (int k = 0; k < a->nmem; k++)
+    tcc_free(a->in[k]), tcc_free(a->own[k]);
+  a->n = a->nmem = 0;
 }
 
 /* can memory through bases X and Y not be the same (one derived from an
@@ -1074,6 +1223,9 @@ int tcc_ir_yf_alias_apart(const struct YfAlias *a, int32_t x, int32_t y)
   for (int k = 0; k < a->n; k++)
     if ((a->d[k][xi] && !a->m[k][yi]) || (a->d[k][yi] && !a->m[k][xi]))
       return 1;
+  for (int k = 0; k < a->nmem; k++)
+    if ((a->in[k][xi] && a->own[k][yi]) || (a->in[k][yi] && a->own[k][xi]))
+      return 1;
   return 0;
 }
 
@@ -1081,11 +1233,11 @@ int tcc_ir_yf_alias_apart(const struct YfAlias *a, int32_t x, int32_t y)
 struct YfAlias *tcc_ir_yf_alias_new(TCCIRState *ir, struct IRSSAState *ssa)
 {
   YfAlias *a;
-  if (!ir->yf_nb_excl && !ir->yf_calls)
+  if (!ir->yf_nb_excl && !ir->yf_calls && !ir->yf_nb_members)
     return NULL;
   a = tcc_malloc(sizeof *a);
   yfa_build(ir, ssa, a);
-  if (!a->n)
+  if (!a->n && !a->nmem)
   {
     tcc_free(a);
     return NULL;
@@ -3964,6 +4116,48 @@ static int lt_borrow_from(LtCtx *c, const IRQuadCompact *q, IROperand src1, IROp
   return from;
 }
 
+/* the owned variable whose object the pointer in OP's vreg points into, itself or as a view of it; -1 none known */
+static int lt_points_into(LtCtx *c, IROperand op)
+{
+  int v = lt_pointer_var(c, op);
+  if (v >= 0 && v < c->nvars && !lt_owned(c, v))
+    v = (c->cur[v] & LT_OWNBITS) && !(c->cur[v] & LT_UNINIT) ? c->borrow[v] : -1;
+  return v >= 0 && lt_owned(c, v) ? v : -1;
+}
+
+/* Instruction I hands V to an owned parameter of call CALL_ID, or of the inlined call whose parameter variable TO it
+   binds.  Says so if an argument before it points into what V owns: the callee takes an owned parameter's object
+   for one that nothing else it is given reaches. */
+static void lt_check_arg_overlap(LtCtx *c, int i, int call_id, int to, int v, int line)
+{
+  TCCIRState *ir = c->ir;
+  for (int j = i - 1; c->report && j >= 0; j--)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[j];
+    int same;
+    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF || ir->compact_instructions[j + 1].is_jump_target)
+      return;
+    if (to < 0)
+      same = q->op == TCCIR_OP_FUNCPARAMVAL && TCCIR_DECODE_CALL_ID((uint32_t)tcc_ir_op_src2_imm(ir, q)) == call_id;
+    else
+    {
+      const int u = q->op == TCCIR_OP_STORE && irop_dest_defines_vreg(tcc_ir_op_get_dest(ir, q))
+                        ? lt_map(c, tcc_ir_op_dest_vreg(ir, q))
+                        : -1;
+      same = u >= 0 && u < c->nvars && ir->lt_vars[u].arg_report && ir->lt_vars[u].arg_callee == ir->lt_vars[to].arg_callee;
+      if (same && ir->lt_vars[u].arg_index >= ir->lt_vars[to].arg_index)
+        return; /* another call's */
+    }
+    const IROperand a = same ? tcc_ir_op_get_src1(ir, q) : irop_make_none();
+    if (same && irop_is_vreg_value(a) && lt_points_into(c, a) == v)
+    {
+      tcc_warning_c(warn_lifetime)("%i:'%s' moves into a call that is also given a pointer into what it owns", line,
+                                   lt_name(c, v));
+      return;
+    }
+  }
+}
+
 /* the variable a pointer value is read from (a copy, or an offset from it)
    when it borrows from several owners (more than LT_MAX_BOWN too: the copy
    is not followed either, and says so), -1 none */
@@ -5298,6 +5492,7 @@ static void lt_instr(LtCtx *c, int i)
       if (k >= 0 && k < 32 && (call->owned & (1u << k)))
       {
         uint8_t was = c->cur[v] & LT_OWNBITS;
+        lt_check_arg_overlap(c, i, call_id, -1, v, line);
         if (!((call->drop >> k) & 1))
           lt_check_moved_members(c, v, line, "is handed on");
         lt_move(c, v, (call->drop >> k) & 1, line);
@@ -5348,6 +5543,9 @@ static void lt_instr(LtCtx *c, int i)
   if (moved < 0 && q->op == TCCIR_OP_STORE && !defines && !src1.is_lval && (v = lt_read_var(c, src1)) >= 0 &&
       lt_owned(c, v) && lt_in_ranges(ir->lt_ostores, ir->lt_nb_ostores, i))
   {
+    if (c->report && !irop_is_none(dest) && dest.is_lval && lt_points_into(c, dest) == v)
+      tcc_warning_c(warn_lifetime)("%i:'%s' is stored in the object it owns: nothing else owns that, so it is never freed",
+                                   line, lt_name(c, v));
     lt_check_moved_members(c, v, line, "is stored");
     lt_move(c, v, 0, line);
     moved = v;
@@ -5916,7 +6114,12 @@ static void lt_instr(LtCtx *c, int i)
     /* an inlined callee's parameter bound to its argument: the call's check */
     lt_null_arg(c, null_in, ir->lt_vars[v].arg_index, ir->lt_vars[v].arg_callee, line);
   if (c->report && ir->lt_vars[v].arg_index >= 0)
+  {
+    int o = lt_owned(c, v) && ir->lt_vars[v].arg_report && !c->arg_bound[v] ? lt_read_value(c, src1) : -1;
+    if (o >= 0 && lt_owned(c, o))
+      lt_check_arg_overlap(c, i, -1, v, o, line);
     c->arg_bound[v] = 1;
+  }
 
   if (!lt_owned(c, v))
   {

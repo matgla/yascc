@@ -93,6 +93,21 @@ int case_late_second_if(int *p, int c, int y);
 int case_late_moved_on(int *p, int c, int y);
 int case_late_volatile(volatile int *p, int c, int y);
 int case_late_dropped(struct N *p, int *a, int n, int c);
+struct V
+{
+  int len;
+  int *data, *seen;
+  struct
+  {
+    int n;
+    int *more;
+  } in;
+};
+void case_member_clear(struct V *b);
+int case_member_reload(struct V *b, int i, int x);
+int case_member_nested(struct V *b, int x);
+int case_member_view(struct V *b, int x);
+int case_member_other(struct V *b, int *o, int x);
 /* no memory there: a read faults */
 #define NOWHERE ((void *)0x70000000)
 static int destroyed;
@@ -191,6 +206,16 @@ int main(void)
     printf("late_moved_on %d %d\n", case_late_moved_on(edge, 3, 2), case_late_moved_on(a - 1, 4, 2));
     printf("late_volatile %d %d\n", case_late_volatile(NOWHERE, 3, 2), case_late_volatile(&v, 4, 2));
     printf("late_dropped %d %d\n", case_late_dropped(node(1, 2), a, 4, 6), case_late_dropped(node(1, 2), a, 4, 5));
+  }
+  {
+    int d[4] = {1, 2, 3, 4}, e[3] = {0};
+    struct V v = {3, d, &v.len, {1, e}};
+    case_member_clear(&v);
+    printf("member_clear %d %d %d %d\n", d[0], d[1], d[2], d[3]);
+    printf("member_reload %d %d\n", case_member_reload(&v, 1, 7), d[1]);
+    printf("member_nested %d %d\n", case_member_nested(&v, 8), e[2]);
+    printf("member_view %d\n", case_member_view(&v, 4));
+    printf("member_other %d\n", case_member_other(&v, &v.len, 5));
   }
   printf("said %d\n", said);
   return 0;

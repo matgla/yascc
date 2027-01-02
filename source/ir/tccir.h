@@ -969,6 +969,9 @@ typedef struct TCCIRState
     uint8_t owned; /* until something takes it */
   } yf_readable[8];
   int yf_nb_readable;
+  /* -fyasc-facts: the `owned` pointer members of what those parameters point to: (parameter's vreg, offset) (O5) */
+  int32_t yf_members[16][2];
+  int yf_nb_members;
   /* -fyasc-facts: tcc_ir_opt_yf_promote ran on this function (it runs once) */
   int yf_promoted;
   /* By call id: the struct returned is empty (sret_calls says 1 for it). */
@@ -1631,7 +1634,8 @@ enum
   YF_DEAD_DROP = 8, /* O6: what is stored in an object before its `drop` is not read */
   YF_NONNULL = 16,  /* O7: a pointer without `?` is not null; only if asked for */
   YF_READABLE = 32, /* O3: what a parameter without `?` points to can be read while it is alive */
-  YF_DEFAULT = YF_NO_ESCAPE | YF_FRESH | YF_EXCLUSIVE | YF_DEAD_DROP | YF_READABLE
+  YF_OWNED_MEMBER = 64, /* O5: what an `owned` member points to is not the struct it is in */
+  YF_DEFAULT = YF_NO_ESCAPE | YF_FRESH | YF_EXCLUSIVE | YF_DEAD_DROP | YF_READABLE | YF_OWNED_MEMBER
 };
 /* -fyasc-facts (S4): per call, by declared parameter (bit i) */
 typedef struct IRYfCall

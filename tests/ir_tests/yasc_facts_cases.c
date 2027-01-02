@@ -612,3 +612,56 @@ int case_late_dropped(drop struct N *owned p, int *a, int n, int c)
   }
   return s;
 }
+
+/* ---- O5: an object does not own the memory it lies in ---- */
+struct V
+{
+  int len;
+  int *owned data;
+  int *seen;
+  struct
+  {
+    int n;
+    int *?owned more;
+  } in;
+};
+
+/* the length and the pointer are loaded once */
+void case_member_clear(struct V *b)
+{
+  for (int i = 0; i < b->len; i++)
+    b->data[i] = 0;
+}
+
+int case_member_reload(struct V *b, int i, int x)
+{
+  int n = b->len;
+  b->data[i] = x;
+  return n * 10 + b->len;
+}
+
+int case_member_nested(struct V *b, int x)
+{
+  int n = b->len;
+  if (!b->in.more)
+    return 0;
+  b->in.more[2] = x;
+  return n * 10 + b->len;
+}
+
+/* loaded again: a view may point into *b, and so may a parameter */
+int case_member_view(struct V *b, int x)
+{
+  int n = b->len;
+  b->data[0] = n;
+  *b->seen = x;
+  return n * 10 + b->len;
+}
+
+int case_member_other(struct V *b, inout int *o, int x)
+{
+  int n = b->len;
+  b->data[0] = n;
+  *o = x;
+  return n * 10 + b->len;
+}
