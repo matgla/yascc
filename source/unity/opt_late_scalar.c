@@ -7,6 +7,8 @@
 #include "../opt/late/scalar/branch.c"
 #undef REMAT_MAX_USES
 #undef USING_GLOBALS
+#include "../opt/late/scalar/div_const.c"
+#undef USING_GLOBALS
 #include "../opt/late/scalar/narrow_store.c"
 #undef USING_GLOBALS
 #include "../opt/late/scalar/var_tmp_fwd.c"

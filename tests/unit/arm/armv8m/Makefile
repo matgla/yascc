@@ -214,6 +214,7 @@ UT_MODULE_SRCS := \
 	$(TOP)/source/opt/engine/ctx.c \
 	$(TOP)/source/opt/engine/run_gens.c \
 	$(TOP)/source/opt/late/scalar/branch.c \
+	$(TOP)/source/opt/late/scalar/div_const.c \
 	$(TOP)/source/opt/late/cfg/returnvalue_merge.c \
 	$(TOP)/source/opt/ra/backedge_phi_hoist.c \
 	$(TOP)/source/opt/late/cfg/abort_tail_merge.c \
@@ -488,6 +489,7 @@ UT_LOCAL_SRCS := \
 	test_opt_jump_thread.c \
 	test_opt_pack64.c \
 	test_opt_bitfield.c \
+	test_opt_div_const.c \
 	test_opt_memory.c \
 	test_opt_memory_extra.c \
 	test_opt_dce.c \

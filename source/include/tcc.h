@@ -5599,6 +5599,9 @@ ST_FUNC int tcc_machine_has_unaligned_words(void);
 /* UMAAL (DSP extension): gates the umaal fusion; see tcc_gen_machine_umaal_mop. */
 ST_FUNC int tcc_machine_has_umaal(void);
 ST_FUNC int tcc_machine_has_ffma(void);
+/* The high half of a 32x32 product: gates div_const. */
+ST_FUNC int tcc_machine_has_mulhi(void);
+ST_FUNC void tcc_gen_machine_mulhi_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest, int is_signed);
 /* USAT / SSAT: gates ra:sat.  src2 as for TCCIR_OP_SAT. */
 ST_FUNC int tcc_machine_has_sat(void);
 ST_FUNC void tcc_gen_machine_sat_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest);

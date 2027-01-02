@@ -535,6 +535,8 @@ void tcc_ir_opt_run_post_ssa_passes(TCCIRState *ir)
   if (!tcc_ir_opt_pass_disabled("escape_copy_call") &&
       tcc_ir_opt_escape_copy_call(ir) > 0)
     DUMP_IR_AFTER_PASS(ir, "escape_copy_call");
+  if (!TCC_OPT(tcc_state, optimize_size) && !tcc_ir_opt_pass_disabled("div_const") && tcc_ir_opt_div_const(ir) > 0)
+    DUMP_IR_AFTER_PASS(ir, "div_const");
   run_opt_pipeline(ir);
   int lc_ch = 0;
   if (TCC_OPT(tcc_state, opt_redundant_store) && !tcc_ir_opt_pass_disabled("byte_store_merge") &&

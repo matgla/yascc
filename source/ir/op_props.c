@@ -63,6 +63,8 @@ const uint32_t ir_op_props[TCCIR_OP_COUNT] = {
     [TCCIR_OP_ROR] = K,
     [TCCIR_OP_UBFX] = K,
     [TCCIR_OP_SAT] = K,
+    [TCCIR_OP_MULHU] = K | IROP_A_COMMUTATIVE,
+    [TCCIR_OP_MULHS] = K | IROP_A_COMMUTATIVE,
     [TCCIR_OP_SBFX] = K,
     [TCCIR_OP_BFI] = K,
     [TCCIR_OP_ZEXT] = K,
@@ -222,6 +224,7 @@ int ir_op_loads_symref_operand(TccIrOp op)
   case TCCIR_OP_ADD: case TCCIR_OP_ADC_USE: case TCCIR_OP_ADC_GEN:
   case TCCIR_OP_SUB: case TCCIR_OP_SUBC_USE: case TCCIR_OP_SUBC_GEN:
   case TCCIR_OP_MUL: case TCCIR_OP_MLA: case TCCIR_OP_UMULL: case TCCIR_OP_SMULL:
+  case TCCIR_OP_MULHU: case TCCIR_OP_MULHS:
   case TCCIR_OP_DIV: case TCCIR_OP_UMOD: case TCCIR_OP_IMOD:
   case TCCIR_OP_PDIV: case TCCIR_OP_UDIV:
   case TCCIR_OP_AND: case TCCIR_OP_OR: case TCCIR_OP_XOR:

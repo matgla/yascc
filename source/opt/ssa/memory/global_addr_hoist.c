@@ -135,6 +135,7 @@ static int gah_const_slot_ok(TccIrOp op, uint8_t slot)
   case TCCIR_OP_ADD: case TCCIR_OP_ADC_USE: case TCCIR_OP_ADC_GEN:
   case TCCIR_OP_SUB: case TCCIR_OP_SUBC_USE: case TCCIR_OP_SUBC_GEN:
   case TCCIR_OP_MUL: case TCCIR_OP_UMULL: case TCCIR_OP_SMULL:
+  case TCCIR_OP_MULHU: case TCCIR_OP_MULHS:
   case TCCIR_OP_DIV: case TCCIR_OP_UMOD: case TCCIR_OP_IMOD:
   case TCCIR_OP_PDIV: case TCCIR_OP_UDIV:
   case TCCIR_OP_AND: case TCCIR_OP_OR: case TCCIR_OP_XOR:

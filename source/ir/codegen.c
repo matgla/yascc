@@ -5270,6 +5270,8 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
         case TCCIR_OP_IMOD:
         case TCCIR_OP_UMULL:
         case TCCIR_OP_SMULL:
+        case TCCIR_OP_MULHU:
+        case TCCIR_OP_MULHS:
         case TCCIR_OP_UMAAL:
         case TCCIR_OP_BLOCK_COPY:
         case TCCIR_OP_VLA_ALLOC:
@@ -5973,6 +5975,13 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
         MachineOperand none = {0};
         none.kind = MACH_OP_NONE;
         SCRATCH_WRAP(tcc_gen_machine_smulxy_mop(a.src1, a.src2, none, a.dest, tcc_ir_smulxy_halves(cq->op)));
+        break;
+      }
+      case TCCIR_OP_MULHU:
+      case TCCIR_OP_MULHS:
+      {
+        MopArgs a = DECODE(.dest = 1, .src1 = 1, .src2 = 1);
+        SCRATCH_WRAP(tcc_gen_machine_mulhi_mop(a.src1, a.src2, a.dest, cq->op == TCCIR_OP_MULHS));
         break;
       }
       case TCCIR_OP_SAT:

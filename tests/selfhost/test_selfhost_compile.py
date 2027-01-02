@@ -334,6 +334,7 @@ SELFHOST_COMPILE_SOURCES = [
     "source/opt/late/scalar/bitfield.c",
     "source/opt/late/scalar/bool.c",
     "source/opt/late/scalar/branch.c",
+    "source/opt/late/scalar/div_const.c",
     "source/opt/pre_ssa/scalar/const_call_fold.c",
     "source/opt/ssa/scalar/const_prop_tmp.c",
     "source/opt/pre_ssa/scalar/const_string_calls.c",

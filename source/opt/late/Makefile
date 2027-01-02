@@ -63,6 +63,7 @@ LATE_OPT_SRC = \
 	source/opt/late/scalar/bitfield.c \
 	source/opt/late/scalar/bool.c \
 	source/opt/late/scalar/branch.c \
+	source/opt/late/scalar/div_const.c \
 	source/opt/late/scalar/narrow_store.c \
 	source/opt/late/scalar/var_tmp_fwd.c
 

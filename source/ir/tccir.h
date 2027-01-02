@@ -285,6 +285,10 @@ typedef enum TccIrOp
    * in bits: 0 .. 2^n - 1, with SAT_SIGNED -2^(n-1) .. 2^(n-1) - 1.  Written
    * only by ra:sat (opt/ra/sat_fusion.c), like SMUL<x><y>. */
   TCCIR_OP_SAT,
+  /* dest = the high 32 bits of src1 * src2, unsigned or signed (UMULL / SMULL).
+   * Written only by div_const (opt/late/scalar/div_const.c). */
+  TCCIR_OP_MULHU,
+  TCCIR_OP_MULHS,
   /* Number of opcodes -- not an op.  Sizes ir_op_props[] (op_props.h), whose
    * selftest fails for any op below it that the table does not classify. */
   TCCIR_OP_COUNT

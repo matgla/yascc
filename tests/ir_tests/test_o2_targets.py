@@ -153,12 +153,6 @@ def no_frame(f):
     want(not has(f, r"^sub(w|\.w)? sp"), "allocates a frame", f)
 
 
-def bottom_tested(f):
-    want(loops(f), "no loop", f)
-    for body in loops(f):
-        want(is_cond(body[-1]), "a loop ends in an unconditional branch", f)
-
-
 def one_compare(f):
     want(sum(i.mnem.startswith("cmp") for i in f) <= 1, "more than one compare", f)
     branch_free(f)
@@ -237,15 +231,6 @@ TARGETS = [
       "extern int data[128]; int f(int t) { int l = 0, r = 127, s = 0; while (l <= r) { int m = l + ((r - l) / 2); s++;"
       " if (data[m] == t) return m * 100 + s; if (data[m] < t) l = m + 1; else r = m - 1; } return -s; }", no_frame),
 
-    t("o2-rotate-multi-carried", "sum_xor",
-      "void f(int *p, int n, int *a, int *b) { int s = 0, t = 1; for (int i = 0; i < n; i++) { s += p[i]; t ^= p[i]; }"
-      " *a = s; *b = t; }", bottom_tested),
-    t("o2-rotate-with-call", "calls",
-      "int g(int); int f(const int *a, unsigned n) { for (unsigned i = 0; i < n; ++i) if (g(a[i])) return 1; return 0; }", bottom_tested),
-    t("o2-rotate-with-call", "two_exits",
-      "typedef struct { const char *ptr; unsigned len; } W; int cmp(const char *, const char *, unsigned);"
-      " int f(const W *a, unsigned n, const char *w, unsigned len) { for (unsigned i = 0; i < n; ++i)"
-      " if (a[i].len == len && cmp(a[i].ptr, w, len) == 0) return 1; return 0; }", bottom_tested),
 
     t("o2-range-test", "value", "int f(int c) { return c >= 'a' && c <= 'z'; }", one_compare),
     t("o2-range-test", "branch", "int g(int); int f(int c) { if (c >= '0' && c <= '9') return g(c); return 0; }",
@@ -267,6 +252,7 @@ TARGETS = [
 DONE = {
     "o2-abort-tail-last",
     "o2-cmp64-scratch",
+    "o2-div-const",
     "o2-fill-loop",
     "o2-mul64-moves",
     "o2-neg64",

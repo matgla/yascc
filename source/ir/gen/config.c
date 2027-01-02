@@ -38,6 +38,8 @@ const IRRegistersConfig irop_config[] = {
     [TCCIR_OP_SMLABB] = {1, 1, 1}, [TCCIR_OP_SMLABT] = {1, 1, 1}, /* accum at pool[operand_base+3] */
     [TCCIR_OP_SMLATB] = {1, 1, 1}, [TCCIR_OP_SMLATT] = {1, 1, 1},
     [TCCIR_OP_SMULL] = {1, 1, 1},
+    [TCCIR_OP_MULHU] = {1, 1, 1},
+    [TCCIR_OP_MULHS] = {1, 1, 1},
     [TCCIR_OP_SAT] = {1, 1, 1},  /* src2 = width | SAT_SIGNED */
     [TCCIR_OP_DIV] = {1, 1, 1},
     [TCCIR_OP_UMOD] = {1, 1, 1},

@@ -1823,6 +1823,28 @@ void tcc_gen_machine_sbfx_mop(MachineOperand src1, MachineOperand src2, MachineO
   thumb_emit_bitfield_extract(src1, &src2, &dest, 1);
 }
 
+ST_FUNC int tcc_machine_has_mulhi(void)
+{
+  return arm_target_dependent.feat.t32;
+}
+
+ST_FUNC void tcc_gen_machine_mulhi_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest, int is_signed)
+{
+  MachineCodegenContext ctx = {0};
+  const uint32_t hi = (uint32_t)mach_get_dest_reg(&ctx, &dest, 0);
+  uint32_t excl = 1u << hi;
+  if (src2.kind == MACH_OP_REG && thumb_is_hw_reg(src2.u.reg.r0))
+    excl |= 1u << (uint32_t)src2.u.reg.r0;
+  const uint32_t rn = (uint32_t)mach_ensure_in_reg(&ctx, &src1, excl);
+  excl |= 1u << rn;
+  const uint32_t rm = (uint32_t)mach_ensure_in_reg(&ctx, &src2, excl);
+  /* The low half may go over an operand: over the constant, if it was loaded for this. */
+  const uint32_t lo = src2.kind == MACH_OP_IMM ? rm : (uint32_t)mach_alloc_scratch(&ctx, excl | 1u << rm);
+  ot_check((is_signed ? th_smull : th_umull)(lo, hi, rn, rm));
+  mach_writeback_dest(&dest, (int)hi);
+  mach_release_all(&ctx);
+}
+
 ST_FUNC int tcc_machine_has_sat(void)
 {
   return arm_target_dependent.feat.t32;

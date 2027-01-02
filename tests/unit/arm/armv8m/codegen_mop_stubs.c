@@ -322,6 +322,17 @@ int tcc_machine_has_cold_tail(void)
   return 0;
 }
 
+/* 0: nor the high half of a product. */
+int tcc_machine_has_mulhi(void)
+{
+  return 0;
+}
+
+void tcc_gen_machine_mulhi_mop(MachineOperand src1, MachineOperand src2, MachineOperand dest, int is_signed)
+{
+  cgstub_record("mulhi_mop", (TccIrOp)-1, dest, src1, src2);
+}
+
 /* 0: the unit build never selects SAT either. */
 int tcc_machine_has_sat(void)
 {

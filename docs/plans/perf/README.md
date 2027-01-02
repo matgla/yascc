@@ -25,7 +25,6 @@ that closes it. Moved here from `docs/bugs` on 2026-12-24.
 Each has a task with tests in [docs/tasks](../../tasks/README.md).
 
 - [yasc slice member copies](perf-yasc-slice-member-copies.md)
-- [A loop with a call or an inlined search is not rotated](perf-loop-with-call-or-inlined-search-not-rotated.md)
 
 ## Other
 

@@ -918,6 +918,11 @@ ST_FUNC int tcc_machine_has_cold_tail(void)
   return 0;
 }
 
+ST_FUNC int tcc_machine_has_mulhi(void)
+{
+  return 0;
+}
+
 ST_FUNC int tcc_machine_has_sat(void)
 {
   return 0;
