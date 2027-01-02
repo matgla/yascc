@@ -148,26 +148,24 @@ All under `-fyasc-facts`: on by default in the safe default at -O1+, never at
 -O0 or under -ccompat; `-fno-yasc-facts` turns it off.  Done
 (test_yasc_facts.py): O0, the plumbing (`IRYfCall`, `tcc_ir_yf_alias_*`); O1,
 a `view` does not escape; O2, a fresh `owned` result; O4, exclusive pointers,
-in load_cse and LICM.  The facts are the declared contract: a callee compiled
+in load_cse (loads, and stored values read back), LICM and `memmove` -> `memcpy`;
+O6, stores before a drop.  The facts are the declared contract: a callee compiled
 under -ccompat is not held to it.
 
-`-fno-yasc-facts=<group>` turns one group off (`no-escape` O1, `fresh` O2, `exclusive` O4), so a suspected
+`-fno-yasc-facts=<group>` turns one group off (`no-escape` O1, `fresh` O2, `exclusive` O4, `dead-drop` O6), so a suspected
 miscompile is ruled in or out.  `TCC_YF_STATS=1` with `-fno-yasc-facts -fyasc-facts=<group>` counts one
-group.  On `examples/yasc` at -O1 and -O2 no-escape fires once (a scalar in `02_ownership.c`), fresh and
-exclusive never: the examples are too small to price a fact.
+group.  O6 needs a callee that does not read what it takes, and the type does not say that: it is `free`, or a
+function declared `access(none, n)`.  On `examples/yasc` at -O1 and -O2 no-escape fires once (a scalar in `02_ownership.c`), the
+others never: the examples are too small to price a fact.
 
 - [ ] **O3 valid for the pointee.**  A non-`?` yasc parameter can be
   loaded from for `sizeof(*p)` bytes at any point of the function where it is
   still live (not moved, not dropped): invariant load hoisting out of
   zero-trip loops, if-conversion over a load.  Only the pointee at offset 0;
   yasc checks no bounds, so `p[i]` gets nothing.
-- [ ] **O4, the rest.**  Store-to-load forwarding through pointers, and
-  memmove -> memcpy.
 - [ ] **O5 an owned member's pointee is not its struct.**  A store through
   `b->data` does not change `*b`.  Needs the rule "an object does not own the
   storage it lives in" in the checker first.
-- [ ] **O6 stores before a drop are dead.**  `memset_explicit` and volatile
-  exempt.
 - [ ] **O7 non-null.**  Fold `p == 0` on a non-`?` pointer.  Last, and
   not default: a guard written on purpose (a bootloader checking corrupted
   input) needs a spelling that keeps it -- a test of `(T *?)p` is kept.

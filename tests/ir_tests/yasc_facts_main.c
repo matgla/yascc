@@ -1,5 +1,7 @@
 /* The regular-C half of the -fyasc-facts run test (yasc_facts_cases.c). */
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 struct P
 {
@@ -56,6 +58,42 @@ int case_licm_fresh(int *dst, int n);
 int case_licm_fresh_handed(int *dst, int n);
 int case_licm_fresh_self(int *dst, int n);
 
+int case_licm_phi(int *d, int *o, int c, int n);
+int case_fwd_field(struct B *b, int *o, int n);
+int case_fwd_first(struct B *b, int *o, int n);
+int case_fwd_index(int *d, int *o, int i, int n);
+int case_fwd_derived(int *d, int k, int n);
+int case_fwd_plain(int *d, int *o, int n);
+void case_move_to(char *d, const char *s, unsigned n);
+void case_move_from(char *d, const char *s, unsigned n);
+void case_move_derived(char *d, unsigned n);
+void case_move_plain(char *d, const char *s, unsigned n);
+
+struct N
+{
+  int a, b;
+};
+void case_drop_free(struct N *p);
+void case_drop_access_none(struct N *p);
+void case_drop_destroy(struct N *p);
+void case_drop_explicit(struct N *p);
+void case_drop_volatile(struct N *p);
+int case_drop_read(struct N *p, int k);
+void case_drop_other(struct N *p, struct N *q);
+static int destroyed;
+void destroy(struct N *p) { destroyed += p->a * 10 + p->b; free(p); }
+void pool_free(int pool, void *p) { destroyed += pool * 1000; free(p); }
+#ifndef __GLIBC__
+void *memset_explicit(void *d, int c, size_t n) { return memset(d, c, n); }
+#endif
+
+static struct N *node(int a, int b)
+{
+  struct N *p = malloc(sizeof *p);
+  p->a = a, p->b = b;
+  return p;
+}
+
 int main(void)
 {
   printf("read_then_call %d\n", case_read_then_call(3));
@@ -95,6 +133,32 @@ int main(void)
     printf("licm_fresh %d %d\n", case_licm_fresh(ds, 6), ds[2]);
     printf("licm_fresh_handed %d %d\n", case_licm_fresh_handed(ds, 4), ds[3]);
     printf("licm_fresh_self %d %d\n", case_licm_fresh_self(ds, 5), ds[0]);
+  }
+  {
+    struct B fb = {1, 2, {0}};
+    int fd[8] = {0, 1, 2, 3, 4, 5, 6, 7}, fo[4] = {0};
+    char m[16] = "abcdefgh";
+    struct N q = {0, 1};
+    printf("licm_phi %d %d\n", case_licm_phi(fd, fo, 1, 4), case_licm_phi(fd, fo, 0, 4));
+    printf("fwd_field %d %d\n", case_fwd_field(&fb, fo, 5), fo[2]);
+    printf("fwd_first %d %d\n", case_fwd_first(&fb, fo, 6), fo[0]);
+    printf("fwd_index %d %d\n", case_fwd_index(fd, fo, 2, 7), fo[1]);
+    printf("fwd_derived %d %d\n", case_fwd_derived(fd, 2, 8), case_fwd_derived(fd, 3, 8));
+    printf("fwd_plain %d %d\n", case_fwd_plain(fd, fo, 9), case_fwd_plain(fd, fd + 2, 9));
+    case_move_derived(m, 6);
+    printf("move %s", m);
+    case_move_plain(m + 1, m, 5);
+    printf(" %s", m);
+    case_move_to(m + 8, m, 4);
+    case_move_from(m, m + 4, 4);
+    printf(" %s\n", m);
+    case_drop_free(node(1, 2));
+    case_drop_access_none(node(1, 2));
+    case_drop_destroy(node(1, 2));
+    case_drop_explicit(node(1, 2));
+    case_drop_volatile(node(1, 2));
+    case_drop_other(node(1, 2), &q);
+    printf("drop %d %d %d %d\n", destroyed, q.a, case_drop_read(node(1, 2), 0), case_drop_read(node(1, 2), 1));
   }
   printf("said %d\n", said);
   return 0;

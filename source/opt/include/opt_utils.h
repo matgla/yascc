@@ -245,6 +245,10 @@ int ir_opt_is_memcpy_or_memmove_name(const char *name);
  * PARAM indices of the size and fill value; 0 for any other callee. */
 int ir_opt_memset_params(const char *name, int *size_idx, int *fill_idx);
 
+/* tcc_ir_yf_alias_apart (opt.h) for two operands that are pointer values */
+struct YfAlias;
+int tcc_ir_yf_alias_apart_values(const struct YfAlias *a, IROperand x, IROperand y);
+
 int change_callee_sym(struct TCCIRState *ir, int instr_idx, const char *new_name, int ret_btype);
 int change_callee_sym_keep_type(struct TCCIRState *ir, int instr_idx, const char *new_name);
 

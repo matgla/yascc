@@ -16,13 +16,14 @@ callees) and runs both on QEMU: they must print the same as -O0.
 """
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from qemu_run import CompileConfig, build_qemu_command, compile_testcase
-from tcc_target import BINUTILS, TARGET_COMPILER
+from tcc_target import BINUTILS, IS_X86_64, TARGET_COMPILER
 
 CURRENT_DIR = Path(__file__).parent
 TCC = TARGET_COMPILER
@@ -50,7 +51,9 @@ GROUPS = {
     "no-escape": {"const_in_loop", "dead_after", "offset", "read_then_call", "scalar_ll", "scalar_loop", "scalar_out",
                   "scalar_path", "scalar_read", "scalar_twice", "two"},
     "fresh": {"fresh", "licm_fresh", "licm_fresh_handed", "licm_fresh_self"},
-    "exclusive": {"licm_derived", "licm_field", "licm_handed", "licm_self", "restrict_array", "restrict_reload"},
+    "exclusive": {"licm_derived", "licm_field", "licm_handed", "licm_self", "restrict_array", "restrict_derived", "restrict_reload",
+                  "fwd_field", "fwd_first", "fwd_index", "move_to", "move_from"},
+    "dead-drop": {"drop_free", "drop_access_none"},
 }
 
 
@@ -159,3 +162,32 @@ def test_groups_by_list_and_by_wrong_name(tmp_path):
     proc = subprocess.run([str(TCC), "-fyasc-facts=fresh,nothing", "-c", "x.c"], capture_output=True, text=True)
     assert proc.returncode != 0
     assert "-fyasc-facts=nothing: no such group of facts" in proc.stderr
+
+
+def test_licm_sees_a_pointer_derived_on_one_path(tmp_path):
+    """`q = c ? d + 1 : o` may point into the exclusive parameter d: a phi, which LICM did not look at."""
+    _, stats = _functions(tmp_path, "phi")
+    assert "loads hoisted in 'case_licm_phi'" not in stats, stats
+
+
+def _stores(body):
+    return len(re.findall(r"\tstr", body))
+
+
+@pytest.mark.skipif(IS_X86_64, reason="counts ARM instructions")
+def test_forwarding_and_memcpy(tmp_path):
+    """O4: no load is left where the stored value is known; memmove is memcpy only between objects that are apart."""
+    code, _ = _functions(tmp_path, "o4")
+    for case, loads in {"field": 0, "first": 0, "index": 0, "derived": 1, "plain": 1}.items():
+        assert len(re.findall(r"\tldr", code[f"case_fwd_{case}"])) == loads, code[f"case_fwd_{case}"]
+    for case, name in {"to": "memcpy", "from": "memcpy", "derived": "memmove", "plain": "memmove"}.items():
+        assert name in code[f"case_move_{case}"], code[f"case_move_{case}"]
+
+
+@pytest.mark.skipif(IS_X86_64, reason="counts ARM instructions")
+def test_stores_before_a_drop(tmp_path):
+    """O6: nobody reads what free() and access(none) take; a typed `drop`, a volatile or an explicit store stay."""
+    code, _ = _functions(tmp_path, "o6")
+    want = {"free": 0, "access_none": 0, "destroy": 1, "volatile": 1, "read": 1, "other": 1}
+    assert {c: _stores(code[f"case_drop_{c}"]) for c in want} == want
+    assert "memset_explicit" in code["case_drop_explicit"]

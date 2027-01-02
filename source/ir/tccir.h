@@ -1620,7 +1620,8 @@ enum
   YF_NO_ESCAPE = 1, /* O1: a `view` parameter does not escape */
   YF_FRESH = 2,     /* O2: an `owned` result is new memory */
   YF_EXCLUSIVE = 4, /* O4: nobody else reaches a `restrict` or `owned` parameter's object */
-  YF_DEFAULT = YF_NO_ESCAPE | YF_FRESH | YF_EXCLUSIVE
+  YF_DEAD_DROP = 8, /* O6: what is stored in an object before its `drop` is not read */
+  YF_DEFAULT = YF_NO_ESCAPE | YF_FRESH | YF_EXCLUSIVE | YF_DEAD_DROP
 };
 /* -fyasc-facts (S4): per call, by declared parameter (bit i) */
 typedef struct IRYfCall
@@ -1628,16 +1629,20 @@ typedef struct IRYfCall
   uint32_t noescape; /* a `view` parameter not named by the result's borrows(...): the callee keeps no copy */
   uint32_t readonly; /* of them, `const T * view`: the callee does not write through it */
   uint32_t drop;     /* `drop T * owned` parameters: the callee destroys the object, keeps no pointer */
+  uint32_t unread;   /* of them, those the callee does not read: free(), access(none, n) */
   uint8_t fresh;     /* the result is `owned`: new memory nothing older points into (O2) */
   uint8_t noted;
 } IRYfCall;
-void tcc_ir_yf_note_call(TCCIRState *ir, int call_id, struct Sym *ftype);
+/* FSYM: the function called, NULL through a pointer */
+void tcc_ir_yf_note_call(TCCIRState *ir, int call_id, struct Sym *ftype, const struct Sym *fsym);
 /* the parameter at IR index PIDX of call CALL_ID (a struct-return buffer
    counted): 1 when it does not escape, *readonly set */
 int tcc_ir_yf_param(const TCCIRState *ir, int call_id, int pidx, int *readonly);
 /* the same with the no-escape group off too: for the other groups' own proofs */
 int tcc_ir_yf_param_declared(const TCCIRState *ir, int call_id, int pidx, int *readonly);
 int tcc_ir_yf_param_drop(const TCCIRState *ir, int call_id, int pidx);
+/* ... and the callee does not read what it points to */
+int tcc_ir_yf_param_drop_unread(const TCCIRState *ir, int call_id, int pidx);
 int tcc_ir_yf_result_fresh(const TCCIRState *ir, int call_id);
 void tcc_ir_lt_note_slot(TCCIRState *ir, int addr, struct CType *type, int tok, int obj_dealloc);
 void tcc_ir_slot_check(TCCIRState *ir, struct Sym *func);

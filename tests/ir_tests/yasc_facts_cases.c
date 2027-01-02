@@ -399,3 +399,123 @@ int case_licm_fresh_self(inout int *dst, int n)
   free(p);
   return s;
 }
+
+/* kept: on one path the other pointer is derived from it (a phi) */
+int case_licm_phi(inout int *restrict d, inout int *o, int c, int n)
+{
+  int *q = o;
+  int s = 0;
+  if (c)
+    q = d + 1;
+  for (int i = 0; i < n; i++)
+  {
+    s += d[1];
+    q[0] += 3;
+  }
+  return s;
+}
+
+/* ---- O4: a stored value read back over a store through another pointer ---- */
+int case_fwd_field(inout struct B *restrict b, inout int *o, int n)
+{
+  b->cap = n * 3;
+  o[2] = n;
+  return b->cap;
+}
+
+/* the object's first bytes: the pointer is the parameter itself */
+int case_fwd_first(inout struct B *restrict b, inout int *o, int n)
+{
+  b->len = n * 5;
+  o[0] = n;
+  return b->len;
+}
+
+int case_fwd_index(inout int *restrict d, inout int *o, int i, int n)
+{
+  d[i] = n * 3;
+  o[1] = n;
+  return d[i];
+}
+
+/* not forwarded: the other pointer is derived from it, or nothing is exclusive */
+int case_fwd_derived(inout int *restrict d, int k, int n)
+{
+  int *e = d + k;
+  d[3] = n * 3;
+  e[1] = n;
+  return d[3];
+}
+
+int case_fwd_plain(inout int *d, inout int *o, int n)
+{
+  d[3] = n * 3;
+  o[1] = n;
+  return d[3];
+}
+
+/* ---- O4: memmove between objects that are apart is memcpy ---- */
+void *view memmove(inout void *d, void *s, unsigned n);
+
+void case_move_to(inout char *restrict d, char *s, unsigned n) { (void)memmove(d, s, n); }
+void case_move_from(inout char *d, char *restrict s, unsigned n) { (void)memmove(d, s, n); }
+
+/* stays memmove: both in one object, or nothing exclusive */
+void case_move_derived(inout char *restrict d, unsigned n) { (void)memmove(d + 1, d, n); }
+void case_move_plain(inout char *d, char *s, unsigned n) { (void)memmove(d, s, n); }
+
+/* ---- O6: stores to an object that free() takes ---- */
+struct N
+{
+  int a, b;
+};
+void destroy(drop struct N *owned p); /* reads it */
+void pool_free(int pool, drop void *owned p) __attribute__((access(none, 2)));
+void *view memset_explicit(inout void *d, int c, unsigned n);
+
+/* gone */
+void case_drop_free(drop struct N *owned p)
+{
+  p->a = 0;
+  p->b = 3;
+  free(p);
+}
+
+void case_drop_access_none(drop struct N *owned p)
+{
+  p->a = 0;
+  pool_free(1, p);
+}
+
+/* kept: the callee reads, the store is volatile or explicit, a read follows, it is another object */
+void case_drop_destroy(drop struct N *owned p)
+{
+  p->a = 4;
+  destroy(p);
+}
+
+void case_drop_explicit(drop struct N *owned p)
+{
+  (void)memset_explicit(p, 0, sizeof *p);
+  free(p);
+}
+
+void case_drop_volatile(drop struct N *owned p)
+{
+  *cast<ptr(volatile int *)>(&p->a) = 0;
+  free(p);
+}
+
+int case_drop_read(drop struct N *owned p, int k)
+{
+  p->a = 7;
+  int x = cast<ptr(const int *)>(p)[k];
+  free(p);
+  return x;
+}
+
+void case_drop_other(drop struct N *owned p, out struct N *q)
+{
+  q->a = 9;
+  free(p);
+}

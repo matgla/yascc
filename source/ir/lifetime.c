@@ -51,6 +51,7 @@
 #include "ir.h"
 #include "cfg.h"
 #include "ssa.h"
+#include "opt_utils.h"
 
 /* per-variable state bits; a join ORs them.  Ownership (owned variables): */
 #define LT_UNINIT 1
@@ -610,7 +611,23 @@ static const IRYfCall *yf_lookup(const TCCIRState *ir, int call_id)
   return &ir->yf_calls[call_id];
 }
 
-void tcc_ir_yf_note_call(TCCIRState *ir, int call_id, Sym *ftype)
+/* The parameters (bit i) whose target FSYM's declaration says it does not read: access(none, n), and free's */
+static uint32_t yf_unread_params(const Sym *fsym)
+{
+  uint32_t m = 0;
+  if (!fsym)
+    return 0;
+  const SymLocalFacts *f = SYM_FACTS(fsym);
+  for (int i = 0; i < f->fort_n; i++)
+    if (f->fort_access[i][0] == 0 && f->fort_access[i][1] >= 1 && f->fort_access[i][1] <= 32)
+      m |= 1u << (f->fort_access[i][1] - 1);
+  if (!(fsym->type.t & VT_STATIC) && !(tcc_state->no_builtin_funcs & NO_BUILTIN_ALL) &&
+      !strcmp(get_tok_str(fsym->v, NULL), "free"))
+    m |= 1;
+  return m;
+}
+
+void tcc_ir_yf_note_call(TCCIRState *ir, int call_id, Sym *ftype, const Sym *fsym)
 {
   uint32_t noescape = 0, readonly = 0, through_result = 0, drop = 0;
   int i = 0, rq = type_yasc(&ftype->type);
@@ -643,6 +660,7 @@ void tcc_ir_yf_note_call(TCCIRState *ir, int call_id, Sym *ftype)
   ir->yf_calls[call_id].noescape = noescape;
   ir->yf_calls[call_id].readonly = readonly;
   ir->yf_calls[call_id].drop = drop;
+  ir->yf_calls[call_id].unread = drop ? drop & yf_unread_params(fsym) : 0;
   /* an owned result is new memory; takes(p) hands back what p owned */
   ir->yf_calls[call_id].fresh = (ftype->type.t & (VT_BTYPE | VT_ARRAY)) == VT_PTR && (rq & YASC_OWNED) &&
                                 !(rq & YASC_UNCHECKED) && !(rq & YASC_TAKEN);
@@ -669,14 +687,23 @@ int tcc_ir_yf_param(const TCCIRState *ir, int call_id, int pidx, int *readonly)
   return (tcc_state->yasc_facts & YF_NO_ESCAPE) && tcc_ir_yf_param_declared(ir, call_id, pidx, readonly);
 }
 
+static int yf_param_in(const TCCIRState *ir, int call_id, int pidx, uint32_t set)
+{
+  if (call_id < ir->sret_calls_size && ir->sret_calls[call_id])
+    pidx--;
+  return pidx >= 0 && pidx < 32 && ((set >> pidx) & 1);
+}
+
 int tcc_ir_yf_param_drop(const TCCIRState *ir, int call_id, int pidx)
 {
   const IRYfCall *y = yf_lookup(ir, call_id);
-  if (!y)
-    return 0;
-  if (call_id < ir->sret_calls_size && ir->sret_calls[call_id])
-    pidx--;
-  return pidx >= 0 && pidx < 32 && ((y->drop >> pidx) & 1);
+  return y && yf_param_in(ir, call_id, pidx, y->drop);
+}
+
+int tcc_ir_yf_param_drop_unread(const TCCIRState *ir, int call_id, int pidx)
+{
+  const IRYfCall *y = yf_lookup(ir, call_id);
+  return y && (tcc_state->yasc_facts & YF_DEAD_DROP) && yf_param_in(ir, call_id, pidx, y->unread);
 }
 
 int tcc_ir_yf_result_fresh(const TCCIRState *ir, int call_id)
@@ -745,6 +772,35 @@ static int yfa_val(const YfAlias *a, IROperand o)
 #define YFA_FOR_PHI(ssa, ph)                                                                                         \
   for (int b_ = 0; (ssa) && b_ < (ssa)->cfg->num_blocks; b_++)                                                       \
     for (IRPhiNode *ph = (ssa)->block_phis[b_]; ph; ph = ph->next)
+
+/* The FUNCPARAMVAL at I hands its pointer to a memory copy or fill, which keeps none: what such a call returns
+   is its first argument, so that one only when nobody uses the result. */
+static int yfa_mem_arg(TCCIRState *ir, struct IRSSAState *ssa, int i, uint32_t enc)
+{
+  const int pidx = TCCIR_DECODE_PARAM_IDX(enc), n = ir->next_instruction_index;
+  int size_idx, fill_idx;
+  for (int j = i + 1; pidx <= 1 && j < n; j++)
+  {
+    IRQuadCompact *q = &ir->compact_instructions[j];
+    if ((q->op != TCCIR_OP_FUNCCALLVAL && q->op != TCCIR_OP_FUNCCALLVOID) ||
+        TCCIR_DECODE_CALL_ID((uint32_t)tcc_ir_op_src2_imm(ir, q)) != TCCIR_DECODE_CALL_ID(enc))
+      continue;
+    Sym *callee = tcc_ir_op_src1_sym(ir, q);
+    const char *nm = callee ? ir_opt_helper_table_name(callee) : NULL;
+    if (!nm || (!ir_opt_is_memcpy_or_memmove_name(nm) && strcmp(nm, "__tcc_memmove") &&
+                !(pidx == 0 && ir_opt_memset_params(nm, &size_idx, &fill_idx))))
+      return 0;
+    const int32_t res = q->op == TCCIR_OP_FUNCCALLVOID ? -1 : tcc_ir_op_dest_vreg(ir, q);
+    if (pidx == 1 || res < 0)
+      return 1;
+    YFA_FOR_PHI(ssa, ph)
+      for (int k = 0; k < ph->num_operands; k++)
+        if (ph->operands[k].vreg == res)
+          return 0;
+    return !ir_opt_vreg_use_count(ir, res);
+  }
+  return 0;
+}
 
 static void yfa_build(TCCIRState *ir, struct IRSSAState *ssa, YfAlias *a)
 {
@@ -853,7 +909,7 @@ static void yfa_build(TCCIRState *ir, struct IRSSAState *ssa, YfAlias *a)
           /* a parameter that does not escape it, or one that destroys it */
           uint32_t enc = (uint32_t)tcc_ir_op_src2_imm(ir, q);
           if (tcc_ir_yf_param_declared(ir, TCCIR_DECODE_CALL_ID(enc), TCCIR_DECODE_PARAM_IDX(enc), &ro) ||
-              tcc_ir_yf_param_drop(ir, TCCIR_DECODE_CALL_ID(enc), TCCIR_DECODE_PARAM_IDX(enc)))
+              tcc_ir_yf_param_drop(ir, TCCIR_DECODE_CALL_ID(enc), TCCIR_DECODE_PARAM_IDX(enc)) || yfa_mem_arg(ir, ssa, i, enc))
             continue;
         }
         ok = 0;
@@ -963,6 +1019,20 @@ int tcc_ir_yf_alias_may(const struct YfAlias *a, int excl, int32_t vr)
 {
   int i = yfa_idx(a, vr);
   return i < 0 || a->m[excl - 1][i];
+}
+
+/* can memory at the pointers X and Y not be the same: as tcc_ir_yf_alias_apart, for operands that are pointer
+   values.  The address of a frame object or a global is not derived from an exclusive parameter. */
+int tcc_ir_yf_alias_apart_values(const struct YfAlias *a, IROperand x, IROperand y)
+{
+  const int xv = irop_is_vreg_value(x) ? irop_get_vreg(x) : -1, yv = irop_is_vreg_value(y) ? irop_get_vreg(y) : -1;
+  if (!a || x.is_lval || y.is_lval)
+    return 0;
+  if (xv >= 0 && yv >= 0)
+    return tcc_ir_yf_alias_apart(a, xv, yv);
+  const IROperand other = xv >= 0 ? y : x;
+  return (xv >= 0 || yv >= 0) && (irop_get_tag(other) == IROP_TAG_STACKOFF || irop_is_sym(other)) &&
+         tcc_ir_yf_alias_excl(a, xv >= 0 ? xv : yv);
 }
 
 /* how many pointer levels T has; *base the type under the last one */

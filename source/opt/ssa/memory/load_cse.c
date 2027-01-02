@@ -965,6 +965,31 @@ static void iload_keep_apart(GLoadState *st, int32_t store_base, LcseDefCounts *
   }
 }
 
+/* May stores through the pointer PVR be followed?  A TEMP is; -fyasc-facts: an exclusive parameter that is never
+   assigned too (`*p`, a struct's first member). */
+static int tvstore_ptr_ok(const LcseDefCounts *dc, int32_t pvr)
+{
+  return pvr >= 0 && (TCCIR_DECODE_VREG_TYPE(pvr) == TCCIR_VREG_TYPE_TEMP ||
+                      (dc->yf && TCCIR_DECODE_VREG_TYPE(pvr) == TCCIR_VREG_TYPE_PARAM && lcse_base_stable(dc, pvr) &&
+                       tcc_ir_yf_alias_excl(dc->yf, pvr)));
+}
+
+/* A store through STORE_BASE (-1: unknown): forget what was stored through other pointers, but for those
+   -fyasc-facts keeps apart from it.  The store's own entry (KEEP_BTYPE, -1 none) stays. */
+static void tvstore_kill_for_store(GLoadState *st, int32_t store_base, int keep_btype, LcseDefCounts *dc)
+{
+  for (int k = 0; k < st->tvcount; k++) {
+    const int32_t p = st->tvstores[k].ptr_vr;
+    if (p == store_base && st->tvstores[k].btype == keep_btype)
+      continue;
+    if (dc->yf && store_base >= 0 && p != store_base && tcc_ir_yf_alias_apart(dc->yf, p, store_base)) {
+      dc->yf_hits++;
+      continue;
+    }
+    st->tvstores[k--] = st->tvstores[--st->tvcount];
+  }
+}
+
 /* different base_vr killed conservatively: distinct TEMPs may alias the same memory
    (unless -fyasc-facts says one is an exclusive parameter's and the other not) */
 static void iload_kill_for_store(GLoadState *st, int32_t store_base_vr, int store_lo, int store_hi,
@@ -1801,7 +1826,7 @@ static int gload_process_block(IRSSAOptCtx *ctx, const LcseDefCounts *dc,
           continue;
         IROperand new_op;
         int have_new = 0;
-        if (TCCIR_DECODE_VREG_TYPE(pvr) == TCCIR_VREG_TYPE_TEMP) {
+        if (tvstore_ptr_ok(dc, pvr)) {
           int tk = tvstore_find(st, pvr, op_btype);
           if (tk >= 0) {
             TVStoreEntry *te = &st->tvstores[tk];
@@ -2068,8 +2093,7 @@ static int gload_process_block(IRSSAOptCtx *ctx, const LcseDefCounts *dc,
                                store_btype == IROP_BTYPE_FLOAT64 ||
                                store_btype == IROP_BTYPE_FUNC);
           int32_t ptr_vr = irop_get_vreg(dest);
-          if (width_safe_tv && ptr_vr >= 0 &&
-              TCCIR_DECODE_VREG_TYPE(ptr_vr) == TCCIR_VREG_TYPE_TEMP) {
+          if (width_safe_tv && tvstore_ptr_ok(dc, ptr_vr)) {
             IROperand src = tcc_ir_op_get_src1(ir, q);
             int32_t svr = irop_get_vreg(src);
             int tracked = 0;
@@ -2084,13 +2108,7 @@ static int gload_process_block(IRSSAOptCtx *ctx, const LcseDefCounts *dc,
             }
             if (tracked) {
               /* unknown pointer may alias any tracked address: drop other tvstores, global CSE/stores, and stack stores */
-              for (int kk = 0; kk < st->tvcount; kk++) {
-                if (st->tvstores[kk].ptr_vr != ptr_vr ||
-                    st->tvstores[kk].btype != store_btype) {
-                  st->tvstores[kk] = st->tvstores[--st->tvcount];
-                  kk--;
-                }
-              }
+              tvstore_kill_for_store(st, ptr_vr, store_btype, (LcseDefCounts *)dc);
               Sym *isym = lcse_indexed_store_sym(ctx, q);
               if (isym) {
                 /* `G[i].f = v` through a computed pointer: only G changes */
@@ -2212,10 +2230,11 @@ static int gload_process_block(IRSSAOptCtx *ctx, const LcseDefCounts *dc,
         st->count = 0;
         st->scount = 0;
         st->gscount = 0;
-        st->tvcount = 0;
         /* -fyasc-facts: a store through a parameter or variable keeps the
            loads an exclusive parameter keeps apart from it */
-        if (dc->yf && dest.tag == IROP_TAG_VREG && (dest.is_lval || q->op == TCCIR_OP_STORE_INDEXED))
+        const int placed = dest.tag == IROP_TAG_VREG && (dest.is_lval || q->op == TCCIR_OP_STORE_INDEXED);
+        tvstore_kill_for_store(st, placed ? irop_get_vreg(dest) : -1, -1, (LcseDefCounts *)dc);
+        if (dc->yf && placed)
           iload_keep_apart(st, irop_get_vreg(dest), (LcseDefCounts *)dc, irop_access_alias_ptr(dest));
         else
           iload_kill_unplaced(st, irop_access_alias_ptr(dest));
@@ -2448,7 +2467,7 @@ static int gload_process_block(IRSSAOptCtx *ctx, const LcseDefCounts *dc,
     if (src1.is_lval && !irop_is_sym(src1) && !irop_is_local(src1) && !irop_is_llocal(src1) &&
         src1.tag == IROP_TAG_VREG) {
       int32_t ptr_vr_l = irop_get_vreg(src1);
-      if (ptr_vr_l >= 0 && TCCIR_DECODE_VREG_TYPE(ptr_vr_l) == TCCIR_VREG_TYPE_TEMP) {
+      if (tvstore_ptr_ok(dc, ptr_vr_l)) {
         int tk = tvstore_find(st, ptr_vr_l, acc_btype);
         if (tk >= 0) {
           TVStoreEntry *te = &st->tvstores[tk];
@@ -3658,6 +3677,30 @@ static int lcse_cfg_stale(const IRCFG *cfg, const uint8_t *reachable)
   return 0;
 }
 
+/* -fyasc-facts: memmove between two objects the facts keep apart is memcpy.  Not inside memcpy itself, which a
+   libc may write as a memmove. */
+static int lcse_yf_memmove(TCCIRState *ir, const struct YfAlias *yf)
+{
+  int changes = 0;
+  if (tcc_state->no_builtin_funcs & (NO_BUILTIN_ALL | NO_BUILTIN_MEMFUNCS) || (funcname && strstr(funcname, "memcpy")))
+    return 0;
+  for (int i = 0; i < ir->next_instruction_index; i++) {
+    IRQuadCompact *q = &ir->compact_instructions[i];
+    IROperand d, s;
+    if (q->op != TCCIR_OP_FUNCCALLVAL && q->op != TCCIR_OP_FUNCCALLVOID)
+      continue;
+    Sym *callee = tcc_ir_op_src1_sym(ir, q);
+    const char *nm = callee ? ir_opt_helper_table_name(callee) : NULL;
+    if (nm && ir_opt_name_in(nm, "memmove\0__tcc_memmove\0__aeabi_memmove\0") &&
+        ir_opt_get_call_param_operand(ir, i, 0, &d) && ir_opt_get_call_param_operand(ir, i, 1, &s) &&
+        tcc_ir_yf_alias_apart_values(yf, d, s))
+      changes += change_callee_sym_keep_type(ir, i, "memcpy");
+  }
+  if (changes && getenv("TCC_YF_STATS"))
+    fprintf(stderr, "yasc-facts: memmove: %d to memcpy in '%s'\n", changes, funcname ? funcname : "?");
+  return changes;
+}
+
 int ssa_opt_load_cse(IRSSAOptCtx *ctx)
 {
   IRCFG *cfg = ctx->cfg;
@@ -3683,6 +3726,8 @@ int ssa_opt_load_cse(IRSSAOptCtx *ctx)
   lcse_count_defs(ctx->ir, &dc);
   dc.yf = tcc_ir_yf_alias_new(ctx->ir, ctx->ssa);
   dc.yf_hits = 0;
+  if (dc.yf)
+    changes += lcse_yf_memmove(ctx->ir, dc.yf);
 
   GLoadState initial;
   initial.count = 0;

@@ -2745,7 +2745,7 @@ int ssa_opt_licm(IRSSAOptCtx *ctx)
     SsaLicmVregSet addr_taken = {0};
     uint16_t *def_totals = NULL;
     slicm_build_vreg_facts(ir, &addr_taken, &def_totals);
-    struct YfAlias *ya = tcc_ir_yf_alias_new(ir, NULL);
+    struct YfAlias *ya = tcc_ir_yf_alias_new(ir, ctx->ssa);
 
     const int n_ins = ir->next_instruction_index;
     const int nb = ctx->cfg->num_blocks;
