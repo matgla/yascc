@@ -18,6 +18,19 @@ branches.
 3. Second gate, for `two_exits`: `a[i].len` does not fuse into the load, and with two exits the gate on unfused addresses refuses it. Same
    rule as in [o2-rotate-multi-carried](o2-rotate-multi-carried.md): settle it there first if both are open.
 
+## Tried without the board
+
+Branch `perf/o2-rotate-trial`, two commits: first the gate on unfused addresses, then the gate on calls (header of one compare only).
+Both together reach `calls` and `two_exits`.
+- Executed instructions in QEMU over the `ir` corpus, on top of the other o2 tasks: about -1.35 M at -O1 and -0.90 M at -O2 for both
+  commits. These are instructions, not cycles.
+- 5000 fuzz seeds without a divergence, no new failure in the corpus.
+- It contradicts what the board said before: `test_loop_header_dup_profitability` and `test_loop_header_dup_no_unconditional_back_edge`
+  keep `search`, `dispatch` and `hd_find` tested at the top because the board measured the bottom test slower. Both fail on the branch.
+  Measure these three first.
+- Also to settle there: `test_licm_entry_header_hoists_narrow_param`, `test_pass_is_exercised[ssa:first_iter_exit]` and the unit test
+  `test_ssa_rotate_after_licm_hoists_only_load`.
+
 ## Done when
 
 - `test_o2_targets.py -k o2-rotate-with-call-`: `calls` and `two_exits` (today both loops end in `b.n`).
