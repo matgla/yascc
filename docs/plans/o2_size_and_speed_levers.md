@@ -40,7 +40,7 @@ The largest gap left. In the order of the work:
 3. switch-data-width: done. The entry is 1, 2 or 4 bytes, by the smallest and largest value; symbols stay at 4.
 4. switch-tbb: done. The width comes from the rehearsal with the bound of the narrow forward branches; tables that reach backwards or over inline asm keep 4 bytes. switch_head had to learn that a branch may lead to the switch: an `if` before it left the dispatch behind the cases.
 5. switch-admission: done. A table may have 5 entries for each compare it replaces, and a range counts as two compares, so runs of labels for one body are tables as well. Corpus: +772 bytes, of which 648 in one program that was evaluated at compile time before.
-6. [switch-int64](../tasks/o2-switch-int64.md): no table for any `long long` switch.
+6. switch-int64: done. The dispatch is by the low word after a check that the high word extends it; x86_64 subtracts and compares in 64 bits instead. Corpus: -242 bytes, 3 objects better, none worse.
 7. [switch-return-dup](../tasks/o2-switch-return-dup.md), after 1: every case branches to one shared return.
 
 **Risk:** low for 1, 3 and 5, medium for 2, 6 and 7, highest for 4: the entry width depends on distances, so it needs a bound that holds for the

@@ -267,6 +267,7 @@ TARGETS = [
 DONE = {
     "o2-switch-admission",
     "o2-switch-data-width",
+    "o2-switch-int64",
     "o2-switch-operand-reg",
     "o2-switch-return-data",
     "o2-switch-tbb",

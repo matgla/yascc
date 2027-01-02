@@ -110,15 +110,24 @@ void case_sort(struct switch_t *sw)
  * takes 4 instructions, the compares two for each case they pass. */
 #define SWITCH_TABLE_GROWTH 5
 
+/* Whether every case of a 64-bit switch has a high word that extends its low one, by the signedness of the operand. */
+static int switch_cases_fit_word(const struct switch_t *sw)
+{
+  const int64_t lo = sw->p[0]->v1, hi = sw->p[sw->n - 1]->v2; /* sorted */
+  if (sw->sv.type.t & VT_UNSIGNED)
+    return (uint64_t)hi <= UINT32_MAX;
+  return lo >= INT32_MIN && hi <= INT32_MAX;
+}
+
 /* Whether a jump table beats the compares gcase() would make: one for a single value, two for a range. */
 int switch_can_use_jump_table(struct switch_t *sw)
 {
   if (!TCC_OPT(tcc_state, optimize))
     return 0;
-  if ((sw->sv.type.t & VT_BTYPE) == VT_LLONG)
-    return 0;
   if (sw->n < 4)
     return 0; /* the dispatch costs as much as a few compares */
+  if ((sw->sv.type.t & VT_BTYPE) == VT_LLONG && !switch_cases_fit_word(sw))
+    return 0;
 
   int64_t compares = 0;
   for (int i = 0; i < sw->n; i++)
@@ -189,10 +198,38 @@ int gcase_jump_table(struct switch_t *sw, int dsym)
   /* Duplicate the switch value for our manipulation */
   vdup();
 
+  int miss = dsym, t = VT_INT;
+  if ((vtop->type.t & VT_BTYPE) == VT_LLONG && PTR_SIZE == 8)
+  {
+    t = VT_LLONG | VT_UNSIGNED;
+    gen_cast_s(t);
+  }
+  else if ((vtop->type.t & VT_BTYPE) == VT_LLONG)
+  {
+    /* No case matches a value whose high word does not extend the low one; the others are dispatched by the low word. */
+    const int uns = vtop->type.t & VT_UNSIGNED;
+    vdup();
+    vpushi(32);
+    gen_op(uns ? TOK_SHR : TOK_SAR);
+    gen_cast_s(VT_INT);
+    if (uns)
+      vpushi(0);
+    else
+    {
+      vpushv(vtop - 1);
+      gen_cast_s(VT_INT);
+      vpushi(31);
+      gen_op(TOK_SAR);
+    }
+    gen_op(TOK_NE);
+    miss = tcc_ir_codegen_test_gen(ir, 0, miss);
+    gen_cast_s(VT_INT);
+  }
+
   /* Adjust index: index = index - min_val (if min_val != 0) */
   if (min_val != 0)
   {
-    vpush64(VT_INT, min_val);
+    vpush64(t, min_val);
     gen_op('-');
   }
 
@@ -201,11 +238,13 @@ int gcase_jump_table(struct switch_t *sw, int dsym)
 
   /* Compare: if (index > range) goto default
    * Use unsigned comparison since we just subtracted min */
-  vpush64(VT_INT, range);
+  vpush64(t, range);
   gen_op(TOK_UGT); /* Unsigned greater than */
 
   /* Jump to default if out of bounds */
-  int bounds_fail = tcc_ir_codegen_test_gen(ir, 0, dsym);
+  int bounds_fail = tcc_ir_codegen_test_gen(ir, 0, miss);
+  if (t != VT_INT)
+    gen_cast_s(VT_INT);
 
   /* Allocate switch table */
   int table_id = tcc_ir_add_switch_table(ir, min_val, max_val, dsym, sw);
