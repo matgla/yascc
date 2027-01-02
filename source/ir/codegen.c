@@ -7760,35 +7760,6 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
           if (all_fixed)
             dry_insn_scratch[i] = 0;
         }
-        /* An instruction the fixup left enough free registers at needs no
-         * save slot: the real run finds a free register for every scratch it
-         * allocates there.  Counted are only the caller-saved registers the
-         * real run's picker takes outright -- not live by its own union of the
-         * bitmap and the interval scan, and not excluded at the instruction
-         * (an operand, a value some lowering holds by hand) -- and against
-         * ALL its scratch allocations, not just the saves: a reassigned
-         * blocker can land in the callee-saved register the dry run took as
-         * its other scratch (pr53645-2), or the dry run's other scratch was
-         * LR and the real run's leaf frame does not push it (20041011-1 t1).
-         * Short of that the real run PUSHes around the instruction in a frame
-         * with no FP (471_deref_cse_nop_join span).  A demoted vreg makes its
-         * uses load it into a scratch the dry run never allocated: no trim
-         * then.  A vacated callee-saved register does not count (the prologue
-         * may no longer push it). */
-        if (orig_live && demoted_count == 0)
-          for (int i = 0; i < ir->next_instruction_index && i < orig_live_n; i++)
-          {
-            if (!dry_insn_saves[i] || i >= ir->ls.live_regs_by_instruction_size)
-              continue;
-            const uint32_t info = dry_insn_save_info[i];
-            const uint32_t now_live = ir->ls.live_regs_by_instruction[i] | tcc_ls_compute_live_regs(&ir->ls, i);
-            const uint32_t free_now = ~now_live & ~IR_SAVE_INFO_EXCL(info) & 0x100Fu;
-            int need = IR_SAVE_INFO_ALLOCS(info);
-            if (need < __builtin_popcount(dry_insn_saves[i]))
-              need = __builtin_popcount(dry_insn_saves[i]);
-            if (__builtin_popcount(free_now) >= need)
-              saves_freed[i] = 1;
-          }
         /* Where nothing could be freed -- every low register an ABI-pinned
          * parameter, say -- the instruction still saves and restores its
          * scratch around itself, in a loop on every iteration.  Hand it a
@@ -7817,6 +7788,35 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
             any_fixup = 1;
           }
         }
+        /* An instruction the fixup left enough free registers at needs no
+         * save slot: the real run finds a free register for every scratch it
+         * allocates there.  Counted are only the caller-saved registers the
+         * real run's picker takes outright -- not live by its own union of the
+         * bitmap and the interval scan, and not excluded at the instruction
+         * (an operand, a value some lowering holds by hand) -- and against
+         * ALL its scratch allocations, not just the saves: a reassigned
+         * blocker can land in the callee-saved register the dry run took as
+         * its other scratch (pr53645-2), or the dry run's other scratch was
+         * LR and the real run's leaf frame does not push it (20041011-1 t1).
+         * Short of that the real run PUSHes around the instruction in a frame
+         * with no FP (471_deref_cse_nop_join span).  A demoted vreg makes its
+         * uses load it into a scratch the dry run never allocated: no trim
+         * then.  A vacated callee-saved register does not count (the prologue
+         * may no longer push it), a spare one from above does. */
+        if (orig_live && demoted_count == 0)
+          for (int i = 0; i < ir->next_instruction_index && i < orig_live_n; i++)
+          {
+            if (!dry_insn_saves[i] || i >= ir->ls.live_regs_by_instruction_size)
+              continue;
+            const uint32_t info = dry_insn_save_info[i];
+            const uint32_t now_live = ir->ls.live_regs_by_instruction[i] | tcc_ls_compute_live_regs(&ir->ls, i);
+            const uint32_t free_now = ~now_live & ~IR_SAVE_INFO_EXCL(info) & (0x100Fu | (uint32_t)ir->ls.spare_scratch_regs);
+            int need = IR_SAVE_INFO_ALLOCS(info);
+            if (need < __builtin_popcount(dry_insn_saves[i]))
+              need = __builtin_popcount(dry_insn_saves[i]);
+            if (__builtin_popcount(free_now) >= need)
+              saves_freed[i] = 1;
+          }
         if (orig_live)
           tcc_free(orig_live);
         if (demote_ref_cache)

@@ -9,7 +9,7 @@ command a screen of all of it.
 
 ## Open tasks
 
-All planned work that is concrete enough to start, 129 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
+All planned work that is concrete enough to start, 128 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
 are in [docs/bugs](../bugs/README.md). `scripts/bugdesk_tasks.py list` prints them in an order in which they can be done.
 
 Good first ones: `kernel-gvn-param-pointee` (small, one function) and `ir-check-fold-phi` (eight alarms that may be wrong code).
@@ -33,7 +33,6 @@ The first four groups are the open steps of [o2_size_and_speed_levers.md](../pla
 ### Branches, loops and frames
 
 - [o2-abort-tail-last](o2-abort-tail-last.md): merged `abort()` calls go to the end of the function
-- [o2-unused-frame](o2-unused-frame.md): a function does not allocate a frame it never uses
 - [o2-rotate-multi-carried](o2-rotate-multi-carried.md): a loop with two values summed from one array is tested at the bottom
 - [o2-rotate-with-call](o2-rotate-with-call.md): a loop with a call is tested at the bottom
 - [o2-range-test](o2-range-test.md): `c >= A && c <= B` is one compare
