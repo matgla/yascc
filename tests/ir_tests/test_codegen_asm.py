@@ -479,7 +479,7 @@ def test_control_branch_conditional_and_loop():
     ifte = funcs["if_then_else"]
     # Chained if/else should use conditional execution or branches, not UDF.
     assert _count_mnem(ifte, "cmp") >= 1, "if_then_else missing comparison"
-    cond_branches = sum(_count_mnem(ifte, m) for m in ("bgt.w", "bge.w", "blt.w", "ble.w", "beq.w", "bne.w", "b.w", "b.n", "ite"))
+    cond_branches = _count_mnem_regex(ifte, r"^(b(gt|ge|lt|le|eq|ne)?\.[wn]|ite)")
     assert cond_branches >= 1, "if_then_else missing any branch/conditional execution"
     udf_count = _count_mnem(ifte, "udf") + _count_mnem(ifte, "bkpt")
     assert udf_count == 0, f"if_then_else has unexpected undefined/breakpoint instructions ({udf_count})"

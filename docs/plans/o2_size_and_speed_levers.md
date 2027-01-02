@@ -74,7 +74,7 @@ Not a task: `memcpy` of part of a scalar in a register goes through memory inste
 - unused-frame: done. The room was for a register the first pass had to save, in functions that then got a spare callee-saved register for it. `tests/ir_tests` at -O2: 39 such functions instead of 70 (counted from the disassembly, `push {lr}` around one instruction not included). What is left is computed `goto` (16; its scratch is a pushed register only the real pass knows to be dead) and structs built in place in the result.
 - [rotate-multi-carried](../tasks/o2-rotate-multi-carried.md): `s += p[i]; t ^= p[i]` is tested at the top.
 - [rotate-with-call](../tasks/o2-rotate-with-call.md): so is every loop with a call ([finding](perf/perf-loop-with-call-or-inlined-search-not-rotated.md)).
-- [thread-inlined-bool](../tasks/o2-thread-inlined-bool.md): an inlined predicate's 0/1 is built and tested again ([finding](perf/perf-inlined-bool-not-threaded.md)).
+- thread-inlined-bool: done. The pass was right and its liveness walk was not: a `SETIF` writes its whole register, and not knowing that it held its own result for live.
 
 ## 5. Inlining
 

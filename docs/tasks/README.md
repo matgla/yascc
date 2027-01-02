@@ -9,7 +9,7 @@ command a screen of all of it.
 
 ## Open tasks
 
-All planned work that is concrete enough to start, 123 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
+All planned work that is concrete enough to start, 122 tasks. What still needs a decision is under [Not tasks yet](#not-tasks-yet), and bugs
 are in [docs/bugs](../bugs/README.md). `scripts/bugdesk_tasks.py list` prints them in an order in which they can be done.
 
 Good first ones: `kernel-gvn-param-pointee` (small, one function) and `ir-check-fold-phi` (eight alarms that may be wrong code).
@@ -31,7 +31,6 @@ The first four groups are the open steps of [o2_size_and_speed_levers.md](../pla
 
 - [o2-rotate-multi-carried](o2-rotate-multi-carried.md): a loop with two values summed from one array is tested at the bottom
 - [o2-rotate-with-call](o2-rotate-with-call.md): a loop with a call is tested at the bottom
-- [o2-thread-inlined-bool](o2-thread-inlined-bool.md): the 0/1 of an inlined predicate is not built and tested again
 - [o2-slice-half-load](o2-slice-half-load.md): half of a 64-bit value in memory is loaded as 32 bits
 
 ### Kernel and stack performance

@@ -280,6 +280,7 @@ DONE = {
     "o2-switch-return-data",
     "o2-switch-return-dup",
     "o2-switch-tbb",
+    "o2-thread-inlined-bool",
     "o2-unused-frame",
 }
 
