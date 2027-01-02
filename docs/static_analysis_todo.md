@@ -41,8 +41,6 @@ Rules for every item:
   in a deferred body.
 - [ ] A void `static inline` whose every call is dropped without a parse says
   nothing at -O1+ under `-ccompat` without -Wall.
-- [ ] `deprecated` on `tmpnam`, `sprintf`, `strcpy`, `strtok`, `atoi` in libc
-  `sys/yasc/`: not there yet.  Once it is, the ratchet counts every call.
 - [ ] `-Wmissing-prototypes` in the safe default: 815 reports over our C, 615
   of them in yasvi's test files; would raise the ratchet floor.
 - [ ] `-Wconversion` against gcc: `-Wfloat-conversion` constants and a
@@ -115,9 +113,9 @@ Done (test_yasc_unsafe.py, test_yasc_init.py); what the checker cannot follow
 it rejects.  `-Wnull-dereference` after optimisation stays a warning: its
 result depends on the -O level, and an error must not.
 
-- [ ] yasos: `scripts/safe_mode_ratchet.py` counts the new errors per directory;
-  the examples (`examples/yasc`) and libc `tests/annotations` are fixed in the
-  same change.
+The ratchet of the YasOS tree (`scripts/safe_mode_ratchet.py`) counts them per
+directory, and the `unsafe` regions next to them, so an error hidden in
+`unsafe` shows.  `examples/yasc` and libc `tests/annotations` have none.
 
 ### S2: `unsafe`
 
@@ -126,9 +124,10 @@ register fields, `-funsafe-report`.  Decided: holding, copying, comparing and
 passing an `unchecked` pointer to regular C is free, and `unsafe` is not
 carried into the IR: what leaves the block is trusted like any other.
 
-- [ ] `sys/yasc/*.h` stays the trusted layer: declarations believed, bodies
-  not checked.  libc `tests/annotations` is the only guard; say so in the
-  header README.
+libc's modules are the trusted layer: declarations believed, those of a
+function written in C checked against nothing.  libc `tests/annotations` is the
+only guard; its README says so.
+
 - [ ] Not in the first version: `unsafe` functions (callers must be in
   `unsafe`).  Add when the debugger shows the need.
 
@@ -139,9 +138,12 @@ one source passes with a header that says `restrict` and with one that is regula
 local and kept past its last use, a restrict local assigned from different
 sources.
 
-- [ ] libc: `sys/yasc/string.h` and friends repeat the `restrict` of the C
-  prototypes (memcpy, strcpy, snprintf, ...) -- breaks callers passing views
-  (they need an exclusive pointer or unsafe); with the libc branch.
+libc says `restrict` on what its copying and printing functions write, not on
+what they read: nothing overlaps an exclusive destination, and a restrict source
+would refuse every view.
+
+- [ ] An inout parameter given to a `?out` one (`strlcpy`) is told to say `out`,
+  and with `out` that it may not be written: `?out` is the only spelling that passes.
 
 ### S4: optimizations
 
